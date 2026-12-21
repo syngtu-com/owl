@@ -1,0 +1,23 @@
+/target/
+.idea/
+.DS_Store
+*.local
+
+# 本地敏感配置和应用数据，不纳入版本控制。
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+bootstrap.json
+storage.json
+.desktop-instance.lock
+
+/dist/
+__pycache__/
