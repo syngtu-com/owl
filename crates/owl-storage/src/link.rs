@@ -285,6 +285,29 @@ impl Store {
         })
     }
 
+    /// 仅为用户手动查看原信定位，优先使用邮箱联动移动后的 UID。
+    pub fn original_location(
+        &self,
+        account: Account,
+        id: String,
+    ) -> oneshot::Receiver<Result<(Location, String)>> {
+        self.run(move |db| {
+            let profiles = profiles(db)?;
+            let key = account.key();
+            anyhow::ensure!(profiles.enabled().any(|(_,a)| a == &account), "该邮箱未启用");
+            let credential = profiles.vault.get(&key).context("未保存邮箱凭据")?.clone();
+            let moved: Option<String> = db.query_row(
+                "SELECT l.location FROM messages m LEFT JOIN provider_locations l ON m.account=l.account AND m.id=l.mail_id WHERE m.account=?1 AND m.id=?2",
+                params![key,id], |row| row.get(0))?;
+            let location = match moved {
+                Some(raw) => serde_json::from_str::<Location>(&raw)?,
+                None => Location::original(&id).context("没有服务器原信定位")?,
+            };
+            anyhow::ensure!(location.uid != 0 && location.validity != 0 && !location.folder.is_empty() && !location.folder.chars().any(char::is_control), "服务器定位失效");
+            Ok((location, credential))
+        })
+    }
+
     /// 单个邮箱串行，同一封信前面的动作失败时先跳过后续动作，其他邮件仍可处理。
     pub fn next_action(
         &self,

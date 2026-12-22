@@ -1,10 +1,12 @@
 use super::*;
 use owl_app::safety::{RiskReview, SenderRule, SenderRules};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
     Risk,
     Acknowledged,
+    Remote,
     History,
     Lists,
     Stats,
@@ -24,7 +26,9 @@ pub(super) enum GuardAction {
     Filter(Option<usize>),
 }
 
+pub(super) type MailKey = (String, String);
 pub(super) struct Guard {
+    pub selected: HashSet<MailKey>,
     pub tab: Tab,
     pub input: Field,
     pub query: Field,
@@ -34,7 +38,102 @@ pub(super) struct Guard {
     pub limit: usize,
     pub message: String,
 }
+impl Guard {
+    pub fn reset_scope(&mut self) {
+        self.selected.clear();
+        self.pending = None;
+        self.limit = 30;
+        self.message.clear();
+    }
+}
+
 impl Owl {
+    pub(super) fn select_risks(&mut self, keys: &[MailKey], on: bool, cx: &mut Context<Self>) {
+        if !self.busy
+            && let Some(Page::Guard(p)) = &mut self.page
+        {
+            p.pending = None;
+            p.message.clear();
+            if on {
+                p.selected.extend(keys.iter().cloned());
+            } else {
+                for key in keys {
+                    p.selected.remove(key);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn save_selected_risks(&mut self, scope: &[MailKey], cx: &mut Context<Self>) {
+        let Some(Page::Guard(p)) = &mut self.page else {
+            return;
+        };
+        let action = match p.tab {
+            Tab::Risk => RiskReview::Acknowledge,
+            Tab::Acknowledged => RiskReview::Reopen,
+            _ => return,
+        };
+        if self.busy {
+            return;
+        }
+        let selected: HashSet<_> = scope
+            .iter()
+            .filter(|key| p.selected.contains(*key))
+            .map(|(owner, id)| (owner.as_str(), id.as_str()))
+            .collect();
+        if selected.is_empty() {
+            return;
+        }
+        let targets: Vec<_> = self
+            .mails
+            .iter()
+            .filter(|m| selected.contains(&(m.owner.as_str(), m.id.as_str())))
+            .collect();
+        if targets.len() != selected.len() {
+            p.reset_scope();
+            p.message = "列表已变化，请重新选择。".into();
+            cx.notify();
+            return;
+        }
+        let task = self.db.review_security_batch(&targets, action);
+        self.busy = true;
+        p.pending = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                let note = if let Ok(Ok(mut changed)) = result {
+                    let count = changed.len();
+                    for mail in &mut this.mails {
+                        if mail.restricted()
+                            && let Some(f) = changed.remove(&(mail.owner.clone(), mail.id.clone()))
+                        {
+                            mail.security = Some(f);
+                        }
+                    }
+                    if let Some(Page::Guard(p)) = &mut this.page {
+                        p.selected.clear();
+                    }
+                    if action == RiskReview::Acknowledge {
+                        format!("已将 {count} 封邮件标为已知晓，仍保留防护。")
+                    } else {
+                        format!("已将 {count} 封邮件移回待复核列表。")
+                    }
+                } else {
+                    "风险状态已变化或保存失败，整批未更改。请重新核对。".to_string()
+                };
+                this.status = note.clone();
+                if let Some(Page::Guard(p)) = &mut this.page {
+                    p.message = note;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn save_review(
         &mut self,
         owner: &str,
@@ -62,6 +161,9 @@ impl Owl {
                 this.busy = false;
                 let note = match result {
                     Ok(Ok(f)) => {
+                        if let Some(Page::Guard(p)) = &mut this.page {
+                            p.selected.remove(&(owner.clone(), id.clone()));
+                        }
                         if let Some(m) = this
                             .mails
                             .iter_mut()
@@ -100,7 +202,7 @@ impl Owl {
                 if matches!(ev, InputEvent::Change)
                     && let Some(Page::Guard(g)) = &mut this.page
                 {
-                    g.limit = 30;
+                    g.reset_scope();
                     cx.notify();
                 }
             })
@@ -108,6 +210,7 @@ impl Owl {
             let key = input.entity_id();
             self.page = Some(Page::Guard(Guard {
                 tab: Tab::Risk,
+                selected: HashSet::new(),
                 input,
                 query,
                 rules: None,
@@ -144,13 +247,11 @@ impl Owl {
             G::Open => {}
             G::Tab(tab) => {
                 p.tab = tab;
-                p.limit = 30;
-                p.pending = None;
+                p.reset_scope();
             }
             G::Filter(i) => {
                 p.filter = i;
-                p.pending = None;
-                p.limit = 30;
+                p.reset_scope();
             }
             G::More => p.limit += 30,
             G::Cancel => p.pending = None,
@@ -195,8 +296,7 @@ impl Owl {
                     p.input
                         .update(cx, |f, cx| f.set_value(mail.from.clone(), w, cx));
                     p.tab = Tab::Lists;
-                    p.pending = None;
-                    p.limit = 30;
+                    p.reset_scope();
                 }
             }
             G::Add(_) | G::Remove(_) => {

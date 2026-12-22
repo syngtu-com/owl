@@ -1,0 +1,289 @@
+//! 按用户所选域名临时读取图片。原始地址不参与序列化、日志和模型调用。
+use super::{Account, MAX_BYTES, MailAuth, connect_imap, html, login};
+use anyhow::{Context, Result, ensure};
+use image::{ImageFormat, ImageReader, Limits};
+use mail_parser::MessageParser;
+use owl_core::link::Location;
+use reqwest::{Client, Url};
+use std::{collections::BTreeMap, io::Cursor, net::IpAddr, time::Duration};
+use tokio::time::timeout;
+
+const MAX_IMAGES: usize = 12;
+const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+pub struct Sources {
+    urls: BTreeMap<String, Vec<Url>>,
+    total: usize,
+    pub omitted: bool,
+}
+
+impl Sources {
+    pub(super) fn add(&mut self, raw: &str) {
+        if self.total >= MAX_IMAGES || raw.len() > 4096 {
+            self.omitted = true;
+            return;
+        }
+        let absolute;
+        let raw = if raw.starts_with("//") {
+            absolute = format!("https:{raw}");
+            &absolute
+        } else {
+            raw
+        };
+        let Ok(mut url) = Url::parse(raw) else {
+            self.omitted = true;
+            return;
+        };
+        let Some(domain) = url.domain() else {
+            self.omitted = true;
+            return;
+        };
+        if url.scheme() != "https"
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || !domain.contains('.')
+            || domain.len() > 253
+            || domain.split('.').any(|s| {
+                s.is_empty()
+                    || s.len() > 63
+                    || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            || [".localhost", ".local", ".internal", ".home.arpa"]
+                .iter()
+                .any(|s| domain.ends_with(s))
+        {
+            self.omitted = true;
+            return;
+        }
+        let group = self.urls.entry(domain.to_owned()).or_default();
+        url.set_fragment(None);
+        if !group.contains(&url) {
+            group.push(url);
+            self.total += 1;
+        }
+    }
+
+    pub fn domains(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.urls
+            .iter()
+            .map(|(host, urls)| (host.as_str(), urls.len()))
+    }
+
+    /// 每一次操作只访问一个经用户确认的来源，返回静态 PNG，不让渲染层访问 URL。
+    pub async fn load(&self, domain: &str) -> Result<Vec<Vec<u8>>> {
+        let urls = self.urls.get(domain).context("未找到该来源")?;
+        let client = timeout(Duration::from_secs(5), client_for(domain)).await??;
+        let mut pictures = Vec::new();
+        let limit = tokio::time::Instant::now() + Duration::from_secs(25);
+        for url in urls {
+            let data = match tokio::time::timeout_at(limit, download(&client, url)).await {
+                Ok(Ok(data)) => data,
+                Ok(Err(_)) => continue,
+                Err(_) => break,
+            };
+            if let Ok(Ok(png)) = tokio::task::spawn_blocking(move || normalize(&data)).await {
+                pictures.push(png);
+            }
+        }
+        ensure!(!pictures.is_empty(), "未加载到可显示的图片");
+        Ok(pictures)
+    }
+}
+
+pub fn read_sources(
+    account: &Account,
+    auth: &MailAuth,
+    location: &Location,
+    message_id: &str,
+) -> Result<Sources> {
+    read(connect_imap(account)?, account, auth, location, message_id)
+}
+
+pub(super) fn read(
+    stream: impl std::io::Read + std::io::Write,
+    account: &Account,
+    auth: &MailAuth,
+    location: &Location,
+    message_id: &str,
+) -> Result<Sources> {
+    let mut client = imap::Client::new(stream);
+    client.read_greeting()?;
+    let mut session = login(client, account, auth)?;
+    let mailbox = session.examine(&location.folder)?;
+    ensure!(
+        mailbox.uid_validity == Some(location.validity),
+        "服务器邮件位置已变化"
+    );
+    let uid = location.uid;
+    let heads = session.uid_fetch(uid.to_string(), "(UID RFC822.SIZE)")?;
+    ensure!(
+        heads
+            .iter()
+            .any(|h| h.uid == Some(uid) && h.size.is_some_and(|n| n as usize <= MAX_BYTES)),
+        "原信不存在或超出限制"
+    );
+    let data = session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")?;
+    let raw = data
+        .iter()
+        .find(|m| m.uid == Some(uid))
+        .and_then(|m| m.body())
+        .context("原信不可用")?;
+    ensure!(raw.len() <= MAX_BYTES, "原信过大");
+    let msg = MessageParser::default()
+        .parse(raw)
+        .context("无法读取原信")?;
+    ensure!(
+        msg.message_id().unwrap_or_default() == message_id,
+        "原信不匹配"
+    );
+    let sources = html::sources(&msg);
+    let _ = session.logout();
+    Ok(sources)
+}
+
+fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_documentation()
+                || a == 0
+                || a >= 224
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 198 && matches!(b, 18 | 19))
+                || (a == 192 && matches!((b, c), (0, 0) | (88, 99))))
+        }
+        IpAddr::V6(ip) => {
+            let [a, b, ..] = ip.segments();
+            (0x2000..0x4000).contains(&a)
+                && a != 0x2002
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+                && !(0x3fff == a && b < 0x1000)
+        }
+    }
+}
+
+async fn client_for(domain: &str) -> Result<Client> {
+    let addresses = tokio::net::lookup_host((domain, 443))
+        .await?
+        .collect::<Vec<_>>();
+    ensure!(
+        !addresses.is_empty() && addresses.iter().all(|a| public_ip(a.ip())),
+        "来源受限"
+    );
+    // 校验后固定连接地址，禁用代理和重定向，防止请求被转向未授权的主机。
+    Ok(Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(domain, &addresses)
+        .timeout(Duration::from_secs(8))
+        .build()?)
+}
+
+async fn download(client: &Client, url: &Url) -> Result<Vec<u8>> {
+    let mut response = client.get(url.clone()).send().await?;
+    ensure!(
+        response.status().is_success()
+            && response
+                .content_length()
+                .is_none_or(|n| n <= MAX_IMAGE_BYTES as u64),
+        "图片不可用"
+    );
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(data.len() + chunk.len() <= MAX_IMAGE_BYTES, "图片超限");
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
+    let format = image::guess_format(bytes)?;
+    ensure!(
+        matches!(
+            format,
+            ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Gif
+        ),
+        "格式受限"
+    );
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(48 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode()?;
+    let img = if img.width() > 1200 || img.height() > 900 {
+        img.thumbnail(1200, 900)
+    } else {
+        img
+    };
+    let mut out = Cursor::new(Vec::new());
+    img.to_rgba8().write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_explicit_public_https_sources_are_eligible() {
+        let mut sources = Sources::default();
+        for raw in [
+            "http://img.example/a",
+            "https://user@img.example/a",
+            "https://img.example:8080/a",
+            "https://127.0.0.1/a",
+            "//host.local/img",
+            "file:///x",
+            "https://[::1]/x",
+        ] {
+            sources.add(raw);
+        }
+        assert_eq!(sources.domains().count(), 0);
+        for addr in [
+            "0.0.0.0",
+            "10.2.3.4",
+            "172.20.0.1",
+            "192.168.0.1",
+            "100.100.100.200",
+            "169.254.169.254",
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "fd00::1",
+            "fe80::1",
+            "2002::1",
+        ] {
+            assert!(!public_ip(addr.parse().unwrap()), "{addr}");
+        }
+        assert!(public_ip("1.1.1.1".parse().unwrap()));
+        sources.add("//cdn.example.com/a");
+        sources.add("https://cdn.example.com/a#fragment");
+        assert_eq!(
+            sources.domains().collect::<Vec<_>>(),
+            [("cdn.example.com", 1)]
+        );
+        for i in 0..30 {
+            sources.add(&format!("https://img.example/{i}"));
+        }
+        assert_eq!(sources.total, MAX_IMAGES);
+        assert!(sources.omitted);
+    }
+
+    #[test]
+    fn images_are_decoded_before_display() {
+        assert!(normalize(b"<svg></svg>").is_err());
+        assert!(normalize(b"<html>not an image</html>").is_err());
+        let img = image::RgbaImage::new(1210, 23);
+        let mut out = Cursor::new(Vec::new());
+        img.write_to(&mut out, ImageFormat::Png).unwrap();
+        let bytes = normalize(&out.into_inner()).unwrap();
+        assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 1200);
+    }
+}

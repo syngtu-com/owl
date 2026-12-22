@@ -347,6 +347,11 @@ static LINKS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl Mail {
+    pub fn has_remote_images(&self) -> bool {
+        self.security.as_ref().is_some_and(|s| s.remote_images)
+            || self.html_signals.as_ref().is_some_and(|s| s.remote_images)
+    }
+
     pub fn needs_security_review(&self) -> bool {
         self.security.as_ref().is_some_and(Findings::needs_review)
     }

@@ -1,5 +1,7 @@
 use super::*;
+use crate::ui::guard::MailKey;
 use crate::ui::guard::{Guard, GuardAction as Act, Tab};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use owl_app::{
     ai::RuleId,
@@ -57,6 +59,63 @@ impl Owl {
             .on_click(cx.listener(move |this, _, _, cx| this.save_review(&owner, &key, change, cx)))
     }
 
+    fn batch_bar(&self, p: &Guard, scope: Vec<MailKey>, cx: &Context<Self>) -> Div {
+        let count = scope.iter().filter(|key| p.selected.contains(*key)).count();
+        let total = scope.len();
+        let all = count == total;
+        let (glyph, label) = if p.tab == Tab::Risk {
+            (G::Check, "标为已知晓")
+        } else {
+            (G::RotateCcw, "重新提醒")
+        };
+        let scope = std::rc::Rc::new(scope);
+        let check = scope.clone();
+        let clear = scope.clone();
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .py_2()
+            .min_h(px(44.))
+            .child(
+                Checkbox::new("guard-all")
+                    .checked(all)
+                    .disabled(self.busy)
+                    .label("全选")
+                    .tooltip("选择当前邮箱和搜索条件下的全部结果，包含尚未展开的邮件")
+                    .on_change(cx.listener(move |this, on: &bool, _, cx| {
+                        this.select_risks(&check, *on, cx)
+                    })),
+            )
+            .child(text(format!("已选 {count} / {total} 封"), 12., SUB))
+            .child(spacer())
+            .when(count > 0, |e| {
+                e.child(
+                    Button::new("guard-clear")
+                        .small()
+                        .ghost()
+                        .h(px(ACTION_HEIGHT))
+                        .child("取消选择")
+                        .disabled(self.busy)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.select_risks(&clear, false, cx)),
+                        ),
+                )
+            })
+            .child(
+                Button::new("guard-batch")
+                    .small()
+                    .primary()
+                    .h(px(ACTION_HEIGHT))
+                    .child(icon(glyph, 15.))
+                    .child(label)
+                    .accessibility_label(label)
+                    .disabled(count == 0 || self.busy)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.save_selected_risks(&scope, cx)),
+                    ),
+            )
+    }
+
     fn guard_filter(&self, p: &Guard, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         let selected = p.filter;
@@ -112,11 +171,16 @@ impl Owl {
         mails.sort_by_key(|(_, m, _)| std::cmp::Reverse(m.time));
         let risk = mails.iter().filter(|(_, _, s)| s.needs_review()).count();
         let restored = mails.iter().filter(|(_, _, s)| s.released).count();
-        let remote = mails.iter().filter(|(_, _, s)| s.remote_images).count();
+        let remote = self
+            .mails
+            .iter()
+            .filter(|m| owner.as_ref().is_none_or(|s| s == &m.owner) && m.has_remote_images())
+            .count();
         let mut tabs = h_flex().gap_1().flex_wrap();
         for (i, (tab, name)) in [
             (Tab::Risk, "风险邮件"),
             (Tab::Acknowledged, "已知晓"),
+            (Tab::Remote, "远程图片"),
             (Tab::History, "拦截记录"),
             (Tab::Lists, "黑白名单"),
             (Tab::Stats, "安全统计"),
@@ -171,6 +235,9 @@ impl Owl {
             .child(tabs);
         if !p.message.is_empty() {
             page = page.child(hint_box(p.message.clone()));
+        }
+        if p.tab == Tab::Remote {
+            return page.child(self.remote_list(p, owner.as_deref(), cx));
         }
         if p.tab == Tab::Lists {
             return page.child(self.sender_lists(p, cx));
@@ -330,6 +397,18 @@ impl Owl {
             );
         } else {
             let mut list = surface().px_3();
+            let selectable = matches!(p.tab, Tab::Risk | Tab::Acknowledged);
+            if selectable {
+                // 全选范围与实际列表共用筛选结果，分页只限制渲染。
+                let scope = rows
+                    .iter()
+                    .map(|(_, i, _)| {
+                        let mail = &self.mails[*i];
+                        (mail.owner.clone(), mail.id.clone())
+                    })
+                    .collect();
+                list = list.child(self.batch_bar(p, scope, cx)).child(line());
+            }
             for (idx, (at, i, event)) in rows.iter().take(p.limit).copied().enumerate() {
                 let m = &self.mails[i];
                 let f = m.security.as_ref().unwrap();
@@ -422,6 +501,15 @@ impl Owl {
                                     .tooltip("将发件地址填入黑白名单"),
                                 )
                             })
+                            .when(f.remote_images && p.tab == Tab::History, |el| {
+                                el.child(self.button(
+                                    ("guard-remote", idx),
+                                    G::ShieldCheck,
+                                    "远程图片",
+                                    action(Act::Tab(Tab::Remote)),
+                                    cx,
+                                ))
+                            })
                             .when(p.tab != Tab::History, |el| {
                                 el.child(self.acknowledge_button(("guard-ack", idx), m, cx))
                             })
@@ -444,7 +532,22 @@ impl Owl {
                         .items_start()
                         .py_3()
                         .gap_3()
-                        .child(icon(G::ShieldAlert, 16.).text_color(rgb(color)))
+                        .when(selectable, |row| {
+                            let key = (m.owner.clone(), m.id.clone());
+                            let checked = p.selected.contains(&key);
+                            row.when(checked, |r| r.bg(rgb(HOVER))).child(
+                                Checkbox::new(("guard-select", idx))
+                                    .accessibility_label(format!("选择 {}", m.filtered(m.title())))
+                                    .checked(checked)
+                                    .disabled(self.busy)
+                                    .on_change(cx.listener(move |this, on: &bool, _, cx| {
+                                        this.select_risks(std::slice::from_ref(&key), *on, cx)
+                                    })),
+                            )
+                        })
+                        .when(!selectable, |r| {
+                            r.child(icon(G::ShieldAlert, 16.).text_color(rgb(color)))
+                        })
                         .child(info),
                 );
             }

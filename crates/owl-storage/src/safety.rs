@@ -74,20 +74,58 @@ impl Store {
         let (owner, id, expected) = (mail.owner.clone(), mail.id.clone(), mail.security.clone());
         self.run(move |db| {
             let tx = db.transaction()?;
-            let mut result = current(&tx, &owner, &id, false)?
-                .flatten()
-                .context("原邮件已移除")?;
-            anyhow::ensure!(
-                Some(&result) == expected.as_ref(),
-                "风险状态已变化，请重新核对"
-            );
-            result.review(action)?;
-            persist(&tx, &owner, &id, &result)?;
+            let result = apply_review(&tx, &owner, &id, expected.as_ref(), action)?;
             tx.commit()?;
             Ok(result)
         })
     }
+
+    /// 只批量切换提醒。保留单封误报恢复的确认流程。任一旧状态失效时整批回滚。
+    pub fn review_security_batch(
+        &self,
+        mails: &[&Mail],
+        action: RiskReview,
+    ) -> oneshot::Receiver<Result<ReviewResults>> {
+        let targets: Vec<_> = mails
+            .iter()
+            .map(|m| (m.owner.clone(), m.id.clone(), m.security.clone()))
+            .collect();
+        self.run(move |db| {
+            anyhow::ensure!(
+                !targets.is_empty()
+                    && matches!(action, RiskReview::Acknowledge | RiskReview::Reopen),
+                "请选择需要调整提醒的邮件"
+            );
+            let tx = db.transaction()?;
+            let mut results = ReviewResults::with_capacity(targets.len());
+            for (owner, id, expected) in targets {
+                let result = apply_review(&tx, &owner, &id, expected.as_ref(), action)?;
+                results.insert((owner, id), result);
+            }
+            tx.commit()?;
+            Ok(results)
+        })
+    }
 }
+
+type ReviewResults = std::collections::HashMap<(String, String), Findings>;
+
+fn apply_review(
+    tx: &rusqlite::Transaction<'_>,
+    owner: &str,
+    id: &str,
+    expected: Option<&Findings>,
+    action: RiskReview,
+) -> Result<Findings> {
+    let mut result = current(tx, owner, id, false)?
+        .flatten()
+        .context("原邮件已移除")?;
+    anyhow::ensure!(Some(&result) == expected, "风险状态已变化，请重新核对");
+    result.review(action)?;
+    persist(tx, owner, id, &result)?;
+    Ok(result)
+}
+
 fn current(
     db: &Connection,
     owner: &str,
@@ -182,6 +220,78 @@ mod tests {
         );
         assert!(acknowledged.needs_security_review() && acknowledged.restricted());
         assert!(read(&a, &first.id)?.needs_security_review());
+        Ok(())
+    }
+
+    #[test]
+    fn batch_review_is_atomic_across_accounts_and_pages() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mail.sqlite");
+        let (db, _, _) = Store::open(&path)?;
+        let mut all = Vec::new();
+        for name in ["one@example.com", "two@example.com"] {
+            let account = Account {
+                email: name.into(),
+                ..Default::default()
+            };
+            let items = (0..17)
+                .map(|idx| Mail {
+                    id: format!("imap-2-{idx}"),
+                    security: Some(Findings {
+                        risks: [Risk::Payment].into(),
+                        ..Default::default()
+                    }),
+                    unread: true,
+                    ..Default::default()
+                })
+                .collect();
+            all.extend(db.ingest(account, items).blocking_recv()??);
+        }
+        let batch = all.iter().take(33).collect::<Vec<_>>();
+        for op in [RiskReview::Release, RiskReview::Reinstate] {
+            assert!(
+                db.review_security_batch(&batch, op)
+                    .blocking_recv()?
+                    .is_err()
+            );
+        }
+        assert!(
+            db.review_security_batch(&[], RiskReview::Reopen)
+                .blocking_recv()?
+                .is_err()
+        );
+        let changed = db
+            .review_security_batch(&batch, RiskReview::Acknowledge)
+            .blocking_recv()??;
+        assert_eq!(changed.len(), 33);
+        drop(db);
+        let (db, _, _) = Store::open(&path)?;
+        let read = |m: &Mail| -> Result<Mail> {
+            db.inbox_mail(false, m.owner.clone(), m.id.clone())
+                .blocking_recv()??
+                .context("邮件已移除")
+        };
+        let cached = all.iter().map(read).collect::<Result<Vec<_>>>()?;
+        assert!(cached.iter().all(|m| m.unread && m.restricted()));
+        assert_eq!(
+            cached.iter().filter(|m| m.needs_security_review()).count(),
+            1
+        );
+        assert!(cached[33].needs_security_review());
+        // 最后一封已被另一操作处理，前面的更新也必须撤销。
+        db.review_security(&cached[32], RiskReview::Reopen)
+            .blocking_recv()??;
+        assert!(
+            db.review_security_batch(&cached[..33].iter().collect::<Vec<_>>(), RiskReview::Reopen)
+                .blocking_recv()?
+                .is_err()
+        );
+        assert!(!read(&cached[0])?.needs_security_review());
+        let changed = db
+            .review_security_batch(&cached[..32].iter().collect::<Vec<_>>(), RiskReview::Reopen)
+            .blocking_recv()??;
+        assert_eq!(changed.len(), 32);
+        assert!(changed.values().all(Findings::needs_review));
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 //! 在 Tokio 阻塞线程上执行 IMAP 增量拉取、用户选择的联动操作和 SMTP 投递。
 mod html;
 pub mod link;
+pub mod remote;
 use anyhow::{Context, Result, anyhow, ensure};
 use lettre::{
     Message, SmtpTransport, Transport,
@@ -551,6 +552,43 @@ mod tests {
     }
 
     /// 不访问外网，验证只读命令、UID 去重、读取上限和未读标记。
+    #[test]
+    fn remote_sources_require_matching_original_and_do_not_mark_read() {
+        let raw = "Message-ID: <test@example.com>\r\nContent-Type: text/html\r\n\r\n<img src='//cdn.example.com/a?tracking=123'><img srcset='https://photo.example.com/b 1x, //cdn.example.com/c 2x'><img src='http://other.example/img'>";
+        let n = raw.len();
+        let response = format!(
+            "* OK test\r\na1 OK login\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY 12] ok\r\na2 OK [READ-ONLY] ok\r\n* 1 FETCH (UID 103 RFC822.SIZE {n})\r\na3 OK fetch\r\n* 1 FETCH (UID 103 BODY[] {{{n}}}\r\n{raw})\r\na4 OK fetch\r\n* BYE logout\r\na5 OK logout\r\n"
+        );
+        for (id, mid, success) in [
+            ("imap-12-103", "test@example.com", true),
+            ("imap-53-103", "test@example.com", false),
+            ("imap-12-103", "other@example.com", false),
+        ] {
+            let mut writes = vec![];
+            let result = remote::read(
+                Script(Cursor::new(response.as_bytes().to_vec()), &mut writes),
+                &Account {
+                    email: "owl@example.com".into(),
+                    ..Default::default()
+                },
+                &MailAuth::Password("demo".into()),
+                &owl_core::link::Location::original(id).unwrap(),
+                mid,
+            );
+            let commands = String::from_utf8(writes).unwrap();
+            assert!(commands.contains("EXAMINE") && !commands.contains("STORE"));
+            assert_eq!(result.is_ok(), success);
+            if let Ok(sources) = result {
+                assert!(commands.contains("UID FETCH 103 (UID BODY.PEEK[])"));
+                assert_eq!(
+                    sources.domains().collect::<Vec<_>>(),
+                    [("cdn.example.com", 2), ("photo.example.com", 1)]
+                );
+                assert!(sources.omitted);
+            }
+        }
+    }
+
     #[test]
     fn imap_read_only_session() {
         let raw = "From: Example <a@example.com>\r\nSubject: Test\r\n\r\nHello";

@@ -1,5 +1,5 @@
 //! 先保存草稿，再尝试投递，最后记入已发送。投递成功后本地落盘失败不能触发重发。
-pub use crate::protocol::{MAX_BYTES, validate};
+pub use crate::protocol::{MAX_BYTES, remote::Sources, validate};
 use crate::{
     model::{Account, Folder, Mail},
     protocol,
@@ -8,6 +8,21 @@ use crate::{
 use anyhow::Result;
 use std::sync::Arc;
 use tokio::runtime::Runtime;
+
+pub async fn image_sources(
+    store: Store,
+    rt: Arc<Runtime>,
+    account: Account,
+    id: String,
+    message_id: String,
+) -> Result<Sources> {
+    let (location, credential) = store.original_location(account.clone(), id).await??;
+    rt.spawn_blocking(move || {
+        let secret = crate::oauth::load(&account, &credential)?;
+        protocol::remote::read_sources(&account, &secret, &location, &message_id)
+    })
+    .await?
+}
 
 pub struct Delivery {
     pub saved: bool,

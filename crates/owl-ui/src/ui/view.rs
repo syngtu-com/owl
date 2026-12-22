@@ -11,8 +11,10 @@ mod link_settings;
 mod mail_icons;
 mod permissions;
 mod protection;
+mod remote_images;
 mod runtime_logs;
 mod security_center;
+pub(super) use remote_images::RemotePanel;
 mod settings;
 mod storage;
 mod tasks;
@@ -1034,24 +1036,22 @@ impl Owl {
                         .child(self.button("restore-spam", G::Inbox, "移回收件箱", A::Spam, cx)),
                 )
             })
-            .when_some(m.security.as_ref().filter(|f| f.blocked() || f.remote_images), |e, f| {
+            .when_some(m.security.as_ref().filter(|f| f.blocked()), |e, f| {
                 let color = if f.needs_review() { 0xffac80 } else { SUB };
-                let mut note = if f.blocked() && !f.needs_review() {
+                let note = if !f.needs_review() {
                     "已知晓 · 仍屏蔽外链并暂停自动处理。".to_owned()
-                } else if f.blocked() {
+                } else {
                     format!("安全提醒 · {}。已屏蔽正文外链并停止后续收件规则。请先核实发件人，勿打开可疑附件。", f.reason())
-                } else { String::new() };
-                if f.remote_images {
-                    note.push_str("已阻止加载远程图片。");
-                }
+                };
                 e.child(v_flex().p_3().gap_2().rounded_md().bg(rgb(LIST))
                     .child(h_flex().items_start().gap_2()
-                        .child(icon(if f.blocked() { G::ShieldAlert } else { G::ShieldCheck }, 16.).text_color(rgb(color)))
+                        .child(icon(G::ShieldAlert, 16.).text_color(rgb(color)))
                         .child(text(note, 12.5, color).line_height(px(18.)).flex_1().min_w_0()))
-                    .when(f.blocked(), |r| r.child(h_flex().flex_wrap().justify_end().gap_1()
+                    .child(h_flex().flex_wrap().justify_end().gap_1()
                         .child(self.button("manage-risk",G::ShieldAlert,"安全中心",A::Guard(GuardAction::Open),cx))
-                        .child(self.acknowledge_button("reader-ack",m,cx)))))
+                        .child(self.acknowledge_button("reader-ack",m,cx))))
             })
+            .when(m.has_remote_images(), |e| e.child(self.remote_controls(i, m, cx)))
             .child(line())
             .child(
                 text(m.display_body().into_owned(), 14.5, 0xe8e8ea)
@@ -1137,6 +1137,7 @@ impl Owl {
 }
 impl Render for Owl {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.retain_remote_preview();
         let width = f32::from(w.viewport_size().width);
         let chat = self
             .ai

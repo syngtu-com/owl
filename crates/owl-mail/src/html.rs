@@ -8,6 +8,7 @@ use owl_core::safety::{Findings, Risk};
 #[derive(Default)]
 struct Collector {
     facts: Findings,
+    sources: Option<crate::remote::Sources>,
     anchor: Option<(String, String)>,
 }
 impl Collector {
@@ -25,6 +26,9 @@ impl Collector {
             })
         {
             self.facts.remote_images = true;
+            if let Some(sources) = &mut self.sources {
+                sources.add(s);
+            }
         }
         if !s
             .get(..11)
@@ -86,8 +90,25 @@ impl TokenSink for Collector {
 }
 
 pub fn signals(msg: &Message<'_>) -> Option<Findings> {
+    let facts = collect(msg, Collector::default()).facts;
+    (facts != Findings::default()).then_some(facts)
+}
+
+/// 只在用户主动查看来源时收集地址。常规同步不保存地址。
+pub(super) fn sources(msg: &Message<'_>) -> crate::remote::Sources {
+    collect(
+        msg,
+        Collector {
+            sources: Some(Default::default()),
+            ..Default::default()
+        },
+    )
+    .sources
+    .unwrap_or_default()
+}
+
+fn collect(msg: &Message<'_>, mut sink: Collector) -> Collector {
     let mut remaining = 512 * 1024;
-    let mut sink = Collector::default();
     for part in msg.html_bodies() {
         let PartType::Html(raw) = &part.body else {
             continue;
@@ -105,7 +126,7 @@ pub fn signals(msg: &Message<'_>) -> Option<Findings> {
         sink = parser.sink;
         sink.close();
     }
-    (sink.facts != Findings::default()).then_some(sink.facts)
+    sink
 }
 
 #[cfg(test)]

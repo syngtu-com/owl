@@ -7418,11 +7418,14 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "html5ever",
+ "image",
  "imap",
  "lettre",
  "mail-parser",
  "native-tls",
  "owl-core",
+ "reqwest 0.13.5",
+ "tokio",
  "uuid",
 ]
 
