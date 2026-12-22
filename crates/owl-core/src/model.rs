@@ -4,6 +4,7 @@ pub enum MailAuth {
     Password(String),
     Bearer(String),
 }
+pub mod reading;
 pub use crate::providers::{
     CUSTOM, MailGlyph, MailIcon, MailProvider, MailTone, OUTLOOK, PROVIDERS,
 };
@@ -410,6 +411,9 @@ pub struct Mail {
     /// MIME 转纯文本后保留的结构特征。不保存 HTML、追踪地址或链接参数。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub html_signals: Option<crate::safety::Findings>,
+    /// 仅供阅读。旧缓存为 None，回复、搜索和模型继续使用 body。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<Arc<reading::Body>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security: Option<crate::safety::Findings>,
     #[serde(default)]

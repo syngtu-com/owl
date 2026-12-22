@@ -630,6 +630,38 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn reading_layout_round_trips_without_replacing_plain_text() -> Result<()> {
+        use owl_core::model::reading::{Body, Node, Run};
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("test.sqlite");
+        let (store, a, _) = Store::open(&path)?;
+        let mut m = Mail {
+            id: "imap-2-9".into(),
+            body: "Plain alternative".into(),
+            ..Default::default()
+        };
+        let legacy = serde_json::to_value(&m)?;
+        assert!(legacy.get("reading").is_none());
+        assert!(serde_json::from_value::<Mail>(legacy)?.reading.is_none());
+        m.reading = Some(
+            Body::Html(vec![Node::Line(vec![Run {
+                font: Default::default(),
+                text: "Formatted".into(),
+            }])])
+            .into(),
+        );
+        store.put(a.current(), &m).blocking_recv()??;
+        drop(store);
+        let (_, _, rows) = Store::open(&path)?;
+        let stored = rows.iter().find(|r| r.id == m.id).unwrap();
+        assert_eq!(stored.display_body(), "Plain alternative");
+        assert!(
+            matches!(stored.reading.as_deref(),Some(Body::Html(nodes)) if matches!(&nodes[0],Node::Line(runs) if runs[0].text=="Formatted"))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn draft_attachments_survive_restart() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("test.sqlite");

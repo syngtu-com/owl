@@ -18,7 +18,7 @@ fn ordinary(m: &Mail) -> Vec<Item> {
 }
 
 impl Preview {
-    fn image_items(&self, m: &Mail) -> Vec<Item> {
+    pub(super) fn image_items(&self, m: &Mail) -> Vec<Item> {
         let mut items = ordinary(m);
         if let Some(src) = &self.sources {
             let verified = src
@@ -110,7 +110,13 @@ impl Owl {
         let Some(m) = self.selected.and_then(|i| self.mails.get(i)) else {
             return;
         };
-        if !m.has_remote_images() || m.folder == Folder::Drafts {
+        if m.folder == Folder::Drafts
+            || (!m.has_remote_images()
+                && !self
+                    .content_preview
+                    .as_ref()
+                    .is_some_and(|p| p.sources.is_some()))
+        {
             return;
         }
         let p = self.content_preview.get_or_insert_with(|| {
@@ -191,7 +197,7 @@ impl Owl {
         }
     }
 
-    fn image_strip(
+    pub(super) fn image_strip(
         &self,
         m: &Mail,
         p: &Preview,
@@ -366,7 +372,7 @@ impl Owl {
         strip
     }
 
-    pub(in crate::ui::view) fn reader_body(&self, m: &Mail, cx: &Context<Self>) -> Div {
+    pub(super) fn plain_body(&self, m: &Mail, cx: &Context<Self>) -> Div {
         let body = m.display_body();
         let paragraph = |s: &str| {
             text(s.to_owned(), 14.5, 0xe8e8ea)

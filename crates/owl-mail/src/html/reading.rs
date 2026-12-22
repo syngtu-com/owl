@@ -1,0 +1,312 @@
+//! 基于与安全检测相同的分词结果构建静态排版，不保留原始标签。
+use super::style::{Format, attr};
+use crate::remote::Sources;
+use html5ever::tokenizer::Tag;
+use owl_core::model::reading::ImageSource;
+use owl_core::model::reading::{Block, Body, Node, Run, Width};
+
+#[derive(Default)]
+struct Frame {
+    name: String,
+    format: Format,
+    block: Option<Block>,
+    children: Vec<Node>,
+    number: usize,
+    cell_padding: Option<u8>,
+}
+
+#[derive(Default)]
+pub(super) struct Builder {
+    root: Vec<Node>,
+    stack: Vec<Frame>,
+    rules: Vec<(String, String)>,
+    css: String,
+    count: usize,
+    failed: bool,
+    has_content: bool,
+}
+
+fn block(tag: &Tag) -> Option<Block> {
+    Some(match tag.name.as_ref() {
+        "body" | "article" | "main" | "div" | "section" | "header" | "footer" | "address"
+        | "center" | "figure" | "aside" => Block::Section,
+        "pre" | "p" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "caption" | "figcaption" => {
+            Block::Paragraph
+        }
+        "blockquote" => Block::Quote,
+        "ul" | "ol" => Block::List,
+        "table" => Block::Table,
+        "tr" => Block::Row,
+        "td" | "th" => Block::Cell(
+            attr(tag, "colspan")
+                .and_then(|n| n.parse::<u8>().ok())
+                .unwrap_or(1)
+                .clamp(1, 32),
+        ),
+        _ => return None,
+    })
+}
+
+impl Builder {
+    pub fn hidden(&self) -> bool {
+        self.failed || self.stack.last().is_some_and(|f| f.format.hidden)
+    }
+    fn children(&mut self) -> &mut Vec<Node> {
+        self.stack
+            .iter_mut()
+            .rev()
+            .find(|f| f.block.is_some())
+            .map_or(&mut self.root, |f| &mut f.children)
+    }
+    fn pop(&mut self) {
+        let Some(f) = self.stack.pop() else { return };
+        if f.name == "style" {
+            // 仅支持独立的标签、class 和 id 选择器。限制展开的规则数量和长度。
+            for group in self.css.split('}') {
+                let Some((selectors, body)) = group.split_once('{') else {
+                    continue;
+                };
+                if body.len() > 1024 || body.contains('{') {
+                    continue;
+                }
+                for key in selectors.split(',').map(str::trim) {
+                    if self.rules.len() >= 96 {
+                        break;
+                    }
+                    if !key.is_empty()
+                        && key.len() < 80
+                        && key
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || ".#-_".contains(c))
+                    {
+                        self.rules.push((key.to_owned(), body.to_owned()));
+                    }
+                }
+            }
+            self.css.clear();
+        }
+        if !f.format.hidden
+            && let Some(k) = f.block
+            && (!f.children.is_empty() || matches!(k, Block::Cell(_)))
+        {
+            self.children()
+                .push(Node::Group(k, f.format.style, f.children));
+        }
+    }
+    pub fn end(&mut self, name: &str) {
+        if let Some(i) = self.stack.iter().rposition(|f| f.name == name) {
+            while self.stack.len() > i {
+                self.pop()
+            }
+        }
+    }
+    fn close_peer(&mut self, peers: &[&str], parents: &[&str]) {
+        if let Some(i) = self
+            .stack
+            .iter()
+            .rposition(|f| peers.contains(&f.name.as_str()) || parents.contains(&f.name.as_str()))
+            && peers.contains(&self.stack[i].name.as_str())
+        {
+            while self.stack.len() > i {
+                self.pop()
+            }
+        }
+    }
+    pub fn open(&mut self, tag: &Tag) -> bool {
+        let name = tag.name.as_ref();
+        if self.failed || self.count >= 2400 || self.stack.len() >= 24 {
+            self.failed = true;
+            return true;
+        }
+        self.count += 1;
+        match name {
+            "tr" => self.close_peer(&["tr"], &["table"]),
+            "th" | "td" => self.close_peer(&["th", "td"], &["tr", "table"]),
+            "li" => self.close_peer(&["li"], &["ul", "ol"]),
+            "p" => self.close_peer(&["p"], &["td", "th", "table"]),
+            "body" => self.end("head"),
+            _ => {}
+        }
+        let parent = self.stack.last().map(|f| &f.format);
+        let mut format = Format::child(parent.unwrap_or(&Format::default()), tag, &self.rules);
+        if matches!(name, "th" | "td")
+            && let Some(table) = self.stack.iter().rev().find(|f| f.name == "table")
+        {
+            if format.style.padding == [0; 4]
+                && let Some(pad) = table.cell_padding
+            {
+                format.style.padding = [pad; 4];
+            }
+            if format.style.border.is_none() {
+                format.style.border = table.format.style.border
+            }
+        }
+        let hidden = format.hidden
+            || (matches!(format.style.width, Some(Width::Px(0 | 1)))
+                && matches!(format.height, Some(0 | 1)));
+        if !hidden {
+            if name == "br" {
+                self.text("\n", true)
+            }
+            if name == "hr" {
+                self.children().push(Node::Divider)
+            }
+        }
+        let void = matches!(
+            name,
+            "br" | "hr"
+                | "base"
+                | "col"
+                | "link"
+                | "meta"
+                | "wbr"
+                | "area"
+                | "source"
+                | "track"
+                | "param"
+                | "embed"
+                | "input"
+                | "img"
+                | "image"
+        );
+        if !void {
+            self.stack.push(Frame {
+                name: name.to_owned(),
+                format,
+                block: block(tag),
+                cell_padding: attr(tag, "cellpadding")
+                    .and_then(|p| p.parse::<u8>().ok())
+                    .map(|n| n.min(40)),
+                ..Default::default()
+            });
+            if name == "li" && !hidden {
+                let prefix = if let Some(f) = self
+                    .stack
+                    .iter_mut()
+                    .rev()
+                    .find(|f| matches!(f.name.as_str(), "ol" | "ul"))
+                    && f.name == "ol"
+                {
+                    f.number += 1;
+                    format!("{}. ", f.number)
+                } else {
+                    "• ".into()
+                };
+                self.text(&prefix, true);
+            }
+        }
+        hidden
+    }
+
+    pub fn text(&mut self, s: &str, force: bool) {
+        let top = self.stack.last();
+        if top.is_some_and(|f| f.name == "style") && self.css.len() + s.len() <= 32768 {
+            self.css.push_str(s);
+        }
+        if self.hidden() {
+            return;
+        }
+        let font = top.map(|f| f.format.font).unwrap_or_default();
+        let pre = force || top.is_some_and(|f| f.format.pre);
+        let mut value = String::new();
+        if pre {
+            value.push_str(s)
+        } else {
+            let mut space = match self.children().last() {
+                Some(Node::Line(runs)) => runs.last().is_none_or(|r| r.text.ends_with([' ', '\n'])),
+                _ => true,
+            };
+            for ch in s.chars() {
+                if ch.is_ascii_whitespace() {
+                    if !space {
+                        value.push(' ')
+                    }
+                    space = true;
+                } else {
+                    value.push(ch);
+                    space = false
+                }
+            }
+        }
+        if value.is_empty() {
+            return;
+        }
+        self.has_content |= !value.trim().is_empty();
+        let children = self.children();
+        if let Some(Node::Line(runs)) = children.last_mut() {
+            if let Some(last) = runs.last_mut()
+                && last.font == font
+            {
+                last.text.push_str(&value)
+            } else {
+                runs.push(Run { font, text: value })
+            }
+        } else {
+            children.push(Node::Line(vec![Run { font, text: value }]))
+        }
+    }
+    pub fn picture(&mut self, source: ImageSource, mark: usize, tag: &Tag) {
+        if self.hidden() {
+            return;
+        }
+        let fmt = Format::child(&Format::default(), tag, &self.rules);
+        let alt = attr(tag, "alt").unwrap_or("").chars().take(128).collect();
+        self.children().push(Node::Image {
+            source,
+            index: mark,
+            width: fmt.style.width,
+            height: fmt.height,
+            alt,
+        });
+    }
+    pub fn finish_part(&mut self) {
+        while !self.stack.is_empty() {
+            self.pop()
+        }
+        self.rules.clear();
+    }
+    pub fn finish(mut self, src: &Sources, html: bool) -> Body {
+        if !html {
+            return Body::Plain;
+        }
+        if self.failed {
+            return Body::Fallback;
+        }
+        // 地址去重、追踪升级后再分配域名内序号。仅留下经校验的普通图。
+        fn resolve(nodes: &mut Vec<Node>, src: &Sources, found: &mut bool) {
+            nodes.retain_mut(|node| match node {
+                Node::Image {
+                    source: ImageSource::Embedded,
+                    ..
+                } => {
+                    *found = true;
+                    true
+                }
+                Node::Image {
+                    source: ImageSource::Remote(host),
+                    index,
+                    ..
+                } => {
+                    let Some((h, i)) = src.picture(*index) else {
+                        return false;
+                    };
+                    *host = h.into();
+                    *index = i;
+                    *found = true;
+                    true
+                }
+                Node::Group(_, _, children) => {
+                    resolve(children, src, found);
+                    true
+                }
+                _ => true,
+            })
+        }
+        resolve(&mut self.root, src, &mut self.has_content);
+        if self.has_content {
+            Body::Html(self.root)
+        } else {
+            Body::Fallback
+        }
+    }
+}

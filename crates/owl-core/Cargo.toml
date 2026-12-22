@@ -12,7 +12,7 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 uuid.workspace = true
 url.workspace = true
 regex = "1"

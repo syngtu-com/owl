@@ -41,6 +41,23 @@ pub fn validate(a: &Account) -> Result<()> {
     endpoint(&a.smtp, 465)?;
     Ok(())
 }
+fn attachment_parts(msg: &mail_parser::Message<'_>) -> Vec<(usize, bool)> {
+    let mut entries = vec![];
+    for (i, f) in msg.parts.iter().enumerate() {
+        let calendar = f.content_type().is_some_and(|ty| {
+            ty.ctype().eq_ignore_ascii_case("text")
+                && ty
+                    .subtype()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("calendar"))
+        });
+        if !calendar && !msg.attachments.contains(&(i as u32)) {
+            continue;
+        }
+        entries.push((i, calendar));
+    }
+    entries
+}
+
 fn decode(bytes: &[u8]) -> Result<Mail> {
     let msg = MessageParser::default()
         .parse(bytes)
@@ -57,16 +74,9 @@ fn decode(bytes: &[u8]) -> Result<Mail> {
     };
     // 有些邀请是没有文件名的内联 text/calendar。保留日历原文供本地 Skill 解析。
     let mut files = vec![];
-    for (i, f) in msg.parts.iter().enumerate() {
-        let calendar = f.content_type().is_some_and(|ty| {
-            ty.ctype().eq_ignore_ascii_case("text")
-                && ty
-                    .subtype()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("calendar"))
-        });
-        if !calendar && !msg.attachments.contains(&(i as u32)) {
-            continue;
-        }
+    let parts = attachment_parts(&msg);
+    for &(i, calendar) in &parts {
+        let f = &msg.parts[i];
         let name = f.attachment_name().unwrap_or("附件.bin");
         let name = if calendar && !name.to_ascii_lowercase().ends_with(".ics") {
             "invite.ics"
@@ -75,6 +85,7 @@ fn decode(bytes: &[u8]) -> Result<Mail> {
         };
         files.push(File::new(name, f.contents().to_vec()));
     }
+    let (html_signals, sources) = html::parse(&msg, &parts);
     Ok(Mail {
         from: from.and_then(|a| a.address()).unwrap_or("未知地址").into(),
         name: from.and_then(|a| a.name()).unwrap_or("").into(),
@@ -86,7 +97,8 @@ fn decode(bytes: &[u8]) -> Result<Mail> {
         time: msg.date().map(|d| d.to_timestamp()).unwrap_or_default(),
         body: msg.body_text(0).unwrap_or_default().replace("\r\n", "\n"),
         files,
-        html_signals: html::signals(&msg),
+        html_signals,
+        reading: Some(sources.reading.into()),
         ..Mail::default()
     })
 }

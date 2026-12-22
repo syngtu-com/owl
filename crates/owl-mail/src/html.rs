@@ -1,8 +1,13 @@
-//! HTML 转纯文本时只保留非敏感的结构特征，避免保存 HTML 或加载外部资源。
+//! 安全信号和原生排版使用同一次分词。同步时不保存原始 HTML 和资源地址。
+mod reading;
+mod style;
+use crate::remote::Sources;
 use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, EndTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
 };
-use mail_parser::{Message, PartType};
+use html5ever::tokenizer::{Tag, states::RawKind};
+use mail_parser::{Message, MimeHeaders, PartType};
+use owl_core::model::reading::ImageSource;
 use owl_core::safety::{
     Findings, Risk,
     content::{self, Item, Kind, Link},
@@ -11,8 +16,9 @@ use owl_core::safety::{
 #[derive(Default)]
 struct Collector {
     facts: Findings,
-    skip_text: Option<String>,
-    sources: Option<crate::remote::Sources>,
+    builder: reading::Builder,
+    embedded: std::collections::HashMap<String, usize>,
+    sources: Sources,
     anchor: Option<(String, String)>,
 }
 impl Collector {
@@ -21,8 +27,16 @@ impl Collector {
             self.facts.anchor(&host, &label);
         }
     }
-    fn image(&mut self, value: &str, hidden: bool) {
+    fn image(&mut self, value: &str, hidden: bool, tag: &Tag) {
         let s = value.trim();
+        if !hidden
+            && tag.name.as_ref() == "img"
+            && let Some(cid) = s.strip_prefix("cid:")
+            && let Some(&index) = self.embedded.get(cid.trim_matches(['<', '>']))
+        {
+            self.builder.picture(ImageSource::Embedded, index, tag);
+            return;
+        }
         if s.starts_with("//")
             || ["https:", "http:"].iter().any(|prefix| {
                 s.get(..prefix.len())
@@ -40,8 +54,11 @@ impl Collector {
                 kind,
                 &content::domain(s).unwrap_or_default(),
             );
-            if let Some(sources) = &mut self.sources {
-                sources.add(kind, s);
+            let mark = self.sources.mark_count();
+            self.sources.add(kind, s);
+            if self.sources.mark_count() > mark {
+                self.builder
+                    .picture(ImageSource::Remote(String::new()), mark, tag);
             }
         }
         if !s
@@ -57,11 +74,10 @@ impl TokenSink for Collector {
     fn process_token(&mut self, token: Token, _: u64) -> TokenSinkResult<()> {
         match token {
             CharacterTokens(text) => {
-                if self.skip_text.is_none()
-                    && let Some(src) = &mut self.sources
-                {
-                    src.visible_text(&text);
+                if !self.builder.hidden() {
+                    self.sources.visible_text(&text)
                 }
+                self.builder.text(&text, false);
                 if let Some((_, label)) = &mut self.anchor
                     && label.len() < 2048
                 {
@@ -70,18 +86,11 @@ impl TokenSink for Collector {
             }
             TagToken(tag) => {
                 let name = tag.name.as_ref();
-                if self.skip_text.as_deref() == Some(name) && tag.kind == EndTag {
-                    self.skip_text = None;
-                } else if self.skip_text.is_none()
-                    && tag.kind != EndTag
-                    && matches!(name, "head" | "style" | "title" | "script")
-                {
-                    self.skip_text = Some(name.to_owned());
-                }
                 if name == "a" {
                     self.close();
                 }
                 if tag.kind == EndTag {
+                    self.builder.end(name);
                     return TokenSinkResult::Continue;
                 }
                 if matches!(name, "script" | "iframe" | "object" | "embed" | "form") {
@@ -93,7 +102,8 @@ impl TokenSink for Collector {
                             && matches!(a.value.trim().trim_end_matches("px"), "0" | "1")
                     })
                 };
-                let hidden = (tiny("width") && tiny("height"))
+                let hidden = self.builder.open(&tag)
+                    || (tiny("width") && tiny("height"))
                     || tag.attrs.iter().any(|a| {
                         if a.name.local.as_ref() != "style" {
                             return false;
@@ -103,12 +113,12 @@ impl TokenSink for Collector {
                             || style.contains("visibility:hidden")
                             || (style.contains("width:1px") && style.contains("height:1px"))
                     });
-                for a in tag.attrs {
+                for a in &tag.attrs {
                     let v = a.value.as_ref();
                     match (name, a.name.local.as_ref()) {
                         ("a", "href") => {
-                            if let Some(src) = &mut self.sources
-                                && src.links.len() < 64
+                            let src = &mut self.sources;
+                            if src.links.len() < 64
                                 && let Some(l) = Link::inspect(v)
                                 && !src.links.contains(&l)
                             {
@@ -117,12 +127,12 @@ impl TokenSink for Collector {
                             self.anchor = self.facts.link(v).map(|h| (h, String::new()))
                         }
                         ("img" | "image" | "input", "src" | "href") | (_, "background") => {
-                            self.image(v, hidden)
+                            self.image(v, hidden, &tag)
                         }
                         ("img" | "source", "srcset") => {
                             for part in v.split(',') {
                                 if let Some(url) = part.split_whitespace().next() {
-                                    self.image(url, hidden);
+                                    self.image(url, hidden, &tag);
                                 }
                             }
                         }
@@ -132,6 +142,13 @@ impl TokenSink for Collector {
                         _ => {}
                     }
                 }
+                if matches!(name, "script" | "style" | "title" | "textarea") {
+                    return TokenSinkResult::RawData(if name == "script" {
+                        RawKind::ScriptData
+                    } else {
+                        RawKind::Rawtext
+                    });
+                }
             }
             _ => {}
         }
@@ -139,30 +156,43 @@ impl TokenSink for Collector {
     }
 }
 
-pub fn signals(msg: &Message<'_>) -> Option<Findings> {
-    let facts = collect(msg, Collector::default()).facts;
-    (facts != Findings::default()).then_some(facts)
+#[cfg(test)]
+fn signals(msg: &Message<'_>) -> Option<Findings> {
+    parse(msg, &super::attachment_parts(msg)).0
 }
-
-/// 仅在阅读或核对原信时临时收集地址。常规同步不保存地址。
-pub(super) fn sources(msg: &Message<'_>) -> crate::remote::Sources {
-    collect(
-        msg,
-        Collector {
-            sources: Some(Default::default()),
-            ..Default::default()
-        },
-    )
-    .sources
-    .unwrap_or_default()
+pub(super) fn sources(msg: &Message<'_>) -> Sources {
+    parse(msg, &super::attachment_parts(msg)).1
 }
-
-fn collect(msg: &Message<'_>, mut sink: Collector) -> Collector {
+pub(super) fn parse(msg: &Message<'_>, parts: &[(usize, bool)]) -> (Option<Findings>, Sources) {
+    let mut sink = Collector::default();
+    for (index, (part, _)) in parts.iter().copied().enumerate() {
+        let file = &msg.parts[part];
+        if let Some(cid) = file
+            .content_id()
+            .filter(|id| !id.is_empty() && id.len() <= 512)
+            && file.content_type().is_some_and(|ty| {
+                ty.ctype().eq_ignore_ascii_case("image")
+                    && ty.subtype().is_some_and(|s| {
+                        matches!(
+                            s.to_ascii_lowercase().as_str(),
+                            "jpeg" | "png" | "gif" | "webp"
+                        )
+                    })
+            })
+            && !owl_core::safety::executable(file.attachment_name().unwrap_or_default())
+            && file.contents().len() <= 4 * 1024 * 1024
+            && sink.embedded.len() < 12
+        {
+            sink.embedded.entry(cid.to_owned()).or_insert(index);
+        }
+    }
+    let mut html = false;
     let mut remaining = 512 * 1024;
     for part in msg.html_bodies() {
         let PartType::Html(raw) = &part.body else {
             continue;
         };
+        html = true;
         if raw.len() > remaining {
             sink.facts.risks.insert(Risk::Incomplete);
             break;
@@ -175,8 +205,17 @@ fn collect(msg: &Message<'_>, mut sink: Collector) -> Collector {
         parser.end();
         sink = parser.sink;
         sink.close();
+        sink.builder.finish_part();
     }
-    sink
+    sink.sources.reading = if sink.facts.risks.contains(&Risk::Incomplete) {
+        owl_core::model::reading::Body::Fallback
+    } else {
+        sink.builder.finish(&sink.sources, html)
+    };
+    (
+        (sink.facts != Findings::default()).then_some(sink.facts),
+        sink.sources,
+    )
 }
 
 #[cfg(test)]
@@ -245,4 +284,131 @@ fn inline_layout_uses_reading_text_and_stable_per_host_indices() {
         ]
     );
     assert_eq!(src.placements("译文")[1].0, "译文".len());
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use crate::decode;
+    use owl_core::{
+        model::{
+            Mail,
+            reading::{Block, Body, Family, ImageSource, Node},
+        },
+        safety::{Risk, content::Kind},
+    };
+
+    fn html(content: &str) -> Mail {
+        decode(format!("Content-Type: text/html; charset=UTF-8\r\n\r\n{content}").as_bytes())
+            .unwrap()
+    }
+
+    #[test]
+    fn static_layout_preserves_table_runs_and_excludes_active_content() {
+        let mail = html(
+            r##"<head><style>.lead {color:#258; font-family:Georgia; font-size:18px} .secret {display:none}</style></head><table bgcolor="#ffffff"><tr><th colspan="2">价目</th></tr><tr><td class="lead">数量 <b>12</b></td><td>合计</td></tr></table><span class="secret">hidden-value<img src="https://i.example/report.png?private"/></span><script>script-value</script><form><button>form-value</button></form><a href="https://a.example/?secret-value" onclick="event-value">链接</a>"##,
+        );
+        let facts = mail.html_signals.as_ref().unwrap();
+        assert!(facts.risks.contains(&Risk::Active));
+        assert!(facts.resources.iter().any(|r| r.kind == Kind::Tracker));
+        let Some(Body::Html(nodes)) = mail.reading.as_deref() else {
+            panic!()
+        };
+        let Node::Group(Block::Table, style, rows) = &nodes[0] else {
+            panic!()
+        };
+        assert_eq!(style.background, Some(0xffffff));
+        let Node::Group(Block::Row, _, head) = &rows[0] else {
+            panic!()
+        };
+        assert!(matches!(head[0], Node::Group(Block::Cell(2), _, _)));
+        let Node::Group(Block::Row, _, cells) = &rows[1] else {
+            panic!()
+        };
+        let Node::Group(Block::Cell(1), _, children) = &cells[0] else {
+            panic!()
+        };
+        let Node::Line(runs) = &children[0] else {
+            panic!()
+        };
+        assert_eq!(runs[0].font.color, 0x225588);
+        assert_eq!(runs[0].font.family, Some(Family::Georgia));
+        assert_eq!(runs[0].font.size, 18);
+        assert!(runs[1].font.bold);
+        let layout = format!("{nodes:?}");
+        for absent in [
+            "hidden-value",
+            "script-value",
+            "event-value",
+            "form-value",
+            "secret-value",
+            "private",
+            "https:",
+        ] {
+            assert!(!layout.contains(absent));
+        }
+    }
+
+    #[test]
+    fn original_image_order_and_promotion_match_download_indices() {
+        let m = html(
+            "A<img src='https://i.example/first?token=one'>B<img src='https://i.example/b'>C<img src='https://i.example/first?token=one' style='display:none'>D<img src='https://i.example/b'>",
+        );
+        let Some(Body::Html(nodes)) = m.reading.as_deref() else {
+            panic!()
+        };
+        // 隐藏图片两侧的文字可能合并为一个文本块，只校验可见内容顺序。
+        let mut order = String::new();
+        for node in nodes {
+            match node {
+                Node::Line(runs) => {
+                    for run in runs {
+                        order.push_str(&run.text)
+                    }
+                }
+                Node::Image {
+                    source: ImageSource::Remote(host),
+                    index: 0,
+                    ..
+                } if host == "i.example" => order.push('▧'),
+                _ => panic!("unexpected node: {node:?}"),
+            }
+        }
+        assert_eq!(order, "AB▧CD▧");
+        assert!(!format!("{nodes:?}").contains("token"));
+    }
+
+    #[test]
+    fn embedded_picture_is_bound_to_local_mime_file_and_not_a_remote_request() {
+        let m=decode(b"Content-Type: multipart/related; boundary=owl\r\n\r\n--owl\r\nContent-Type: text/html\r\n\r\n<p>Logo<img src='cid:art'></p>\r\n--owl\r\nContent-Type: image/png\r\nContent-ID: <art>\r\nContent-Disposition: inline; filename=logo.png\r\n\r\nplaceholder\r\n--owl--\r\n").unwrap();
+        assert!(!m.has_remote_images());
+        assert_eq!(m.files.len(), 1);
+        let Some(Body::Html(nodes)) = m.reading.as_deref() else {
+            panic!()
+        };
+        let Node::Group(_, _, parts) = &nodes[0] else {
+            panic!()
+        };
+        assert!(matches!(
+            parts[1],
+            Node::Image {
+                source: ImageSource::Embedded,
+                index: 0,
+                ..
+            }
+        ));
+        assert!(crate::remote::normalize(b"placeholder").is_err());
+    }
+
+    #[test]
+    fn excessive_nesting_and_empty_markup_fall_back_to_text() {
+        for s in [
+            "<div>".repeat(50) + "safe",
+            "<style>.empty{color:green}</style>".into(),
+        ] {
+            assert!(matches!(html(&s).reading.as_deref(), Some(Body::Fallback)));
+        }
+        let plain = decode(b"Content-Type: text/plain\r\n\r\n<b>plain</b>").unwrap();
+        assert!(matches!(plain.reading.as_deref(), Some(Body::Plain)));
+        assert_eq!(plain.body, "<b>plain</b>");
+    }
 }

@@ -13,11 +13,15 @@ use owl_app::{
 use uuid::Uuid;
 
 mod inline;
+mod reading;
 
 type Pictures = Vec<(usize, Arc<Image>)>;
 
 pub(in crate::ui) struct Preview {
     reader: bool,
+    requested_html: bool,
+    embedded: Option<Pictures>,
+    decoding: Option<tokio::task::AbortHandle>,
     expanded: bool,
     inline: inline::Inline,
     key: MailKey,
@@ -33,6 +37,9 @@ pub(in crate::ui) struct Preview {
 }
 impl Drop for Preview {
     fn drop(&mut self) {
+        if let Some(job) = self.decoding.take() {
+            job.abort()
+        }
         if let Some(job) = self.loading.take() {
             job.abort()
         }
@@ -46,6 +53,9 @@ impl Preview {
     fn new(m: &Mail) -> Self {
         Self {
             reader: false,
+            requested_html: false,
+            embedded: None,
+            decoding: None,
             expanded: false,
             inline: Default::default(),
             key: (m.owner.clone(), m.id.clone()),

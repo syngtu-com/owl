@@ -1,0 +1,301 @@
+//! 只将明确支持的属性转成有界数值或枚举。任何 CSS 都不会交给浏览器。
+use html5ever::tokenizer::Tag;
+use owl_core::model::reading::{Align, Family, Font, Style, Width};
+
+pub(super) fn attr<'a>(tag: &'a Tag, key: &str) -> Option<&'a str> {
+    tag.attrs
+        .iter()
+        .find(|a| a.name.local.as_ref() == key)
+        .map(|a| a.value.trim())
+}
+fn color(value: &str) -> Option<u32> {
+    if let Some(hex) = value
+        .strip_prefix('#')
+        .filter(|v| v.as_bytes().iter().all(u8::is_ascii_hexdigit))
+    {
+        return match hex.len() {
+            3 => Some(
+                hex.chars()
+                    .fold(0, |v, c| (v << 8) + c.to_digit(16).unwrap() * 17),
+            ),
+            6 => u32::from_str_radix(hex, 16).ok(),
+            _ => None,
+        };
+    }
+    if let Some(rgb) = value.strip_prefix("rgb(").and_then(|s| s.strip_suffix(')')) {
+        let mut parts = rgb
+            .split(',')
+            .map(|n| n.trim().parse::<u8>().ok().map(u32::from));
+        let v = parts.next()?? << 16 | parts.next()?? << 8 | parts.next()??;
+        return parts.next().is_none().then_some(v);
+    }
+    Some(match value {
+        "white" => 0xffffff,
+        "black" => 0,
+        "red" => 0xff0000,
+        "blue" => 0x0000ff,
+        "green" => 0x008000,
+        "gray" | "grey" => 0x808080,
+        "silver" => 0xc0c0c0,
+        "navy" => 0x000080,
+        "yellow" => 0xffff00,
+        "teal" => 0x008080,
+        "orange" => 0xffa500,
+        "purple" => 0x800080,
+        "maroon" => 0x800000,
+        _ => return None,
+    })
+}
+
+fn length(s: &str, em: u8) -> Option<u16> {
+    let (n, factor) = if let Some(n) = s.strip_suffix("pt") {
+        (n, 4. / 3.)
+    } else if let Some(n) = s.strip_suffix("em") {
+        (n, em as f32)
+    } else {
+        (s.trim_end_matches("px"), 1.)
+    };
+    let n = n.parse::<f32>().ok()? * factor;
+    (n.is_finite() && n >= 0.).then(|| n.round() as u16)
+}
+fn width(s: &str, em: u8) -> Option<Width> {
+    if let Some(n) = s.strip_suffix('%') {
+        Some(Width::Percent(n.parse::<u8>().ok()?.clamp(1, 100)))
+    } else {
+        Some(Width::Px(length(s, em)?.clamp(1, 1600)))
+    }
+}
+
+fn family(s: &str) -> Option<Family> {
+    s.split(',').find_map(|part| {
+        Some(match part.trim().trim_matches(['\'', '"']) {
+            "serif" | "times" | "times new roman" => Family::Serif,
+            "monospace" | "menlo" | "consolas" | "courier new" | "courier" => Family::Mono,
+            "arial" | "sans-serif" | "helvetica" | "helvetica neue" => Family::Sans,
+            "verdana" => Family::Verdana,
+            "georgia" => Family::Georgia,
+            "tahoma" => Family::Tahoma,
+            "微软雅黑" | "microsoft yahei" | "pingfang sc" | "黑体" => Family::CjkSans,
+            "宋体" | "simsun" | "songti sc" => Family::CjkSerif,
+            _ => return None,
+        })
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Format {
+    pub font: Font,
+    pub style: Style,
+    pub hidden: bool,
+    pub pre: bool,
+    pub height: Option<u16>,
+}
+impl Format {
+    pub fn child(parent: &Self, tag: &Tag, rules: &[(String, String)]) -> Self {
+        let name = tag.name.as_ref();
+        let mut f = Self {
+            font: parent.font,
+            style: Style {
+                align: parent.style.align,
+                line_height: parent.style.line_height,
+                ..Default::default()
+            },
+            hidden: parent.hidden
+                || attr(tag, "hidden").is_some()
+                || matches!(
+                    name,
+                    "head"
+                        | "style"
+                        | "script"
+                        | "scriptlet"
+                        | "title"
+                        | "template"
+                        | "iframe"
+                        | "object"
+                        | "embed"
+                        | "form"
+                        | "textarea"
+                        | "select"
+                        | "button"
+                        | "svg"
+                        | "math"
+                        | "audio"
+                        | "video"
+                        | "canvas"
+                        | "noscript"
+                ),
+            pre: parent.pre,
+            height: None,
+        };
+        match name {
+            "strong" | "b" => f.font.bold = true,
+            "th" => {
+                f.font.bold = true;
+                f.style.align = Align::Center
+            }
+            "i" | "em" => f.font.italic = true,
+            "u" | "ins" => f.font.underline = true,
+            "strike" | "s" | "del" => f.font.strike = true,
+            "a" => {
+                f.font.color = 0x2563c7;
+                f.font.underline = true
+            }
+            "small" => f.font.size = 12,
+            "mark" => f.font.background = Some(0xffec86),
+            "pre" | "kbd" | "code" => {
+                f.font.family = Some(Family::Mono);
+                f.pre |= name == "pre"
+            }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                f.font.bold = true;
+                f.font.size = [30, 25, 21, 18, 16, 14][(name.as_bytes()[1] - b'1') as usize];
+            }
+            "center" => f.style.align = Align::Center,
+            "font" => {
+                if let Some(n) = attr(tag, "size").and_then(|s| s.parse::<usize>().ok()) {
+                    f.font.size = [10, 12, 15, 18, 22, 28, 36][n.clamp(1, 7) - 1]
+                }
+            }
+            _ => {}
+        }
+        for (attr_name, key) in [
+            ("align", "text-align"),
+            ("bgcolor", "background-color"),
+            ("color", "color"),
+            ("face", "font-family"),
+            ("width", "width"),
+            ("height", "height"),
+            ("border", "border"),
+        ] {
+            if let Some(v) = attr(tag, attr_name) {
+                f.apply(key, &v.to_ascii_lowercase())
+            }
+        }
+        let classes = attr(tag, "class").unwrap_or("");
+        for (selector, css) in rules {
+            if selector == name
+                || selector
+                    .strip_prefix('.')
+                    .is_some_and(|c| classes.split_ascii_whitespace().any(|s| s == c))
+                || selector
+                    .strip_prefix('#')
+                    .is_some_and(|id| attr(tag, "id") == Some(id))
+            {
+                f.declarations(css);
+            }
+        }
+        if let Some(css) = attr(tag, "style") {
+            f.declarations(css)
+        }
+        if matches!(
+            name,
+            "span" | "mark" | "font" | "b" | "strong" | "a" | "em" | "i"
+        ) && f.style.background.is_some()
+        {
+            f.font.background = f.style.background;
+        }
+        f
+    }
+    fn declarations(&mut self, css: &str) {
+        for part in css.split(';').take(96) {
+            if let Some((k, v)) = part.split_once(':') {
+                let value = v.trim().to_ascii_lowercase();
+                self.apply(
+                    &k.trim().to_ascii_lowercase(),
+                    value.trim_end_matches("!important").trim(),
+                );
+            }
+        }
+    }
+    fn apply(&mut self, key: &str, v: &str) {
+        let len = |v: &str| length(v, self.font.size);
+        let spacing = |v: &str| len(v).map(|n| n.min(40) as u8);
+        let style = &mut self.style;
+        match key {
+            "display" if v == "none" => self.hidden = true,
+            "visibility" if matches!(v, "hidden" | "collapse") => self.hidden = true,
+            "opacity" if v.parse::<f32>().is_ok_and(|x| x <= 0.) => self.hidden = true,
+            "mso-hide" if v == "all" => self.hidden = true,
+            "font-size" => {
+                if let Some(n) = len(v) {
+                    self.font.size = n.clamp(10, 42) as u8
+                }
+            }
+            "font-family" => {
+                if let Some(f) = family(v) {
+                    self.font.family = Some(f)
+                }
+            }
+            "font-weight" => {
+                self.font.bold = matches!(v, "bold" | "bolder" | "600" | "700" | "800" | "900")
+            }
+            "font-style" => self.font.italic = matches!(v, "italic" | "oblique"),
+            "white-space" => self.pre = matches!(v, "pre" | "pre-wrap"),
+            "text-decoration" => {
+                self.font.underline = v.contains("underline");
+                self.font.strike = v.contains("line-through")
+            }
+            "text-align" => {
+                style.align = match v {
+                    "center" => Align::Center,
+                    "right" | "end" => Align::Right,
+                    _ => Align::Left,
+                }
+            }
+            "color" => {
+                if let Some(c) = color(v) {
+                    self.font.color = c
+                }
+            }
+            "background" | "background-color" => {
+                if let Some(c) = color(v) {
+                    style.background = Some(c)
+                }
+            }
+            "width" => style.width = width(v, self.font.size),
+            "height" => self.height = len(v),
+            "line-height" => {
+                if let Some(n) = v
+                    .parse::<f32>()
+                    .ok()
+                    .map(|n| (n * self.font.size as f32) as u16)
+                    .or_else(|| len(v))
+                {
+                    style.line_height = n.clamp(12, 80) as u8
+                }
+            }
+            "border-radius" => style.radius = spacing(v).unwrap_or_default(),
+            "border" | "border-color" if !matches!(v, "0" | "none" | "0px") => {
+                style.border = Some(v.split_whitespace().find_map(color).unwrap_or(0xd3d8df))
+            }
+            "padding" => {
+                let p = v
+                    .split_whitespace()
+                    .take(4)
+                    .filter_map(spacing)
+                    .collect::<Vec<_>>();
+                style.padding = match p.as_slice() {
+                    [a] => [*a; 4],
+                    [a, b] => [*a, *b, *a, *b],
+                    [a, b, c] => [*a, *b, *c, *b],
+                    [a, b, c, d] => [*a, *b, *c, *d],
+                    _ => style.padding,
+                }
+            }
+            _ => {
+                if let Some(i) = [
+                    "padding-top",
+                    "padding-right",
+                    "padding-bottom",
+                    "padding-left",
+                ]
+                .iter()
+                .position(|k| *k == key)
+                    && let Some(n) = spacing(v)
+                {
+                    style.padding[i] = n
+                }
+            }
+        }
+    }
+}

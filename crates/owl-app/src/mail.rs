@@ -1,4 +1,5 @@
 //! 先保存草稿，再尝试投递，最后记入已发送。投递成功后本地落盘失败不能触发重发。
+pub use crate::protocol::remote::normalize as inline_png;
 pub use crate::protocol::{MAX_BYTES, remote::Sources, validate};
 use crate::{
     model::{Account, Folder, Mail},

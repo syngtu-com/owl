@@ -19,6 +19,7 @@ const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Default)]
 pub struct Sources {
     layout: layout::Layout,
+    pub reading: owl_core::model::reading::Body,
     urls: BTreeMap<(Kind, String), Vec<Url>>,
     pub links: Vec<Link>,
     total: usize,
@@ -26,6 +27,19 @@ pub struct Sources {
 }
 
 impl Sources {
+    pub(super) fn mark_count(&self) -> usize {
+        self.layout.marks.len()
+    }
+    pub(super) fn picture(&self, mark: usize) -> Option<(&str, usize)> {
+        let (url, _) = self.layout.marks.get(mark)?;
+        let host = url.domain()?;
+        let index = self
+            .urls
+            .get(&(Kind::Image, host.to_owned()))?
+            .iter()
+            .position(|u| u == url)?;
+        Some((host, index))
+    }
     pub(super) fn add(&mut self, kind: Kind, raw: &str) {
         if raw.len() > 4096 {
             self.omitted = true;
@@ -251,7 +265,9 @@ async fn download(client: &Client, url: &Url) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
+/// 本地 CID 图片仍经相同的格式、像素及内存限制，绝不直接交给 UI 解码原始附件。
+pub fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
+    ensure!(bytes.len() <= MAX_IMAGE_BYTES, "图片过大");
     let format = image::guess_format(bytes)?;
     ensure!(
         matches!(
