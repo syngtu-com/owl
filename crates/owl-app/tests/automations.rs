@@ -1266,7 +1266,10 @@ fn security_waits_for_read_approval_and_honors_denial() -> Result<()> {
 
 #[test]
 fn enhanced_protection_obeys_scopes_approval_and_survives_recovery() -> Result<()> {
-    use owl_app::{ai::Decision, safety::Risk};
+    use owl_app::{
+        ai::Decision,
+        safety::{Risk, RiskReview},
+    };
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("risk.sqlite");
     let (db, _, _) = Store::open(&path)?;
@@ -1316,8 +1319,13 @@ fn enhanced_protection_obeys_scopes_approval_and_survives_recovery() -> Result<(
     let f = read.security.as_ref().unwrap();
     assert!(f.local && f.risks.contains(&Risk::Payment) && f.ai_score == Some(92));
     assert_eq!(fake.calls.lock().unwrap().len(), 1);
-    db.review_security(&read, true).blocking_recv()??;
-    assert!(db.review_security(&read, true).blocking_recv()?.is_err());
+    db.review_security(&read, RiskReview::Release)
+        .blocking_recv()??;
+    assert!(
+        db.review_security(&read, RiskReview::Release)
+            .blocking_recv()?
+            .is_err()
+    );
     // 迟到的手工已读/星标写入不应还原旧检测状态。
     db.put(&Account::default(), &read).blocking_recv()??;
     drop(db);
@@ -1329,7 +1337,7 @@ fn enhanced_protection_obeys_scopes_approval_and_survives_recovery() -> Result<(
     assert!(!restored.restricted());
     assert_eq!(restored.body, m.body);
     assert!(
-        db.review_security(&restored, false)
+        db.review_security(&restored, RiskReview::Reinstate)
             .blocking_recv()??
             .blocked()
     );

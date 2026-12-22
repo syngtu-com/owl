@@ -62,6 +62,9 @@ pub struct Findings {
     pub trusted: bool,
     #[serde(default)]
     pub released: bool,
+    /// 仅收起本封邮件的复核提醒，不解除拦截，也不修改邮件的已读状态。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledged_at: Option<i64>,
     #[serde(default)]
     pub history: Vec<SecurityEvent>,
 }
@@ -144,11 +147,46 @@ impl SenderRules {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RiskReview {
+    Acknowledge,
+    Reopen,
+    Release,
+    Reinstate,
+}
+
 impl Findings {
+    pub fn needs_review(&self) -> bool {
+        self.blocked() && self.acknowledged_at.is_none()
+    }
+
+    pub fn review(&mut self, action: RiskReview) -> anyhow::Result<()> {
+        match action {
+            RiskReview::Acknowledge if self.needs_review() => {
+                self.acknowledged_at = Some(chrono::Utc::now().timestamp());
+            }
+            RiskReview::Reopen if self.blocked() && self.acknowledged_at.is_some() => {
+                self.acknowledged_at = None;
+            }
+            RiskReview::Release if self.blocked() => {
+                self.released = true;
+                self.record(Stage::Release);
+            }
+            RiskReview::Reinstate if self.released && !self.risks.is_empty() => {
+                self.released = false;
+                self.record(Stage::Reinstate);
+            }
+            _ => anyhow::bail!("风险状态已变化，请重新核对"),
+        }
+        Ok(())
+    }
+
     pub fn blocked(&self) -> bool {
         !self.released && !self.risks.is_empty()
     }
     pub fn record(&mut self, stage: Stage) {
+        // 新检测或拦截状态变化后，之前的知晓标记不再适用。
+        self.acknowledged_at = None;
         if self.history.len() >= 64 {
             self.history.remove(0);
         }
@@ -309,6 +347,9 @@ static LINKS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl Mail {
+    pub fn needs_security_review(&self) -> bool {
+        self.security.as_ref().is_some_and(Findings::needs_review)
+    }
     pub fn restricted(&self) -> bool {
         self.security.as_ref().is_some_and(Findings::blocked)
     }

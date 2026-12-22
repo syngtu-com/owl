@@ -3,7 +3,7 @@ use crate::ui::guard::{Guard, GuardAction as Act, Tab};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use owl_app::{
     ai::RuleId,
-    safety::{SenderRule, Stage},
+    safety::{RiskReview, SenderRule, Stage},
 };
 const ALERT: u32 = 0xffac80;
 const OK: u32 = 0x80d3ac;
@@ -22,6 +22,41 @@ fn card(title: &'static str, value: usize, c: u32) -> Div {
         .child(text(value.to_string(), 22., c).font_weight(FontWeight::SEMIBOLD))
 }
 impl Owl {
+    pub(super) fn acknowledge_button(
+        &self,
+        id: impl Into<ElementId>,
+        mail: &Mail,
+        cx: &Context<Self>,
+    ) -> Button {
+        let (owner, key) = (mail.owner.clone(), mail.id.clone());
+        let (label, tip, glyph, change) = if mail.needs_security_review() {
+            (
+                "我知道了",
+                "仅收起本封提醒，继续拦截风险，不更改已读状态或名单",
+                G::Check,
+                RiskReview::Acknowledge,
+            )
+        } else {
+            (
+                "重新提醒",
+                "将本封邮件移回待复核列表",
+                G::RotateCcw,
+                RiskReview::Reopen,
+            )
+        };
+        Button::new(id)
+            .small()
+            .outline()
+            .h(px(ACTION_HEIGHT))
+            .px_2()
+            .accessibility_label(label)
+            .tooltip(tip)
+            .child(icon(glyph, 15.))
+            .child(label)
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, _, _, cx| this.save_review(&owner, &key, change, cx)))
+    }
+
     fn guard_filter(&self, p: &Guard, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         let selected = p.filter;
@@ -75,12 +110,13 @@ impl Owl {
             .filter_map(|(i, m)| Some((i, m, m.security.as_ref()?)))
             .collect::<Vec<_>>();
         mails.sort_by_key(|(_, m, _)| std::cmp::Reverse(m.time));
-        let risk = mails.iter().filter(|(_, _, s)| s.blocked()).count();
+        let risk = mails.iter().filter(|(_, _, s)| s.needs_review()).count();
         let restored = mails.iter().filter(|(_, _, s)| s.released).count();
         let remote = mails.iter().filter(|(_, _, s)| s.remote_images).count();
         let mut tabs = h_flex().gap_1().flex_wrap();
         for (i, (tab, name)) in [
             (Tab::Risk, "风险邮件"),
+            (Tab::Acknowledged, "已知晓"),
             (Tab::History, "拦截记录"),
             (Tab::Lists, "黑白名单"),
             (Tab::Stats, "安全统计"),
@@ -145,6 +181,13 @@ impl Owl {
                 .gap_3()
                 .child(text("防护覆盖 · 按邮件计数", 14., TEXT));
             for (label, n) in [
+                (
+                    "已知晓 · 仍拦截",
+                    mails
+                        .iter()
+                        .filter(|(_, _, s)| s.blocked() && s.acknowledged_at.is_some())
+                        .count(),
+                ),
                 ("本机规则", mails.iter().filter(|(_, _, s)| s.local).count()),
                 (
                     "图片检测",
@@ -186,7 +229,7 @@ impl Owl {
             }
             let mut groups = std::collections::BTreeMap::new();
             for (_, _, s) in &mails {
-                if s.blocked() {
+                if s.needs_review() {
                     for r in &s.risks {
                         *groups.entry(r.label()).or_insert(0usize) += 1;
                     }
@@ -229,8 +272,12 @@ impl Owl {
                 continue;
             }
             if p.tab == Tab::Risk {
-                if f.blocked() {
+                if f.needs_review() {
                     rows.push((m.time, i, None));
+                }
+            } else if p.tab == Tab::Acknowledged {
+                if let Some(at) = f.acknowledged_at.filter(|_| f.blocked()) {
+                    rows.push((at, i, None));
                 }
             } else {
                 for e in &f.history {
@@ -251,7 +298,7 @@ impl Owl {
                 }
             }
         }
-        if p.tab == Tab::History {
+        if matches!(p.tab, Tab::History | Tab::Acknowledged) {
             rows.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
         }
         page = page.child(
@@ -272,6 +319,8 @@ impl Owl {
                             "没有匹配的记录"
                         } else if p.tab == Tab::History {
                             "暂无拦截记录"
+                        } else if p.tab == Tab::Acknowledged {
+                            "暂无已知晓的邮件"
                         } else {
                             "暂无待复核的邮件"
                         },
@@ -288,13 +337,17 @@ impl Owl {
                     || {
                         if p.tab == Tab::Risk {
                             "待复核"
+                        } else if p.tab == Tab::Acknowledged {
+                            "已知晓 · 仍拦截"
                         } else {
                             "历史检测"
                         }
                     },
                     |e| e.stage.label(),
                 );
-                let color = if event.map_or(f.blocked(), |e| e.stopped) {
+                let color = if p.tab == Tab::Acknowledged {
+                    SUB
+                } else if event.map_or(f.blocked(), |e| e.stopped) {
                     ALERT
                 } else if event.is_some_and(|e| e.stage == Stage::Release) {
                     OK
@@ -343,7 +396,13 @@ impl Owl {
                             .gap_2()
                             .flex_wrap()
                             .child(text(label, 12., color))
-                            .child(text(reason, 12., SUB).flex_1().min_w_0())
+                            .child(text(reason, 12., SUB).flex_1().min_w_0()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .justify_end()
                             .child(self.button(
                                 ("guard-view", idx),
                                 G::Mail,
@@ -363,21 +422,21 @@ impl Owl {
                                     .tooltip("将发件地址填入黑白名单"),
                                 )
                             })
+                            .when(p.tab != Tab::History, |el| {
+                                el.child(self.acknowledge_button(("guard-ack", idx), m, cx))
+                            })
                             .when(!f.risks.is_empty(), |el| {
-                                el.child(
-                                    self.button(
-                                        ("guard-review", idx),
-                                        G::RotateCcw,
-                                        if f.released {
-                                            "重新拦截"
-                                        } else {
-                                            "恢复误报"
-                                        },
-                                        action(Act::Review(i)),
-                                        cx,
-                                    )
-                                    .outline(),
-                                )
+                                el.child(self.button(
+                                    ("guard-review", idx),
+                                    G::RotateCcw,
+                                    if f.released {
+                                        "重新拦截"
+                                    } else {
+                                        "恢复误报"
+                                    },
+                                    action(Act::Review(i)),
+                                    cx,
+                                ))
                             }),
                     );
                 list = list.when(idx > 0, |el| el.child(line())).child(

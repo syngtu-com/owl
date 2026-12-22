@@ -1,9 +1,10 @@
 use super::*;
-use owl_app::safety::{SenderRule, SenderRules};
+use owl_app::safety::{RiskReview, SenderRule, SenderRules};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
     Risk,
+    Acknowledged,
     History,
     Lists,
     Stats,
@@ -34,6 +35,61 @@ pub(super) struct Guard {
     pub message: String,
 }
 impl Owl {
+    pub(super) fn save_review(
+        &mut self,
+        owner: &str,
+        id: &str,
+        action: RiskReview,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(mail) = self.mails.iter().find(|m| m.owner == owner && m.id == id) else {
+            return;
+        };
+        let task = self.db.review_security(mail, action);
+        let (owner, id) = (owner.to_owned(), id.to_owned());
+        if let Some(Page::Guard(p)) = &mut self.page {
+            p.pending = None;
+            p.message.clear();
+        }
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                let note = match result {
+                    Ok(Ok(f)) => {
+                        if let Some(m) = this
+                            .mails
+                            .iter_mut()
+                            .find(|m| m.owner == owner && m.id == id)
+                        {
+                            m.security = Some(f);
+                        }
+                        match action {
+                            RiskReview::Acknowledge => {
+                                "已知晓，仍保留防护。可在「已知晓」中重新提醒。"
+                            }
+                            RiskReview::Reopen => "已移回待复核列表。",
+                            RiskReview::Release => "已恢复此邮件。可在拦截记录中重新拦截。",
+                            RiskReview::Reinstate => "已恢复拦截，原信保留。",
+                        }
+                    }
+                    _ => "状态已变化或写入失败，请重新核对。",
+                };
+                this.status = note.into();
+                if let Some(Page::Guard(p)) = &mut this.page {
+                    p.message = note.into();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn guard_action(&mut self, op: GuardAction, w: &mut Window, cx: &mut Context<Self>) {
         use GuardAction as G;
         if matches!(op, G::Open) {
@@ -110,40 +166,12 @@ impl Owl {
                 let Some((owner, id, release)) = p.pending.take() else {
                     return;
                 };
-                let Some(mail) = self.mails.iter().find(|m| m.owner == owner && m.id == id) else {
-                    return;
+                let action = if release {
+                    RiskReview::Release
+                } else {
+                    RiskReview::Reinstate
                 };
-                let task = self.db.review_security(mail, release);
-                self.busy = true;
-                cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.busy = false;
-                        let note = match result {
-                            Ok(Ok(f)) => {
-                                if let Some(m) = this
-                                    .mails
-                                    .iter_mut()
-                                    .find(|m| m.owner == owner && m.id == id)
-                                {
-                                    m.security = Some(f);
-                                }
-                                if release {
-                                    "已恢复此邮件。可在拦截记录中重新拦截。"
-                                } else {
-                                    "已恢复拦截，原信保留。"
-                                }
-                            }
-                            _ => "状态已变化或写入失败，请重新核对。",
-                        };
-                        this.status = note.into();
-                        if let Some(Page::Guard(p)) = &mut this.page {
-                            p.message = note.into();
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
+                self.save_review(&owner, &id, action, cx);
             }
             G::View(i) => {
                 if let Some(m) = self.mails.get(i) {

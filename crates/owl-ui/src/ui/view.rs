@@ -385,7 +385,11 @@ impl Owl {
                 });
             nav = nav.child(item);
         }
-        let blocked = self.mails.iter().filter(|m| m.restricted()).count();
+        let pending = self
+            .mails
+            .iter()
+            .filter(|m| m.needs_security_review())
+            .count();
         nav = nav.child(
             h_flex()
                 .id("security-nav")
@@ -400,10 +404,10 @@ impl Owl {
                 .on_click(
                     cx.listener(|this, _, w, cx| this.act(A::Guard(GuardAction::Open), w, cx)),
                 )
-                .child(icon(G::ShieldAlert, 16.).when(blocked > 0, |e| e.text_color(rgb(0xffac80))))
+                .child(icon(G::ShieldAlert, 16.).when(pending > 0, |e| e.text_color(rgb(0xffac80))))
                 .when(!compact, |el| {
-                    el.child("安全中心").child(spacer()).when(blocked > 0, |e| {
-                        e.child(text(blocked.to_string(), 12., 0xffac80))
+                    el.child("安全中心").child(spacer()).when(pending > 0, |e| {
+                        e.child(text(pending.to_string(), 12., 0xffac80))
                     })
                 })
                 .when(compact, |el| {
@@ -474,10 +478,10 @@ impl Owl {
                     keys.iter()
                         .any(|(owner, id)| m.owner == *owner && m.id == *id)
                 });
-            let preview = if m.restricted() {
+            let preview = if m.needs_security_review() {
                 "安全提醒 · 已限制外链和自动处理".to_owned()
             } else {
-                m.body
+                m.display_body()
                     .trim()
                     .chars()
                     .take(100)
@@ -596,7 +600,7 @@ impl Owl {
                                     preview
                                 },
                                 12.,
-                                if m.restricted() {
+                                if m.needs_security_review() {
                                     0xffac80
                                 } else if chosen {
                                     SUB
@@ -1031,17 +1035,22 @@ impl Owl {
                 )
             })
             .when_some(m.security.as_ref().filter(|f| f.blocked() || f.remote_images), |e, f| {
-                let color = if f.blocked() { 0xffac80 } else { SUB };
-                let mut note = if f.blocked() {
+                let color = if f.needs_review() { 0xffac80 } else { SUB };
+                let mut note = if f.blocked() && !f.needs_review() {
+                    "已知晓 · 仍屏蔽外链并暂停自动处理。".to_owned()
+                } else if f.blocked() {
                     format!("安全提醒 · {}。已屏蔽正文外链并停止后续收件规则。请先核实发件人，勿打开可疑附件。", f.reason())
                 } else { String::new() };
                 if f.remote_images {
                     note.push_str("已阻止加载远程图片。");
                 }
-                e.child(h_flex().items_start().p_3().gap_2().rounded_md().bg(rgb(LIST))
-                    .child(icon(if f.blocked() { G::ShieldAlert } else { G::ShieldCheck }, 16.).text_color(rgb(color)))
-                    .child(text(note, 12.5, color).line_height(px(18.)).flex_1().min_w_0())
-                    .when(f.blocked(), |r|r.child(self.button("manage-risk",G::ShieldAlert,"安全中心",A::Guard(GuardAction::Open),cx).outline())))
+                e.child(v_flex().p_3().gap_2().rounded_md().bg(rgb(LIST))
+                    .child(h_flex().items_start().gap_2()
+                        .child(icon(if f.blocked() { G::ShieldAlert } else { G::ShieldCheck }, 16.).text_color(rgb(color)))
+                        .child(text(note, 12.5, color).line_height(px(18.)).flex_1().min_w_0()))
+                    .when(f.blocked(), |r| r.child(h_flex().flex_wrap().justify_end().gap_1()
+                        .child(self.button("manage-risk",G::ShieldAlert,"安全中心",A::Guard(GuardAction::Open),cx))
+                        .child(self.acknowledge_button("reader-ack",m,cx)))))
             })
             .child(line())
             .child(
