@@ -239,10 +239,18 @@ impl Builder {
             {
                 last.text.push_str(&value)
             } else {
-                runs.push(Run { font, text: value })
+                runs.push(Run {
+                    font,
+                    text: value,
+                    href: None,
+                })
             }
         } else {
-            children.push(Node::Line(vec![Run { font, text: value }]))
+            children.push(Node::Line(vec![Run {
+                font,
+                text: value,
+                href: None,
+            }]))
         }
     }
     pub fn picture(&mut self, source: ImageSource, mark: usize, tag: &Tag) {

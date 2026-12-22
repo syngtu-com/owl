@@ -35,6 +35,40 @@ fn family(f: Family) -> &'static str {
 }
 
 fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
+    // GPUI 的单个 StyledText 共用字号。按显式换行拆分，让标题字号只影响所在行。
+    if runs.windows(2).all(|w| w[0].font.size == w[1].font.size)
+        || !runs.iter().any(|r| r.text.contains('\n'))
+    {
+        return styled_line(runs, style);
+    }
+    let mut area = v_flex().w_full().min_w_0();
+    let mut parts = vec![];
+    for r in runs {
+        for (i, s) in r.text.split('\n').enumerate() {
+            if i > 0 {
+                area = area.child(styled_line(&parts, style));
+                parts.clear();
+            }
+            if !s.is_empty() || parts.is_empty() {
+                if !s.is_empty() && matches!(parts.as_slice(),[Run{text,..}] if text=="\u{200b}") {
+                    parts.clear();
+                }
+                parts.push(Run {
+                    font: r.font,
+                    href: None,
+                    text: if s.is_empty() {
+                        "\u{200b}".into()
+                    } else {
+                        s.into()
+                    },
+                });
+            }
+        }
+    }
+    area.child(styled_line(&parts, style))
+}
+
+fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
     let mut content = String::new();
     let mut highlights = vec![];
     let mut families = vec![];
@@ -233,6 +267,35 @@ fn render_nodes(
     parent
 }
 
+fn load_slots(
+    db: Store,
+    rt: &Runtime,
+    m: &Mail,
+    slots: Vec<usize>,
+) -> tokio::task::JoinHandle<Vec<(usize, Vec<u8>)>> {
+    let files = slots
+        .into_iter()
+        .filter_map(|idx| {
+            m.files
+                .get(idx)
+                .filter(|f| !executable(&f.name) && f.len <= 4 * 1024 * 1024)
+                .map(|f| (idx, f.clone()))
+        })
+        .collect::<Vec<_>>();
+    rt.spawn(async move {
+        let mut out = Vec::new();
+        for (index, file) in files {
+            if let Ok(Ok(data)) = db.data(file).await
+                && let Ok(Ok(bytes)) =
+                    tokio::task::spawn_blocking(move || owl_app::mail::inline_png(&data)).await
+            {
+                out.push((index, bytes))
+            }
+        }
+        out
+    })
+}
+
 fn local_slots(nodes: &[Node], slots: &mut Vec<usize>) {
     for node in nodes {
         match node {
@@ -271,7 +334,7 @@ impl Owl {
         let Some(m) = self.selected.and_then(|i| self.mails.get(i)) else {
             return;
         };
-        if m.files.is_empty() || m.folder == Folder::Drafts || !self.local_images_allowed(m) {
+        if m.files.is_empty() || !self.local_images_allowed(m) {
             return;
         }
         let p = self.content_preview.as_ref();
@@ -290,31 +353,10 @@ impl Owl {
         if slots.is_empty() {
             return;
         }
-        let files = slots
-            .into_iter()
-            .filter_map(|idx| {
-                m.files
-                    .get(idx)
-                    .filter(|f| !executable(&f.name) && f.len <= 4 * 1024 * 1024)
-                    .map(|f| (idx, f.clone()))
-            })
-            .collect::<Vec<_>>();
+        let job = load_slots(self.db.clone(), &self.runtime, m, slots);
         let p = self.content_preview.get_or_insert_with(|| Preview::new(m));
         p.reader = true;
         let key = p.key.clone();
-        let db = self.db.clone();
-        let job = self.runtime.spawn(async move {
-            let mut out = Vec::new();
-            for (index, file) in files {
-                if let Ok(Ok(data)) = db.data(file).await
-                    && let Ok(Ok(bytes)) =
-                        tokio::task::spawn_blocking(move || owl_app::mail::inline_png(&data)).await
-                {
-                    out.push((index, bytes))
-                }
-            }
-            out
-        });
         let handle = job.abort_handle();
         let id = handle.id();
         p.decoding = Some(handle);
@@ -381,7 +423,7 @@ impl Owl {
             .and_then(|p| p.sources.as_ref())
             .map(|s| &s.reading)
             .or(m.reading.as_deref());
-        if m.restricted() || m.folder == Folder::Drafts || matches!(body, Some(Body::Plain)) {
+        if m.restricted() || matches!(body, Some(Body::Plain)) {
             return self.plain_body(m, cx);
         }
         let mut area = v_flex().w_full().min_w_0().gap_2();
@@ -476,5 +518,264 @@ impl Owl {
             }
             _ => self.plain_body(m, cx),
         }
+    }
+}
+
+pub(in crate::ui::view) fn compose_page(
+    nodes: &[Node],
+    local: &[(usize, Arc<Image>)],
+    wide: bool,
+) -> Div {
+    let page = v_flex()
+        .w_full()
+        .min_w_0()
+        .min_h(px(if wide { 330. } else { 225. }))
+        .p_4()
+        .overflow_hidden()
+        .rounded(px(9.))
+        .bg(rgb(0xffffff))
+        .text_color(rgb(0x202124));
+    if nodes.is_empty() {
+        return page.child(text("输入内容后在这里预览排版", 13., 0x818792));
+    }
+    render_nodes(nodes, &LayoutStyle::default(), &[], local, page, false)
+}
+
+fn quote_images(
+    nodes: &mut [Node],
+    lookup: &impl Fn(&ImageSource, usize) -> Option<Arc<Image>>,
+    files: &mut Vec<File>,
+    used: &mut usize,
+    ids: &mut HashMap<usize, usize>,
+) -> bool {
+    let mut missing = false;
+    for n in nodes {
+        match n {
+            Node::Group(_, _, children) => {
+                missing |= quote_images(children, lookup, files, used, ids)
+            }
+            Node::Image {
+                source, index, alt, ..
+            } => {
+                let slot = lookup(source, *index).and_then(|pic| {
+                    let id = Arc::as_ptr(&pic) as usize;
+                    if let Some(index) = ids.get(&id) {
+                        return Some(*index);
+                    }
+                    if ids.len() >= 12
+                        || pic.bytes().len() > protocol::MAX_BYTES.saturating_sub(*used)
+                    {
+                        return None;
+                    }
+                    *used += pic.bytes().len();
+                    let pos = files.len();
+                    files.push(File::new(
+                        &format!("image-{}.png", pos + 1),
+                        pic.bytes().to_vec(),
+                    ));
+                    ids.insert(id, pos);
+                    Some(pos)
+                });
+                if let Some(slot) = slot {
+                    *source = ImageSource::Embedded;
+                    *index = slot;
+                } else {
+                    missing = true;
+                    *n = rich::line(if alt.is_empty() {
+                        "[原图未附带]".into()
+                    } else {
+                        format!("[原图未附带 · {alt}]")
+                    });
+                }
+            }
+            _ => (),
+        }
+    }
+    missing
+}
+
+impl Owl {
+    pub(in crate::ui) fn respond_with_layout(
+        &mut self,
+        m: Mail,
+        forward: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let p = self
+            .content_preview
+            .as_ref()
+            .filter(|p| p.reader && p.matches(&m));
+        let mut slots = vec![];
+        if self.local_images_allowed(&m)
+            && p.is_none_or(|p| p.embedded.is_none())
+            && let Some(Body::Html(nodes)) = p
+                .and_then(|p| p.sources.as_ref())
+                .map(|s| &s.reading)
+                .or(m.reading.as_deref())
+        {
+            local_slots(nodes, &mut slots);
+        }
+        // 在纯文本模式或预览尚未完成时，仅从本地读取内嵌图，不触发网络加载。
+        if slots.is_empty() {
+            self.finish_response(&m, forward, &[], w, cx);
+            return;
+        }
+        let job = load_slots(self.db.clone(), &self.runtime, &m, slots);
+        self.busy = true;
+        self.status = "正在准备原信内嵌图片…".into();
+        cx.spawn_in(w, async move |this, cx| {
+            let pics = job
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(i, b)| (i, Arc::new(Image::from_bytes(ImageFormat::Png, b))))
+                .collect::<Vec<_>>();
+            let _ = this.update_in(cx, |this, w, cx| {
+                this.busy = false;
+                if let Some(current) = this
+                    .mails
+                    .iter()
+                    .find(|x| x.id == m.id && x.owner == m.owner)
+                    .cloned()
+                {
+                    this.finish_response(&current, forward, &pics, w, cx);
+                } else {
+                    this.status = "原邮件已不可用".into();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn finish_response(
+        &mut self,
+        m: &Mail,
+        forward: bool,
+        pics: &[(usize, Arc<Image>)],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(a) = self.profiles.owner(m) else {
+            return;
+        };
+        let mut draft = owl_app::tools::respond(m, a, forward);
+        let missing = self.quote_original(m, &mut draft, pics);
+        self.start_edit(draft, w, cx);
+        if missing {
+            self.status = "部分原图未加载、受限或超出上限，将仅发送占位文字。".into();
+        }
+    }
+    fn quote_original(&self, m: &Mail, draft: &mut Mail, local: &[(usize, Arc<Image>)]) -> bool {
+        if m.restricted() || m.folder == Folder::Spam {
+            return false;
+        }
+        let p = self
+            .content_preview
+            .as_ref()
+            .filter(|p| p.reader && p.matches(m));
+        let body = p
+            .and_then(|p| p.sources.as_ref())
+            .map(|s| &s.reading)
+            .or(m.reading.as_deref());
+        let Some(Body::Html(nodes)) = body else {
+            return false;
+        };
+        let mut nodes = nodes.clone();
+        // 转发保留普通附件，原始 CID 不再重复作为附件发出。
+        let mut slots = vec![];
+        local_slots(&nodes, &mut slots);
+        draft.files.retain(|f| {
+            !slots
+                .iter()
+                .any(|&i| m.files.get(i).is_some_and(|x| x.id == f.id))
+        });
+        let mut used = draft.files.iter().map(|f| f.len).sum();
+        let lookup = |source: &ImageSource, index: usize| {
+            let pics = match source {
+                ImageSource::Embedded if self.local_images_allowed(m) => {
+                    p.and_then(|p| p.embedded.as_deref()).unwrap_or(local)
+                }
+                ImageSource::Remote(host) => {
+                    let p = p?;
+                    &p.pictures
+                        .iter()
+                        .find(|(item, _)| {
+                            item.kind == Kind::Image
+                                && &item.host == host
+                                && p.allowed(item, self.content_decision(m, item))
+                        })?
+                        .1
+                }
+                _ => return None,
+            };
+            pics.iter()
+                .find(|(i, _)| *i == index)
+                .map(|(_, pic)| pic.clone())
+        };
+        let missing = quote_images(
+            &mut nodes,
+            &lookup,
+            &mut draft.files,
+            &mut used,
+            &mut HashMap::new(),
+        );
+        let header = format!(
+            "-------- 原邮件 --------\n发件人：{}\n主题：{}\n\n",
+            m.from,
+            m.title()
+        );
+        nodes.insert(0, rich::line(header));
+        draft.reading = Some(Arc::new(Body::Html(vec![Node::Group(
+            Block::Quote,
+            LayoutStyle::default(),
+            nodes,
+        )])));
+        missing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, File, HashMap, Image, ImageFormat, ImageSource, Node, quote_images};
+    #[test]
+    fn only_resolved_images_become_unique_inline_copies() {
+        let make = |index| Node::Image {
+            source: ImageSource::Remote("example.invalid".into()),
+            index,
+            width: None,
+            height: None,
+            alt: String::new(),
+        };
+        let mut nodes = vec![make(0), make(1), make(0)];
+        let mut files = vec![File::new("regular", vec![1])];
+        let pic = Arc::new(Image::from_bytes(ImageFormat::Png, vec![2, 3]));
+        let mut used = 1;
+        assert!(quote_images(
+            &mut nodes,
+            &|_, i| (i == 0).then(|| pic.clone()),
+            &mut files,
+            &mut used,
+            &mut HashMap::new()
+        ));
+        assert_eq!(used, 3);
+        assert_eq!(files.len(), 2);
+        assert!(matches!(
+            nodes[0],
+            Node::Image {
+                source: ImageSource::Embedded,
+                index: 1,
+                ..
+            }
+        ));
+        assert!(matches!(nodes[1], Node::Line(_)));
+        assert!(matches!(
+            nodes[2],
+            Node::Image {
+                source: ImageSource::Embedded,
+                index: 1,
+                ..
+            }
+        ));
     }
 }

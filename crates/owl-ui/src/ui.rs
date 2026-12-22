@@ -1,5 +1,6 @@
 //! 原生邮件工作台。主线程持有选择状态，SQLite 和网络结果按任务返回。
 mod accounts;
+mod rich;
 use crate::store::diagnostics::Event as LogEvent;
 mod assistant;
 mod control;
@@ -146,18 +147,20 @@ struct Editor {
     to: Field,
     cc: Field,
     subject: Field,
-    body: Entity<TextareaState>,
+    rich: rich::Rich,
 }
 impl Editor {
     fn snapshot(&self, cx: &App) -> Mail {
-        Mail {
+        let mut m = Mail {
             to: self.to.read(cx).value().trim().into(),
             cc: self.cc.read(cx).value().trim().into(),
             subject: self.subject.read(cx).value().to_string(),
-            body: self.body.read(cx).value().to_string(),
+
             time: Local::now().timestamp(),
             ..self.mail.clone()
-        }
+        };
+        self.rich.write(&mut m, cx);
+        m
     }
 }
 struct OAuthForm {
@@ -447,19 +450,43 @@ impl Owl {
         self.editor = None;
         true
     }
-    fn start_edit(&mut self, mail: Mail, w: &mut Window, cx: &mut Context<Self>) {
+    fn start_edit(&mut self, mut mail: Mail, w: &mut Window, cx: &mut Context<Self>) {
         let to = field("多个地址用英文逗号分隔", &mail.to, w, cx);
         let cc = field("可选", &mail.cc, w, cx);
         let subject = field("邮件主题", &mail.subject, w, cx);
-        let body = cx.new(|cx| {
-            TextareaState::new(w, cx)
-                .placeholder("撰写邮件…")
-                .default_value(mail.body.clone())
-        });
+        let rich = rich::Rich::open(&mut mail, w, cx);
+        let pending = rich
+            .images
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.bytes.is_none())
+            .map(|(i, f)| (i, self.db.data(f.clone())))
+            .collect::<Vec<_>>();
+        if !pending.is_empty() {
+            let body = rich.body.clone();
+            cx.spawn(async move |this, cx| {
+                for (i, rx) in pending {
+                    if let Ok(Ok(bytes)) = rx.await
+                        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+                    {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(e) = this.editor.as_mut().filter(|e| e.rich.body == body) {
+                                e.rich.pictures.push((
+                                    i,
+                                    Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
+                                ));
+                                cx.notify();
+                            }
+                        });
+                    }
+                }
+            })
+            .detach();
+        }
         if mail.to.is_empty() {
             to.update(cx, |s, cx| s.focus(w, cx))
         } else {
-            body.update(cx, |s, cx| s.focus(w, cx))
+            rich.body.update(cx, |s, cx| s.focus(w, cx))
         }
         self.status = if self.profiles.current().demo() {
             "本地示例 · 不会对外发信"
@@ -482,11 +509,16 @@ impl Owl {
             to,
             cc,
             subject,
-            body,
+            rich,
         });
     }
     fn save(&mut self, send: bool, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
+        if editor.rich.panel.is_some() {
+            self.status = "请先完成或取消正在编辑的表格或链接".into();
+            cx.notify();
+            return;
+        }
         let Some(sender) = self.profiles.sender(editor.sender) else {
             self.status = "请重新选择已启用的发件邮箱".into();
             return;
@@ -562,18 +594,27 @@ impl Owl {
         })
         .detach();
     }
-    fn attach(&mut self, cx: &mut Context<Self>) {
+    fn attach(&mut self, inline: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
-        let used: usize = editor.mail.files.iter().map(|f| f.len).sum();
+        let current = editor.snapshot(cx);
+        let mut available = 12usize.saturating_sub(current.files.len() - editor.mail.files.len());
+        let used: usize = current.files.iter().map(|f| f.len).sum();
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("添加附件".into()),
+            prompt: Some(
+                if inline {
+                    "插入图片"
+                } else {
+                    "添加附件"
+                }
+                .into(),
+            ),
         });
         let rt = self.runtime.clone();
         self.busy = true;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(w, async move |this, cx| {
             let result: Result<_> = async {
                 let Some(paths) = rx.await?? else {
                     return Ok(vec![]);
@@ -588,6 +629,18 @@ impl Owl {
                             .take(remaining as u64 + 1)
                             .read_to_end(&mut bytes)?;
                         anyhow::ensure!(bytes.len() <= remaining, "附件总大小不能超过 16 MiB");
+                        if inline {
+                            anyhow::ensure!(available > 0, "每封邮件最多内嵌 12 张图片");
+                            available -= 1;
+                            let bytes = owl_app::mail::inline_png(&bytes).map_err(|_| {
+                                anyhow::anyhow!("请选择 4 MiB 以内的 PNG、JPEG、WebP 或 GIF 图片")
+                            })?;
+                            anyhow::ensure!(bytes.len() <= remaining, "附件总大小不能超过 16 MiB");
+                            remaining -= bytes.len();
+                            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                            files.push(File::new(&format!("{name}.png"), bytes));
+                            continue;
+                        }
                         remaining -= bytes.len();
                         files.push(File::new(
                             &path.file_name().unwrap_or_default().to_string_lossy(),
@@ -599,12 +652,18 @@ impl Owl {
                 .await?
             }
             .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, w, cx| {
                 this.busy = false;
                 match result {
                     Ok(files) => {
                         if let Some(e) = &mut this.editor {
-                            e.mail.files.extend(files)
+                            if inline {
+                                for f in files {
+                                    e.rich.image(f, w, cx);
+                                }
+                            } else {
+                                e.mail.files.extend(files)
+                            }
                         }
                     }
                     Err(e) => {
@@ -932,7 +991,7 @@ impl Owl {
                 }
             }
             Save | Send => self.save(matches!(action, Send), cx),
-            Attach => self.attach(cx),
+            Attach => self.attach(false, w, cx),
             Remove(i) => {
                 if let Some(e) = &mut self.editor {
                     e.mail.files.remove(i);
@@ -988,13 +1047,7 @@ impl Owl {
                         self.status = "正文已复制".into()
                     }
                     Reply | Forward => {
-                        if let Some(a) = self.profiles.owner(m) {
-                            self.start_edit(
-                                owl_app::tools::respond(m, a, matches!(action, Forward)),
-                                w,
-                                cx,
-                            );
-                        }
+                        self.respond_with_layout(m.clone(), matches!(action, Forward), w, cx)
                     }
                     Edit => self.start_edit(m.clone(), w, cx),
                     _ => {

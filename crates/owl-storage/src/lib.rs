@@ -647,6 +647,7 @@ mod tests {
             Body::Html(vec![Node::Line(vec![Run {
                 font: Default::default(),
                 text: "Formatted".into(),
+                href: None,
             }])])
             .into(),
         );
@@ -657,6 +658,51 @@ mod tests {
         assert_eq!(stored.display_body(), "Plain alternative");
         assert!(
             matches!(stored.reading.as_deref(),Some(Body::Html(nodes)) if matches!(&nodes[0],Node::Line(runs) if runs[0].text=="Formatted"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn composed_draft_keeps_inline_index_style_and_link_on_restart() -> Result<()> {
+        use owl_core::model::reading::{Body, Font, ImageSource, Node, Run};
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("test.sqlite");
+        let (store, a, _) = Store::open(&path)?;
+        let mut m = Mail::draft(a.current());
+        m.body = "活动说明 <https://example.com/>".into();
+        m.files.push(File::new("inline.png", vec![1, 2, 3]));
+        m.reading = Some(
+            Body::Html(vec![
+                Node::Line(vec![Run {
+                    href: Some("https://example.com/".into()),
+                    font: Font {
+                        bold: true,
+                        ..Font::default()
+                    },
+                    text: "活动说明".into(),
+                }]),
+                Node::Image {
+                    index: 0,
+                    source: ImageSource::Embedded,
+                    width: None,
+                    height: None,
+                    alt: String::new(),
+                },
+            ])
+            .into(),
+        );
+        store.save_draft(a.current(), &m).blocking_recv()??;
+        drop(store);
+        let (store, _, rows) = Store::open(&path)?;
+        let row = rows.iter().find(|row| row.id == m.id).unwrap();
+        assert_eq!(row.body, m.body);
+        assert_eq!(
+            serde_json::to_value(&row.reading)?,
+            serde_json::to_value(&m.reading)?
+        );
+        assert_eq!(
+            store.data(row.files[0].clone()).blocking_recv()??,
+            vec![1, 2, 3]
         );
         Ok(())
     }

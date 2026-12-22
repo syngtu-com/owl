@@ -1,4 +1,5 @@
 //! 在 Tokio 阻塞线程上执行 IMAP 增量拉取、用户选择的联动操作和 SMTP 投递。
+mod compose;
 mod html;
 pub mod link;
 pub mod remote;
@@ -370,15 +371,7 @@ pub fn build(m: &Mail) -> Result<Message> {
     if !m.in_reply_to.is_empty() && !m.in_reply_to.contains(['\r', '\n', '<', '>']) {
         builder = builder.in_reply_to(format!("<{}>", m.in_reply_to));
     }
-    let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(m.body.clone()));
-    for f in &m.files {
-        let data = f.bytes.as_ref().context("附件不可用")?;
-        parts = parts.singlepart(
-            Attachment::new(f.name.clone())
-                .body((**data).clone(), "application/octet-stream".parse()?),
-        );
-    }
-    Ok(builder.multipart(parts)?)
+    Ok(builder.multipart(compose::parts(m)?)?)
 }
 pub fn send(a: &Account, password: &MailAuth, m: &Mail) -> Result<()> {
     ensure!(m.from == a.address(), "发件人与投递账号不一致");

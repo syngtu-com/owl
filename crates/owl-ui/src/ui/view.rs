@@ -15,6 +15,7 @@ mod permissions;
 mod protection;
 mod runtime_logs;
 mod security_center;
+mod writing;
 pub(super) use content_preview::Preview;
 mod settings;
 mod storage;
@@ -1079,7 +1080,7 @@ impl Owl {
     fn input_row(&self, label: &'static str, field: &Field) -> Div {
         form_row(label, FORM_LABEL, control(field).disabled(self.busy))
     }
-    fn compose(&self, editor: &Editor, cx: &Context<Self>) -> Div {
+    fn compose(&self, editor: &Editor, wide: bool, cx: &Context<Self>) -> Div {
         v_flex()
             .size_full()
             .child(
@@ -1121,13 +1122,7 @@ impl Owl {
                             .when(!editor.mail.files.is_empty(), |e| {
                                 e.child(self.attachments(&editor.mail.files, true, cx))
                             })
-                            .child(
-                                Textarea::new(&editor.body)
-                                    .bg(rgb(FIELD))
-                                    .rounded(px(9.))
-                                    .disabled(self.busy)
-                                    .h(px(390.)),
-                            ),
+                            .child(self.writing(editor, wide, cx)),
                     ),
             )
     }
@@ -1163,7 +1158,7 @@ impl Render for Owl {
         let work_height = available_height - dock.map_or(0., Dock::occupied_height);
         let failures = self.reports.values().filter(|r| r.is_err()).count();
         let work = if let Some(e) = &self.editor {
-            self.compose(e, cx)
+            self.compose(e, width >= 990. && chat.is_none(), cx)
         } else if let Some(page) = &self.page {
             self.settings(page, width, cx)
         } else if self.planner.visible || self.planner.mail_board {

@@ -85,6 +85,9 @@ pub enum Block {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Run {
+    /// 仅由写信界面创建。收信解析不保留可点击的外部地址。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
     pub font: Font,
     pub text: String,
 }
@@ -107,4 +110,21 @@ pub enum Node {
 pub enum ImageSource {
     Remote(String),
     Embedded,
+}
+
+/// 写信界面和最终 MIME 编码共享校验，任何输入都不能直接作为 HTML。
+pub fn web_link(input: &str) -> Option<String> {
+    let value = input.trim();
+    if value.len() > 2048
+        || value.chars().any(char::is_control)
+        || !(value.starts_with("https://") || value.starts_with("http://"))
+    {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "https" | "http")
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.to_string())
 }
