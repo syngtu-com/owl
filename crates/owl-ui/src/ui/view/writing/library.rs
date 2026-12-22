@@ -131,7 +131,7 @@ impl Owl {
             return;
         };
         let current = e.snapshot(cx);
-        if current.files.len() - e.mail.files.len() + content.files.len() > 12
+        if e.rich.image_count(&current, e.mail.files.len()) + content.files.len() > 12
             || current
                 .files
                 .iter()

@@ -52,7 +52,8 @@ pub async fn save(
                     file.bytes = Some(Arc::new(store.data(file.clone()).await??))
                 }
             }
-            let outgoing = m.clone();
+            let mut outgoing = m.clone();
+            outgoing.markdown = None;
             let a = account.clone();
             rt.spawn_blocking(move || {
                 let password = if a.demo() {
@@ -69,6 +70,7 @@ pub async fn save(
             })
             .await??;
             delivered = true;
+            m.markdown = None;
             m.folder = Folder::Sent;
             m.awaiting_confirmation = false;
             store.put(&account, &m).await??;

@@ -534,6 +534,11 @@ impl Owl {
             return;
         };
         let m = editor.snapshot(cx);
+        if send && m.files.iter().map(|f| f.len).sum::<usize>() > protocol::MAX_BYTES {
+            self.status = "附件合计超过 16 MiB，请减少附件或取消附带源码".into();
+            cx.notify();
+            return;
+        }
         let account = sender.clone();
         let credential = self.profiles.vault.get(&account.key()).cloned();
         let store = self.db.clone();
@@ -629,7 +634,8 @@ impl Owl {
     ) {
         let Some(editor) = &self.editor else { return };
         let current = editor.snapshot(cx);
-        let mut available = 12usize.saturating_sub(current.files.len() - editor.mail.files.len());
+        let mut available =
+            12usize.saturating_sub(editor.rich.image_count(&current, editor.mail.files.len()));
         let used: usize = current.files.iter().map(|f| f.len).sum();
         let rx = (paths.is_none() && paste.is_none()).then(|| {
             cx.prompt_for_paths(PathPromptOptions {

@@ -4,6 +4,7 @@ use super::*;
 use model::reading::{Align, Block, Body, Font, ImageSource, Node, Run, Style, Width};
 use std::{collections::BTreeMap, ops::Range};
 mod input;
+mod md;
 mod paper;
 pub(super) use paper::TextBlock;
 
@@ -28,6 +29,7 @@ pub(super) struct Para {
 
 #[derive(Clone, Default)]
 pub(super) struct Document {
+    pub markdown: bool,
     pub text: String,
     pub objects: BTreeMap<usize, Node>,
     spans: Vec<(Range<usize>, Font)>,
@@ -40,6 +42,9 @@ pub(super) struct Document {
 pub(super) struct Rich {
     pub focus: FocusHandle,
     pub doc: Document,
+    pub preview: Option<Vec<Node>>,
+    pub attach_source: bool,
+    alternate: Option<Document>,
     pub panel: Option<Panel>,
     pub editing: Option<usize>,
     pub quote: Option<Node>,
@@ -427,17 +432,32 @@ impl Rich {
     pub fn open(mail: &mut Mail, _w: &mut Window, cx: &mut Context<Owl>) -> Self {
         let mut images = vec![];
         let mut quote = None;
+        let source = mail.markdown.take();
+        let mut attach_source = false;
         let doc = if let Some(Body::Html(original)) = mail.reading.as_deref() {
             let mut nodes = original.clone();
             collect(&mut nodes, &mail.files, &mut images);
-            mail.files.retain(|f| !images.iter().any(|i| i.id == f.id));
             if matches!(nodes.last(), Some(Node::Group(Block::Quote, _, _))) {
                 quote = nodes.pop();
             }
-            Document::from_nodes(&nodes)
+            if let Some(md) = source {
+                let mut raw = md.source.clone();
+                collect(&mut raw, &mail.files, &mut images);
+                if let Some(id) = &md.attachment_id {
+                    mail.files.retain(|f| &f.id != id);
+                    attach_source = true;
+                }
+                Document {
+                    markdown: true,
+                    ..Document::from_nodes(&raw)
+                }
+            } else {
+                Document::from_nodes(&nodes)
+            }
         } else {
             Document::from_nodes(&[line(mail.body.clone())])
         };
+        mail.files.retain(|f| !images.iter().any(|i| i.id == f.id));
         let pictures = images
             .iter()
             .enumerate()
@@ -453,6 +473,9 @@ impl Rich {
         Self {
             focus: cx.focus_handle(),
             doc,
+            preview: None,
+            attach_source,
+            alternate: None,
             panel: None,
             editing: None,
             quote,
@@ -470,6 +493,8 @@ impl Rich {
         }
     }
     pub fn checkpoint(&mut self) {
+        self.alternate = None;
+        self.preview = None;
         self.redo.clear();
         self.undo.push(self.doc.clone());
         while self.undo.len() > 80
@@ -486,6 +511,8 @@ impl Rich {
             (&mut self.undo, &mut self.redo)
         };
         if let Some(old) = source.pop() {
+            self.alternate = None;
+            self.preview = None;
             target.push(std::mem::replace(&mut self.doc, old));
             self.marked = None;
             self.follow.set(true);
@@ -570,7 +597,7 @@ impl Rich {
         let mut nodes = if self.doc.text.is_empty() {
             vec![]
         } else {
-            self.doc.nodes(0..self.doc.text.len())
+            self.doc.output(0..self.doc.text.len())
         };
         nodes.extend(self.quote.clone());
         collect(&mut nodes, &self.images, &mut m.files);
@@ -578,7 +605,21 @@ impl Rich {
         if m.body.ends_with('\n') {
             m.body.pop();
         }
-        m.reading = (!nodes.is_empty()).then(|| Arc::new(Body::Html(nodes)));
+        m.markdown = self.doc.markdown.then(|| {
+            let mut source = self.doc.nodes(0..self.doc.text.len());
+            collect(&mut source, &self.images, &mut m.files);
+            let attachment_id = self.attach_source.then(|| {
+                let file = File::new("message.md", self.doc.source_file().into_bytes());
+                let id = file.id.clone();
+                m.files.push(file);
+                id
+            });
+            Arc::new(model::reading::MarkdownDraft {
+                source,
+                attachment_id,
+            })
+        });
+        m.reading = (!nodes.is_empty() || self.doc.markdown).then(|| Arc::new(Body::Html(nodes)));
     }
 }
 impl Rich {
@@ -587,7 +628,7 @@ impl Rich {
         if range.is_empty() {
             range = 0..self.doc.text.len();
         }
-        let mut nodes = self.doc.nodes(range);
+        let mut nodes = self.doc.output(range);
         let mut files = vec![];
         collect(&mut nodes, &self.images, &mut files);
         crate::store::stationery::Content {
@@ -617,7 +658,12 @@ impl Rich {
         } else {
             self.doc.selection().start
         };
-        self.doc.splice(at, Document::from_nodes(&content.nodes));
+        let fragment = if self.doc.markdown {
+            Document::as_source(&content.nodes)
+        } else {
+            Document::from_nodes(&content.nodes)
+        };
+        self.doc.splice(at, fragment);
         self.follow.set(true);
         self.panel = None;
     }

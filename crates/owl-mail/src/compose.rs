@@ -384,4 +384,44 @@ mod tests {
             assert!(html.contains(value), "{html}");
         }
     }
+
+    #[test]
+    fn markdown_source_only_travels_as_an_explicit_attachment() {
+        use std::sync::Arc;
+        let raw = "# 原文 🦉\n\n**正文**\n";
+        let mut m = draft(vec![Node::Line(vec![Run {
+            text: "正文".into(),
+            font: Font {
+                bold: true,
+                ..Default::default()
+            },
+            href: None,
+        }])]);
+        m.markdown = Some(Arc::new(MarkdownDraft {
+            source: vec![Node::Line(vec![Run {
+                text: raw.into(),
+                font: Font::default(),
+                href: None,
+            }])],
+            attachment_id: None,
+        }));
+        let bytes = build(&m).unwrap().formatted();
+        let parsed = MessageParser::default().parse(&bytes).unwrap();
+        assert!(parsed.attachments.is_empty());
+        assert!(!parsed.body_text(0).unwrap().contains("# 原文"));
+        let html = parsed.body_html(0).unwrap();
+        assert!(html.contains("font-weight:bold"));
+        assert!(!html.contains("**正文**"));
+        let file = File::new("message.md", raw.as_bytes().to_vec());
+        Arc::make_mut(m.markdown.as_mut().unwrap()).attachment_id = Some(file.id.clone());
+        m.files.push(file);
+        let decoded = decode(&build(&m).unwrap().formatted()).unwrap();
+        assert_eq!(decoded.files.len(), 1);
+        assert_eq!(decoded.files[0].name, "message.md");
+        assert_eq!(
+            decoded.files[0].bytes.as_deref().unwrap().as_slice(),
+            raw.as_bytes()
+        );
+        assert!(decoded.markdown.is_none());
+    }
 }

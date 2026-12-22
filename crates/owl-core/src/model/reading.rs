@@ -114,6 +114,12 @@ pub enum ImageSource {
     Embedded,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MarkdownDraft {
+    pub source: Vec<Node>,
+    pub attachment_id: Option<String>,
+}
+
 /// 写信界面和最终 MIME 编码共享校验，任何输入都不能直接作为 HTML。
 pub fn web_link(input: &str) -> Option<String> {
     let value = input.trim();

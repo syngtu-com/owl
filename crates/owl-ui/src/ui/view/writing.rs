@@ -1,5 +1,6 @@
 //! 写信工具栏和单区原生富文本画布。
 mod library;
+mod markdown;
 use super::content_preview::reading::{picture, static_nodes};
 use super::*;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -277,9 +278,7 @@ impl Owl {
         )
     }
 
-    pub(super) fn writing(&self, e: &Editor, cx: &Context<Self>) -> Div {
-        let r = &e.rich;
-        let frozen = self.busy || r.panel.is_some();
+    fn rich_tools(&self, r: &Rich, frozen: bool, cx: &Context<Self>) -> Div {
         let range = r.doc.selection();
         let f = if range.is_empty() {
             r.doc.typing
@@ -418,6 +417,17 @@ impl Owl {
                 },
             )));
         }
+        tools
+    }
+    pub(super) fn writing(&self, e: &Editor, cx: &Context<Self>) -> Div {
+        let r = &e.rich;
+        let frozen = self.busy || r.panel.is_some();
+        let mut tools = if r.doc.markdown {
+            self.markdown_tools(r, frozen, cx)
+        } else {
+            self.rich_tools(r, frozen, cx)
+        };
+        let frozen = frozen || r.preview.is_some();
         tools = tools
             .child(
                 tool("插入图片", G::Image, frozen, false)
@@ -433,7 +443,9 @@ impl Owl {
                     .small()
                     .ghost()
                     .disabled(
-                        self.busy || matches!(r.panel, Some(Panel::Table(_) | Panel::Link(..))),
+                        self.busy
+                            || r.preview.is_some()
+                            || matches!(r.panel, Some(Panel::Table(_) | Panel::Link(..))),
                     )
                     .accessibility_label(label)
                     .child(icon(g, 15.))
@@ -472,6 +484,34 @@ impl Owl {
                             })),
                     ),
             );
+        }
+        if r.doc.markdown {
+            let note = if r.doc.text.len() > 128 * 1024 {
+                "长文本可能按原文发送，请先预览。"
+            } else if r.attach_source {
+                "将附带 message.md 源码，包含原文中的链接和标记。内嵌对象以文字表示，不含独立原信引用。"
+            } else if !r.doc.objects.is_empty() {
+                "图片及特殊排版作为独立内容保留。切回富文本可调整原有排版。"
+            } else {
+                "发送排版后的 HTML 和纯文本。外部图片不会加载，请直接粘贴图片。"
+            };
+            area = area.child(text(note, 12., SUB));
+        }
+        if let Some(nodes) = &r.preview {
+            let mut page = v_flex()
+                .min_h(px(320.))
+                .w_full()
+                .min_w_0()
+                .p_5()
+                .rounded(px(10.))
+                .bg(rgb(0xffffff))
+                .text_color(rgb(0x202124))
+                .overflow_hidden()
+                .child(static_nodes(nodes, &r.pictures));
+            if let Some(q) = &r.quote {
+                page = page.child(static_nodes(std::slice::from_ref(q), &r.pictures));
+            }
+            return area.child(page);
         }
         area.child(self.paper(r, frozen, cx))
     }
@@ -633,7 +673,10 @@ impl Owl {
                         r.focus.focus(w, cx);
                         r.doc.anchor = pos;
                         r.doc.cursor = pos + '\u{fffc}'.len_utf8();
-                        if matches!(r.doc.objects.get(&pos), Some(Node::Group(..))) {
+                        if matches!(
+                            r.doc.objects.get(&pos),
+                            Some(Node::Group(model::reading::Block::Table, _, _))
+                        ) {
                             edit_panel(r, Some(pos), false, w, cx);
                         }
                         cx.notify();

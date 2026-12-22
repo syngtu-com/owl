@@ -95,7 +95,17 @@ impl TextBlock {
     pub fn new(owner: Entity<Owl>, doc: &Document, range: Range<usize>, align: Align) -> Self {
         let mut pieces = vec![];
         let mut add = |r: Range<usize>| {
-            for (range, font) in doc.styles(r) {
+            for (range, mut font) in doc.styles(r) {
+                if doc.markdown {
+                    font.family = Some(model::reading::Family::Mono);
+                    let s = &doc.text[range.clone()];
+                    if s.starts_with('#') {
+                        font.color = 0x215ba3;
+                        font.bold = true;
+                    } else if s.starts_with("> ") || s.starts_with("```") {
+                        font.color = 0x167263;
+                    }
+                }
                 pieces.push(Piece {
                     value: doc.text[range.clone()].into(),
                     font,
@@ -127,7 +137,11 @@ impl TextBlock {
             let placeholder = doc.text.is_empty();
             pieces.push(Piece {
                 value: if placeholder {
-                    "撰写邮件…".into()
+                    if doc.markdown {
+                        "输入 Markdown，例如  ## 标题  或  **加粗**".into()
+                    } else {
+                        "撰写邮件…".into()
+                    }
                 } else {
                     String::new()
                 },

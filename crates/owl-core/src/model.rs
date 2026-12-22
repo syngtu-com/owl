@@ -414,6 +414,9 @@ pub struct Mail {
     /// 仅供阅读。旧缓存为 None，回复、搜索和模型继续使用 body。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<Arc<reading::Body>>,
+    /// 仅本机草稿保留源文档。SMTP 编码只读取渲染结果和用户选择的附件。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<Arc<reading::MarkdownDraft>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security: Option<crate::safety::Findings>,
     #[serde(default)]

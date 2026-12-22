@@ -17,3 +17,4 @@ chrono.workspace = true
 uuid.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
+markdown = "=1.0.0"

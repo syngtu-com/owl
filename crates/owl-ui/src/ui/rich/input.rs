@@ -78,6 +78,12 @@ impl Rich {
         let end = || d.text[pos..].find('\n').map_or(d.text.len(), |i| i + pos);
         let r = d.selection();
         match key {
+            "b" | "i" | "u" if command && d.markdown => {
+                if key != "u" {
+                    let marker = if key == "b" { "**" } else { "*" };
+                    self.insert_snippet(marker, "文字", marker, false);
+                }
+            }
             "b" if command => self.format(|f| f.bold = !f.bold, w, cx),
             "i" if command => self.format(|f| f.italic = !f.italic, w, cx),
             "u" if command => self.format(|f| f.underline = !f.underline, w, cx),
@@ -218,6 +224,7 @@ impl EntityInputHandler for Owl {
     ) {
         if let Some(e) = &mut self.editor
             && e.rich.panel.is_none()
+            && e.rich.preview.is_none()
             && !self.busy
         {
             e.rich.input(r, s, false, None);
@@ -235,6 +242,7 @@ impl EntityInputHandler for Owl {
     ) {
         if let Some(e) = &mut self.editor
             && e.rich.panel.is_none()
+            && e.rich.preview.is_none()
             && !self.busy
         {
             e.rich.input(r, s, true, select);
@@ -243,7 +251,12 @@ impl EntityInputHandler for Owl {
         }
     }
     fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.editor.as_ref().is_none_or(|e| e.rich.panel.is_some()) {
+        if self.busy
+            || self
+                .editor
+                .as_ref()
+                .is_none_or(|e| e.rich.panel.is_some() || e.rich.preview.is_some())
+        {
             return;
         }
         if let Some(image) = item.entries().iter().find_map(|entry| match entry {

@@ -1,6 +1,6 @@
 {
   "files": {
-    "Cargo.lock": "fe6ff04e30a3db0dfbb2594ff3339e1fb51b4d6bb4d223a38cd7d0ab147486ee",
+    "Cargo.lock": "87267eddda8d757bf3065b9c57d0599dd85b79fc34d44ec6373d0ef88e577741",
     "Cargo.toml": "ba45dc7f36cc9c6acc44fd04ed31d9ec0134a2d8d9878528e9315ceb18d160a3",
     "THIRD_PARTY_LICENSES.txt": "0d08086ef7c6919b7750ffcb93de8652a9f0f06aad7551342cab361f95f594d1",
     "crates/owl-ai/Cargo.toml": "d203be6a445acb3a76c6b3f6b9a2fac79fea5012e41e5d8e286c84642bdcd8c9",
@@ -18,7 +18,7 @@
     "crates/owl-storage/Cargo.toml": "e55ac608261afc30c27997d67c7038ee947b37d7b3078dace479f981dbed4d07",
     "crates/owl-tasks/Cargo.toml": "0998915bacb46d20b0fec597f49bdead311345d542c4e00a37f383e879097cef",
     "crates/owl-tools/Cargo.toml": "1fb2791a8f2e9efddfb7ed9923bffbefe2c7c7622b0688635a4b6024bfae7547",
-    "crates/owl-ui/Cargo.toml": "adfc5ac905b8059aa2f988f2bda2b4fa20a635774458afaba52021af54c671c2",
+    "crates/owl-ui/Cargo.toml": "7cd3087f8811cb5096932de99cfe9288da7fd926cbf5e3e3d0ec7cdc7bde6c17",
     "crates/owl-workflow/Cargo.toml": "b0e0137519a10f3aef01d31c5b14c1095cd27a9f908c666dd1e8480055141a59",
     "scripts/licenses.py": "6abc7fc03d489f0f311114f040bdd0e2074ba147b43226cecccc34b2cf243d70",
     "third-party/LICENSE-APACHE-2.0": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",

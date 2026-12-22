@@ -1086,6 +1086,7 @@ impl Owl {
             .child(
                 bar()
                     .child(heading("写邮件"))
+                    .child(self.writer_modes(&editor.rich, cx))
                     .child(spacer())
                     .child(self.button("add", G::Paperclip, "添加附件", A::Attach, cx))
                     .child(self.button("save", G::Save, "存草稿", A::Save, cx))
