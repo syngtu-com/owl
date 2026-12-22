@@ -447,7 +447,11 @@ impl Owl {
                 A::Link(crate::ui::link::LinkAction::Show(i)),
                 cx,
             )
-            .tooltip("选择哪些本地操作同步到邮箱服务商")
+            .tooltip(if protocol::simulated(&self.profiles.accounts[i]) {
+                "可查看联动设置，离线模拟邮箱不会写回服务商"
+            } else {
+                "选择哪些本地操作同步到邮箱服务商"
+            })
             .when(linked, |b| b.bg(rgb(HOVER)));
         h_flex()
             .items_center()
@@ -492,7 +496,11 @@ impl Owl {
                     ),
             )
             .child(text(
-                "已启用的邮箱会合并显示，每 5 分钟自动同步。停用后保留本地邮件和登录凭据。",
+                if self.only_simulated() {
+                    "当前启用的都是离线模拟邮箱，仅使用本地邮件，不会同步或向外投递。"
+                } else {
+                    "已启用的邮箱会合并显示，已登录的邮箱每 5 分钟自动同步。停用后保留本地邮件和登录凭据。"
+                },
                 13.,
                 SUB,
             ));

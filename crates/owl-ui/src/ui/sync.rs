@@ -43,9 +43,7 @@ impl Owl {
             .filter_map(|(_, a)| Some((a.clone(), self.profiles.vault.get(&a.key())?.clone())))
             .collect::<Vec<_>>();
         if manual && targets.is_empty() {
-            if self.profiles.enabled().all(|(_, a)| protocol::simulated(a))
-                && self.profiles.current().is_some()
-            {
+            if self.only_simulated() {
                 self.status = "离线邮箱仅使用本地邮件，无需同步".into();
                 return;
             }

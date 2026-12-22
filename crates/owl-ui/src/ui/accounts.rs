@@ -42,20 +42,36 @@ pub(super) enum Page {
     Remove(usize),
 }
 impl Owl {
+    pub(super) fn only_simulated(&self) -> bool {
+        self.profiles.current().is_some()
+            && self.profiles.enabled().all(|(_, a)| protocol::simulated(a))
+    }
+
     pub(super) fn mailbox_status(&self) -> String {
+        let cadence = if self.only_simulated() {
+            "离线模拟 · 仅本机"
+        } else if self.profiles.enabled().any(|(_, a)| protocol::simulated(a)) {
+            "仅已登录的非模拟邮箱自动同步"
+        } else {
+            "每 5 分钟同步"
+        };
         if self.profiles.unified && !self.profiles.all_selected() {
             format!(
-                "已选 {} / {} 个邮箱 · 每 5 分钟同步",
+                "已选 {} / {} 个邮箱 · {cadence}",
                 self.profiles.visible_count(),
                 self.profiles.enabled().count()
             )
         } else if self.profiles.unified {
             format!(
-                "全部邮箱 · 已启用 {} 个 · 每 5 分钟同步",
+                "全部邮箱 · 已启用 {} 个 · {cadence}",
                 self.profiles.enabled().count()
             )
         } else if let Some(current) = self.profiles.current() {
-            current.email.clone()
+            if protocol::simulated(current) {
+                format!("{} · 离线模拟 · 仅本机", current.email)
+            } else {
+                current.email.clone()
+            }
         } else if self.profiles.accounts.is_empty() {
             "请先添加邮箱".into()
         } else {

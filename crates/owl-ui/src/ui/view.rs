@@ -307,8 +307,24 @@ impl Owl {
                         )
                     })
                     .when(!editing, |el| {
-                        el.child(self.tool("sync", G::RefreshCw, "同步所有已启用邮箱", A::Sync, cx))
-                            .child(self.tool("settings", G::Settings, "设置", A::Settings, cx))
+                        el.child(self.tool(
+                            "sync",
+                            G::RefreshCw,
+                            if self.only_simulated() {
+                                "离线模拟邮箱无需同步"
+                            } else {
+                                "同步已启用并登录的邮箱"
+                            },
+                            A::Sync,
+                            cx,
+                        ))
+                        .child(self.tool(
+                            "settings",
+                            G::Settings,
+                            "设置",
+                            A::Settings,
+                            cx,
+                        ))
                     }),
             )
     }
