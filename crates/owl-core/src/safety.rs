@@ -1,4 +1,5 @@
 //! 离线分析所用的结构特征。只解析字符串，不解析 DNS、不发起请求。
+pub mod content;
 use crate::model::Mail;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -49,6 +50,8 @@ impl Risk {
 pub struct Findings {
     pub risks: BTreeSet<Risk>,
     pub remote_images: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<content::Item>,
     // 旧缓存只有本机检测，升级时沿用结果。
     #[serde(default = "legacy_local")]
     pub local: bool,

@@ -256,7 +256,8 @@ pub struct Owl {
     profiles: Profiles,
     reports: HashMap<Account, Result<String, String>>,
     jobs: HashMap<Account, Arc<AtomicBool>>,
-    remote_images: Option<view::RemotePanel>,
+    content_preview: Option<view::Preview>,
+    content_book: Option<crate::store::content::Book>,
     mails: Vec<Mail>,
     folder: Folder,
     selected: Option<usize>,
@@ -323,6 +324,7 @@ impl Owl {
         let planner = db.planner().blocking_recv().ok().and_then(|r| r.ok());
         let planner_failed = planner.is_none();
         let ai = Assistant::load(&db);
+        let content_book = db.content_book().blocking_recv().ok().and_then(Result::ok);
         let load_failed = ai.is_err();
         let mut this = Self {
             extensions,
@@ -337,7 +339,8 @@ impl Owl {
             runtime,
             profiles,
             jobs: HashMap::new(),
-            remote_images: None,
+            content_preview: None,
+            content_book,
             reports: HashMap::new(),
             mails,
             folder: Folder::Inbox,
@@ -971,6 +974,10 @@ impl Owl {
                 let Some(i) = self.selected else { return };
                 let m = &self.mails[i];
                 match action {
+                    Download(idx) if owl_app::safety::executable(&m.files[idx].name) => {
+                        self.expand_content(i, cx);
+                        self.status = "风险附件需在受限内容中确认保存，Owl 不会运行附件。".into();
+                    }
                     Download(idx) => self.download(m.files[idx].clone(), cx),
                     Copy => {
                         cx.write_to_clipboard(ClipboardItem::new_string(

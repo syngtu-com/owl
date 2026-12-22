@@ -127,6 +127,7 @@ impl Owl {
                                         .position(|m| m.owner == old.owner && m.id == old.id)
                                 });
                                 this.mails = change.mails;
+                                this.refresh_content(cx);
                                 this.refresh_reviews(cx);
                                 if keep.is_some() {
                                     this.selected = keep

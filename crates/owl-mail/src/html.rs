@@ -3,7 +3,10 @@ use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, EndTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
 };
 use mail_parser::{Message, PartType};
-use owl_core::safety::{Findings, Risk};
+use owl_core::safety::{
+    Findings, Risk,
+    content::{self, Item, Kind, Link},
+};
 
 #[derive(Default)]
 struct Collector {
@@ -17,7 +20,7 @@ impl Collector {
             self.facts.anchor(&host, &label);
         }
     }
-    fn image(&mut self, value: &str) {
+    fn image(&mut self, value: &str, hidden: bool) {
         let s = value.trim();
         if s.starts_with("//")
             || ["https:", "http:"].iter().any(|prefix| {
@@ -26,8 +29,18 @@ impl Collector {
             })
         {
             self.facts.remote_images = true;
+            let kind = if hidden || content::tracking_path(s) {
+                Kind::Tracker
+            } else {
+                Kind::Image
+            };
+            Item::group(
+                &mut self.facts.resources,
+                kind,
+                &content::domain(s).unwrap_or_default(),
+            );
             if let Some(sources) = &mut self.sources {
-                sources.add(s);
+                sources.add(kind, s);
             }
         }
         if !s
@@ -60,19 +73,42 @@ impl TokenSink for Collector {
                 if matches!(name, "script" | "iframe" | "object" | "embed" | "form") {
                     self.facts.risks.insert(Risk::Active);
                 }
+                let tiny = |key: &str| {
+                    tag.attrs.iter().any(|a| {
+                        a.name.local.as_ref() == key
+                            && matches!(a.value.trim().trim_end_matches("px"), "0" | "1")
+                    })
+                };
+                let hidden = (tiny("width") && tiny("height"))
+                    || tag.attrs.iter().any(|a| {
+                        if a.name.local.as_ref() != "style" {
+                            return false;
+                        }
+                        let style = a.value.to_ascii_lowercase().replace([' ', '\t', '\n'], "");
+                        style.contains("display:none")
+                            || style.contains("visibility:hidden")
+                            || (style.contains("width:1px") && style.contains("height:1px"))
+                    });
                 for a in tag.attrs {
                     let v = a.value.as_ref();
                     match (name, a.name.local.as_ref()) {
                         ("a", "href") => {
+                            if let Some(src) = &mut self.sources
+                                && src.links.len() < 64
+                                && let Some(l) = Link::inspect(v)
+                                && !src.links.contains(&l)
+                            {
+                                src.links.push(l);
+                            }
                             self.anchor = self.facts.link(v).map(|h| (h, String::new()))
                         }
                         ("img" | "image" | "input", "src" | "href") | (_, "background") => {
-                            self.image(v)
+                            self.image(v, hidden)
                         }
                         ("img" | "source", "srcset") => {
                             for part in v.split(',') {
                                 if let Some(url) = part.split_whitespace().next() {
-                                    self.image(url);
+                                    self.image(url, hidden);
                                 }
                             }
                         }
@@ -159,4 +195,20 @@ mod tests {
         let m=decode(b"Content-Type: text/html\r\n\r\n<img src='cid:one'><a href='https://example.com/a'>https://example.com</a>").unwrap();
         assert!(m.html_signals.is_none());
     }
+}
+
+#[test]
+fn pixels_never_share_authorization_with_ordinary_images() {
+    let raw=b"Content-Type: text/html\r\n\r\n<img src='https://i.example/a'><img src='https://i.example/b?uid=123' width='1' height='1'><img src='https://i.example/beacon.gif'><img src='https://i.example/a' style='display:none'><a href='https://a.example/login'>b.example</a>";
+    let msg = mail_parser::MessageParser::default().parse(raw).unwrap();
+    let facts = signals(&msg).unwrap();
+    assert_eq!(facts.resources.len(), 2);
+    assert!(!format!("{facts:?}").contains("uid="));
+    let src = sources(&msg);
+    assert_eq!(src.domains(Kind::Image).count(), 0);
+    assert_eq!(
+        src.domains(Kind::Tracker).collect::<Vec<_>>(),
+        [("i.example", 3)]
+    );
+    assert_eq!(src.links.len(), 1);
 }

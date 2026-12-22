@@ -1,4 +1,5 @@
 use super::*;
+use owl_app::safety::content::{Decision, Kind};
 use owl_app::safety::{RiskReview, SenderRule, SenderRules};
 use std::collections::HashSet;
 
@@ -6,16 +7,27 @@ use std::collections::HashSet;
 pub(super) enum Tab {
     Risk,
     Acknowledged,
-    Remote,
+    Restored,
+    Content,
     History,
     Lists,
     Stats,
+}
+impl Tab {
+    pub fn risk(self) -> bool {
+        matches!(self, Self::Risk | Self::Acknowledged | Self::Restored)
+    }
 }
 #[derive(Clone, Copy)]
 pub(super) enum GuardAction {
     Open,
     Tab(Tab),
     More,
+    Kind(Option<Kind>),
+    State(Option<Decision>),
+    Grants(bool),
+    Events(bool),
+    Details(usize),
     View(usize),
     Review(usize),
     Confirm,
@@ -30,6 +42,10 @@ pub(super) type MailKey = (String, String);
 pub(super) struct Guard {
     pub selected: HashSet<MailKey>,
     pub tab: Tab,
+    pub kind: Option<Kind>,
+    pub state: Option<Decision>,
+    pub grants: bool,
+    pub events: bool,
     pub input: Field,
     pub query: Field,
     pub rules: Option<SenderRules>,
@@ -196,13 +212,22 @@ impl Owl {
         use GuardAction as G;
         if matches!(op, G::Open) {
             self.dismiss_assistant(cx);
+            self.refresh_content(cx);
             let input = field("邮箱地址或域名，例如 example.com", "", w, cx);
-            let query = field("搜索主题、发件地址或风险原因", "", w, cx);
+            let query = field("搜索主题、发件人、域名或风险原因", "", w, cx);
             cx.subscribe(&query, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change)
                     && let Some(Page::Guard(g)) = &mut this.page
                 {
                     g.reset_scope();
+                    if !g.query.read(cx).value().is_empty()
+                        || !this
+                            .content_preview
+                            .as_ref()
+                            .is_some_and(|p| p.opened_from_risk)
+                    {
+                        this.content_preview = None;
+                    }
                     cx.notify();
                 }
             })
@@ -210,6 +235,10 @@ impl Owl {
             let key = input.entity_id();
             self.page = Some(Page::Guard(Guard {
                 tab: Tab::Risk,
+                kind: None,
+                state: None,
+                grants: false,
+                events: false,
                 selected: HashSet::new(),
                 input,
                 query,
@@ -242,12 +271,45 @@ impl Owl {
         let Some(Page::Guard(p)) = &mut self.page else {
             return;
         };
+        if !matches!(op, G::More) {
+            self.content_preview = None;
+        }
         p.message.clear();
         match op {
             G::Open => {}
             G::Tab(tab) => {
+                if p.tab != tab {
+                    p.query.update(cx, |q, cx| q.set_value("", w, cx));
+                }
                 p.tab = tab;
                 p.reset_scope();
+            }
+            G::Kind(k) => {
+                p.kind = k;
+                p.reset_scope();
+            }
+            G::State(s) => {
+                p.state = s;
+                p.reset_scope();
+            }
+            G::Grants(value) => {
+                p.grants = value;
+                p.reset_scope();
+            }
+            G::Events(value) => {
+                p.events = value;
+                p.reset_scope();
+            }
+            G::Details(i) => {
+                p.tab = Tab::Content;
+                p.kind = None;
+                p.state = None;
+                p.reset_scope();
+                p.query.update(cx, |q, cx| q.set_value("", w, cx));
+                self.expand_content(i, cx);
+                if let Some(entry) = &mut self.content_preview {
+                    entry.opened_from_risk = true;
+                }
             }
             G::Filter(i) => {
                 p.filter = i;
@@ -296,6 +358,7 @@ impl Owl {
                     p.input
                         .update(cx, |f, cx| f.set_value(mail.from.clone(), w, cx));
                     p.tab = Tab::Lists;
+                    p.grants = false;
                     p.reset_scope();
                 }
             }

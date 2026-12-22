@@ -3,7 +3,10 @@ use super::{Account, MAX_BYTES, MailAuth, connect_imap, html, login};
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, Limits};
 use mail_parser::MessageParser;
-use owl_core::link::Location;
+use owl_core::{
+    link::Location,
+    safety::content::{Kind, Link},
+};
 use reqwest::{Client, Url};
 use std::{collections::BTreeMap, io::Cursor, net::IpAddr, time::Duration};
 use tokio::time::timeout;
@@ -13,14 +16,15 @@ const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Sources {
-    urls: BTreeMap<String, Vec<Url>>,
+    urls: BTreeMap<(Kind, String), Vec<Url>>,
+    pub links: Vec<Link>,
     total: usize,
     pub omitted: bool,
 }
 
 impl Sources {
-    pub(super) fn add(&mut self, raw: &str) {
-        if self.total >= MAX_IMAGES || raw.len() > 4096 {
+    pub(super) fn add(&mut self, kind: Kind, raw: &str) {
+        if raw.len() > 4096 {
             self.omitted = true;
             return;
         }
@@ -57,23 +61,46 @@ impl Sources {
             self.omitted = true;
             return;
         }
-        let group = self.urls.entry(domain.to_owned()).or_default();
+        let key = (kind, domain.to_owned());
+        // 同一地址既是普通图又被标为追踪时，按更严格的追踪分组处理。
         url.set_fragment(None);
+        if kind == Kind::Tracker {
+            if let Some(images) = self.urls.get_mut(&(Kind::Image, key.1.clone())) {
+                let before = images.len();
+                images.retain(|u| u != &url);
+                self.total -= before - images.len();
+            }
+        } else if self
+            .urls
+            .get(&(Kind::Tracker, key.1.clone()))
+            .is_some_and(|v| v.contains(&url))
+        {
+            return;
+        }
+        if self.total >= MAX_IMAGES {
+            self.omitted = true;
+            return;
+        }
+        let group = self.urls.entry(key).or_default();
         if !group.contains(&url) {
             group.push(url);
             self.total += 1;
         }
     }
 
-    pub fn domains(&self) -> impl Iterator<Item = (&str, usize)> {
+    pub fn domains(&self, kind: Kind) -> impl Iterator<Item = (&str, usize)> {
         self.urls
             .iter()
-            .map(|(host, urls)| (host.as_str(), urls.len()))
+            .filter(move |((k, _), urls)| *k == kind && !urls.is_empty())
+            .map(|((_, host), urls)| (host.as_str(), urls.len()))
     }
 
     /// 每一次操作只访问一个经用户确认的来源，返回静态 PNG，不让渲染层访问 URL。
-    pub async fn load(&self, domain: &str) -> Result<Vec<Vec<u8>>> {
-        let urls = self.urls.get(domain).context("未找到该来源")?;
+    pub async fn load(&self, kind: Kind, domain: &str) -> Result<Vec<Vec<u8>>> {
+        let urls = self
+            .urls
+            .get(&(kind, domain.to_owned()))
+            .context("未找到该来源")?;
         let client = timeout(Duration::from_secs(5), client_for(domain)).await??;
         let mut pictures = Vec::new();
         let limit = tokio::time::Instant::now() + Duration::from_secs(25);
@@ -243,9 +270,9 @@ mod tests {
             "file:///x",
             "https://[::1]/x",
         ] {
-            sources.add(raw);
+            sources.add(Kind::Image, raw);
         }
-        assert_eq!(sources.domains().count(), 0);
+        assert_eq!(sources.domains(Kind::Image).count(), 0);
         for addr in [
             "0.0.0.0",
             "10.2.3.4",
@@ -263,14 +290,14 @@ mod tests {
             assert!(!public_ip(addr.parse().unwrap()), "{addr}");
         }
         assert!(public_ip("1.1.1.1".parse().unwrap()));
-        sources.add("//cdn.example.com/a");
-        sources.add("https://cdn.example.com/a#fragment");
+        sources.add(Kind::Image, "//cdn.example.com/a");
+        sources.add(Kind::Image, "https://cdn.example.com/a#fragment");
         assert_eq!(
-            sources.domains().collect::<Vec<_>>(),
+            sources.domains(Kind::Image).collect::<Vec<_>>(),
             [("cdn.example.com", 1)]
         );
         for i in 0..30 {
-            sources.add(&format!("https://img.example/{i}"));
+            sources.add(Kind::Image, &format!("https://img.example/{i}"));
         }
         assert_eq!(sources.total, MAX_IMAGES);
         assert!(sources.omitted);

@@ -5,16 +5,17 @@ mod automation;
 mod chat_mail;
 mod dock;
 use dock::Dock;
+mod content;
+mod content_preview;
 mod execution;
 mod history;
 mod link_settings;
 mod mail_icons;
 mod permissions;
 mod protection;
-mod remote_images;
 mod runtime_logs;
 mod security_center;
-pub(super) use remote_images::RemotePanel;
+pub(super) use content_preview::Preview;
 mod settings;
 mod storage;
 mod tasks;
@@ -1051,7 +1052,7 @@ impl Owl {
                         .child(self.button("manage-risk",G::ShieldAlert,"安全中心",A::Guard(GuardAction::Open),cx))
                         .child(self.acknowledge_button("reader-ack",m,cx))))
             })
-            .when(m.has_remote_images(), |e| e.child(self.remote_controls(i, m, cx)))
+            .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
             .child(line())
             .child(
                 text(m.display_body().into_owned(), 14.5, 0xe8e8ea)
@@ -1137,7 +1138,7 @@ impl Owl {
 }
 impl Render for Owl {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.retain_remote_preview();
+        self.retain_content_preview();
         let width = f32::from(w.viewport_size().width);
         let chat = self
             .ai

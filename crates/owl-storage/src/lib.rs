@@ -7,6 +7,7 @@ use tokio::sync::oneshot;
 
 pub mod approvals;
 pub mod chats;
+pub mod content;
 pub mod diagnostics;
 use diagnostics::{Event as LogEvent, Journal};
 pub mod jobs;
@@ -58,6 +59,7 @@ impl Store {
             include_str!("../../../migrations/007.sql"),
             include_str!("../../../migrations/008.sql"),
             include_str!("../../../migrations/009.sql"),
+            include_str!("../../../migrations/010.sql"),
         ];
         let version =
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? as usize;

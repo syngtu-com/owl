@@ -18,6 +18,10 @@ pub use reports::*;
 
 /// 风险策略只读取本机检测特征，只能追加限制，不能授予操作权限。
 pub trait EnterpriseProtection: Send + Sync {
+    /// 只接收类别，不能授予访问权或读取内容。
+    fn blocks_content(&self, _kind: owl_core::safety::content::Kind) -> bool {
+        false
+    }
     fn restrict(&self, findings: &owl_core::safety::Findings) -> bool;
 }
 /// 仅接收规则与触发来源，不能授予用户未开放的权限，也不接触邮件内容。

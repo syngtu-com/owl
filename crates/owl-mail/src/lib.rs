@@ -581,7 +581,9 @@ mod tests {
             if let Ok(sources) = result {
                 assert!(commands.contains("UID FETCH 103 (UID BODY.PEEK[])"));
                 assert_eq!(
-                    sources.domains().collect::<Vec<_>>(),
+                    sources
+                        .domains(owl_core::safety::content::Kind::Image)
+                        .collect::<Vec<_>>(),
                     [("cdn.example.com", 2), ("photo.example.com", 1)]
                 );
                 assert!(sources.omitted);

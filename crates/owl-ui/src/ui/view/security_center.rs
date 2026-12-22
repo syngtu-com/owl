@@ -3,6 +3,7 @@ use crate::ui::guard::MailKey;
 use crate::ui::guard::{Guard, GuardAction as Act, Tab};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use owl_app::safety::content::{Kind, inventory};
 use owl_app::{
     ai::RuleId,
     safety::{RiskReview, SenderRule, Stage},
@@ -171,18 +172,17 @@ impl Owl {
         mails.sort_by_key(|(_, m, _)| std::cmp::Reverse(m.time));
         let risk = mails.iter().filter(|(_, _, s)| s.needs_review()).count();
         let restored = mails.iter().filter(|(_, _, s)| s.released).count();
-        let remote = self
-            .mails
+        let contents = self.content_rows(owner.as_deref());
+        let acknowledged = mails
             .iter()
-            .filter(|m| owner.as_ref().is_none_or(|s| s == &m.owner) && m.has_remote_images())
+            .filter(|(_, _, s)| s.blocked() && s.acknowledged_at.is_some())
             .count();
         let mut tabs = h_flex().gap_1().flex_wrap();
         for (i, (tab, name)) in [
             (Tab::Risk, "风险邮件"),
-            (Tab::Acknowledged, "已知晓"),
-            (Tab::Remote, "远程图片"),
+            (Tab::Content, "受限内容"),
             (Tab::History, "拦截记录"),
-            (Tab::Lists, "黑白名单"),
+            (Tab::Lists, "信任管理"),
             (Tab::Stats, "安全统计"),
         ]
         .into_iter()
@@ -195,7 +195,9 @@ impl Owl {
                     .h(px(30.))
                     .px_3()
                     .accessibility_label(name)
-                    .when(p.tab == tab, |b| b.primary())
+                    .when(p.tab == tab || (p.tab.risk() && tab == Tab::Risk), |b| {
+                        b.primary()
+                    })
                     .child(name)
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(action(Act::Tab(tab)), w, cx)),
@@ -229,18 +231,71 @@ impl Owl {
                     .items_stretch()
                     .child(card("已检测邮件", mails.len(), TEXT))
                     .child(card("待复核", risk, if risk > 0 { ALERT } else { TEXT }))
-                    .child(card("远程图片拦截", remote, BLUE))
+                    .child(card("含受限内容", contents.len(), BLUE))
                     .child(card("已恢复", restored, OK)),
             )
             .child(tabs);
-        if !p.message.is_empty() {
+        if !p.message.is_empty() && !p.tab.risk() {
             page = page.child(hint_box(p.message.clone()));
         }
-        if p.tab == Tab::Remote {
-            return page.child(self.remote_list(p, owner.as_deref(), cx));
+        if self.content_book.is_none() {
+            page = page.child(hint_box(
+                "内容授权不可用，已暂停访问。请检查本地存储后重新打开安全中心。",
+            ));
+        }
+        if p.tab.risk() {
+            page = page.child(self.guard_choices(
+                "risk-status",
+                vec![
+                    (
+                        format!("待复核  {risk}"),
+                        p.tab == Tab::Risk,
+                        Act::Tab(Tab::Risk),
+                    ),
+                    (
+                        format!("已知晓  {acknowledged}"),
+                        p.tab == Tab::Acknowledged,
+                        Act::Tab(Tab::Acknowledged),
+                    ),
+                    (
+                        format!("已恢复  {restored}"),
+                        p.tab == Tab::Restored,
+                        Act::Tab(Tab::Restored),
+                    ),
+                ],
+                cx,
+            ));
+        }
+        if p.tab == Tab::Content {
+            return page.child(self.content_list(p, contents, cx));
+        }
+        if p.tab == Tab::History {
+            page = page.child(self.guard_choices(
+                "guard-history",
+                vec![
+                    ("风险拦截".into(), !p.events, Act::Events(false)),
+                    ("内容操作".into(), p.events, Act::Events(true)),
+                ],
+                cx,
+            ));
+            if p.events {
+                return page.child(self.content_history(p, owner.as_deref(), cx));
+            }
         }
         if p.tab == Tab::Lists {
-            return page.child(self.sender_lists(p, cx));
+            page = page.child(self.guard_choices(
+                "guard-trust",
+                vec![
+                    ("黑白名单".into(), !p.grants, Act::Grants(false)),
+                    ("内容授权".into(), p.grants, Act::Grants(true)),
+                ],
+                cx,
+            ));
+            return page.child(if p.grants {
+                self.content_rules(p, cx)
+            } else {
+                self.sender_lists(p, cx)
+            });
         }
         if p.tab == Tab::Stats {
             let mut panel = surface()
@@ -294,6 +349,35 @@ impl Owl {
                         .child(text(format!("{n} 封"), 12., TEXT).w(px(60.)).text_right()),
                 );
             }
+            panel = panel
+                .child(line())
+                .child(text("受限内容 · 按邮件计数", 14., TEXT));
+            for k in Kind::ALL {
+                let count = contents
+                    .iter()
+                    .filter(|(_, items)| items.iter().any(|i| i.kind == k))
+                    .count();
+                let allowed = contents
+                    .iter()
+                    .filter(|(idx, items)| {
+                        items.iter().any(|i| {
+                            i.kind == k
+                                && self.content_decision(&self.mails[*idx], i)
+                                    == owl_app::safety::content::Decision::Allow
+                        })
+                    })
+                    .count();
+                panel = panel.child(
+                    h_flex()
+                        .gap_2()
+                        .child(text(k.label(), 13., SUB).flex_1())
+                        .child(text(
+                            format!("{count} 封   ·   含已授权来源 {allowed} 封"),
+                            12.,
+                            TEXT,
+                        )),
+                );
+            }
             let mut groups = std::collections::BTreeMap::new();
             for (_, _, s) in &mails {
                 if s.needs_review() {
@@ -342,6 +426,10 @@ impl Owl {
                 if f.needs_review() {
                     rows.push((m.time, i, None));
                 }
+            } else if p.tab == Tab::Restored {
+                if f.released {
+                    rows.push((f.history.last().map_or(m.time, |e| e.at), i, None));
+                }
             } else if p.tab == Tab::Acknowledged {
                 if let Some(at) = f.acknowledged_at.filter(|_| f.blocked()) {
                     rows.push((at, i, None));
@@ -365,7 +453,7 @@ impl Owl {
                 }
             }
         }
-        if matches!(p.tab, Tab::History | Tab::Acknowledged) {
+        if matches!(p.tab, Tab::History | Tab::Acknowledged | Tab::Restored) {
             rows.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
         }
         page = page.child(
@@ -388,6 +476,8 @@ impl Owl {
                             "暂无拦截记录"
                         } else if p.tab == Tab::Acknowledged {
                             "暂无已知晓的邮件"
+                        } else if p.tab == Tab::Restored {
+                            "暂无已恢复的邮件"
                         } else {
                             "暂无待复核的邮件"
                         },
@@ -418,13 +508,17 @@ impl Owl {
                             "待复核"
                         } else if p.tab == Tab::Acknowledged {
                             "已知晓 · 仍拦截"
+                        } else if p.tab == Tab::Restored {
+                            "已恢复"
                         } else {
                             "历史检测"
                         }
                     },
                     |e| e.stage.label(),
                 );
-                let color = if p.tab == Tab::Acknowledged {
+                let color = if p.tab == Tab::Restored {
+                    OK
+                } else if p.tab == Tab::Acknowledged {
                     SUB
                 } else if event.map_or(f.blocked(), |e| e.stopped) {
                     ALERT
@@ -501,16 +595,16 @@ impl Owl {
                                     .tooltip("将发件地址填入黑白名单"),
                                 )
                             })
-                            .when(f.remote_images && p.tab == Tab::History, |el| {
+                            .when(!inventory(m).is_empty(), |el| {
                                 el.child(self.button(
                                     ("guard-remote", idx),
                                     G::ShieldCheck,
-                                    "远程图片",
-                                    action(Act::Tab(Tab::Remote)),
+                                    "受限内容",
+                                    action(Act::Details(i)),
                                     cx,
                                 ))
                             })
-                            .when(p.tab != Tab::History, |el| {
+                            .when(selectable, |el| {
                                 el.child(self.acknowledge_button(("guard-ack", idx), m, cx))
                             })
                             .when(!f.risks.is_empty(), |el| {
@@ -560,6 +654,9 @@ impl Owl {
                     cx,
                 ))
             });
+        }
+        if !p.message.is_empty() && p.tab.risk() {
+            page = page.child(hint_box(p.message.clone()));
         }
         let mut status = h_flex().flex_wrap().gap_3();
         for (r, name) in [

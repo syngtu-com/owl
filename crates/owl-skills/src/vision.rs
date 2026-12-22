@@ -29,6 +29,20 @@ fn recognize(_: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     None
 }
 
+/// 用户在本机明确要求查看二维码时重新解析，不持久化原文。
+pub fn preview_codes(bytes: &[u8]) -> Option<Vec<String>> {
+    if bytes.len() > 5 * 1024 * 1024 {
+        return None;
+    }
+    recognize(bytes).map(|(codes, _)| {
+        codes
+            .into_iter()
+            .take(12)
+            .filter(|s| s.len() <= 4096)
+            .collect()
+    })
+}
+
 pub fn inspect(bytes: &[u8]) -> Findings {
     let mut f = Findings::default();
     if let Some((codes, text)) = recognize(bytes) {
