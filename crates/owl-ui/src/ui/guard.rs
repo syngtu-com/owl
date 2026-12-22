@@ -39,6 +39,30 @@ pub(super) enum GuardAction {
 }
 
 pub(super) type MailKey = (String, String);
+/// 只防止同封邮件重复提交。这里不使用窗口的 busy，避免本地写入让整页控件闪灰。
+#[derive(Default)]
+pub(super) struct ReviewWrites(HashSet<MailKey>);
+
+impl ReviewWrites {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn begin(&mut self, keys: &HashSet<MailKey>) -> bool {
+        if keys.is_empty() || !keys.is_disjoint(&self.0) {
+            return false;
+        }
+        self.0.extend(keys.iter().cloned());
+        true
+    }
+
+    fn finish(&mut self, keys: &HashSet<MailKey>) {
+        for key in keys {
+            self.0.remove(key);
+        }
+    }
+}
+
 pub(super) struct Guard {
     pub selected: HashSet<MailKey>,
     pub tab: Tab,
@@ -90,64 +114,12 @@ impl Owl {
             Tab::Acknowledged => RiskReview::Reopen,
             _ => return,
         };
-        if self.busy {
-            return;
-        }
-        let selected: HashSet<_> = scope
+        let selected = scope
             .iter()
             .filter(|key| p.selected.contains(*key))
-            .map(|(owner, id)| (owner.as_str(), id.as_str()))
+            .cloned()
             .collect();
-        if selected.is_empty() {
-            return;
-        }
-        let targets: Vec<_> = self
-            .mails
-            .iter()
-            .filter(|m| selected.contains(&(m.owner.as_str(), m.id.as_str())))
-            .collect();
-        if targets.len() != selected.len() {
-            p.reset_scope();
-            p.message = "列表已变化，请重新选择。".into();
-            cx.notify();
-            return;
-        }
-        let task = self.db.review_security_batch(&targets, action);
-        self.busy = true;
-        p.pending = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                let note = if let Ok(Ok(mut changed)) = result {
-                    let count = changed.len();
-                    for mail in &mut this.mails {
-                        if mail.restricted()
-                            && let Some(f) = changed.remove(&(mail.owner.clone(), mail.id.clone()))
-                        {
-                            mail.security = Some(f);
-                        }
-                    }
-                    if let Some(Page::Guard(p)) = &mut this.page {
-                        p.selected.clear();
-                    }
-                    if action == RiskReview::Acknowledge {
-                        format!("已将 {count} 封邮件标为已知晓，仍保留防护。")
-                    } else {
-                        format!("已将 {count} 封邮件移回待复核列表。")
-                    }
-                } else {
-                    "风险状态已变化或保存失败，整批未更改。请重新核对。".to_string()
-                };
-                this.status = note.clone();
-                if let Some(Page::Guard(p)) = &mut this.page {
-                    p.message = note;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.submit_review(selected, action, cx);
     }
 
     pub(super) fn save_review(
@@ -157,51 +129,101 @@ impl Owl {
         action: RiskReview,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        self.submit_review(
+            HashSet::from([(owner.to_owned(), id.to_owned())]),
+            action,
+            cx,
+        );
+    }
+
+    fn submit_review(
+        &mut self,
+        keys: HashSet<MailKey>,
+        action: RiskReview,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || !self.risk_writes.begin(&keys) {
             return;
         }
-        let Some(mail) = self.mails.iter().find(|m| m.owner == owner && m.id == id) else {
+        let lookup: HashSet<_> = keys
+            .iter()
+            .map(|(owner, id)| (owner.as_str(), id.as_str()))
+            .collect();
+        let targets: Vec<_> = self
+            .mails
+            .iter()
+            .filter(|m| lookup.contains(&(m.owner.as_str(), m.id.as_str())))
+            .collect();
+        if targets.len() != keys.len() {
+            self.risk_writes.finish(&keys);
+            if let Some(Page::Guard(p)) = &mut self.page {
+                p.reset_scope();
+                p.message = "列表已变化，请重新选择。".into();
+            }
+            cx.notify();
             return;
+        }
+        let origin = match &mut self.page {
+            Some(Page::Guard(p)) => {
+                p.pending = None;
+                Some((p.input.entity_id(), p.tab, p.filter))
+            }
+            _ => None,
         };
-        let task = self.db.review_security(mail, action);
-        let (owner, id) = (owner.to_owned(), id.to_owned());
-        if let Some(Page::Guard(p)) = &mut self.page {
-            p.pending = None;
-            p.message.clear();
-        }
-        self.busy = true;
-        cx.notify();
+        // 事务完成前保留当前列表、选择和提示，无需绘制一帧过渡状态。
+        let db = &self.db;
+        let task: std::pin::Pin<Box<dyn Future<Output = _>>> = if let [mail] = targets.as_slice() {
+            let rx = db.review_security(mail, action);
+            let key = (mail.owner.clone(), mail.id.clone());
+            Box::pin(async move { Some(HashMap::from([(key, rx.await.ok()?.ok()?)])) })
+        } else {
+            let rx = db.review_security_batch(&targets, action);
+            Box::pin(async move { rx.await.ok()?.ok() })
+        };
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                let note = match result {
-                    Ok(Ok(f)) => {
-                        if let Some(Page::Guard(p)) = &mut this.page {
-                            p.selected.remove(&(owner.clone(), id.clone()));
-                        }
-                        if let Some(m) = this
-                            .mails
-                            .iter_mut()
-                            .find(|m| m.owner == owner && m.id == id)
+                this.risk_writes.finish(&keys);
+                let saved = result.is_some();
+                let note = if let Some(mut changed) = result {
+                    let count = changed.len();
+                    for mail in &mut this.mails {
+                        if mail.security.is_some()
+                            && let Some(f) = changed.remove(&(mail.owner.clone(), mail.id.clone()))
                         {
-                            m.security = Some(f);
-                        }
-                        match action {
-                            RiskReview::Acknowledge => {
-                                "已知晓，仍保留防护。可在「已知晓」中重新提醒。"
-                            }
-                            RiskReview::Reopen => "已移回待复核列表。",
-                            RiskReview::Release => "已恢复此邮件。可在拦截记录中重新拦截。",
-                            RiskReview::Reinstate => "已恢复拦截，原信保留。",
+                            mail.security = Some(f);
                         }
                     }
-                    _ => "状态已变化或写入失败，请重新核对。",
+                    match action {
+                        RiskReview::Acknowledge if count == 1 => {
+                            "已知晓，仍保留防护。可在「已知晓」中重新提醒。".into()
+                        }
+                        RiskReview::Acknowledge => {
+                            format!("已将 {count} 封邮件标为已知晓，仍保留防护。")
+                        }
+                        RiskReview::Reopen => format!("已将 {count} 封邮件移回待复核列表。"),
+                        RiskReview::Release => "已恢复此邮件。可在拦截记录中重新拦截。".into(),
+                        RiskReview::Reinstate => "已恢复拦截，原信保留。".into(),
+                    }
+                } else if keys.len() > 1 {
+                    "风险状态已变化或保存失败，整批未更改。请重新核对。".to_string()
+                } else {
+                    "状态已变化或写入失败，请重新核对。".to_string()
                 };
-                this.status = note.into();
                 if let Some(Page::Guard(p)) = &mut this.page {
-                    p.message = note.into();
+                    if saved {
+                        p.selected.retain(|key| !keys.contains(key));
+                    }
+                    if origin == Some((p.input.entity_id(), p.tab, p.filter)) {
+                        // 成功反馈只更新固定状态栏，避免插入提示框引发滚动跳动。
+                        if saved {
+                            p.message.clear();
+                        } else {
+                            p.message = note.clone();
+                        }
+                    }
                 }
+                this.status = note;
                 cx.notify();
             });
         })
@@ -404,5 +426,33 @@ impl Owl {
                 .detach();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, ReviewWrites};
+
+    #[test]
+    fn pending_reviews_block_only_overlapping_mail_and_never_split_a_batch() {
+        let first = ("work".to_owned(), "42".to_owned());
+        let other = ("life".to_owned(), "42".to_owned());
+        let batch = HashSet::from([first.clone(), other.clone()]);
+        let a = HashSet::from([first]);
+        let b = HashSet::from([other]);
+        let mut writes = ReviewWrites::default();
+        assert!(!writes.begin(&HashSet::new()));
+        assert!(writes.begin(&a));
+        assert!(!writes.begin(&a));
+        assert!(!writes.begin(&batch));
+        assert!(writes.begin(&b));
+        writes.finish(&a);
+        assert!(!writes.is_empty());
+        assert!(!writes.begin(&batch));
+        writes.finish(&b);
+        assert!(writes.begin(&batch));
+        assert!(!writes.begin(&b));
+        writes.finish(&batch);
+        assert!(writes.is_empty());
     }
 }

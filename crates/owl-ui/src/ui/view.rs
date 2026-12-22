@@ -563,18 +563,25 @@ impl Owl {
                                         .flex_1()
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
-                                .when(self.folder == Folder::Unread && !m.unread, |e| {
-                                    e.child(text("已读", 11., SUB).flex_shrink_0())
-                                })
-                                .when(m.unread, |e| {
-                                    e.child(
-                                        div()
-                                            .size(px(8.))
-                                            .flex_shrink_0()
-                                            .rounded_full()
-                                            .bg(rgb(UNREAD)),
-                                    )
-                                })
+                                // 蓝点与已读标签共用固定宽度，切换状态时发件人和日期不跳动。
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .justify_end()
+                                        .w(px(if self.folder == Folder::Unread {
+                                            24.
+                                        } else {
+                                            8.
+                                        }))
+                                        .when(self.folder == Folder::Unread && !m.unread, |e| {
+                                            e.child(text("已读", 11., SUB).flex_shrink_0())
+                                        })
+                                        .when(m.unread, |e| {
+                                            e.child(
+                                                div().size(px(8.)).rounded_full().bg(rgb(UNREAD)),
+                                            )
+                                        }),
+                                )
                                 .child(
                                     text(
                                         date(m.time, false),

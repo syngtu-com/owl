@@ -291,6 +291,7 @@ pub struct Owl {
     focus: FocusHandle,
     status: String,
     busy: bool,
+    risk_writes: guard::ReviewWrites,
     cancel_sync: Option<Arc<AtomicBool>>,
     list_scroll: ScrollHandle,
 }
@@ -383,6 +384,7 @@ impl Owl {
             focus,
             status: String::new(),
             busy: false,
+            risk_writes: Default::default(),
             cancel_sync: None,
             list_scroll: ScrollHandle::new(),
         };
@@ -440,7 +442,7 @@ impl Owl {
         self.list_scroll.set_offset(point(px(0.), px(0.)));
     }
     fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy {
+        if self.busy || !self.risk_writes.is_empty() {
             self.status = "请等待当前任务结束后再退出".into();
             cx.notify();
             return false;

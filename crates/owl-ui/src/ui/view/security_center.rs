@@ -501,6 +501,9 @@ impl Owl {
             }
             for (idx, (at, i, event)) in rows.iter().take(p.limit).copied().enumerate() {
                 let m = &self.mails[i];
+                // 移出一行后，其余邮件仍使用原有控件标识，避免继承上一行的按下和悬停状态。
+                // 拦截记录可能包含同封信的多个事件，保留按事件行区分。
+                let row_id = if selectable { i } else { idx };
                 let f = m.security.as_ref().unwrap();
                 let label = event.map_or_else(
                     || {
@@ -577,7 +580,7 @@ impl Owl {
                             .flex_wrap()
                             .justify_end()
                             .child(self.button(
-                                ("guard-view", idx),
+                                ("guard-view", row_id),
                                 G::Mail,
                                 "查看",
                                 action(Act::View(i)),
@@ -586,7 +589,7 @@ impl Owl {
                             .when(p.tab == Tab::Risk, |el| {
                                 el.child(
                                     self.button(
-                                        ("guard-sender", idx),
+                                        ("guard-sender", row_id),
                                         G::Plus,
                                         "名单",
                                         action(Act::Prefill(i)),
@@ -597,7 +600,7 @@ impl Owl {
                             })
                             .when(!inventory(m).is_empty(), |el| {
                                 el.child(self.button(
-                                    ("guard-remote", idx),
+                                    ("guard-remote", row_id),
                                     G::ShieldCheck,
                                     "受限内容",
                                     action(Act::Details(i)),
@@ -605,11 +608,11 @@ impl Owl {
                                 ))
                             })
                             .when(selectable, |el| {
-                                el.child(self.acknowledge_button(("guard-ack", idx), m, cx))
+                                el.child(self.acknowledge_button(("guard-ack", row_id), m, cx))
                             })
                             .when(!f.risks.is_empty(), |el| {
                                 el.child(self.button(
-                                    ("guard-review", idx),
+                                    ("guard-review", row_id),
                                     G::RotateCcw,
                                     if f.released {
                                         "重新拦截"
@@ -630,7 +633,7 @@ impl Owl {
                             let key = (m.owner.clone(), m.id.clone());
                             let checked = p.selected.contains(&key);
                             row.when(checked, |r| r.bg(rgb(HOVER))).child(
-                                Checkbox::new(("guard-select", idx))
+                                Checkbox::new(("guard-select", row_id))
                                     .accessibility_label(format!("选择 {}", m.filtered(m.title())))
                                     .checked(checked)
                                     .disabled(self.busy)
