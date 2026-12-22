@@ -13,7 +13,7 @@ use owl_app::{
 use uuid::Uuid;
 
 mod inline;
-pub(super) mod reading;
+pub(in crate::ui) mod reading;
 
 type Pictures = Vec<(usize, Arc<Image>)>;
 

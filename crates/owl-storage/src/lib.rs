@@ -16,6 +16,7 @@ mod link;
 mod meter;
 pub mod modules;
 mod safety;
+pub mod stationery;
 pub mod storage;
 pub mod todos;
 pub mod tracking;
@@ -60,6 +61,7 @@ impl Store {
             include_str!("../../../migrations/008.sql"),
             include_str!("../../../migrations/009.sql"),
             include_str!("../../../migrations/010.sql"),
+            include_str!("../../../migrations/011.sql"),
         ];
         let version =
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? as usize;

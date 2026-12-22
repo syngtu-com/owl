@@ -78,8 +78,12 @@ fn width(html: &mut String, w: Option<Width>) -> Result<()> {
 }
 
 type Images = BTreeMap<usize, String>;
-fn render(html: &mut String, nodes: &[Node], images: &mut Images) -> Result<()> {
-    for node in nodes {
+fn same_list(node: Option<&Node>, ordinal: u32) -> bool {
+    matches!(node, Some(Node::Group(Block::ListItem(n), _, _)) if (*n == 0) == (ordinal == 0))
+}
+
+fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align) -> Result<()> {
+    for (i, node) in nodes.iter().enumerate() {
         match node {
             Node::Line(runs) => {
                 for run in runs {
@@ -93,7 +97,20 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images) -> Result<()> 
                     Block::Row => "tr",
                     Block::Cell(_) => "td",
                     Block::Quote => "blockquote",
-                    Block::Paragraph => "p",
+                    Block::Paragraph => "div",
+                    Block::ListItem(n) => {
+                        if !same_list(i.checked_sub(1).and_then(|p| nodes.get(p)), *n) {
+                            if *n == 0 {
+                                html.push_str("<ul style=\"margin:0;padding-left:2em\">");
+                            } else {
+                                write!(
+                                    html,
+                                    "<ol start=\"{n}\" style=\"margin:0;padding-left:2em\">"
+                                )?;
+                            }
+                        }
+                        "li"
+                    }
                     _ => "div",
                 };
                 write!(html, "<{tag}")?;
@@ -127,8 +144,16 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images) -> Result<()> 
                 }
                 width(html, style.width)?;
                 html.push_str("\">");
-                render(html, children, images)?;
+                if children.is_empty() && matches!(block, Block::Paragraph | Block::ListItem(_)) {
+                    html.push_str("<br>");
+                }
+                render(html, children, images, style.align)?;
                 write!(html, "</{tag}>")?;
+                if let Block::ListItem(n) = block
+                    && !same_list(nodes.get(i + 1), *n)
+                {
+                    html.push_str(if *n == 0 { "</ul>" } else { "</ol>" });
+                }
             }
             Node::Image {
                 source: ImageSource::Embedded,
@@ -145,6 +170,11 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images) -> Result<()> 
                     r#"<img src="cid:{id}" alt="{}" style="display:block;max-width:100%;"#,
                     escape(alt)
                 )?;
+                match parent {
+                    Align::Center => html.push_str("margin:0 auto;"),
+                    Align::Right => html.push_str("margin-left:auto;"),
+                    Align::Left => (),
+                }
                 width(html, *w)?;
                 if let Some(h) = height {
                     write!(html, "height:{h}px;")?;
@@ -166,7 +196,7 @@ pub(super) fn parts(m: &Mail) -> Result<MultiPart> {
         let mut html = String::from(
             "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"background-color:#ffffff;color:#202124;white-space:pre-wrap;\">",
         );
-        render(&mut html, nodes, &mut images)?;
+        render(&mut html, nodes, &mut images, Align::Left)?;
         html.push_str("</body></html>");
         let alternatives = MultiPart::alternative().singlepart(plain);
         let rich = SinglePart::html(html);
@@ -307,5 +337,51 @@ mod tests {
         }
         assert!(build(&draft(vec![picture(ImageSource::Remote("a.test".into()))])).is_err());
         assert!(build(&draft(vec![picture(ImageSource::Embedded)])).is_err());
+    }
+
+    #[test]
+    fn lists_alignment_and_resized_image_are_encoded_as_html() {
+        let mut n = picture(ImageSource::Embedded);
+        if let Node::Image { width, .. } = &mut n {
+            *width = Some(Width::Px(357));
+        }
+        let nodes = vec![
+            Node::Group(
+                Block::Paragraph,
+                Style {
+                    align: Align::Center,
+                    ..Style::default()
+                },
+                vec![n],
+            ),
+            Node::Group(
+                Block::ListItem(1),
+                Style::default(),
+                vec![link("https://example.com")],
+            ),
+            Node::Group(Block::ListItem(2), Style::default(), vec![]),
+            Node::Group(
+                Block::ListItem(0),
+                Style {
+                    align: Align::Right,
+                    ..Style::default()
+                },
+                vec![],
+            ),
+        ];
+        let mut html = String::new();
+        render(&mut html, &nodes, &mut Images::new(), Align::Left).unwrap();
+        assert_eq!(html.matches("<ol ").count(), 1);
+        assert_eq!(html.matches("<li ").count(), 3);
+        for value in [
+            "text-align:center",
+            "margin:0 auto;width:357px",
+            "<ol start=\"1\"",
+            "<ul ",
+            "<li ",
+            "text-align:right",
+        ] {
+            assert!(html.contains(value), "{html}");
+        }
     }
 }

@@ -1,7 +1,10 @@
-//! 正文和收件人视角的预览共用同一份内容，窄窗改为上下布局。
+//! 写信工具栏和单区原生富文本画布。
+mod library;
+use super::content_preview::reading::{picture, static_nodes};
 use super::*;
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use model::reading::{Family, Font, Node, Run, web_link};
+use model::reading::{Align, Family, Font, Node, Run, Width, web_link};
 use rich::{Panel, Rich};
 
 #[derive(Clone, Copy)]
@@ -78,8 +81,8 @@ fn table_panel(rows: Vec<Vec<String>>, w: &mut Window, cx: &mut Context<Owl>) ->
             .collect(),
     )
 }
-fn edit_panel(r: &mut Rich, id: Option<String>, link: bool, w: &mut Window, cx: &mut Context<Owl>) {
-    let object = id.as_ref().and_then(|key| r.objects.get(key));
+fn edit_panel(r: &mut Rich, id: Option<usize>, link: bool, w: &mut Window, cx: &mut Context<Owl>) {
+    let object = id.as_ref().and_then(|key| r.doc.objects.get(key));
     let panel = match object {
         Some(Node::Group(_, _, rows)) => {
             let data = rows
@@ -111,12 +114,13 @@ fn edit_panel(r: &mut Rich, id: Option<String>, link: bool, w: &mut Window, cx: 
         ),
         Some(_) => return,
         None if link => Panel::Link(
-            field("显示文字", &r.body.read(cx).selected_value(), w, cx),
+            field("显示文字", &r.doc.selected_text(), w, cx),
             field("https://", "", w, cx),
         ),
         None => table_panel(vec![vec![String::new(); 3]; 3], w, cx),
     };
     let first = match &panel {
+        Panel::Library(..) => None,
         Panel::Link(label, url) => Some(if label.read(cx).value().is_empty() {
             label
         } else {
@@ -154,7 +158,7 @@ impl Owl {
                     font: Font {
                         underline: true,
                         color: 0x1565c0,
-                        ..e.rich.typing
+                        ..e.rich.doc.typing
                     },
                 }])
             }
@@ -163,7 +167,7 @@ impl Owl {
                     .map(|row| row.iter().map(|f| f.read(cx).value().to_string()).collect())
                     .collect(),
             ),
-            None => return,
+            Some(Panel::Library(..)) | None => return,
         };
         e.rich.insert(node, w, cx);
         self.status = "已更新正文 · 点击链接或表格可再次编辑".into();
@@ -172,6 +176,7 @@ impl Owl {
     fn insert_panel(&self, p: &Panel, editing: bool, cx: &Context<Self>) -> Div {
         let mut form = surface().p_3().gap_2();
         match p {
+            Panel::Library(..) => return form,
             Panel::Link(label, url) => {
                 form = form
                     .child(self.input_row("显示文字", label))
@@ -253,7 +258,7 @@ impl Owl {
                             if let Some(e) = &mut this.editor {
                                 e.rich.panel = None;
                                 e.rich.editing = None;
-                                e.rich.body.update(cx, |s, cx| s.focus(w, cx));
+                                e.rich.focus.focus(w, cx);
                                 cx.notify();
                             }
                         })),
@@ -272,14 +277,14 @@ impl Owl {
         )
     }
 
-    pub(super) fn writing(&self, e: &Editor, wide: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn writing(&self, e: &Editor, cx: &Context<Self>) -> Div {
         let r = &e.rich;
         let frozen = self.busy || r.panel.is_some();
-        let range = r.body.read(cx).selected_range();
+        let range = r.doc.selection();
         let f = if range.is_empty() {
-            r.typing
+            r.doc.typing
         } else {
-            r.at(range.start)
+            r.doc.at(range.start)
         };
         let families = [
             ("默认字体", None),
@@ -377,6 +382,32 @@ impl Owl {
                     .accessibility_label(label),
             );
         }
+        let para = r.doc.para(r.doc.row(range.start));
+        tools = tools.child(separator());
+        for (name, g, align, list) in [
+            ("左对齐", G::TextAlignStart, Some(Align::Left), None),
+            ("居中", G::TextAlignCenter, Some(Align::Center), None),
+            ("右对齐", G::TextAlignEnd, Some(Align::Right), None),
+            ("项目符号", G::List, None, Some(rich::List::Bullet)),
+            ("编号列表", G::ListOrdered, None, Some(rich::List::Number)),
+        ] {
+            tools = tools.child(
+                tool(
+                    name,
+                    g,
+                    frozen,
+                    align == Some(para.align) || list == Some(para.list),
+                )
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    if let Some(e) = &mut this.editor {
+                        e.rich.paragraph(align, list);
+                        e.rich.focus.focus(w, cx);
+                        cx.notify();
+                    }
+                })),
+            );
+        }
+        tools = tools.child(separator());
         for (name, g, link) in [("插入链接", G::Link, true), ("插入表格", G::Table, false)]
         {
             tools = tools.child(tool(name, g, frozen, false).on_click(cx.listener(
@@ -392,83 +423,47 @@ impl Owl {
                 tool("插入图片", G::Image, frozen, false)
                     .on_click(cx.listener(|this, _, w, cx| this.attach(true, w, cx))),
             )
-            .child(spacer())
-            .child(
-                Button::new("show-preview")
+            .child(spacer());
+        for (label, g, sig) in [
+            ("签名", G::Signature, true),
+            ("模板", G::LayoutTemplate, false),
+        ] {
+            tools = tools.child(
+                Button::new(label)
                     .small()
                     .ghost()
-                    .child(icon(G::Eye, 15.))
-                    .child(if r.preview {
-                        "收起预览"
-                    } else {
-                        "显示预览"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(e) = &mut this.editor {
-                            e.rich.preview = !e.rich.preview;
-                            cx.notify();
-                        }
-                    })),
+                    .disabled(
+                        self.busy || matches!(r.panel, Some(Panel::Table(_) | Panel::Link(..))),
+                    )
+                    .accessibility_label(label)
+                    .child(icon(g, 15.))
+                    .child(label)
+                    .child(icon(G::ChevronDown, 12.))
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_library(sig, w, cx))),
             );
-        let input = Textarea::new(&r.body)
-            .bg(rgb(FIELD))
-            .rounded(px(9.))
-            .disabled(frozen)
-            .h(px(if wide { 330. } else { 235. }))
-            .on_token_click(cx.listener(
-                |this, event: &gpui_kit::component::input::InlineTokenClickEvent, w, cx| {
-                    if let Some(e) = &mut this.editor {
-                        edit_panel(
-                            &mut e.rich,
-                            Some(event.token().id().to_string()),
-                            false,
-                            w,
-                            cx,
-                        );
-                    }
-                },
-            ));
-        let mut panes = if wide && r.preview {
-            h_flex().items_start()
-        } else {
-            v_flex()
-        };
-        panes = panes.w_full().gap_3().child(
-            v_flex()
-                .min_w_0()
-                .gap_2()
-                .when(wide && r.preview, |d| d.flex_1())
-                .child(input),
-        );
-        if r.preview {
-            let page = content_preview::reading::compose_page(&r.nodes(cx), &r.pictures, wide);
-            panes = panes.child(v_flex().min_w_0().when(wide, |d| d.flex_1()).child(page));
         }
         let mut area = v_flex().gap_2().child(tools);
-        if let Some(p) = &r.panel {
-            area = area.child(self.insert_panel(p, r.editing.is_some(), cx));
+        if let Some(panel) = &r.panel {
+            area = area.child(match panel {
+                Panel::Library(sig, name, delete) => self.library_panel(e, *sig, name, *delete, cx),
+                _ => self.insert_panel(panel, r.editing.is_some(), cx),
+            });
         }
-        area = area.child(text(
-            "选中文字修改格式，或先选格式再输入。点击表格或链接可编辑，退格可移除。",
-            12.,
-            DIM,
-        ));
         if r.quote.is_some() {
             area = area.child(
                 h_flex()
-                    .flex_wrap()
                     .gap_2()
                     .child(text(
-                        "已引用原邮件 · 已加载的图片将作为副本随信发出",
+                        "引用原邮件 · 已加载的图片将作为副本随信发出",
                         12.,
                         SUB,
                     ))
                     .child(
                         Button::new("remove-quote")
-                            .ghost()
                             .small()
-                            .disabled(frozen)
+                            .ghost()
                             .child("移除引用")
+                            .disabled(frozen)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(e) = &mut this.editor {
                                     e.rich.quote = None;
@@ -478,6 +473,374 @@ impl Owl {
                     ),
             );
         }
-        area.child(panes)
+        area.child(self.paper(r, frozen, cx))
+    }
+}
+fn separator() -> Div {
+    div().h(px(17.)).w(px(1.)).mx_1().bg(rgb(EDGE))
+}
+
+struct ResizeImage;
+impl Render for ResizeImage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+impl Owl {
+    fn resize_image(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.editor else {
+            return;
+        };
+        if let Some((pos, start, width, factor)) = e.rich.resize
+            && let Some(Node::Image {
+                width: dest,
+                height,
+                ..
+            }) = e.rich.doc.objects.get_mut(&pos)
+        {
+            *dest = Some(Width::Px(
+                (width + factor * f32::from(x - start)).clamp(48., 1200.) as u16,
+            ));
+            *height = None;
+            cx.notify();
+        }
+    }
+    fn media(&self, r: &Rich, pos: usize, n: &Node, cx: &Context<Self>) -> AnyElement {
+        let selected = r.doc.selection().contains(&pos);
+        let mut frame = div()
+            .relative()
+            .flex_shrink_0()
+            .my_1()
+            .max_w_full()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(if selected { 0x3776d6 } else { 0xffffff }));
+        if let Node::Image {
+            index,
+            width,
+            height,
+            ..
+        } = n
+            && let Some((_, pic)) = r.pictures.iter().find(|(i, _)| i == index)
+        {
+            let natural = pic
+                .bytes()
+                .get(16..20)
+                .map(|s| u32::from_be_bytes(s.try_into().unwrap()) as f32)
+                .unwrap_or(600.);
+            let current = if let Some(Width::Px(n)) = width {
+                *n as f32
+            } else {
+                natural
+            };
+            let actual = std::rc::Rc::new(std::cell::Cell::new(current));
+            let measured = actual.clone();
+            let align = r.doc.para(r.doc.row(pos)).align;
+            let factor = match align {
+                Align::Left => 1.,
+                Align::Center => 2.,
+                Align::Right => -1.,
+            };
+            let finish =
+                |this: &mut Owl, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Owl>| {
+                    this.resize_image(event.position.x, cx);
+                    if let Some(e) = &mut this.editor {
+                        e.rich.resize = None;
+                    }
+                };
+            let handle = div()
+                .id(("resize-inline", pos))
+                .absolute()
+                .bottom_0()
+                .when(align == Align::Right, |d| d.left_0())
+                .when(align != Align::Right, |d| d.right_0())
+                .size(px(20.))
+                .occlude()
+                .bg(rgb(0x286ed3))
+                .text_color(rgb(0xffffff))
+                .rounded_tl_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_col_resize()
+                .child(icon(G::MoveDiagonal2, 14.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        if let Some(e) = &mut this.editor {
+                            let r = &mut e.rich;
+                            r.focus.focus(w, cx);
+                            r.checkpoint();
+                            r.doc.anchor = pos;
+                            r.doc.cursor = pos + '\u{fffc}'.len_utf8();
+                            r.resize = Some((pos, event.position.x, actual.get(), factor));
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_drag(ResizeImage, |_, _, _, cx| cx.new(|_| ResizeImage))
+                .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeImage>, _, cx| {
+                    this.resize_image(e.event.position.x, cx)
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(finish))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(finish));
+            frame = frame
+                .w_full()
+                .max_w(px(current + 2.))
+                .child(picture(pic, *width, *height))
+                .child(
+                    canvas(
+                        move |bounds, _, _| measured.set(f32::from(bounds.size.width)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(handle)
+                .when(selected, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_1()
+                            .left_1()
+                            .rounded_md()
+                            .px_2()
+                            .py_1()
+                            .bg(rgb(0x253040))
+                            .child(text(
+                                format!("{} px · 拖动蓝色手柄缩放", current as u16),
+                                12.,
+                                0xffffff,
+                            )),
+                    )
+                });
+        } else {
+            frame = frame
+                .w_full()
+                .child(static_nodes(std::slice::from_ref(n), &r.pictures));
+        }
+        frame
+            .id(("inline-item", pos))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, w, cx| {
+                    cx.stop_propagation();
+                    if let Some(e) = &mut this.editor {
+                        let r = &mut e.rich;
+                        r.focus.focus(w, cx);
+                        r.doc.anchor = pos;
+                        r.doc.cursor = pos + '\u{fffc}'.len_utf8();
+                        if matches!(r.doc.objects.get(&pos), Some(Node::Group(..))) {
+                            edit_panel(r, Some(pos), false, w, cx);
+                        }
+                        cx.notify();
+                    }
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn paper(&self, r: &Rich, frozen: bool, cx: &Context<Self>) -> Div {
+        let owner = cx.entity();
+        let focus = r.focus.clone();
+        let doc = &r.doc;
+        r.layout.clear();
+        let mut body = v_flex()
+            .min_h(px(320.))
+            .w_full()
+            .min_w_0()
+            .cursor(CursorStyle::IBeam)
+            .key_context("OwlWriter")
+            .track_focus(&r.focus)
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, w, cx| {
+                        if !frozen {
+                            w.handle_input(&focus, ElementInputHandler::new(bounds, owner), cx);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
+        let mut start = 0;
+        let mut count = 0;
+        for (i, s) in doc.text.split('\n').enumerate() {
+            let end = start + s.len();
+            let para = doc.para(i);
+            let mut inner = v_flex()
+                .min_w_0()
+                .flex_1()
+                .when(para.align == Align::Center, |d| d.items_center())
+                .when(para.align == Align::Right, |d| d.items_end());
+            for (&pos, n) in doc.objects.range(start..end) {
+                if matches!(n, Node::Line(_)) {
+                    continue;
+                }
+                if pos > start || doc.cursor == pos && doc.selection().is_empty() {
+                    inner = inner.child(rich::TextBlock::new(
+                        cx.entity(),
+                        doc,
+                        start..pos,
+                        para.align,
+                    ));
+                }
+                inner = if frozen {
+                    inner.child(static_nodes(std::slice::from_ref(n), &r.pictures))
+                } else {
+                    inner.child(self.media(r, pos, n, cx))
+                };
+                start = pos + '\u{fffc}'.len_utf8();
+            }
+            if start < end || s.is_empty() || doc.cursor == end && doc.selection().is_empty() {
+                inner = inner.child(rich::TextBlock::new(
+                    cx.entity(),
+                    doc,
+                    start..end,
+                    para.align,
+                ));
+            }
+            let mut row = h_flex().w_full().min_w_0().items_start().flex_shrink_0();
+            if para.list != rich::List::Number {
+                count = 0;
+            }
+            if para.list != rich::List::None {
+                let mark = if para.list == rich::List::Bullet {
+                    "•".into()
+                } else {
+                    count += 1;
+                    format!("{count}.")
+                };
+                row = row.child(
+                    text(mark, 15., 0x39465b)
+                        .w(px(33.))
+                        .pr_2()
+                        .text_right()
+                        .line_height(px(23.)),
+                );
+            }
+            body = body.child(row.child(inner));
+            start = end + 1;
+        }
+        let mut page = v_flex()
+            .w_full()
+            .min_w_0()
+            .p_5()
+            .rounded(px(10.))
+            .bg(rgb(0xffffff))
+            .text_color(rgb(0x202124))
+            .overflow_hidden();
+        if !frozen {
+            body = body
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, w, cx| {
+                        if let Some(e) = &mut this.editor {
+                            let r = &mut e.rich;
+                            r.focus.focus(w, cx);
+                            if let Some(pos) = r.layout.link(event.position) {
+                                edit_panel(r, Some(pos), true, w, cx);
+                                return;
+                            }
+                            let p = r.layout.hit(event.position).unwrap_or(r.doc.text.len());
+                            r.doc.select(p, event.modifiers.shift);
+                            if event.click_count >= 2 && r.doc.text.is_char_boundary(p) {
+                                let a = r.doc.text[..p]
+                                    .rsplit_once('\n')
+                                    .map_or(0, |(s, _)| s.len() + 1);
+                                let b = r.doc.text[p..]
+                                    .find('\n')
+                                    .map_or(r.doc.text.len(), |i| p + i);
+                                r.doc.anchor = a;
+                                r.doc.cursor = b;
+                            }
+                            r.selecting = true;
+                            w.notify_text_selection_changed(&r.focus);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, w, cx| {
+                    if let Some(e) = &mut this.editor
+                        && e.rich.selecting
+                        && event.dragging()
+                        && let Some(p) = e.rich.layout.hit(event.position)
+                    {
+                        e.rich.doc.select(p, true);
+                        w.notify_text_selection_changed(&e.rich.focus);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        if let Some(e) = &mut this.editor {
+                            e.rich.selecting = false;
+                        }
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        if let Some(e) = &mut this.editor {
+                            e.rich.selecting = false;
+                        }
+                    }),
+                )
+                .on_key_down(cx.listener(|this, k, w, cx| {
+                    if let Some(e) = &mut this.editor {
+                        e.rich.key(k, w, cx);
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &Paste, w, cx| {
+                    if let Some(item) = cx.read_from_clipboard() {
+                        EntityInputHandler::paste(this, item, w, cx);
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &SelectAll, w, cx| {
+                    if let Some(e) = &mut this.editor {
+                        e.rich.doc.anchor = 0;
+                        e.rich.doc.cursor = e.rich.doc.text.len();
+                        w.notify_text_selection_changed(&e.rich.focus);
+                        cx.notify();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                    if let Some(e) = &this.editor
+                        && !e.rich.doc.selection().is_empty()
+                    {
+                        cx.write_to_clipboard(e.rich.copy_item());
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &Cut, w, cx| {
+                    if let Some(e) = &this.editor
+                        && !e.rich.doc.selection().is_empty()
+                    {
+                        cx.write_to_clipboard(e.rich.copy_item());
+                        this.replace_text_in_range(None, "", w, cx);
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &Undo, _, cx| {
+                    if let Some(e) = &mut this.editor {
+                        e.rich.history(false);
+                        cx.notify();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &Redo, _, cx| {
+                    if let Some(e) = &mut this.editor {
+                        e.rich.history(true);
+                        cx.notify();
+                    }
+                }));
+        }
+        page = page.child(body);
+        if let Some(q) = &r.quote {
+            page = page.child(static_nodes(std::slice::from_ref(q), &r.pictures));
+        }
+        page
     }
 }

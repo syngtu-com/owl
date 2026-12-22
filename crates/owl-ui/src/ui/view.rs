@@ -6,7 +6,7 @@ mod chat_mail;
 mod dock;
 use dock::Dock;
 mod content;
-mod content_preview;
+pub(super) mod content_preview;
 mod execution;
 mod history;
 mod link_settings;
@@ -1080,7 +1080,7 @@ impl Owl {
     fn input_row(&self, label: &'static str, field: &Field) -> Div {
         form_row(label, FORM_LABEL, control(field).disabled(self.busy))
     }
-    fn compose(&self, editor: &Editor, wide: bool, cx: &Context<Self>) -> Div {
+    fn compose(&self, editor: &Editor, cx: &Context<Self>) -> Div {
         v_flex()
             .size_full()
             .child(
@@ -1108,6 +1108,7 @@ impl Owl {
             .child(
                 div()
                     .id("compose-form")
+                    .track_scroll(&editor.rich.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1122,7 +1123,7 @@ impl Owl {
                             .when(!editor.mail.files.is_empty(), |e| {
                                 e.child(self.attachments(&editor.mail.files, true, cx))
                             })
-                            .child(self.writing(editor, wide, cx)),
+                            .child(self.writing(editor, cx)),
                     ),
             )
     }
@@ -1158,7 +1159,7 @@ impl Render for Owl {
         let work_height = available_height - dock.map_or(0., Dock::occupied_height);
         let failures = self.reports.values().filter(|r| r.is_err()).count();
         let work = if let Some(e) = &self.editor {
-            self.compose(e, width >= 990. && chat.is_none(), cx)
+            self.compose(e, cx)
         } else if let Some(page) = &self.page {
             self.settings(page, width, cx)
         } else if self.planner.visible || self.planner.mail_board {

@@ -78,6 +78,8 @@ pub enum Block {
     Paragraph,
     Quote,
     List,
+    /// 发信段落。0 为无序项，其余为当前序号。
+    ListItem(u32),
     Table,
     Row,
     Cell(u8),

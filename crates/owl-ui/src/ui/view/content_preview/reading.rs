@@ -3,7 +3,7 @@ use super::*;
 use model::reading::ImageSource;
 use model::reading::{Align, Block, Body, Family, Node, Run, Style as LayoutStyle, Width};
 
-fn family(f: Family) -> &'static str {
+pub(in crate::ui) fn family(f: Family) -> &'static str {
     match f {
         Family::Sans => "Arial",
         Family::Serif => "Times New Roman",
@@ -165,7 +165,7 @@ fn span(node: &Node) -> usize {
     }
 }
 
-fn picture(image: &Arc<Image>, width: Option<Width>, height: Option<u16>) -> Div {
+pub(in crate::ui) fn picture(image: &Arc<Image>, width: Option<Width>, height: Option<u16>) -> Div {
     // 输入仅为受限解码并转码后的静态 PNG。按实际像素比例缩放，限制占用高度。
     let dimensions = image
         .bytes()
@@ -210,6 +210,32 @@ fn render_nodes(
             Node::Divider => div().w_full().my_2().h(px(1.)).bg(rgb(0xd4d8de)),
             Node::Group(kind, format, children) => {
                 let mut container = group(*kind, format);
+                if matches!(kind, Block::Paragraph | Block::ListItem(_)) && children.is_empty() {
+                    container = container.min_h(px(22.));
+                }
+                if let Block::ListItem(n) = kind {
+                    let mark = if *n == 0 {
+                        "•".into()
+                    } else {
+                        format!("{n}.")
+                    };
+                    let line = render_nodes(
+                        children,
+                        format,
+                        images,
+                        local,
+                        v_flex().min_w_0().flex_1(),
+                        false,
+                    );
+                    parent = parent.child(
+                        h_flex()
+                            .items_start()
+                            .w_full()
+                            .child(text(mark, 15., 0x202124).w(px(32.)).text_right().pr_2())
+                            .child(line),
+                    );
+                    continue;
+                }
                 if row {
                     let basis = match format.width {
                         Some(Width::Percent(n)) => relative(n as f32 / 100.),
@@ -521,24 +547,15 @@ impl Owl {
     }
 }
 
-pub(in crate::ui::view) fn compose_page(
-    nodes: &[Node],
-    local: &[(usize, Arc<Image>)],
-    wide: bool,
-) -> Div {
-    let page = v_flex()
-        .w_full()
-        .min_w_0()
-        .min_h(px(if wide { 330. } else { 225. }))
-        .p_4()
-        .overflow_hidden()
-        .rounded(px(9.))
-        .bg(rgb(0xffffff))
-        .text_color(rgb(0x202124));
-    if nodes.is_empty() {
-        return page.child(text("输入内容后在这里预览排版", 13., 0x818792));
-    }
-    render_nodes(nodes, &LayoutStyle::default(), &[], local, page, false)
+pub(in crate::ui) fn static_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)]) -> Div {
+    render_nodes(
+        nodes,
+        &LayoutStyle::default(),
+        &[],
+        pics,
+        v_flex().w_full().min_w_0(),
+        false,
+    )
 }
 
 fn quote_images(

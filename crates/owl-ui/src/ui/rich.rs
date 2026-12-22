@@ -1,26 +1,59 @@
-//! 写信只编辑排版树。普通文本的格式随 UTF-8 编辑移动，图片、表格和链接使用
-//! 输入控件的原子对象，粘贴同名文本不会获得对象身份。
+//! 原生写信文档。文本使用 UTF-8 偏移，图片、表格和链接各占一个对象字符。
+//! 仅在对象表有对应条目时还原对象，纯文本粘贴不能伪造图片或超链接。
 use super::*;
-use gpui_kit::component::input::{InlineToken, InputContent, InputEditsEvent};
-use model::reading::{Block, Body, Font, ImageSource, Node, Run, Style, Width};
-use std::ops::Range;
+use model::reading::{Align, Block, Body, Font, ImageSource, Node, Run, Style, Width};
+use std::{collections::BTreeMap, ops::Range};
+mod input;
+mod paper;
+pub(super) use paper::TextBlock;
 
 pub(super) enum Panel {
     Link(Field, Field),
     Table(Vec<Vec<Field>>),
+    Library(bool, Field, Option<i64>),
 }
+
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub(super) enum List {
+    #[default]
+    None,
+    Bullet,
+    Number,
+}
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct Para {
+    pub align: Align,
+    pub list: List,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Document {
+    pub text: String,
+    pub objects: BTreeMap<usize, Node>,
+    spans: Vec<(Range<usize>, Font)>,
+    paras: Vec<Para>,
+    pub anchor: usize,
+    pub cursor: usize,
+    pub typing: Font,
+}
+
 pub(super) struct Rich {
-    pub body: Entity<TextareaState>,
+    pub focus: FocusHandle,
+    pub doc: Document,
     pub panel: Option<Panel>,
-    pub editing: Option<String>,
-    pub objects: HashMap<String, Node>,
+    pub editing: Option<usize>,
     pub quote: Option<Node>,
     pub images: Vec<File>,
     pub pictures: Vec<(usize, Arc<Image>)>,
-    pub preview: bool,
-    pub typing: Font,
-    text: String,
-    spans: Vec<(Range<usize>, Font)>,
+    pub resize: Option<(usize, Pixels, f32, f32)>,
+    pub scroll: ScrollHandle,
+    pub follow: std::cell::Cell<bool>,
+    pub library: Vec<crate::store::stationery::Entry>,
+    pub layout: paper::Geometry,
+    pub selecting: bool,
+    pub marked: Option<Range<usize>>,
+    undo: Vec<Document>,
+    redo: Vec<Document>,
 }
 
 pub(super) fn line(text: String) -> Node {
@@ -64,23 +97,6 @@ pub(super) fn table(rows: Vec<Vec<String>>) -> Node {
     )
 }
 
-fn token(id: String, node: &Node) -> InlineToken {
-    let label = match node {
-        Node::Image { .. } => "▧ 图片".to_string(),
-        Node::Line(runs) => format!(
-            "↗ {}",
-            runs[0]
-                .text
-                .chars()
-                .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
-                .take(24)
-                .collect::<String>()
-        ),
-        _ => "▦ 表格".to_string(),
-    };
-    InlineToken::new(id, format!("【{label}】")).with_label(label)
-}
-
 fn plain(nodes: &[Node]) -> String {
     let mut out = String::new();
     for n in nodes {
@@ -98,6 +114,13 @@ fn plain(nodes: &[Node]) -> String {
             Node::Group(kind, _, children) => {
                 if !out.is_empty() && !out.ends_with('\n') && !matches!(kind, Block::Cell(_)) {
                     out.push('\n');
+                }
+                if let Block::ListItem(n) = kind {
+                    if *n == 0 {
+                        out.push_str("• ");
+                    } else {
+                        out.push_str(&format!("{n}. "));
+                    }
                 }
                 if *kind == Block::Quote {
                     out.push('\n');
@@ -171,95 +194,250 @@ fn shift(spans: &mut Vec<(Range<usize>, Font)>, old: Range<usize>, end: usize, f
     *spans = updated;
 }
 
+const OBJECT: char = '\u{fffc}';
+impl Document {
+    pub fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
+    }
+    pub fn row(&self, pos: usize) -> usize {
+        self.text[..pos].matches('\n').count()
+    }
+    pub fn para(&self, i: usize) -> Para {
+        self.paras.get(i).copied().unwrap_or_default()
+    }
+    pub fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        let r = self.selection();
+        let last = if !r.is_empty() && self.text[..r.end].ends_with('\n') {
+            r.end - 1
+        } else {
+            r.end
+        };
+        self.row(r.start)..=self.row(last)
+    }
+    pub fn select(&mut self, pos: usize, extend: bool) {
+        if !self.text.is_char_boundary(pos) {
+            return;
+        }
+        if !extend {
+            self.anchor = pos;
+        }
+        self.cursor = pos;
+        self.typing = self.at(if self.text[..pos].ends_with('\n') {
+            pos
+        } else {
+            pos.saturating_sub(1)
+        });
+    }
+    pub fn at(&self, offset: usize) -> Font {
+        self.spans
+            .iter()
+            .find(|(range, _)| range.contains(&offset))
+            .map(|(_, f)| *f)
+            .unwrap_or_default()
+    }
+    fn replace(&mut self, r: Range<usize>, value: &str) {
+        let start = r.start;
+        let end = start + value.len();
+        let row = self.row(start);
+        let last = self.row(r.end);
+        let para = self.para(row);
+        if self.paras.is_empty() {
+            self.paras.push(para);
+        }
+        self.paras.splice(
+            row + 1..last + 1,
+            std::iter::repeat_n(para, value.matches('\n').count()),
+        );
+        shift(&mut self.spans, r.clone(), end, self.typing);
+        let after = self.objects.split_off(&r.end);
+        self.objects.split_off(&start);
+        self.objects
+            .extend(after.into_iter().map(|(i, n)| (end + (i - r.end), n)));
+        self.text.replace_range(r, value);
+        self.anchor = end;
+        self.cursor = end;
+    }
+    fn object(&mut self, r: Range<usize>, node: Node) {
+        let start = r.start;
+        self.replace(r, "\u{fffc}");
+        self.objects.insert(start, node);
+    }
+    fn append(&mut self, nodes: &[Node]) {
+        for n in nodes {
+            match n {
+                Node::Line(runs) => {
+                    for r in runs {
+                        if r.href.is_some() {
+                            self.object(self.selection(), Node::Line(vec![r.clone()]));
+                        } else {
+                            self.typing = r.font;
+                            self.replace(self.selection(), &r.text);
+                        }
+                    }
+                }
+                _ => self.object(self.selection(), n.clone()),
+            }
+        }
+    }
+    fn from_nodes(nodes: &[Node]) -> Self {
+        let mut doc = Self {
+            paras: vec![Para::default()],
+            ..Default::default()
+        };
+        for (i, n) in nodes.iter().enumerate() {
+            if let Node::Group(block @ (Block::Paragraph | Block::ListItem(_)), style, children) = n
+            {
+                if i > 0 {
+                    doc.replace(doc.selection(), "\n");
+                }
+                *doc.paras.last_mut().unwrap() = Para {
+                    align: style.align,
+                    list: match block {
+                        Block::ListItem(0) => List::Bullet,
+                        Block::ListItem(_) => List::Number,
+                        _ => List::None,
+                    },
+                };
+                doc.append(children);
+            } else {
+                doc.append(std::slice::from_ref(n));
+            }
+        }
+        doc.select(0, false);
+        doc
+    }
+    pub fn styles(&self, r: Range<usize>) -> Vec<(Range<usize>, Font)> {
+        let mut result = vec![];
+        let mut start = r.start;
+        for (s, f) in &self.spans {
+            if s.end <= start {
+                continue;
+            }
+            if s.start >= r.end {
+                break;
+            }
+            if start < s.start {
+                result.push((start..s.start, Font::default()));
+            }
+            let end = s.end.min(r.end);
+            result.push((start.max(s.start)..end, *f));
+            start = end;
+        }
+        if start < r.end {
+            result.push((start..r.end, Font::default()));
+        }
+        result
+    }
+    fn runs(&self, r: Range<usize>, out: &mut Vec<Run>) {
+        for (range, font) in self.styles(r) {
+            out.push(Run {
+                text: self.text[range].into(),
+                font,
+                href: None,
+            });
+        }
+    }
+    pub fn nodes(&self, selection: Range<usize>) -> Vec<Node> {
+        let mut nodes = vec![];
+        let mut start = selection.start;
+        let first = self.row(start);
+        let mut count = 0;
+        for (i, part) in self.text[selection].split('\n').enumerate() {
+            let end = start + part.len();
+            let para = self.para(first + i);
+            if para.list != List::Number {
+                count = 0;
+            }
+            let block = match para.list {
+                List::None => Block::Paragraph,
+                List::Bullet => Block::ListItem(0),
+                List::Number => {
+                    count += 1;
+                    Block::ListItem(count)
+                }
+            };
+            let mut children = vec![];
+            let mut runs = vec![];
+            for (&pos, n) in self.objects.range(start..end) {
+                self.runs(start..pos, &mut runs);
+                if let Node::Line(link) = n {
+                    runs.extend(link.clone());
+                } else {
+                    if !runs.is_empty() {
+                        children.push(Node::Line(std::mem::take(&mut runs)));
+                    }
+                    children.push(n.clone());
+                }
+                start = pos + OBJECT.len_utf8();
+            }
+            self.runs(start..end, &mut runs);
+            if !runs.is_empty() {
+                children.push(Node::Line(runs));
+            }
+            nodes.push(Node::Group(
+                block,
+                Style {
+                    align: para.align,
+                    ..Style::default()
+                },
+                children,
+            ));
+            start = end + 1;
+        }
+        nodes
+    }
+    pub fn selected_text(&self) -> String {
+        let range = self.selection();
+        if self.objects.range(range.clone()).next().is_none() {
+            return self.text[range].to_string();
+        }
+        plain(&self.nodes(range)).trim_end_matches('\n').into()
+    }
+    fn splice(&mut self, at: usize, other: Self) {
+        let row = self.row(at);
+        let mut value = other.text;
+        let leading = at > 0 && !self.text[..at].ends_with('\n');
+        let trailing = at < self.text.len() && !self.text[at..].starts_with('\n');
+        if leading {
+            value.insert(0, '\n');
+        }
+        if trailing {
+            value.push('\n');
+        }
+        let offset = at + usize::from(leading);
+        self.typing = Font::default();
+        self.replace(at..at, &value);
+        for (i, p) in other.paras.into_iter().enumerate() {
+            self.paras[row + usize::from(leading) + i] = p;
+        }
+        self.objects
+            .extend(other.objects.into_iter().map(|(i, n)| (i + offset, n)));
+        for (r, f) in other.spans {
+            shift(
+                &mut self.spans,
+                r.start + offset..r.end + offset,
+                r.end + offset,
+                f,
+            );
+        }
+    }
+}
+
 impl Rich {
-    pub fn open(mail: &mut Mail, w: &mut Window, cx: &mut Context<Owl>) -> Self {
-        let mut text = String::new();
-        let mut objects = HashMap::new();
+    pub fn open(mail: &mut Mail, _w: &mut Window, cx: &mut Context<Owl>) -> Self {
         let mut images = vec![];
         let mut quote = None;
-        let mut tokens = vec![];
-        let mut spans = vec![];
-        if let Some(Body::Html(original)) = mail.reading.as_deref() {
+        let doc = if let Some(Body::Html(original)) = mail.reading.as_deref() {
             let mut nodes = original.clone();
             collect(&mut nodes, &mail.files, &mut images);
             mail.files.retain(|f| !images.iter().any(|i| i.id == f.id));
-            let mut push_object = |text: &mut String, n: Node| {
-                let id = uuid::Uuid::new_v4().to_string();
-                let t = token(id.clone(), &n);
-                let start = text.len();
-                text.push_str(t.text());
-                tokens.push((start..text.len(), t));
-                objects.insert(id, n);
-            };
-            for n in nodes {
-                match n {
-                    Node::Line(runs) => {
-                        for r in runs {
-                            if r.href.is_some() {
-                                push_object(&mut text, Node::Line(vec![r]));
-                                continue;
-                            }
-                            let start = text.len();
-                            text.push_str(&r.text);
-                            if r.font != Font::default() {
-                                spans.push((start..text.len(), r.font));
-                            }
-                        }
-                    }
-                    Node::Group(Block::Quote, _, _) => quote = Some(n),
-                    _ => push_object(&mut text, n),
-                }
+            if matches!(nodes.last(), Some(Node::Group(Block::Quote, _, _))) {
+                quote = nodes.pop();
             }
+            Document::from_nodes(&nodes)
         } else {
-            text.clone_from(&mail.body);
-        }
-        let mut content = InputContent::new(text.clone());
-        for (range, t) in tokens {
-            if let Ok(next) = content.clone().with_token(range, t) {
-                content = next;
-            }
-        }
-        let body = cx.new(|cx| {
-            let mut s = TextareaState::new(w, cx).placeholder("撰写邮件…");
-            s.set_value(content, w, cx);
-            s.set_selected_range(0..0, cx);
-            s
-        });
-        cx.subscribe(&body, |this, body, ev: &InputEditsEvent, cx| {
-            if let Some(e) = &mut this.editor
-                && e.rich.body == body
-            {
-                for (edit, after) in ev.edits() {
-                    let r = &mut e.rich;
-                    let new = after.to_string();
-                    let mut old = edit.start_byte..edit.old_end_byte;
-                    let mut end = edit.new_end_byte;
-                    // 输入法提交时控件可能报告全文替换，保留未改动的前后文。
-                    if old == (0..r.text.len()) && end == new.len() {
-                        let prefix = r
-                            .text
-                            .chars()
-                            .zip(new.chars())
-                            .take_while(|(a, b)| a == b)
-                            .map(|(c, _)| c.len_utf8())
-                            .sum::<usize>();
-                        let suffix = r.text[prefix..]
-                            .chars()
-                            .rev()
-                            .zip(new[prefix..].chars().rev())
-                            .take_while(|(a, b)| a == b)
-                            .map(|(c, _)| c.len_utf8())
-                            .sum::<usize>();
-                        old = prefix..old.end - suffix;
-                        end -= suffix;
-                    }
-                    shift(&mut r.spans, old, end, r.typing);
-                    r.text = new;
-                }
-                cx.notify()
-            }
-        })
-        .detach();
+            Document::from_nodes(&[line(mail.body.clone())])
+        };
         let pictures = images
             .iter()
             .enumerate()
@@ -273,73 +451,97 @@ impl Rich {
             })
             .collect();
         Self {
-            body,
+            focus: cx.focus_handle(),
+            doc,
             panel: None,
             editing: None,
-            objects,
             quote,
             images,
             pictures,
-            text,
-            spans,
-            typing: Font::default(),
-            preview: true,
+            resize: None,
+            scroll: ScrollHandle::new(),
+            follow: std::cell::Cell::new(false),
+            library: vec![],
+            layout: Default::default(),
+            selecting: false,
+            marked: None,
+            undo: vec![],
+            redo: vec![],
         }
     }
-
-    pub fn format(&mut self, change: impl Fn(&mut Font), w: &mut Window, cx: &mut Context<Owl>) {
-        let selected = self.body.read(cx).selected_range();
-        if selected.is_empty() {
-            change(&mut self.typing);
+    pub fn checkpoint(&mut self) {
+        self.redo.clear();
+        self.undo.push(self.doc.clone());
+        while self.undo.len() > 80
+            || (self.undo.len() > 1
+                && self.undo.iter().map(|d| d.text.len()).sum::<usize>() > 4 * 1024 * 1024)
+        {
+            self.undo.remove(0);
+        }
+    }
+    pub fn history(&mut self, redo: bool) {
+        let (source, target) = if redo {
+            (&mut self.redo, &mut self.undo)
         } else {
-            // 颜色、字号等独立修改，跨越多个字形的选择保留每段原先的其他属性。
-            let mut cuts = vec![selected.start, selected.end];
-            for (r, _) in &self.spans {
-                cuts.extend(
-                    [r.start, r.end]
-                        .into_iter()
-                        .filter(|pos| selected.contains(pos)),
-                );
-            }
-            cuts.sort_unstable();
-            cuts.dedup();
-            for pair in cuts.windows(2) {
-                let mut font = self.at(pair[0]);
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(old) = source.pop() {
+            target.push(std::mem::replace(&mut self.doc, old));
+            self.marked = None;
+            self.follow.set(true);
+        }
+    }
+    pub fn format(&mut self, change: impl Fn(&mut Font), w: &mut Window, cx: &mut Context<Owl>) {
+        self.checkpoint();
+        let r = self.doc.selection();
+        if r.is_empty() {
+            change(&mut self.doc.typing);
+        } else {
+            for (part, mut font) in self.doc.styles(r.clone()) {
                 change(&mut font);
-                shift(&mut self.spans, pair[0]..pair[1], pair[1], font);
+                let end = part.end;
+                shift(&mut self.doc.spans, part, end, font);
+            }
+            for (_, node) in self.doc.objects.range_mut(r) {
+                if let Node::Line(runs) = node {
+                    for run in runs {
+                        change(&mut run.font);
+                    }
+                }
             }
         }
-        self.body.update(cx, |s, cx| s.focus(w, cx));
+        self.focus.focus(w, cx);
         cx.notify();
     }
-    pub fn at(&self, offset: usize) -> Font {
-        self.spans
-            .iter()
-            .find(|(range, _)| range.contains(&offset))
-            .map(|(_, f)| *f)
-            .unwrap_or_default()
+    pub fn paragraph(&mut self, align: Option<Align>, list: Option<List>) {
+        self.checkpoint();
+        let rows = self.doc.rows();
+        let clear = list == Some(self.doc.para(*rows.start()).list);
+        for i in rows {
+            if let Some(a) = align {
+                self.doc.paras[i].align = a;
+            }
+            if let Some(l) = list {
+                self.doc.paras[i].list = if clear { List::None } else { l };
+            }
+        }
     }
     pub fn insert(&mut self, n: Node, w: &mut Window, cx: &mut Context<Owl>) {
-        let id = self
+        self.checkpoint();
+        let range = self
             .editing
             .take()
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let t = token(id.clone(), &n);
-        let result = self.body.update(cx, |s, cx| {
-            let range = s
-                .tokens()
-                .iter()
-                .find(|t| t.token().id() == &id)
-                .map(|t| t.range())
-                .unwrap_or_else(|| s.selected_range());
-            let result = s.replace_range_with_token(range, t, w, cx);
-            s.focus(w, cx);
-            result
-        });
-        if result.is_ok() {
-            self.objects.insert(id, n);
-            self.panel = None;
+            .filter(|p| self.doc.objects.contains_key(p))
+            .map(|p| p..p + OBJECT.len_utf8())
+            .unwrap_or_else(|| self.doc.selection());
+        let block = !matches!(n, Node::Line(_));
+        self.doc.object(range, n);
+        if block && self.doc.cursor == self.doc.text.len() {
+            self.doc.replace(self.doc.selection(), "\n");
         }
+        self.panel = None;
+        self.follow.set(true);
+        self.focus.focus(w, cx);
         cx.notify()
     }
     pub fn image(&mut self, file: File, w: &mut Window, cx: &mut Context<Owl>) {
@@ -362,71 +564,62 @@ impl Rich {
             },
             w,
             cx,
-        );
+        )
     }
-    fn runs(&self, s: &str, range: Range<usize>) -> Vec<Run> {
-        let mut runs = vec![];
-        let mut add = |r: Range<usize>, font| {
-            if let Some(part) = s.get(r)
-                && !part.is_empty()
-            {
-                runs.push(Run {
-                    text: part.into(),
-                    font,
-                    href: None,
-                });
-            }
+    pub fn write(&self, m: &mut Mail, _cx: &App) {
+        let mut nodes = if self.doc.text.is_empty() {
+            vec![]
+        } else {
+            self.doc.nodes(0..self.doc.text.len())
         };
-        let mut start = range.start;
-        for (r, f) in &self.spans {
-            if r.end <= start
-                || r.start >= range.end
-                || !s.is_char_boundary(r.start)
-                || !s.is_char_boundary(r.end)
-            {
-                continue;
-            }
-            add(start..r.start, Font::default());
-            add(start.max(r.start)..range.end.min(r.end), *f);
-            start = r.end;
-        }
-        add(start..range.end, Font::default());
-        runs
-    }
-    pub fn nodes(&self, cx: &App) -> Vec<Node> {
-        let s = self.body.read(cx);
-        let value = s.value();
-        let mut start = 0;
-        let mut nodes = vec![];
-        for span in s.tokens() {
-            let r = span.range();
-            if let Some(n) = self.objects.get(span.token().id().as_ref()) {
-                if start < r.start {
-                    nodes.push(Node::Line(self.runs(&value, start..r.start)));
-                }
-                nodes.push(n.clone());
-                start = r.end;
-            }
-        }
-        if start < value.len() {
-            nodes.push(Node::Line(self.runs(&value, start..value.len())));
-        }
-        // 将相邻的链接和文字还原为同一行，草稿、已发送和实时预览使用相同排版。
-        let mut merged = Vec::new();
-        for node in nodes {
-            match (merged.last_mut(), node) {
-                (Some(Node::Line(last)), Node::Line(mut runs)) => last.append(&mut runs),
-                (_, n) => merged.push(n),
-            }
-        }
-        merged.extend(self.quote.clone());
-        merged
-    }
-    pub fn write(&self, m: &mut Mail, cx: &App) {
-        let mut nodes = self.nodes(cx);
+        nodes.extend(self.quote.clone());
         collect(&mut nodes, &self.images, &mut m.files);
         m.body = plain(&nodes);
+        if m.body.ends_with('\n') {
+            m.body.pop();
+        }
         m.reading = (!nodes.is_empty()).then(|| Arc::new(Body::Html(nodes)));
+    }
+}
+impl Rich {
+    pub fn reusable(&self, subject: String) -> crate::store::stationery::Content {
+        let mut range = self.doc.selection();
+        if range.is_empty() {
+            range = 0..self.doc.text.len();
+        }
+        let mut nodes = self.doc.nodes(range);
+        let mut files = vec![];
+        collect(&mut nodes, &self.images, &mut files);
+        crate::store::stationery::Content {
+            subject,
+            nodes,
+            files,
+        }
+    }
+    pub fn apply_content(
+        &mut self,
+        mut content: crate::store::stationery::Content,
+        signature: bool,
+    ) {
+        let offset = self.images.len();
+        collect(&mut content.nodes, &content.files, &mut self.images);
+        for (i, file) in self.images.iter().enumerate().skip(offset) {
+            if let Some(b) = &file.bytes {
+                self.pictures.push((
+                    i,
+                    Arc::new(Image::from_bytes(ImageFormat::Png, (**b).clone())),
+                ));
+            }
+        }
+        self.checkpoint();
+        let at = if signature {
+            self.doc.text.len()
+        } else {
+            self.doc.selection().start
+        };
+        self.doc.splice(at, Document::from_nodes(&content.nodes));
+        self.follow.set(true);
+        self.panel = None;
     }
 }
 
@@ -496,5 +689,59 @@ mod tests {
         assert!(s.contains("详情 <https://example.com/>"));
         assert!(s.contains("上午\t影展"));
         assert!(s.contains("[图片：封面]"));
+    }
+
+    #[test]
+    fn paragraphs_and_objects_reopen_without_losing_layout() {
+        use super::{Align, Document, List, line};
+        let mut doc = Document::from_nodes(&[line("标题\n行一\n行二\n行三".into())]);
+        doc.paras[0].align = Align::Center;
+        doc.paras[1].list = List::Number;
+        doc.paras[2].list = List::Number;
+        doc.paras[3].list = List::Bullet;
+        let p = "标题".len();
+        doc.object(p..p, pic(0));
+        doc.object(0..0, table(vec![vec!["列".into()]]));
+        let nodes = doc.nodes(0..doc.text.len());
+        let reopened = Document::from_nodes(&nodes);
+        assert_eq!(reopened.text, doc.text);
+        assert_eq!(reopened.objects.len(), 2);
+        assert_eq!(reopened.para(0).align, Align::Center);
+        assert_eq!(reopened.para(3).list, List::Bullet);
+        assert!(plain(&nodes).contains("1. 行一\n2. 行二\n• 行三"));
+        assert_eq!(
+            plain(&reopened.nodes(0..reopened.text.len())),
+            plain(&nodes)
+        );
+    }
+    #[test]
+    fn replacing_unicode_range_reindexes_objects_and_absorbs_only_deleted_rows() {
+        use super::{Align, Document, OBJECT, line};
+        let mut d = Document::from_nodes(&[line("你好\n世界".into())]);
+        d.paras[1].align = Align::Right;
+        d.object(0..0, pic(0));
+        d.object(d.text.len()..d.text.len(), pic(1));
+        d.replace(0..OBJECT.len_utf8(), "🦉");
+        assert_eq!(d.objects.len(), 1);
+        assert!(d.objects.contains_key(&(d.text.len() - OBJECT.len_utf8())));
+        d.replace(0..0, "前言\n");
+        assert_eq!(d.para(2).align, Align::Right);
+        d.replace(0.."前言\n".len(), "");
+        assert_eq!(d.para(1).align, Align::Right);
+        d.replace(0..d.text.len(), "\u{fffc}");
+        assert!(d.objects.is_empty());
+        assert_eq!(d.paras.len(), 1);
+    }
+    #[test]
+    fn inserting_template_preserves_adjacent_text_and_image_order() {
+        use super::{Document, line};
+        let mut original = Document::from_nodes(&[line("原文结尾".into()), pic(0)]);
+        let template = Document::from_nodes(&[line("正文".into()), pic(1), line("\n提示".into())]);
+        original.splice("原文".len(), template);
+        assert_eq!(original.text, "原文\n正文\u{fffc}\n提示\n结尾\u{fffc}");
+        let mut it = original.objects.values();
+        assert!(matches!(it.next(), Some(Node::Image { index: 1, .. })));
+        assert!(matches!(it.next(), Some(Node::Image { index: 0, .. })));
+        assert_eq!(original.paras.len(), 4);
     }
 }

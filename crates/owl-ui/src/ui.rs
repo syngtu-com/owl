@@ -30,7 +30,7 @@ use gpui_kit::{
     assets::IconName as G,
     component::{
         button::{Button, ButtonVariants},
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        input::{Input, InputEvent, InputState},
         *,
     },
     prelude::FluentBuilder,
@@ -97,6 +97,16 @@ pub fn menus(name: &'static str, cx: &mut App) {
             Quit,
             None,
         ),
+    ]);
+    let mac = cfg!(target_os = "macos");
+    let writer = Some("OwlWriter");
+    cx.bind_keys([
+        KeyBinding::new(if mac { "cmd-v" } else { "ctrl-v" }, Paste, writer),
+        KeyBinding::new(if mac { "cmd-c" } else { "ctrl-c" }, Copy, writer),
+        KeyBinding::new(if mac { "cmd-x" } else { "ctrl-x" }, Cut, writer),
+        KeyBinding::new(if mac { "cmd-a" } else { "ctrl-a" }, SelectAll, writer),
+        KeyBinding::new(if mac { "cmd-z" } else { "ctrl-z" }, Undo, writer),
+        KeyBinding::new(if mac { "cmd-shift-z" } else { "ctrl-y" }, Redo, writer),
     ]);
     cx.set_menus(vec![
         Menu {
@@ -463,14 +473,14 @@ impl Owl {
             .map(|(i, f)| (i, self.db.data(f.clone())))
             .collect::<Vec<_>>();
         if !pending.is_empty() {
-            let body = rich.body.clone();
+            let body = rich.focus.clone();
             cx.spawn(async move |this, cx| {
                 for (i, rx) in pending {
                     if let Ok(Ok(bytes)) = rx.await
                         && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
                     {
                         let _ = this.update(cx, |this, cx| {
-                            if let Some(e) = this.editor.as_mut().filter(|e| e.rich.body == body) {
+                            if let Some(e) = this.editor.as_mut().filter(|e| e.rich.focus == body) {
                                 e.rich.pictures.push((
                                     i,
                                     Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
@@ -486,7 +496,7 @@ impl Owl {
         if mail.to.is_empty() {
             to.update(cx, |s, cx| s.focus(w, cx))
         } else {
-            rich.body.update(cx, |s, cx| s.focus(w, cx))
+            rich.focus.focus(w, cx)
         }
         self.status = if self.profiles.current().demo() {
             "本地示例 · 不会对外发信"
@@ -515,7 +525,7 @@ impl Owl {
     fn save(&mut self, send: bool, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         if editor.rich.panel.is_some() {
-            self.status = "请先完成或取消正在编辑的表格或链接".into();
+            self.status = "请先完成编辑或关闭正文工具面板".into();
             cx.notify();
             return;
         }
@@ -595,39 +605,72 @@ impl Owl {
         .detach();
     }
     fn attach(&mut self, inline: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.add_paths(inline, None, w, cx);
+    }
+    fn add_paths(
+        &mut self,
+        inline: bool,
+        paths: Option<Vec<std::path::PathBuf>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_files(inline, paths, None, w, cx);
+    }
+    fn paste_picture(&mut self, bytes: Vec<u8>, w: &mut Window, cx: &mut Context<Self>) {
+        self.load_files(true, None, Some(bytes), w, cx);
+    }
+    fn load_files(
+        &mut self,
+        inline: bool,
+        paths: Option<Vec<std::path::PathBuf>>,
+        paste: Option<Vec<u8>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = &self.editor else { return };
         let current = editor.snapshot(cx);
         let mut available = 12usize.saturating_sub(current.files.len() - editor.mail.files.len());
         let used: usize = current.files.iter().map(|f| f.len).sum();
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(
-                if inline {
-                    "插入图片"
-                } else {
-                    "添加附件"
-                }
-                .into(),
-            ),
+        let rx = (paths.is_none() && paste.is_none()).then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some(
+                    if inline {
+                        "插入图片"
+                    } else {
+                        "添加附件"
+                    }
+                    .into(),
+                ),
+            })
         });
         let rt = self.runtime.clone();
         self.busy = true;
         cx.spawn_in(w, async move |this, cx| {
             let result: Result<_> = async {
-                let Some(paths) = rx.await?? else {
-                    return Ok(vec![]);
-                };
+                let paths = if let Some(rx) = rx { rx.await?? } else { paths }.unwrap_or_default();
                 rt.spawn_blocking(move || {
                     use std::io::Read;
                     let mut remaining = protocol::MAX_BYTES.saturating_sub(used);
                     let mut files = vec![];
-                    for path in paths {
-                        let mut bytes = vec![];
-                        std::fs::File::open(&path)?
-                            .take(remaining as u64 + 1)
-                            .read_to_end(&mut bytes)?;
+                    let sources = paths
+                        .into_iter()
+                        .map(|path| (path, None))
+                        .chain(paste.map(|b| (std::path::PathBuf::from("剪贴板.png"), Some(b))));
+                    for (path, data) in sources {
+                        let bytes = if let Some(bytes) = data {
+                            bytes
+                        } else {
+                            let mut bytes = vec![];
+                            anyhow::ensure!(path.is_file(), "请选择普通文件");
+
+                            std::fs::File::open(&path)?
+                                .take(remaining as u64 + 1)
+                                .read_to_end(&mut bytes)?;
+                            bytes
+                        };
                         anyhow::ensure!(bytes.len() <= remaining, "附件总大小不能超过 16 MiB");
                         if inline {
                             anyhow::ensure!(available > 0, "每封邮件最多内嵌 12 张图片");
@@ -986,6 +1029,10 @@ impl Owl {
             Sender(i) => {
                 if let (Some(editor), Some(account)) = (&mut self.editor, self.profiles.sender(i)) {
                     editor.sender = i;
+                    if matches!(editor.rich.panel, Some(rich::Panel::Library(..))) {
+                        editor.rich.panel = None;
+                        editor.rich.library.clear();
+                    }
                     editor.mail.from = account.address().into();
                     self.status = format!("发件邮箱 · {}", account.address());
                 }
