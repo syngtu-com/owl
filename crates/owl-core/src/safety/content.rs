@@ -98,7 +98,7 @@ pub fn tracking_path(raw: &str) -> bool {
     })
 }
 
-/// 只在人工查看详情时构造，含参数的目标不能写入策略、事件或模型上下文。
+/// 只在阅读和预览时构造，含参数的目标不能写入策略、事件或模型上下文。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub host: String,
@@ -267,7 +267,7 @@ impl Rule {
             && self.host == other.host
             && self.scope == other.scope
     }
-    fn matches(&self, m: &Mail, i: &Item) -> bool {
+    pub fn matches(&self, m: &Mail, i: &Item) -> bool {
         !self.paused
             && self.kind == i.kind
             && (self.host == i.host || (self.block && self.host.is_empty()))

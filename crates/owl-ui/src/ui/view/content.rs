@@ -266,7 +266,7 @@ impl Owl {
         )
     }
     pub(super) fn content_rules(&self, p: &Guard, cx: &Context<Self>) -> Div {
-        let mut page=v_flex().gap_3().child(hint_box("在「受限内容」展开邮件设置授权。发件人规则仅匹配完整地址，指定域名不含子域名。阻止优先，暂停后沿用其他匹配规则。"))
+        let mut page=v_flex().gap_3().child(hint_box("阅读邮件时自动加载已允许的普通图片，可能暴露 IP 和阅读时间。疑似追踪需另行确认。发件人规则仅匹配完整地址，指定域名不含子域名。阻止优先，暂停后沿用其他匹配规则。"))
             .child(control(&p.query));
         let Some(book) = &self.content_book else {
             return page;

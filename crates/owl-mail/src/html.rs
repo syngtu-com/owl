@@ -11,6 +11,7 @@ use owl_core::safety::{
 #[derive(Default)]
 struct Collector {
     facts: Findings,
+    skip_text: Option<String>,
     sources: Option<crate::remote::Sources>,
     anchor: Option<(String, String)>,
 }
@@ -56,6 +57,11 @@ impl TokenSink for Collector {
     fn process_token(&mut self, token: Token, _: u64) -> TokenSinkResult<()> {
         match token {
             CharacterTokens(text) => {
+                if self.skip_text.is_none()
+                    && let Some(src) = &mut self.sources
+                {
+                    src.visible_text(&text);
+                }
                 if let Some((_, label)) = &mut self.anchor
                     && label.len() < 2048
                 {
@@ -64,6 +70,14 @@ impl TokenSink for Collector {
             }
             TagToken(tag) => {
                 let name = tag.name.as_ref();
+                if self.skip_text.as_deref() == Some(name) && tag.kind == EndTag {
+                    self.skip_text = None;
+                } else if self.skip_text.is_none()
+                    && tag.kind != EndTag
+                    && matches!(name, "head" | "style" | "title" | "script")
+                {
+                    self.skip_text = Some(name.to_owned());
+                }
                 if name == "a" {
                     self.close();
                 }
@@ -130,7 +144,7 @@ pub fn signals(msg: &Message<'_>) -> Option<Findings> {
     (facts != Findings::default()).then_some(facts)
 }
 
-/// 只在用户主动查看来源时收集地址。常规同步不保存地址。
+/// 仅在阅读或核对原信时临时收集地址。常规同步不保存地址。
 pub(super) fn sources(msg: &Message<'_>) -> crate::remote::Sources {
     collect(
         msg,
@@ -211,4 +225,24 @@ fn pixels_never_share_authorization_with_ordinary_images() {
         [("i.example", 3)]
     );
     assert_eq!(src.links.len(), 1);
+}
+
+#[test]
+fn inline_layout_uses_reading_text_and_stable_per_host_indices() {
+    let raw = "Content-Type: text/html; charset=utf-8\r\n\r\n<head><style>ignore</style></head><img src='https://a.example/1'>正文<img src='https://b.example/1'><img src='https://a.example/2'>尾声<img src='https://a.example/1'><img src='https://a.example/3'><img src='https://a.example/3' width='1' height='1'>";
+    let msg = mail_parser::MessageParser::default()
+        .parse(raw.as_bytes())
+        .unwrap();
+    let src = sources(&msg);
+    let body = "正文\n\n尾声";
+    assert_eq!(
+        src.placements(body),
+        vec![
+            (0, "a.example".into(), 0),
+            (8, "b.example".into(), 0),
+            (8, "a.example".into(), 1),
+            (body.len(), "a.example".into(), 0)
+        ]
+    );
+    assert_eq!(src.placements("译文")[1].0, "译文".len());
 }

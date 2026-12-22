@@ -1,4 +1,4 @@
-//! 阅读区和安全中心共用一个临时会话。仅详情持有地址、二维码原文与解码图片。
+//! 阅读区和安全中心共用一个临时会话。仅当前预览持有地址、二维码原文与解码图片。
 use super::*;
 use crate::ui::guard::{MailKey, Tab};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -12,14 +12,21 @@ use owl_app::{
 };
 use uuid::Uuid;
 
+mod inline;
+
+type Pictures = Vec<(usize, Arc<Image>)>;
+
 pub(in crate::ui) struct Preview {
+    reader: bool,
+    expanded: bool,
+    inline: inline::Inline,
     key: MailKey,
     pub(in crate::ui) opened_from_risk: bool,
     token: Uuid,
     note: String,
     sources: Option<Arc<Sources>>,
     loading: Option<tokio::task::AbortHandle>,
-    pictures: Vec<(Item, Vec<Arc<Image>>)>,
+    pictures: Vec<(Item, Pictures)>,
     codes: Vec<String>,
     once: Vec<Item>,
     pending: Option<Rule>,
@@ -38,6 +45,9 @@ impl Preview {
     }
     fn new(m: &Mail) -> Self {
         Self {
+            reader: false,
+            expanded: false,
+            inline: Default::default(),
             key: (m.owner.clone(), m.id.clone()),
             opened_from_risk: false,
             token: Uuid::new_v4(),
@@ -58,6 +68,7 @@ impl Preview {
 impl Owl {
     pub(in crate::ui) fn refresh_content(&mut self, cx: &mut Context<Self>) {
         self.content_preview = None;
+        self.content_book = None;
         let task = self.db.content_book();
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -78,6 +89,7 @@ impl Owl {
         if self.busy || self.content_book.is_none() {
             return;
         }
+        let changed = next.as_ref().or(old.as_ref()).cloned();
         let task = self.db.set_content_rule(old, next);
         self.busy = true;
         if let Some(p) = &mut self.content_preview {
@@ -86,9 +98,13 @@ impl Owl {
             }
             p.token = Uuid::new_v4();
             p.pending = None;
-            p.pictures.clear();
-            p.once.clear();
-            p.codes.clear();
+            if p.reader {
+                p.reset_inline_rule(changed.as_ref());
+            } else {
+                p.pictures.clear();
+                p.once.clear();
+                p.codes.clear();
+            }
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -142,13 +158,18 @@ impl Owl {
             return;
         };
         let visible = match &self.page {
-            Some(Page::Guard(g)) if g.tab == Tab::Content => {
+            Some(Page::Guard(g)) if !p.reader && g.tab == Tab::Content => {
                 self.mails.iter().any(|m| p.matches(m))
             }
-            None if self.editor.is_none() && !self.planner.visible => self
-                .selected
-                .and_then(|i| self.mails.get(i))
-                .is_some_and(|m| p.matches(m)),
+            None if p.reader
+                && self.editor.is_none()
+                && !self.planner.visible
+                && !self.planner.mail_board =>
+            {
+                self.selected
+                    .and_then(|i| self.mails.get(i))
+                    .is_some_and(|m| p.matches(m))
+            }
             _ => false,
         };
         if !visible {
@@ -158,7 +179,17 @@ impl Owl {
 
     pub(in crate::ui) fn expand_content(&mut self, i: usize, cx: &mut Context<Self>) {
         if let Some(m) = self.mails.get(i) {
-            self.content_preview = Some(Preview::new(m));
+            if let Some(p) = &mut self.content_preview
+                && p.reader
+                && p.matches(m)
+            {
+                p.expanded = true;
+            } else {
+                let mut p = Preview::new(m);
+                p.reader = self.page.is_none();
+                p.expanded = true;
+                self.content_preview = Some(p);
+            }
             cx.notify()
         }
     }
@@ -178,7 +209,7 @@ impl Owl {
             .disabled(self.busy)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if open {
-                    this.content_preview = None;
+                    this.close_details();
                     cx.notify()
                 } else {
                     this.expand_content(i, cx)
@@ -187,11 +218,29 @@ impl Owl {
     }
 
     pub(super) fn reader_content(&self, i: usize, m: &Mail, cx: &Context<Self>) -> Option<Div> {
-        let items = content::inventory(m);
+        let mut items = content::inventory(m);
+        items.retain(|i| i.kind != Kind::Image);
+        if let Some(src) = self
+            .content_preview
+            .as_ref()
+            .and_then(|p| p.sources.as_ref())
+        {
+            for (host, _) in src.domains(Kind::Tracker) {
+                if !items
+                    .iter()
+                    .any(|i| i.kind == Kind::Tracker && i.host == host)
+                {
+                    items.push(Item::new(Kind::Tracker, host));
+                }
+            }
+        }
         if items.is_empty() {
             return None;
         }
-        let open = self.content_preview.as_ref().is_some_and(|p| p.matches(m));
+        let open = self
+            .content_preview
+            .as_ref()
+            .is_some_and(|p| p.matches(m) && p.expanded);
         let labels = Kind::ALL
             .into_iter()
             .filter(|k| items.iter().any(|i| i.kind == *k))
@@ -235,6 +284,8 @@ impl Owl {
             return;
         }
         let Some(account) = self.profiles.owner(m).cloned() else {
+            self.content_preview.as_mut().unwrap().note = "缺少邮箱配置，无法核对原信。".into();
+            cx.notify();
             return;
         };
         if !self.profiles.vault.contains_key(&m.owner)
@@ -297,7 +348,7 @@ impl Owl {
         let host = item.host.clone();
         let job = self
             .runtime
-            .spawn(async move { src.load(kind, &host).await });
+            .spawn(async move { src.load_indexed(kind, &host).await });
         let p = self.content_preview.as_mut().unwrap();
         p.loading = Some(job.abort_handle());
         p.note = format!("正在从 {} 加载…", item.host);
@@ -310,15 +361,22 @@ impl Owl {
                     return;
                 };
                 p.loading = None;
+                let inline = p.inline.inflight.take().is_some();
                 p.note = match result {
                     Ok(Ok(images)) => {
                         let n = images.len();
                         let pictures = images
                             .into_iter()
-                            .map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b)))
+                            .map(|(index, b)| {
+                                (index, Arc::new(Image::from_bytes(ImageFormat::Png, b)))
+                            })
                             .collect();
                         p.pictures.push((item, pictures));
-                        format!("已加载 {n} 张。收起会清除预览，已发出的请求无法撤回。")
+                        if inline {
+                            String::new()
+                        } else {
+                            format!("已加载 {n} 张。收起会清除预览，已发出的请求无法撤回。")
+                        }
                     }
                     _ => "未能加载图片，请检查来源或网络。".into(),
                 };
@@ -428,7 +486,11 @@ impl Owl {
             .outline()
             .h(px(28.))
             .accessibility_label(format!("设置{}规则", item.kind.label()))
-            .child("规则")
+            .child(if item.kind == Kind::Image && self.page.is_none() {
+                "权限"
+            } else {
+                "规则"
+            })
             .child(icon(G::ChevronDown, 14.))
             .disabled(self.busy || self.content_book.is_none())
             .dropdown_menu(move |mut menu, _, _| {
@@ -513,7 +575,7 @@ impl Owl {
                 this.change_content_rule(old.clone(), Some(next.clone()), cx)
             }));
         surface().p_3().gap_2().child(text(title,13.,TEXT))
-            .child(text("规则仅用于人工查看，不会自动访问网站。发件地址可能被冒用。可在信任管理中暂停或撤销。",12.,SUB))
+            .child(text(if r.kind==Kind::Image && !r.block {"阅读匹配的邮件时将自动加载此来源的普通图片，可能暴露 IP 和阅读时间。发件地址可能被冒用。"} else {"发件地址可能被冒用。可在信任管理中暂停或撤销。"},12.,SUB))
             .child(row.child(spacer()).child(cancel).child(save))
     }
 
@@ -590,6 +652,9 @@ impl Owl {
                 groups.retain(|i| !i.kind.image() || !i.host.is_empty());
             }
             for k in [Kind::Image, Kind::Tracker] {
+                if p.reader && k == Kind::Image {
+                    continue;
+                }
                 for (domain, count) in src.domains(k) {
                     if let Some(i) = groups.iter_mut().find(|i| i.kind == k && i.host == domain) {
                         i.count = count
@@ -643,12 +708,16 @@ impl Owl {
                     }),
             );
         }
-        if !p.note.is_empty() {
+        if !p.note.is_empty() && p.inline.inflight.is_none() {
             panel = panel.child(text(p.note.clone(), 12., SUB))
         }
-        if !p.once.is_empty()
-            || p.loading.is_some()
-            || !p.pictures.is_empty()
+        if p.once
+            .iter()
+            .any(|item| !p.reader || item.kind != Kind::Image)
+            || (p.loading.is_some() && p.inline.inflight.is_none())
+            || p.pictures
+                .iter()
+                .any(|(item, _)| !p.reader || item.kind != Kind::Image)
             || !p.codes.is_empty()
         {
             panel = panel.child(
@@ -663,10 +732,16 @@ impl Owl {
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some((p, _)) = this.current_content(token) {
-                                for kind in p.once.iter().map(|i| i.kind).collect::<Vec<_>>() {
+                                for kind in p
+                                    .once
+                                    .iter()
+                                    .filter(|i| !p.reader || i.kind != Kind::Image)
+                                    .map(|i| i.kind)
+                                    .collect::<Vec<_>>()
+                                {
                                     this.log_content(kind, "结束临时授权", cx)
                                 }
-                                this.content_preview = None;
+                                this.close_details();
                                 cx.notify();
                             }
                         })),
@@ -802,7 +877,7 @@ impl Owl {
                 }
                 if allowed {
                     if let Some((_, images)) = loaded {
-                        for image in images {
+                        for (_, image) in images {
                             row = row.child(img(image.clone()).w_full().h(px(245.)).flex_shrink_0())
                         }
                     }

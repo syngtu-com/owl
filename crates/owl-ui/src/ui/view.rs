@@ -1054,11 +1054,7 @@ impl Owl {
             })
             .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
             .child(line())
-            .child(
-                text(m.display_body().into_owned(), 14.5, 0xe8e8ea)
-                    .line_height(px(25.))
-                    .w_full(),
-            );
+            .child(self.reader_body(m,cx));
         if !m.files.is_empty() {
             content = content.child(line()).child(
                 v_flex()
@@ -1139,6 +1135,7 @@ impl Owl {
 impl Render for Owl {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.retain_content_preview();
+        self.prepare_inline(cx);
         let width = f32::from(w.viewport_size().width);
         let chat = self
             .ai

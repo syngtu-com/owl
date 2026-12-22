@@ -11,11 +11,14 @@ use reqwest::{Client, Url};
 use std::{collections::BTreeMap, io::Cursor, net::IpAddr, time::Duration};
 use tokio::time::timeout;
 
+mod layout;
+
 const MAX_IMAGES: usize = 12;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Sources {
+    layout: layout::Layout,
     urls: BTreeMap<(Kind, String), Vec<Url>>,
     pub links: Vec<Link>,
     total: usize,
@@ -77,6 +80,15 @@ impl Sources {
         {
             return;
         }
+        if kind == Kind::Image {
+            if self.layout.marks.len() >= 48 {
+                self.omitted = true;
+                return;
+            }
+            self.layout
+                .marks
+                .push((url.clone(), self.layout.text.len()));
+        }
         if self.total >= MAX_IMAGES {
             self.omitted = true;
             return;
@@ -97,6 +109,16 @@ impl Sources {
 
     /// 每一次操作只访问一个经用户确认的来源，返回静态 PNG，不让渲染层访问 URL。
     pub async fn load(&self, kind: Kind, domain: &str) -> Result<Vec<Vec<u8>>> {
+        Ok(self
+            .load_indexed(kind, domain)
+            .await?
+            .into_iter()
+            .map(|(_, b)| b)
+            .collect())
+    }
+
+    /// 部分请求失败时保留原始序号，避免将下一张图填到失败的位置。
+    pub async fn load_indexed(&self, kind: Kind, domain: &str) -> Result<Vec<(usize, Vec<u8>)>> {
         let urls = self
             .urls
             .get(&(kind, domain.to_owned()))
@@ -104,14 +126,14 @@ impl Sources {
         let client = timeout(Duration::from_secs(5), client_for(domain)).await??;
         let mut pictures = Vec::new();
         let limit = tokio::time::Instant::now() + Duration::from_secs(25);
-        for url in urls {
+        for (index, url) in urls.iter().enumerate() {
             let data = match tokio::time::timeout_at(limit, download(&client, url)).await {
                 Ok(Ok(data)) => data,
                 Ok(Err(_)) => continue,
                 Err(_) => break,
             };
             if let Ok(Ok(png)) = tokio::task::spawn_blocking(move || normalize(&data)).await {
-                pictures.push(png);
+                pictures.push((index, png));
             }
         }
         ensure!(!pictures.is_empty(), "未加载到可显示的图片");
