@@ -10,6 +10,35 @@ use anyhow::Result;
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 
+/// 只有调试入口可以注册内置资源，邮件正文和用户配置不能开启模拟投递。
+#[cfg(debug_assertions)]
+pub struct OfflineMail {
+    pub matches: fn(&str, &str, &str) -> bool,
+    pub original: fn(&str, &str, &str) -> Option<&'static [u8]>,
+    pub image: protocol::remote::LocalImage,
+}
+#[cfg(debug_assertions)]
+static OFFLINE: std::sync::OnceLock<OfflineMail> = std::sync::OnceLock::new();
+
+#[cfg(debug_assertions)]
+pub fn register_offline(mail: OfflineMail) {
+    assert!(OFFLINE.set(mail).is_ok(), "重复注册本机邮件适配器");
+}
+
+pub fn simulated(account: &Account) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        OFFLINE
+            .get()
+            .is_some_and(|m| (m.matches)(&account.email, &account.imap, &account.smtp))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = account;
+        false
+    }
+}
+
 pub async fn image_sources(
     store: Store,
     rt: Arc<Runtime>,
@@ -17,6 +46,13 @@ pub async fn image_sources(
     id: String,
     message_id: String,
 ) -> Result<Sources> {
+    #[cfg(debug_assertions)]
+    if simulated(&account) {
+        let provider = OFFLINE.get().expect("开发邮箱已注册");
+        let raw = (provider.original)(&account.key(), &id, &message_id)
+            .ok_or_else(|| anyhow::anyhow!("找不到匹配的离线原信"))?;
+        return Sources::local(raw, &message_id, provider.image);
+    }
     let (location, credential) = store.original_location(account.clone(), id).await??;
     rt.spawn_blocking(move || {
         let secret = crate::oauth::load(&account, &credential)?;
@@ -56,16 +92,19 @@ pub async fn save(
             outgoing.markdown = None;
             let a = account.clone();
             rt.spawn_blocking(move || {
-                let password = if a.demo() {
-                    crate::model::MailAuth::Password(String::new())
-                } else {
-                    crate::oauth::load(
-                        &a,
-                        &credential.ok_or_else(|| {
-                            anyhow::anyhow!("请在邮箱管理中为 {} 登录或保存授权码", a.email)
-                        })?,
-                    )?
-                };
+                #[cfg(debug_assertions)]
+                if simulated(&a) {
+                    anyhow::ensure!(a.email == outgoing.from, "模拟发件人与邮箱不一致");
+                    // 完整构造 MIME 并校验附件，但不打开凭据库和网络连接。
+                    protocol::build(&outgoing)?;
+                    return Ok(());
+                }
+                let password = crate::oauth::load(
+                    &a,
+                    &credential.ok_or_else(|| {
+                        anyhow::anyhow!("请在邮箱管理中为 {} 登录或保存授权码", a.email)
+                    })?,
+                )?;
                 protocol::send(&a, &password, &outgoing)
             })
             .await??;

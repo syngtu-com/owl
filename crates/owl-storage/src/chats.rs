@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn old_links_and_changed_context_survive_reload() -> Result<()> {
-        let (db, _, mails) = Store::open(Path::new(":memory:"))?;
+        let (db, _, mails) = crate::fixture_store(Path::new(":memory:"))?;
         let a = &mails[0];
         let b = &mails[1];
         let mut sess = Session::new(None);
@@ -261,7 +261,7 @@ mod tests {
     fn conversations_persist_separately_across_restart_and_cleanup() -> Result<()> {
         let root = tempfile::tempdir()?;
         let path = root.path().join("mail.sqlite");
-        let (db, _, mails) = Store::open(&path)?;
+        let (db, _, mails) = crate::fixture_store(&path)?;
         let mail = &mails[0];
         let mut a = Session::new(Some(mail));
         let mut b = Session::new(None);

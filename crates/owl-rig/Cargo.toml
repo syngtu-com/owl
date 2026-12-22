@@ -22,3 +22,6 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 chrono.workspace = true
+
+[dev-dependencies]
+owl-core = { workspace = true, features = ["test-fixtures"] }

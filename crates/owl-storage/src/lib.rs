@@ -88,31 +88,8 @@ impl Store {
                 .unwrap_or_default();
             Profiles::from_legacy(old)
         };
-        anyhow::ensure!(
-            profiles.accounts.first().is_some_and(Account::demo)
-                && profiles.active < profiles.accounts.len(),
-            "本地邮箱配置无效"
-        );
-        profiles.restore_view();
-        let seed_demo = preference("demo_initialized")?.is_none();
-        let refresh_demo = preference("demo_revision")?.as_deref() != Some("2");
+        profiles.restore_accounts()?;
         let tx = db.transaction()?;
-        let demo = Account::default();
-        if refresh_demo {
-            refresh_demo_templates(&tx, &demo)?;
-        }
-        if seed_demo
-            && !tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE account=?)",
-                [demo.key()],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            write(&tx, &demo, &owl_core::sample::letters(), false)?;
-        }
-        if seed_demo {
-            tx.execute("INSERT INTO preferences VALUES('demo_initialized','1')", [])?;
-        }
         tracking::recover(&tx)?;
         link::revoke(&tx, &link::policy(&tx)?)?;
         meter::retain(&tx, link::policy(&tx)?.access.controls.days)?;
@@ -239,7 +216,14 @@ impl Store {
         self.run(move |db| {
             let tx = db.transaction()?;
             persist_profiles(&tx, &profiles)?;
-            write(&tx, profiles.current(), &incoming, true)?;
+            if !incoming.is_empty() {
+                write(
+                    &tx,
+                    profiles.current().context("没有启用的邮箱")?,
+                    &incoming,
+                    true,
+                )?;
+            }
             let mails = read(&tx, &profiles)?;
             tx.commit()?;
             Ok(mails)
@@ -421,38 +405,6 @@ impl Store {
         Ok(())
     }
 }
-/// 只刷新仍存在的内置模板。保留邮件主键、附件、文件夹、星标及会话引用。
-fn refresh_demo_templates(tx: &Connection, demo: &Account) -> Result<()> {
-    let key = demo.key();
-    for mail in owl_core::sample::letters() {
-        tx.execute(
-            "UPDATE messages SET payload=json_set(payload,
-                '$.name',?1,'$.from',?2,'$.to',?3,'$.body',?4)
-            WHERE account=?5 AND id=?6 AND json_extract(payload,'$.subject')=?7",
-            params![
-                mail.name,
-                mail.from,
-                demo.address(),
-                mail.body,
-                key,
-                mail.id,
-                mail.subject
-            ],
-        )?;
-    }
-    // 草稿和模拟发件只更换发件地址，用户填写的收件人、正文及引用内容保持原样。
-    tx.execute(
-        "UPDATE messages SET payload=json_set(payload,'$.from',?1)
-        WHERE account=?2 AND json_extract(payload,'$.from')='lin@example.com'",
-        params![demo.address(), key],
-    )?;
-    tx.execute(
-        "INSERT OR REPLACE INTO preferences VALUES('demo_revision','2')",
-        [],
-    )?;
-    Ok(())
-}
-
 fn read(db: &Connection, profiles: &Profiles) -> Result<Vec<Mail>> {
     let mut stmt = db.prepare("SELECT payload FROM messages WHERE account=?")?;
     let mut list = vec![];
@@ -550,58 +502,81 @@ mod tests {
     use super::*;
     use owl_core::model::Folder;
     #[test]
-    fn demo_address_update_preserves_ids_drafts_and_real_mail() -> Result<()> {
+    fn no_sender_when_all_disabled_or_only_legacy_placeholder_remains() -> Result<()> {
+        let mut p: Profiles = serde_json::from_value(serde_json::json!({
+            "accounts":[Account::default()], "active":0, "unified":false
+        }))?;
+        p.restore_accounts()?;
+        assert!(p.accounts.is_empty() && p.current().is_none());
+        let first = p.upsert(
+            None,
+            Account {
+                email: "first@example.com".into(),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(first, 0);
+        p.toggle(first)?;
+        p.restore_accounts()?;
+        assert!(p.current().is_none() && p.sender(first).is_none());
+        assert_eq!(p.enabled().count(), 0);
+        p.toggle(first)?;
+        assert_eq!(p.current().unwrap().email, "first@example.com");
+        Ok(())
+    }
+
+    #[test]
+    fn first_run_is_empty_and_legacy_placeholder_is_retired_without_deleting_data() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mail.sqlite");
-        let old = "lin@example.com";
-        let (store, profiles, mails) = Store::open(&path)?;
-        assert!(mails.iter().all(|mail| mail.to == "a@example.com"));
-        let demo = profiles.current();
-        let mut draft = Mail::draft(demo);
-        draft.from = old.into();
-        draft.to = old.into();
-        draft.body = old.into();
-        store.put(demo, &draft).blocking_recv()??;
-        let mut letter = mails[0].clone();
-        letter.to = old.into();
-        letter.name = "旧示例发件人".into();
-        letter.body = "旧示例正文".into();
-        letter.starred = true;
-        letter.folder = Folder::Archive;
-        store.put(demo, &letter).blocking_recv()??;
-        let account = Account {
-            email: old.into(),
-            imap: "imap.example.com".into(),
-            smtp: String::new(),
+        let (db, profiles, rows) = Store::open(&path)?;
+        assert!(rows.is_empty() && profiles.accounts.is_empty() && profiles.current().is_none());
+        drop(db);
+        let conn = Connection::open(&path)?;
+        let local = Account::default();
+        let work = Account {
+            email: "work@example.invalid".into(),
+            ..Default::default()
         };
-        store.put(&account, &letter).blocking_recv()??;
-        drop(store);
-        Connection::open(&path)?
-            .execute("DELETE FROM preferences WHERE key='demo_revision'", [])?;
-        let (store, _, updated) = Store::open(&path)?;
-        let find = |id: &str| updated.iter().find(|m| m.id == id).unwrap();
-        let restored = find(&letter.id);
-        assert_eq!(restored.to, "a@example.com");
-        assert_eq!(restored.name, "山野编辑部");
-        assert_eq!(restored.body, mails[0].body);
-        assert!(restored.starred);
-        assert_eq!(restored.folder, Folder::Archive);
-        assert_eq!(restored.files[0].id, letter.files[0].id);
-        let draft = find(&draft.id);
-        assert_eq!(draft.from, "a@example.com");
-        assert_eq!(draft.to, old);
-        assert_eq!(draft.body, old);
-        store.save_draft(demo, draft).blocking_recv()??;
-        let real = store
-            .activate(Profiles::from_legacy(account), vec![])
-            .blocking_recv()??;
-        assert_eq!(real[0].to, old);
+        let life = Account {
+            email: "life@example.invalid".into(),
+            ..Default::default()
+        };
+        let legacy = serde_json::json!({"accounts":[local,work,life],"active":2,"unified":false,"vault":{(life.key()):"index-only"}});
+        conn.execute(
+            "UPDATE preferences SET value=? WHERE key='profiles'",
+            [legacy.to_string()],
+        )?;
+        for a in [&local, &work, &life] {
+            let mut mail = Mail::draft(a);
+            mail.files.push(File::new("draft.txt", vec![1, 2, 3]));
+            write(&conn, a, &[mail], false)?;
+        }
+        drop(conn);
+        for _ in 0..2 {
+            let (db, p, mails) = Store::open(&path)?;
+            assert_eq!(p.accounts.len(), 2);
+            assert_eq!(p.current().unwrap().email, life.email);
+            assert_eq!(p.vault[&life.key()], "index-only");
+            assert_eq!(mails.len(), 1);
+            assert_eq!(mails[0].owner, life.key());
+            drop(db);
+        }
+        let conn = Connection::open(&path)?;
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?,
+            3
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get::<_, i64>(0))?,
+            3
+        );
         Ok(())
     }
 
     #[test]
     fn account_isolation_and_uid_deduplication() -> Result<()> {
-        let (store, demo, examples) = Store::open(Path::new(":memory:"))?;
+        let (store, empty, initial) = Store::open(Path::new(":memory:"))?;
         let a = Account {
             email: "a@example.com".into(),
             imap: "imap.example.com".into(),
@@ -626,8 +601,8 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].folder, Folder::Archive);
         assert_eq!(
-            store.activate(demo, vec![]).blocking_recv()??.len(),
-            examples.len()
+            store.activate(empty, vec![]).blocking_recv()??.len(),
+            initial.len()
         );
         Ok(())
     }
@@ -636,7 +611,12 @@ mod tests {
         use owl_core::model::reading::{Body, Node, Run};
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("test.sqlite");
-        let (store, a, _) = Store::open(&path)?;
+        let (store, _, _) = Store::open(&path)?;
+        let a = Profiles::from_legacy(Account {
+            email: "draft@example.invalid".into(),
+            ..Default::default()
+        });
+        store.activate(a.clone(), vec![]).blocking_recv()??;
         let mut m = Mail {
             id: "imap-2-9".into(),
             body: "Plain alternative".into(),
@@ -653,7 +633,7 @@ mod tests {
             }])])
             .into(),
         );
-        store.put(a.current(), &m).blocking_recv()??;
+        store.put(a.current().unwrap(), &m).blocking_recv()??;
         drop(store);
         let (_, _, rows) = Store::open(&path)?;
         let stored = rows.iter().find(|r| r.id == m.id).unwrap();
@@ -669,8 +649,13 @@ mod tests {
         use owl_core::model::reading::{Body, Font, ImageSource, Node, Run};
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("test.sqlite");
-        let (store, a, _) = Store::open(&path)?;
-        let mut m = Mail::draft(a.current());
+        let (store, _, _) = Store::open(&path)?;
+        let a = Profiles::from_legacy(Account {
+            email: "draft@example.invalid".into(),
+            ..Default::default()
+        });
+        store.activate(a.clone(), vec![]).blocking_recv()??;
+        let mut m = Mail::draft(a.current().unwrap());
         m.body = "活动说明 <https://example.com/>".into();
         m.files.push(File::new("inline.png", vec![1, 2, 3]));
         m.reading = Some(
@@ -693,7 +678,9 @@ mod tests {
             ])
             .into(),
         );
-        store.save_draft(a.current(), &m).blocking_recv()??;
+        store
+            .save_draft(a.current().unwrap(), &m)
+            .blocking_recv()??;
         drop(store);
         let (store, _, rows) = Store::open(&path)?;
         let row = rows.iter().find(|row| row.id == m.id).unwrap();
@@ -713,10 +700,15 @@ mod tests {
     fn draft_attachments_survive_restart() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("test.sqlite");
-        let (store, a, _) = Store::open(&path)?;
-        let mut m = Mail::draft(a.current());
+        let (store, _, _) = Store::open(&path)?;
+        let a = Profiles::from_legacy(Account {
+            email: "draft@example.invalid".into(),
+            ..Default::default()
+        });
+        store.activate(a.clone(), vec![]).blocking_recv()??;
+        let mut m = Mail::draft(a.current().unwrap());
         m.files.push(File::new("draft.bin", vec![2, 3, 0, 8]));
-        store.put(a.current(), &m).blocking_recv()??;
+        store.put(a.current().unwrap(), &m).blocking_recv()??;
         drop(store);
         let (store, _, rows) = Store::open(&path)?;
         let row = rows.iter().find(|r| r.id == m.id).unwrap();
@@ -756,13 +748,13 @@ mod profile_tests {
             write(&db, &legacy, &[Mail::draft(&legacy)], false)?;
         }
         let (store, profiles, rows) = Store::open(&path)?;
-        assert_eq!(profiles.accounts.len(), 2);
-        assert!(profiles.current() == &legacy);
+        assert_eq!(profiles.accounts.len(), 1);
+        assert!(profiles.current() == Some(&legacy));
         assert!(store.sessions().blocking_recv()??.is_empty());
         assert_eq!(rows[0].from, legacy.email);
         drop(store);
         let (_, profiles, rows) = Store::open(&path)?;
-        assert_eq!(profiles.accounts.len(), 2);
+        assert_eq!(profiles.accounts.len(), 1);
         assert_eq!(rows.len(), 1);
         Ok(())
     }
@@ -776,11 +768,13 @@ mod profile_tests {
         let b = profiles.upsert(None, account("second"))?;
         for (index, subject) in [(a, "第一封"), (b, "第二封")] {
             profiles.select(index)?;
-            let mut draft = Mail::draft(profiles.current());
+            let mut draft = Mail::draft(profiles.current().unwrap());
             assert_eq!(draft.from, profiles.accounts[index].email);
             draft.subject = subject.into();
             draft.id = "same-id".into();
-            store.put(profiles.current(), &draft).blocking_recv()??;
+            store
+                .put(profiles.current().unwrap(), &draft)
+                .blocking_recv()??;
             let inbox = store.activate(profiles.clone(), vec![]).blocking_recv()??;
             assert_eq!(inbox.len(), 1);
             assert_eq!(inbox[0].subject, subject);
@@ -789,21 +783,21 @@ mod profile_tests {
         let (store, mut profiles, mails) = Store::open(&path)?;
         assert_eq!(profiles.active, b);
         assert_eq!(mails[0].subject, "第二封");
-        let mut updated = profiles.current().clone();
+        let mut updated = profiles.current().unwrap().clone();
         updated.smtp = "mail.example.com:587".into();
         profiles.upsert(Some(b), updated)?;
         profiles.remove(a)?;
-        assert_eq!(profiles.current().email, "second@example.com");
+        assert_eq!(profiles.current().unwrap().email, "second@example.com");
         assert_eq!(
             store.activate(profiles.clone(), vec![]).blocking_recv()??[0].subject,
             "第二封"
         );
         profiles.remove(profiles.active)?;
-        assert!(profiles.current().demo());
+        assert!(profiles.current().is_none());
         store.activate(profiles, vec![]).blocking_recv()??;
         drop(store);
         let (store, mut profiles, _) = Store::open(&path)?;
-        assert_eq!(profiles.accounts.len(), 1);
+        assert!(profiles.accounts.is_empty());
         let restored = profiles.upsert(None, account("first"))?;
         profiles.select(restored)?;
         assert_eq!(
@@ -882,14 +876,14 @@ mod profile_tests {
             )
             .blocking_recv()??;
         }
-        p.toggle(4)?;
-        assert!(p.toggle_visible(4).is_err());
-        assert!(p.toggle_visible(0).is_err());
-        p.toggle_visible(1)?;
-        assert_eq!(p.active, 2);
+        p.toggle(3)?;
+        assert!(p.toggle_visible(3).is_err());
+        assert!(p.toggle_visible(99).is_err());
+        p.toggle_visible(0)?;
+        assert_eq!(p.active, 1);
         assert_eq!(p.visible_count(), 2);
         assert!(!p.all_selected());
-        assert!(p.sender(1).is_some());
+        assert!(p.sender(0).is_some());
         assert_eq!(p.enabled().count(), 3);
         let rows = db.activate(p, vec![]).blocking_recv()??;
         assert_eq!(rows.len(), 2);
@@ -898,18 +892,15 @@ mod profile_tests {
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|m| m.owner != account("work").key()));
         assert_eq!(p.visible_count(), 2);
-        p.toggle_visible(2)?;
-        assert_eq!(p.active, 3);
-        assert!(!p.unified);
-        assert!(p.toggle_visible(3).is_err());
-        assert_eq!(p.visible_count(), 1);
         p.toggle_visible(1)?;
-        p.toggle_visible(2)?;
+        assert_eq!(p.active, 2);
+        assert!(!p.unified);
+        assert!(p.toggle_visible(2).is_err());
+        assert_eq!(p.visible_count(), 1);
+        p.toggle_visible(0)?;
+        p.toggle_visible(1)?;
         assert!(p.all_selected());
-        p.select(0)?;
-        assert!(p.current().demo());
-        p.toggle_visible(3)?;
-        assert_eq!(p.active, 3);
+        p.select(2)?;
         assert_eq!(p.visible_count(), 1);
         p.all();
         assert_eq!(p.visible_count(), 3);
@@ -922,15 +913,15 @@ mod profile_tests {
         for name in ["a", "b", "c", "d"] {
             p.upsert(None, account(name))?;
         }
-        p.toggle_visible(2)?;
-        p.upsert(Some(3), account("renamed"))?;
+        p.toggle_visible(1)?;
+        p.upsert(Some(2), account("renamed"))?;
         assert!(p.includes(&account("renamed")));
-        p.remove(1)?;
+        p.remove(0)?;
         assert_eq!(p.visible_count(), 2);
-        assert_eq!(p.current().email, "renamed@example.com");
-        p.toggle(2)?;
+        assert_eq!(p.current().unwrap().email, "renamed@example.com");
+        p.toggle(1)?;
         assert_eq!(p.visible_count(), 1);
-        assert_eq!(p.current().email, "d@example.com");
+        assert_eq!(p.current().unwrap().email, "d@example.com");
         Ok(())
     }
 
@@ -1049,7 +1040,8 @@ mod profile_tests {
     #[test]
     fn previous_profiles_default_to_all_without_credentials() -> Result<()> {
         let legacy = serde_json::json!({"accounts":[Account::default(),account("a"),account("b")],"active":1});
-        let p: Profiles = serde_json::from_value(legacy)?;
+        let mut p: Profiles = serde_json::from_value(legacy)?;
+        p.restore_accounts()?;
         assert!(p.unified);
         assert_eq!(p.enabled().count(), 2);
         assert!(p.vault.is_empty());
@@ -1057,14 +1049,14 @@ mod profile_tests {
     }
 
     #[test]
-    fn duplicate_guard_and_demo_protection() -> Result<()> {
+    fn duplicate_guard_and_first_account_is_editable() -> Result<()> {
         let mut profiles = Profiles::from_legacy(account("first"));
         assert!(profiles.upsert(None, account("FIRST")).is_err());
-        assert!(profiles.upsert(Some(0), account("another")).is_err());
-        assert!(profiles.remove(0).is_err());
+        profiles.upsert(Some(0), account("another"))?;
+        assert!(profiles.remove(1).is_err());
         assert!(profiles.select(99).is_err());
-        assert_eq!(profiles.active, 1);
-        assert_eq!(profiles.accounts.len(), 2);
+        assert_eq!(profiles.active, 0);
+        assert_eq!(profiles.accounts.len(), 1);
         Ok(())
     }
 
@@ -1077,14 +1069,30 @@ mod profile_tests {
         profiles.select(i)?;
         Connection::open(&path)?.execute(
             "INSERT INTO messages VALUES(?, 'bad', 'not json')",
-            [profiles.current().key()],
+            [profiles.current().unwrap().key()],
         )?;
         assert!(store.activate(profiles, vec![]).blocking_recv()?.is_err());
         drop(store);
         let (_, loaded, _) = Store::open(&path)?;
-        assert!(loaded.current().demo());
+        assert!(loaded.current().is_none());
         Ok(())
     }
+}
+
+#[cfg(test)]
+fn fixture_store(path: &Path) -> Result<(Store, Profiles, Vec<Mail>)> {
+    let (db, mut p, _) = Store::open(path)?;
+    p.upsert(
+        None,
+        Account {
+            email: "test@example.invalid".into(),
+            ..Default::default()
+        },
+    )?;
+    let mails = db
+        .activate(p.clone(), owl_core::sample::letters())
+        .blocking_recv()??;
+    Ok((db, p, mails))
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ pub fn apply(
     before: impl FnOnce() -> Result<()>,
 ) -> Result<Option<Location>> {
     ensure!(
-        !job.account.demo() && !stop.load(Ordering::Relaxed),
+        !job.account.email.is_empty() && !stop.load(Ordering::Relaxed),
         "联动已取消"
     );
     execute(connect_imap(&job.account)?, job, password, stop, before)
@@ -131,7 +131,7 @@ fn execute(
     };
     let loc = &job.location;
     ensure!(
-        !job.account.demo()
+        !job.account.email.is_empty()
             && loc.uid != 0
             && loc.validity != 0
             && !loc.folder.chars().any(char::is_control),

@@ -32,6 +32,7 @@ fn license_document(name: &str) -> Option<std::path::PathBuf> {
 impl Owl {
     pub(super) fn switcher(&self, compact: bool, cx: &Context<Self>) -> impl IntoElement {
         let current = self.profiles.current();
+        let empty = self.profiles.accounts.is_empty();
         let unified = self.profiles.unified;
         let all = self.profiles.all_selected();
         let count = self.profiles.visible_count();
@@ -40,15 +41,15 @@ impl Owl {
             "全部邮箱".to_string()
         } else if unified {
             format!("已选 {count} 个邮箱")
-        } else if current.demo() {
-            "示例邮箱".to_string()
-        } else {
+        } else if let Some(current) = current {
             current
                 .email
                 .split('@')
                 .next()
                 .unwrap_or("我的邮箱")
                 .to_string()
+        } else {
+            "邮箱管理".into()
         };
         let subtitle = if all {
             format!("{total} 个已启用邮箱")
@@ -60,12 +61,21 @@ impl Owl {
                 .collect::<Vec<_>>()
                 .join("、")
         } else {
-            current.address().to_owned()
+            current.map_or_else(
+                || {
+                    if empty {
+                        "添加邮箱".into()
+                    } else {
+                        "全部已停用".into()
+                    }
+                },
+                |a| a.address().to_owned(),
+            )
         };
         let trigger = h_flex()
             .w_full()
             .gap_2()
-            .when(unified, |e| {
+            .when(unified || current.is_none(), |e| {
                 e.child(
                     h_flex()
                         .size(px(30.))
@@ -75,7 +85,9 @@ impl Owl {
                         .child(icon(G::Mails, 16.)),
                 )
             })
-            .when(!unified, |e| e.child(self.mailbox_avatar(current, 30.)))
+            .when_some(current.filter(|_| !unified), |e, a| {
+                e.child(self.mailbox_avatar(a, 30.))
+            })
             .when(!compact, |e| {
                 e.child(
                     v_flex()
@@ -176,46 +188,25 @@ impl Owl {
                 )
                 .child(line());
         }
-        panel = panel
-            .child(
-                Button::new("demo")
-                    .ghost()
-                    .w_full()
-                    .px_2()
-                    .h(px(32.))
-                    .accessibility_label(format!("示例邮箱 {}", Account::DEMO_ADDRESS))
-                    .on_click(cx.listener(|this, _, w, cx| this.act(A::Switch(0), w, cx)))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_3()
-                            .child(icon(G::Mail, 16.))
-                            .child(text(Account::DEMO_ADDRESS, 13., TEXT))
-                            .child(text("示例邮箱", 11.5, DIM))
-                            .child(spacer())
-                            .when(current.demo(), |e| e.child(icon(G::Check, 15.))),
-                    ),
-            )
-            .child(line())
-            .child(
-                h_flex()
-                    .pt_1()
-                    .child(self.button("manage-accounts", G::Settings, "管理邮箱", A::Settings, cx))
-                    .child(spacer())
-                    .child(
-                        Button::new("filter-done")
-                            .small()
-                            .primary()
-                            .h(px(ACTION_HEIGHT))
-                            .label("完成")
-                            .px_3()
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.picker_open = false;
-                                this.focus.focus(w, cx);
-                                cx.notify()
-                            })),
-                    ),
-            );
+        panel = panel.child(
+            h_flex()
+                .pt_1()
+                .child(self.button("manage-accounts", G::Settings, "管理邮箱", A::Settings, cx))
+                .child(spacer())
+                .child(
+                    Button::new("filter-done")
+                        .small()
+                        .primary()
+                        .h(px(ACTION_HEIGHT))
+                        .label("完成")
+                        .px_3()
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.picker_open = false;
+                            this.focus.focus(w, cx);
+                            cx.notify()
+                        })),
+                ),
+        );
         Popover::new("mailbox-picker")
             .anchor(Anchor::BottomLeft)
             .w(px(288.))
@@ -238,18 +229,6 @@ impl Owl {
             .enabled()
             .map(|(i, a)| (i, a.email.clone(), self.badge(a)))
             .collect();
-        if self.profiles.current().demo() {
-            return form_row(
-                "发件人",
-                58.,
-                text(
-                    format!("{}  ·  仅模拟发送", self.profiles.current().address()),
-                    13.,
-                    SUB,
-                )
-                .pl_2(),
-            );
-        }
         form_row(
             "发件人",
             58.,
@@ -496,7 +475,7 @@ impl Owl {
     }
 
     fn accounts_list(&self, cx: &Context<Self>) -> Div {
-        let count = self.profiles.accounts.len() - 1;
+        let count = self.profiles.accounts.len();
         let enabled = self.profiles.enabled().count();
         let mut list = v_flex()
             .gap_4()
@@ -522,20 +501,12 @@ impl Owl {
             .rounded(px(11.))
             .border_1()
             .border_color(rgb(EDGE));
-        for (i, a) in self
-            .profiles
-            .accounts
-            .iter()
-            .enumerate()
-            .skip(1)
-            .chain(self.profiles.accounts.iter().enumerate().take(1))
-        {
+        for (i, a) in self.profiles.accounts.iter().enumerate() {
             let enabled = self.profiles.enabled().any(|(j, _)| j == i);
-            let active = !self.profiles.unified && self.profiles.active == i;
-            let hint = if a.demo() {
-                "示例邮箱 · 仅供本地体验，不会对外发信".into()
-            } else if !enabled {
+            let hint = if !enabled {
                 "已停用 · 不参与收发".into()
+            } else if protocol::simulated(a) {
+                "开发模拟 · 图片离线加载，发送仅写入本机".into()
             } else if let Some(error) = self.link_errors.get(a) {
                 format!("联动异常 · {error}")
             } else if self.jobs.contains_key(a) {
@@ -574,31 +545,15 @@ impl Owl {
                         )
                         .child(text(hint, 12., DIM).truncate()),
                 )
-                .when(a.demo() && active, |e| {
-                    e.child(text("当前", 12., SUB).flex_shrink_0())
-                })
-                .when(a.demo() && !active, |e| {
-                    e.child(action_cell(
-                        self.button(
-                            ("show-demo", i),
-                            G::ArrowRight,
-                            "查看示例",
-                            A::Switch(i),
-                            cx,
-                        ),
-                        88.,
-                    ))
-                })
-                .when(!a.demo(), |e| {
-                    let linked = self.profiles.links.get(&a.key()).is_some_and(|s| s.enabled);
-                    e.child(self.account_controls(i, enabled, linked, cx))
-                });
-            rows = rows.child(row);
-            if !a.demo() {
-                rows = rows.child(line())
-            }
+                .child(self.account_controls(
+                    i,
+                    enabled,
+                    self.profiles.links.get(&a.key()).is_some_and(|s| s.enabled),
+                    cx,
+                ));
+            rows = rows.when(i > 0, |r| r.child(line())).child(row);
         }
-        list = list.child(rows);
+        list = list.when(count > 0, |l| l.child(rows));
         if count == 0 {
             list = list.child(
                 v_flex()

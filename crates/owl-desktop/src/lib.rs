@@ -1,5 +1,7 @@
 //! 桌面入口注入身份、模型后端与权益。
 use gpui_kit::{component, *};
+#[cfg(debug_assertions)]
+pub use owl_app::mail::{OfflineMail, register_offline};
 pub use owl_app::{Product, ai::Backend};
 mod modules;
 pub use gpui_kit as gpui;

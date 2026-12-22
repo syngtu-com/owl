@@ -376,9 +376,7 @@ pub fn build(m: &Mail) -> Result<Message> {
 pub fn send(a: &Account, password: &MailAuth, m: &Mail) -> Result<()> {
     ensure!(m.from == a.address(), "发件人与投递账号不一致");
     let message = build(m)?;
-    if a.demo() {
-        return Ok(());
-    }
+    ensure!(!a.email.is_empty(), "缺少发件邮箱");
     let (host, port) = endpoint(&a.smtp, 465)?;
     let client = if port == 587 {
         SmtpTransport::starttls_relay(host)?
@@ -411,7 +409,10 @@ mod tests {
     use std::io::{Cursor, Read, Write};
     #[test]
     fn mime_round_trip_and_recipients() {
-        let mut m = Mail::draft(&Account::default());
+        let mut m = Mail::draft(&Account {
+            email: "sender@example.invalid".into(),
+            ..Default::default()
+        });
         m.to = "a@example.com, b@example.com".into();
         m.cc = "c@example.com".into();
         m.subject = "样书寄送".into();
@@ -450,7 +451,10 @@ mod tests {
     }
     #[test]
     fn rejects_invalid_addresses_and_hosts() {
-        let mut m = Mail::draft(&Account::default());
+        let mut m = Mail::draft(&Account {
+            email: "sender@example.invalid".into(),
+            ..Default::default()
+        });
         assert!(build(&m).is_err());
         m.to = "a@example.com".into();
         m.subject = "a\nBcc: hidden@example.com".into();

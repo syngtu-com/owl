@@ -22,23 +22,15 @@ pub struct Account {
 }
 
 impl Account {
-    pub const DEMO_ADDRESS: &'static str = "a@example.com";
-    pub fn demo(&self) -> bool {
-        self.email.is_empty()
-    }
     pub fn address(&self) -> &str {
-        if self.demo() {
-            Self::DEMO_ADDRESS
-        } else {
-            &self.email
-        }
+        &self.email
     }
     pub fn key(&self) -> String {
         format!("{}|{}", self.email, self.imap)
     }
 }
 
-/// 账号列表首项固定为本地示例，邮件缓存继续沿用首版的地址与 IMAP 主机组合键。
+/// 邮件缓存继续沿用首版的地址与 IMAP 主机组合键。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Profiles {
     pub accounts: Vec<Account>,
@@ -70,14 +62,12 @@ impl Profiles {
         self.accounts
             .iter()
             .enumerate()
-            .skip(1)
             .filter(|(_, a)| !self.disabled.contains(&a.key()))
     }
 
     /// 显示筛选只影响视图，后台处理可覆盖所有启用的真实邮箱。
     pub fn can_process(&self, owner: &str) -> bool {
         self.enabled().any(|(_, a)| a.key() == owner)
-            || (self.current().demo() && self.current().key() == owner)
     }
 
     pub fn all_selected(&self) -> bool {
@@ -90,7 +80,7 @@ impl Profiles {
         } else if self.unified {
             self.selection.len()
         } else {
-            usize::from(!self.current().demo())
+            usize::from(self.current().is_some())
         }
     }
 
@@ -112,7 +102,7 @@ impl Profiles {
     pub fn restore_view(&mut self) {
         if !self.unified {
             self.selection.clear();
-            if self.active != 0 && self.sender(self.active).is_none() {
+            if self.current().is_none() {
                 self.all();
             }
             return;
@@ -163,7 +153,7 @@ impl Profiles {
     }
 
     pub fn toggle(&mut self, index: usize) -> anyhow::Result<()> {
-        anyhow::ensure!(index > 0 && index < self.accounts.len(), "未找到邮箱");
+        anyhow::ensure!(index < self.accounts.len(), "未找到邮箱");
         let key = self.accounts[index].key();
         if !self.disabled.remove(&key) {
             self.disabled.insert(key);
@@ -181,7 +171,7 @@ impl Profiles {
             (self.selection.is_empty() || self.selection.contains(&a.key()))
                 && self.enabled().any(|(_, x)| x == a)
         } else {
-            self.current() == a
+            self.current() == Some(a)
         }
     }
 
@@ -190,20 +180,17 @@ impl Profiles {
     }
 
     pub fn sender(&self, i: usize) -> Option<&Account> {
-        if self.current().demo() {
-            return (i == 0).then(|| self.current());
-        }
         self.enabled().find(|(j, _)| *j == i).map(|(_, a)| a)
     }
 
     pub fn from_legacy(account: Account) -> Self {
-        let mut accounts = vec![Account::default()];
-        if !account.demo() {
-            accounts.push(account);
-        }
+        let accounts: Vec<_> = (!account.email.is_empty())
+            .then_some(account)
+            .into_iter()
+            .collect();
         Self {
-            active: accounts.len() - 1,
-            unified: accounts.len() > 1,
+            active: 0,
+            unified: !accounts.is_empty(),
             disabled: HashSet::new(),
             selection: HashSet::new(),
             vault: HashMap::new(),
@@ -243,16 +230,30 @@ impl Profiles {
         self.providers.insert(key, p.id.into());
         Ok(i)
     }
-    pub fn current(&self) -> &Account {
-        &self.accounts[self.active]
+    pub fn current(&self) -> Option<&Account> {
+        self.sender(self.active)
+    }
+
+    /// 旧格式首项是空地址占位，身份以邮箱和 IMAP 主机为准。只迁移配置，不改写历史邮件。
+    pub fn restore_accounts(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.active < self.accounts.len() || (self.accounts.is_empty() && self.active == 0),
+            "本地邮箱配置无效"
+        );
+        if self.accounts.first() == Some(&Account::default()) {
+            self.remove(0)?;
+        }
+        anyhow::ensure!(
+            self.accounts.iter().all(|a| !a.email.trim().is_empty()),
+            "本地邮箱地址无效"
+        );
+        self.restore_view();
+        Ok(())
     }
 
     pub fn select(&mut self, index: usize) -> anyhow::Result<()> {
         anyhow::ensure!(index < self.accounts.len(), "未找到该邮箱");
-        anyhow::ensure!(
-            index == 0 || self.enabled().any(|(i, _)| i == index),
-            "该邮箱已停用"
-        );
+        anyhow::ensure!(self.enabled().any(|(i, _)| i == index), "该邮箱已停用");
         self.unified = false;
         self.selection.clear();
         self.active = index;
@@ -261,7 +262,7 @@ impl Profiles {
 
     /// 在操作副本上修改。主窗口在 SQLite 成功提交后才替换当前配置。
     pub fn upsert(&mut self, index: Option<usize>, account: Account) -> anyhow::Result<usize> {
-        anyhow::ensure!(!account.demo(), "请填写邮箱地址");
+        anyhow::ensure!(!account.email.trim().is_empty(), "请填写邮箱地址");
         anyhow::ensure!(
             !self
                 .accounts
@@ -271,7 +272,7 @@ impl Profiles {
             "此邮箱已添加，请编辑已有配置"
         );
         if let Some(i) = index {
-            anyhow::ensure!(i > 0 && i < self.accounts.len(), "无法编辑此邮箱");
+            anyhow::ensure!(i < self.accounts.len(), "无法编辑此邮箱");
             let old = &self.accounts[i];
             if old != &account {
                 self.providers.remove(&old.key());
@@ -295,7 +296,7 @@ impl Profiles {
     }
 
     pub fn remove(&mut self, index: usize) -> anyhow::Result<()> {
-        anyhow::ensure!(index > 0 && index < self.accounts.len(), "无法移除此邮箱");
+        anyhow::ensure!(index < self.accounts.len(), "无法移除此邮箱");
         let old = self.accounts.remove(index);
         self.disabled.remove(&old.key());
         self.links.remove(&old.key());

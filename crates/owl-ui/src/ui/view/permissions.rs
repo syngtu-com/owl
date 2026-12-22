@@ -26,10 +26,7 @@ impl Owl {
         use AccessScope::*;
         let mut options = vec![(Global, "全局权限".to_owned())];
         for (i, a) in self.profiles.accounts.iter().enumerate().rev() {
-            options.push((
-                Mailbox(i),
-                format!("{}{}", a.address(), if a.demo() { " · 示例" } else { "" }),
-            ));
+            options.push((Mailbox(i), a.address().to_string()));
         }
         options.extend(
             crate::ai::Source::ALL.map(|src| (Origin(src), format!("来源 · {}", src.label()))),

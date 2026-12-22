@@ -98,11 +98,19 @@ pub async fn update(
         }
         // 先让失效会话停止提交，再排入串行事务，保留其他邮箱的拉取任务。
         notify(Progress::Committing(next, &previous))?;
-        let scan = incoming
-            .iter()
-            .filter(|m| m.can_scan())
-            .map(|m| (next.current().key(), m.id.clone()))
-            .collect();
+        let mut scan = Vec::new();
+        if !incoming.is_empty() {
+            let owner = next
+                .current()
+                .ok_or_else(|| anyhow::anyhow!("没有启用的邮箱"))?
+                .key();
+            scan.extend(
+                incoming
+                    .iter()
+                    .filter(|m| m.can_scan())
+                    .map(|m| (owner.clone(), m.id.clone())),
+            );
+        }
         let mails = db.activate(next.clone(), incoming).await??;
         Ok(Updated { mails, info, scan })
     }

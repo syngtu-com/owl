@@ -54,14 +54,21 @@ impl Owl {
                 "全部邮箱 · 已启用 {} 个 · 每 5 分钟同步",
                 self.profiles.enabled().count()
             )
-        } else if self.profiles.current().demo() {
-            "本地示例 · 不会对外发信".into()
+        } else if let Some(current) = self.profiles.current() {
+            current.email.clone()
+        } else if self.profiles.accounts.is_empty() {
+            "请先添加邮箱".into()
         } else {
-            self.profiles.current().email.clone()
+            "没有启用的邮箱".into()
         }
     }
 
-    fn edit_account(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_account(
+        &mut self,
+        index: Option<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let a = index
             .map(|i| self.profiles.accounts[i].clone())
             .unwrap_or_default();

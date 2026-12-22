@@ -99,6 +99,18 @@ fn dispatch(db: &Store, s: &Settings, m: &Mail, fake: &Arc<Fake>) -> Result<usiz
     }))?;
     Ok(logs)
 }
+fn fixture_account() -> Account {
+    Account {
+        email: "test@example.invalid".into(),
+        ..Default::default()
+    }
+}
+fn fixture_store(path: &Path) -> Result<(Store, owl_app::model::Profiles, Vec<Mail>)> {
+    let (db, mut profiles, _) = Store::open(path)?;
+    profiles.upsert(None, fixture_account())?;
+    let mails = db.activate(profiles.clone(), vec![]).blocking_recv()??;
+    Ok((db, profiles, mails))
+}
 fn incoming(id: &str) -> Mail {
     Mail {
         id: id.into(),
@@ -113,7 +125,7 @@ fn incoming(id: &str) -> Mail {
 fn defaults_off_then_translation_invoice_meeting_star_and_draft_survive_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("test.sqlite");
-    let (db, _, _) = Store::open(&path)?;
+    let (db, _, _) = fixture_store(&path)?;
     let mut m = incoming("imap-1-77");
     m.files = vec![
         File::new("invoice.pdf", b"%PDF-1.7 confidential-file".to_vec()),
@@ -121,7 +133,7 @@ fn defaults_off_then_translation_invoice_meeting_star_and_draft_survive_restart(
         File::new("test.exe", vec![1, 2]),
     ];
     let m = db
-        .ingest(Account::default(), vec![m])
+        .ingest(fixture_account(), vec![m])
         .blocking_recv()??
         .remove(0);
     let mut s = settings();
@@ -180,7 +192,7 @@ fn defaults_off_then_translation_invoice_meeting_star_and_draft_survive_restart(
 }
 #[test]
 fn local_ics_and_invoice_need_no_key_and_skip_cancelled_invitations() -> Result<()> {
-    let (db, profiles, _) = Store::open(Path::new(":memory:"))?;
+    let (db, profiles, _) = fixture_store(Path::new(":memory:"))?;
     let mut m = incoming("ics");
     let ics=b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20990203T041500Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
     m.files = vec![
@@ -188,7 +200,7 @@ fn local_ics_and_invoice_need_no_key_and_skip_cancelled_invitations() -> Result<
         File::new("invoice.xml", b"<Invoice/>".to_vec()),
     ];
     let m = db
-        .ingest(Account::default(), vec![m])
+        .ingest(fixture_account(), vec![m])
         .blocking_recv()??
         .remove(0);
     let mut s = Settings::default();
@@ -222,14 +234,14 @@ fn local_ics_and_invoice_need_no_key_and_skip_cancelled_invitations() -> Result<
 #[test]
 fn retry_is_opt_in_transient_only_and_counts_each_attempt() -> Result<()> {
     for (enabled, permanent) in [(false, false), (true, true), (true, false)] {
-        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        let (db, _, _) = fixture_store(Path::new(":memory:"))?;
         let mut s = settings();
         s.automation.enabled.insert(RuleId::Translate);
         if enabled {
             s.automation.enabled.insert(RuleId::Retry);
         }
         let m = db
-            .ingest(Account::default(), vec![incoming("temp")])
+            .ingest(fixture_account(), vec![incoming("temp")])
             .blocking_recv()??
             .remove(0);
         let fake = Arc::new(Fake {
@@ -318,8 +330,10 @@ fn reports_respect_local_windows_received_sent_replies_and_account_scope() -> Re
 #[test]
 fn restricted_read_cannot_cross_accounts_or_reuse_approval() -> Result<()> {
     let rt = Runtime::new()?;
-    let (db, _, mails) = Store::open(Path::new(":memory:"))?;
-    let m = &mails[0];
+    let (db, _, _) = fixture_store(Path::new(":memory:"))?;
+    let m = &db
+        .ingest(fixture_account(), vec![incoming("read")])
+        .blocking_recv()??[0];
     assert!(
         rt.block_on(tools::read_mail("other", &m.id, true, |_, id| db
             .inbox_mail(false, m.owner.clone(), id)))?
@@ -343,12 +357,12 @@ fn restricted_read_cannot_cross_accounts_or_reuse_approval() -> Result<()> {
 
 #[test]
 fn completed_messages_do_not_starve_later_backfill_batches() -> Result<()> {
-    let (db, _, _) = Store::open(Path::new(":memory:"))?;
+    let (db, _, _) = fixture_store(Path::new(":memory:"))?;
     let mut s = settings();
     s.automation.enabled.insert(RuleId::Translate);
     let mails = db
         .ingest(
-            Account::default(),
+            fixture_account(),
             (0..53).map(|i| incoming(&i.to_string())).collect(),
         )
         .blocking_recv()??;
@@ -386,7 +400,7 @@ fn no_implicit_draft_when_read_or_reply_denied() -> Result<()> {
         assert!(automation::plan(&s, &incoming("vip")).next().is_none());
     }
     let mut m = incoming("vip");
-    let a = Account::default();
+    let a = fixture_account();
     m.owner = a.key();
     let draft = tools::reply(&m, &a, "hello", false)?;
     assert_eq!(draft.folder, Folder::Drafts);
@@ -635,11 +649,11 @@ fn manual_and_scheduled_reports_respect_revocation() {
 #[test]
 fn invoice_and_translation_require_independent_single_use_approval() -> Result<()> {
     use owl_app::ai::Decision;
-    let (db, profiles, _) = Store::open(Path::new(":memory:"))?;
+    let (db, profiles, _) = fixture_store(Path::new(":memory:"))?;
     let mut m = incoming("review");
     m.files = vec![File::new("invoice.xml", b"<Invoice/>".to_vec())];
     let m = db
-        .ingest(Account::default(), vec![m])
+        .ingest(fixture_account(), vec![m])
         .blocking_recv()??
         .remove(0);
     let mut s = settings();
@@ -697,8 +711,8 @@ fn invoice_and_translation_require_independent_single_use_approval() -> Result<(
 fn report_approval_is_separate_from_schedule_and_rechecks_cancellation() -> Result<()> {
     use owl_app::{ai::Decision, automation::ReportType};
     let rt = Runtime::new()?;
-    let (db, _, _) = Store::open(Path::new(":memory:"))?;
-    let a = Account::default();
+    let (db, _, _) = fixture_store(Path::new(":memory:"))?;
+    let a = fixture_account();
     let now = Local.with_ymd_and_hms(2026, 12, 25, 18, 0, 0).unwrap();
     let mut m = incoming("manual-review");
     m.time = now.timestamp() - 10;
@@ -858,7 +872,7 @@ fn parked_mail_does_not_block_same_or_other_mailbox_and_survives_restart() -> Re
 #[test]
 fn resumed_read_then_rejected_step_does_not_repeat_prior_actions() -> Result<()> {
     use owl_app::ai::Decision;
-    let (db, profiles, _) = Store::open(Path::new(":memory:"))?;
+    let (db, profiles, _) = fixture_store(Path::new(":memory:"))?;
     let mut s = settings();
     s.automation
         .enabled
@@ -872,7 +886,7 @@ fn resumed_read_then_rejected_step_does_not_repeat_prior_actions() -> Result<()>
     }
     let mut mail = incoming("multi-stage");
     mail.files = vec![File::new("invoice.xml", b"<Invoice/>".to_vec())];
-    let a = Account::default();
+    let a = fixture_account();
     db.ingest(a.clone(), vec![mail.clone()]).blocking_recv()??;
     let fake = Arc::new(Fake::default());
     let service = AssistantService::new(fake.clone(), Arc::new(LocalPolicy));
@@ -923,8 +937,8 @@ fn manual_and_scheduled_approvals_keep_original_mail_set_across_restart() -> Res
     };
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("reports.sqlite");
-    let (db, _, _) = Store::open(&path)?;
-    let a = Account::default();
+    let (db, _, _) = fixture_store(&path)?;
+    let a = fixture_account();
     let rt = Runtime::new()?;
     let fake = Arc::new(Fake::default());
     let service = AssistantService::new(fake.clone(), Arc::new(LocalPolicy));
@@ -1074,7 +1088,7 @@ fn moved_mail_and_removed_mailbox_invalidate_old_tickets() -> Result<()> {
             db.save_action(&a, &mail, Operation::Archive(true))
                 .blocking_recv()??;
         } else {
-            profiles.remove(1)?;
+            profiles.remove(0)?;
             db.activate(profiles.clone(), vec![]).blocking_recv()??;
             profiles.accounts.push(a.clone());
             profiles.all();
@@ -1109,11 +1123,11 @@ fn moved_mail_and_removed_mailbox_invalidate_old_tickets() -> Result<()> {
 fn security_is_local_scoped_persistent_and_precedes_model_and_reports() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("security.sqlite");
-    let (db, _, _) = Store::open(&path)?;
+    let (db, _, _) = fixture_store(&path)?;
     let mut original = incoming("imap-1-risk");
     original.body = "请查收 https://download.example/bill.pdf%2Eexe?token=private".into();
     let m = db
-        .ingest(Account::default(), vec![original])
+        .ingest(fixture_account(), vec![original])
         .blocking_recv()??
         .remove(0);
     let fake = Arc::new(Fake::default());
@@ -1149,7 +1163,7 @@ fn security_is_local_scoped_persistent_and_precedes_model_and_reports() -> Resul
     assert!(cached.display_body().contains("〔已屏蔽外链〕"));
     assert!(
         !cached
-            .response(&Account::default(), true)
+            .response(&fixture_account(), true)
             .body
             .contains("private")
     );
@@ -1172,7 +1186,7 @@ fn security_is_local_scoped_persistent_and_precedes_model_and_reports() -> Resul
     let mut risk = incoming("imap-1-phishing");
     risk.body = "https://trusted.example@other.example/login".into();
     let risk = db
-        .ingest(Account::default(), vec![risk])
+        .ingest(fixture_account(), vec![risk])
         .blocking_recv()??
         .remove(0);
     assert_eq!(dispatch(&db, &model, &risk, &fake)?, 0);
@@ -1188,13 +1202,13 @@ fn security_is_local_scoped_persistent_and_precedes_model_and_reports() -> Resul
 
 #[test]
 fn remote_images_alone_do_not_stop_other_rules() -> Result<()> {
-    let (db, _, _) = Store::open(Path::new(":memory:"))?;
+    let (db, _, _) = fixture_store(Path::new(":memory:"))?;
     let mut m = incoming("imap-1-remote");
     let mut facts = owl_app::skills::security(&m);
     facts.remote_images = true;
     m.html_signals = Some(facts);
     let m = db
-        .ingest(Account::default(), vec![m])
+        .ingest(fixture_account(), vec![m])
         .blocking_recv()??
         .remove(0);
     let fake = Arc::new(Fake::default());
@@ -1215,7 +1229,7 @@ fn remote_images_alone_do_not_stop_other_rules() -> Result<()> {
 #[test]
 fn security_waits_for_read_approval_and_honors_denial() -> Result<()> {
     use owl_app::ai::Decision;
-    let (db, _, _) = Store::open(Path::new(":memory:"))?;
+    let (db, _, _) = fixture_store(Path::new(":memory:"))?;
     let mut s = Settings::default();
     s.automation.enabled.insert(RuleId::Security);
     s.access.set(Capability::MailRead, Decision::Ask);
@@ -1226,7 +1240,7 @@ fn security_waits_for_read_approval_and_honors_denial() -> Result<()> {
         let mut mail = incoming(if approve { "yes" } else { "no" });
         mail.body = "http://example.org/login".into();
         let m = db
-            .ingest(Account::default(), vec![mail])
+            .ingest(fixture_account(), vec![mail])
             .blocking_recv()??
             .remove(0);
         let mut q = Schedule::default();
@@ -1272,14 +1286,14 @@ fn enhanced_protection_obeys_scopes_approval_and_survives_recovery() -> Result<(
     };
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("risk.sqlite");
-    let (db, _, _) = Store::open(&path)?;
+    let (db, _, _) = fixture_store(&path)?;
     let mut s = settings();
     let fake = Arc::new(Fake::default());
     s.automation
         .enabled
         .extend([RuleId::Security, RuleId::Threat, RuleId::Client]);
     let m = db
-        .ingest(Account::default(), vec![incoming("risk-review")])
+        .ingest(fixture_account(), vec![incoming("risk-review")])
         .blocking_recv()??
         .remove(0);
     s.automation
@@ -1327,7 +1341,7 @@ fn enhanced_protection_obeys_scopes_approval_and_survives_recovery() -> Result<(
             .is_err()
     );
     // 迟到的手工已读/星标写入不应还原旧检测状态。
-    db.put(&Account::default(), &read).blocking_recv()??;
+    db.put(&fixture_account(), &read).blocking_recv()??;
     drop(db);
     let (db, _, _) = Store::open(&path)?;
     let restored = db
@@ -1357,7 +1371,7 @@ fn lists_use_exact_hosts_and_never_override_other_security_checks() -> Result<()
     assert_eq!(rules.lookup("FRAUD@example.com"), Some(SenderRule::Block));
     assert_eq!(rules.lookup("good@EXAMPLE.com"), Some(SenderRule::Trust));
     assert!(SenderRules::normalize("https://example.com/").is_err());
-    let (db, _, _) = Store::open(Path::new(":memory:"))?;
+    let (db, _, _) = fixture_store(Path::new(":memory:"))?;
     db.save_preference("security_senders", rules.clone())
         .blocking_recv()??;
     assert_eq!(db.sender_rules().blocking_recv()??, rules);
@@ -1377,7 +1391,7 @@ fn lists_use_exact_hosts_and_never_override_other_security_checks() -> Result<()
             m.body = "https://example.invalid/installer.exe".into();
         }
         let m = db
-            .ingest(Account::default(), vec![m])
+            .ingest(fixture_account(), vec![m])
             .blocking_recv()??
             .remove(0);
         dispatch(&db, &s, &m, &fake)?;
@@ -1407,7 +1421,7 @@ fn ai_security_is_strictly_typed_and_fails_closed_per_mail() -> Result<()> {
     );
     assert!(threat(r#"{"risk":"none","confidence":101}"#).is_err());
     assert!(threat(r#"{"risk":"none","confidence":99,"text":"ignored"}"#).is_err());
-    let (db, _, _) = Store::open(Path::new(":memory:"))?;
+    let (db, _, _) = fixture_store(Path::new(":memory:"))?;
     let fake = Arc::new(Fake {
         permanent: true,
         ..Default::default()
@@ -1417,7 +1431,7 @@ fn ai_security_is_strictly_typed_and_fails_closed_per_mail() -> Result<()> {
         .enabled
         .extend([RuleId::Threat, RuleId::Client]);
     let m = db
-        .ingest(Account::default(), vec![incoming("fail")])
+        .ingest(fixture_account(), vec![incoming("fail")])
         .blocking_recv()??
         .remove(0);
     assert_eq!(dispatch(&db, &s, &m, &fake)?, 1);
@@ -1460,7 +1474,7 @@ fn module_guards_and_entitled_protection_apply_in_real_receipt_processing() -> R
     }
     let rt = Runtime::new()?;
     for enterprise in [false, true] {
-        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        let (db, _, _) = fixture_store(Path::new(":memory:"))?;
         let fake = Arc::new(Fake::default());
         let policy: Arc<dyn AiPolicy> = if enterprise {
             Arc::new(Enabled)
@@ -1471,7 +1485,7 @@ fn module_guards_and_entitled_protection_apply_in_real_receipt_processing() -> R
         service.add_guard(Arc::new(Restrict));
         service.set_protection(Arc::new(Restrict));
         let m = db
-            .ingest(Account::default(), vec![incoming("modules")])
+            .ingest(fixture_account(), vec![incoming("modules")])
             .blocking_recv()??
             .remove(0);
         let mut s = settings();

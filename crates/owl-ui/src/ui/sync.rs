@@ -39,9 +39,16 @@ impl Owl {
         let targets = self
             .profiles
             .enabled()
+            .filter(|(_, a)| !protocol::simulated(a))
             .filter_map(|(_, a)| Some((a.clone(), self.profiles.vault.get(&a.key())?.clone())))
             .collect::<Vec<_>>();
         if manual && targets.is_empty() {
+            if self.profiles.enabled().all(|(_, a)| protocol::simulated(a))
+                && self.profiles.current().is_some()
+            {
+                self.status = "离线邮箱仅使用本地邮件，无需同步".into();
+                return;
+            }
             self.db.note(LogEvent::NoAccount);
             self.page = Some(Page::Accounts);
             self.status = "请启用邮箱并保存授权码".into();

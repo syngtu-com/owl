@@ -64,13 +64,13 @@ impl Owl {
         if windows.is_empty() {
             return;
         }
-        let mut accounts = self
+        let accounts = self
             .profiles
             .enabled()
             .map(|(_, a)| a.clone())
             .collect::<Vec<_>>();
         if accounts.is_empty() {
-            accounts.push(Account::default());
+            return;
         }
         self.generate_reports(windows, accounts, self.ai.settings.clone(), false, cx);
     }

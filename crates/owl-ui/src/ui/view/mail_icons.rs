@@ -106,7 +106,7 @@ impl Badge {
 impl Owl {
     pub(super) fn badge(&self, a: &Account) -> Badge {
         let p = self.profiles.provider(a);
-        if p == model::CUSTOM || a.demo() {
+        if p == model::CUSTOM {
             Badge::Custom(self.profiles.custom_icon(a))
         } else {
             Badge::Brand(p)

@@ -17,7 +17,7 @@ const DB_FILES: [&str; 4] = [
     "mail.sqlite-journal",
 ];
 // 收件与服务器发件副本分别由 protocol::pull_folder 赋予这两个前缀。
-// 本机草稿、发件和示例邮件使用 UUID 或 local- 前缀。
+// 本机草稿和发件使用 UUID 或 local- 前缀。
 const CACHE: &str = "messages.id GLOB 'imap-*' OR messages.id GLOB 'sent-*'";
 
 pub(super) struct Location {
@@ -161,7 +161,7 @@ pub struct MailboxUsage {
 impl MailboxUsage {
     pub fn address(&self) -> (&str, &str) {
         match self.key.rsplit_once('|') {
-            Some(("", "")) => (super::Account::DEMO_ADDRESS, ""),
+            Some(("", "")) => ("历史本地邮件", ""),
             Some(parts) => parts,
             None => (&self.key, ""),
         }
@@ -213,16 +213,14 @@ fn mailbox_usage(db: &Connection) -> Result<Vec<MailboxUsage>> {
     )?;
     let profiles: Profiles = serde_json::from_str(&json)?;
     let mut list = Vec::new();
-    for account in profiles.accounts.iter().skip(1) {
+    for account in &profiles.accounts {
         let key = account.key();
         list.push(by_key.remove(&key).unwrap_or_else(|| MailboxUsage {
             key,
             ..Default::default()
         }));
     }
-    let demo = by_key.remove(&owl_core::model::Account::default().key());
     list.extend(by_key.into_values());
-    list.extend(demo);
     Ok(list)
 }
 
@@ -400,18 +398,28 @@ mod tests {
         let target = tmp.path().join("新位置 ' 邮件");
         fs::create_dir(&target)?;
         fs::write(target.join("unrelated.txt"), b"keep")?;
-        let (db, p, _) = Store::open_managed(&root)?;
+        let (db, mut p, _) = Store::open_managed(&root)?;
         assert!(Store::open_managed(&root).is_err());
-        let mut draft = Mail::draft(p.current());
+        p.upsert(
+            None,
+            Account {
+                email: "draft@example.invalid".into(),
+                ..Default::default()
+            },
+        )?;
+        db.activate(p.clone(), vec![]).blocking_recv()??;
+        let mut draft = Mail::draft(p.current().unwrap());
         draft.files.push(Attachment::new("test.bin", vec![9, 8, 7]));
-        db.save_draft(p.current(), &draft).blocking_recv()??;
+        db.save_draft(p.current().unwrap(), &draft)
+            .blocking_recv()??;
         db.relocate(target.clone(), p.clone()).blocking_recv()??;
         assert_eq!(db.usage().blocking_recv()??.home, target.canonicalize()?);
         assert!(Store::open_managed(&target).is_err());
         assert!(target.join(DB).is_file());
         assert!(!root.join(DB).exists());
         draft.subject = "切换后写入".into();
-        db.save_draft(p.current(), &draft).blocking_recv()??;
+        db.save_draft(p.current().unwrap(), &draft)
+            .blocking_recv()??;
         drop(db);
         let (db, p, rows) = reopen(&root)?;
         let saved = rows.iter().find(|m| m.id == draft.id).unwrap();
@@ -436,7 +444,16 @@ mod tests {
         let target = tmp.path().join("occupied");
         fs::create_dir(&target)?;
         fs::write(target.join(DB), b"other")?;
-        let (db, p, _) = Store::open_managed(&root)?;
+        let (db, mut p, _) = Store::open_managed(&root)?;
+        p.upsert(
+            None,
+            Account {
+                email: "test@example.invalid".into(),
+                ..Default::default()
+            },
+        )?;
+        db.activate(p.clone(), owl_core::sample::letters())
+            .blocking_recv()??;
         assert!(
             db.relocate(root.clone(), p.clone())
                 .blocking_recv()?
@@ -604,7 +621,7 @@ mod tests {
         let tmp = tempdir()?;
         let (db, mut p, examples) = Store::open_managed(tmp.path())?;
         let base = db.usage().blocking_recv()??;
-        assert!(base.disk > 0 && base.message_bytes > 0);
+        assert!(base.disk > 0 && base.message_bytes == 0);
         assert_eq!(base.messages, examples.len() as u64);
         let a = Account {
             email: "work@example.invalid".into(),

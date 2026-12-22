@@ -298,8 +298,9 @@ impl Owl {
             cx.notify();
             return;
         };
-        if !self.profiles.vault.contains_key(&m.owner)
-            || owl_app::link::Location::original(&m.id).is_none()
+        if !protocol::simulated(&account)
+            && (!self.profiles.vault.contains_key(&m.owner)
+                || owl_app::link::Location::original(&m.id).is_none())
         {
             self.content_preview.as_mut().unwrap().note =
                 "仅有本地记录，缺少服务器原信或邮箱授权。仍可查看已保存的检测结果。".into();
@@ -327,8 +328,11 @@ impl Owl {
                 p.note = match result {
                     Ok(Ok(src)) => {
                         let omitted = src.omitted;
+                        let local = src.is_local();
                         p.sources = Some(Arc::new(src));
-                        if omitted {
+                        if local {
+                            "已核对离线原信，仅从本机加载图片。"
+                        } else if omitted {
                             "已核对原信。部分图片地址不受支持或超出限制。"
                         } else {
                             "已核对原信，尚未访问外部网站。"
@@ -354,6 +358,7 @@ impl Owl {
         if !src.domains(item.kind).any(|(d, _)| d == item.host) {
             return;
         }
+        let local = src.is_local();
         let kind = item.kind;
         let host = item.host.clone();
         let job = self
@@ -384,6 +389,8 @@ impl Owl {
                         p.pictures.push((item, pictures));
                         if inline {
                             String::new()
+                        } else if local {
+                            format!("已加载 {n} 张本地图片，未访问外部网站。")
                         } else {
                             format!("已加载 {n} 张。收起会清除预览，已发出的请求无法撤回。")
                         }
@@ -695,7 +702,11 @@ impl Owl {
                     .flex_wrap()
                     .child(
                         text(
-                            "读取原信仅联系邮箱。加载远程图片可能暴露 IP 和阅读时间。",
+                            if self.profiles.owner(m).is_some_and(protocol::simulated) {
+                                "从本机读取原信与图片，不会访问外部网站。"
+                            } else {
+                                "读取原信仅联系邮箱。加载远程图片可能暴露 IP 和阅读时间。"
+                            },
                             12.,
                             SUB,
                         )

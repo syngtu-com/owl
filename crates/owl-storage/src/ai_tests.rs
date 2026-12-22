@@ -234,7 +234,7 @@ fn policy_revision_is_redacted_and_invalidated_per_owner() {
 
 #[test]
 fn second_exchange_rechecks_the_saved_scope_after_approval() -> Result<()> {
-    let (db, _, mails) = Store::open(Path::new(":memory:"))?;
+    let (db, _, mails) = crate::fixture_store(Path::new(":memory:"))?;
     let rt = tokio::runtime::Builder::new_current_thread().build()?;
     let mail = &mails[0];
     let key = Config::preset(0);

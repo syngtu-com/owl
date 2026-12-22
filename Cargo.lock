@@ -7553,6 +7553,7 @@ dependencies = [
  "gpui-kit",
  "markdown",
  "owl-app",
+ "owl-core",
  "tokio",
  "uuid",
 ]

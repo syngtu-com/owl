@@ -518,12 +518,6 @@ impl Owl {
         } else {
             rich.focus.focus(w, cx)
         }
-        self.status = if self.profiles.current().demo() {
-            "本地示例 · 不会对外发信"
-        } else {
-            "发送前自动保存草稿"
-        }
-        .into();
         let Some(sender) = self
             .profiles
             .accounts
@@ -533,6 +527,12 @@ impl Owl {
             self.status = "邮件所属邮箱不存在".into();
             return;
         };
+        self.status = if protocol::simulated(&self.profiles.accounts[sender]) {
+            "模拟发送 · 只保存到本机已发送，不对外投递"
+        } else {
+            "发送前自动保存草稿"
+        }
+        .into();
         self.editor = Some(Editor {
             sender,
             mail,
@@ -621,7 +621,7 @@ impl Owl {
                     Err(e) if saved => format!("已保留草稿 · {e:#}"),
                     Err(e) => format!("草稿保存失败 · {e:#}"),
                     Ok(()) if !send => format!("草稿已保存到 {}", account.address()),
-                    Ok(()) if account.demo() => "模拟发送完成 · 未对外发信".into(),
+                    Ok(()) if protocol::simulated(&account) => "模拟发送完成 · 未对外发信".into(),
                     Ok(()) => format!("已通过 {} 发送", account.email),
                 };
                 cx.notify()
@@ -1049,7 +1049,16 @@ impl Owl {
                     }
                 }
             }
-            New => self.start_edit(owl_app::tools::write_draft(self.profiles.current()), w, cx),
+            New => {
+                if let Some(account) = self.profiles.current() {
+                    self.start_edit(owl_app::tools::write_draft(account), w, cx)
+                } else if self.profiles.accounts.is_empty() {
+                    self.edit_account(None, w, cx)
+                } else {
+                    self.page = Some(Page::Accounts);
+                    self.status = "请先启用发件邮箱".into();
+                }
+            }
             Close => {
                 self.editor = None;
                 self.page = None;
@@ -1067,7 +1076,11 @@ impl Owl {
                         editor.rich.library.clear();
                     }
                     editor.mail.from = account.address().into();
-                    self.status = format!("发件邮箱 · {}", account.address());
+                    self.status = if protocol::simulated(account) {
+                        format!("模拟发送 · {} · 仅保存在本机", account.address())
+                    } else {
+                        format!("发件邮箱 · {}", account.address())
+                    };
                 }
             }
             Save | Send => self.save(matches!(action, Send), cx),

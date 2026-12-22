@@ -9,6 +9,9 @@ homepage.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+test-fixtures = []
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

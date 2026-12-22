@@ -184,7 +184,15 @@ mod tests {
             legacy.execute_batch(sql)?;
         }
         let samples = owl_core::sample::letters();
-        write(&legacy, &Account::default(), &samples, false)?;
+        let a = Account {
+            email: "old@example.invalid".into(),
+            ..Default::default()
+        };
+        legacy.execute(
+            "INSERT INTO preferences VALUES('active',?)",
+            [serde_json::to_string(&a)?],
+        )?;
+        write(&legacy, &a, &samples, false)?;
         legacy.execute(
             "INSERT INTO preferences VALUES('ai_config',?)",
             [serde_json::to_string(&s)?],
@@ -256,7 +264,16 @@ mod tests {
     }
     #[test]
     fn switching_grants_key_or_endpoint_drops_pending_jobs_permanently() -> Result<()> {
-        let (db, _, mails) = Store::open(Path::new(":memory:"))?;
+        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        let mails = db
+            .activate(
+                Profiles::from_legacy(Account {
+                    email: "test@example.invalid".into(),
+                    ..Default::default()
+                }),
+                owl_core::sample::letters(),
+            )
+            .blocking_recv()??;
         let s = settings();
         let scope = Scope::of(&s).unwrap();
         for i in 0..5 {
@@ -303,10 +320,10 @@ mod tests {
         }
         db.queue_jobs(jobs.clone(), scope.clone())
             .blocking_recv()??;
-        profiles.select(1)?;
+        profiles.select(0)?;
         db.activate(profiles.clone(), vec![]).blocking_recv()??;
         assert_eq!(db.pending_jobs(Some(scope.clone())).blocking_recv()??, jobs);
-        profiles.toggle(1)?;
+        profiles.toggle(0)?;
         db.activate(profiles, vec![]).blocking_recv()??;
         assert_eq!(db.pending_jobs(Some(scope)).blocking_recv()??, jobs[1..]);
         Ok(())

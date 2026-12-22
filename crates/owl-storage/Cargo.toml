@@ -22,3 +22,6 @@ tokio.workspace = true
 tempfile.workspace = true
 fs2.workspace = true
 rusqlite.workspace = true
+
+[dev-dependencies]
+owl-core = { workspace = true, features = ["test-fixtures"] }

@@ -260,7 +260,9 @@ impl Owl {
             .account
             .filter(|&i| i < self.profiles.accounts.len())
             .unwrap_or(self.profiles.active);
-        let a = &self.profiles.accounts[index];
+        let Some(a) = self.profiles.accounts.get(index) else {
+            return hint_box("请先在邮箱管理中添加邮箱，再模拟检查权限。");
+        };
         let owner = a.key();
         let src = state.source.unwrap_or(Source::Assistant);
         let mut next = f.preview(&self.ai.settings, cx);

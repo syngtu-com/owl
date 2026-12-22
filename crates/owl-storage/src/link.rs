@@ -329,7 +329,7 @@ impl Store {
             let Some((seq,mail_id,raw,location))=row else{return Ok(None)};
             let profiles=profiles(db)?;
             let operation=serde_json::from_str(&raw)?;
-            if account.demo() || !allowed(&profiles,&key,operation) || !profiles.enabled().any(|(_,a)|*a==account) {return Ok(None)}
+            if account.email.is_empty() || !allowed(&profiles,&key,operation) || !profiles.enabled().any(|(_,a)|*a==account) {return Ok(None)}
             let location=match location {
                 Some(raw)=>serde_json::from_str(&raw)?,
                 None=>Location::original(&mail_id).context("无法定位服务器邮件")?,
@@ -398,27 +398,33 @@ mod tests {
     fn reading_persists_across_restart_without_writeback() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mail.sqlite");
-        let (db, _, letters) = Store::open(&path)?;
+        let (db, _, _) = Store::open(&path)?;
+        let a = account("offline");
+        let letters = db
+            .activate(
+                Profiles::from_legacy(a.clone()),
+                vec![Mail {
+                    unread: true,
+                    ..mail(&a, "imap-1-1")
+                }],
+            )
+            .blocking_recv()??;
         let mut opened = letters.into_iter().find(|m| m.unread).unwrap();
         opened.unread = false;
         assert!(
-            !db.save_action(&Account::default(), &opened, Operation::Seen(true))
+            !db.save_action(&a, &opened, Operation::Seen(true))
                 .blocking_recv()??
         );
         drop(db);
         let (db, _, restored) = Store::open(&path)?;
         assert!(!restored.iter().find(|m| m.id == opened.id).unwrap().unread);
-        assert!(
-            db.next_action(Account::default(), 0)
-                .blocking_recv()??
-                .is_none()
-        );
+        assert!(db.next_action(a, 0).blocking_recv()??.is_none());
         Ok(())
     }
 
     #[test]
     fn only_authorized_changes_on_downloaded_mail_are_queued() -> Result<()> {
-        let (db, _, demo) = Store::open(Path::new(":memory:"))?;
+        let (db, _, _) = Store::open(Path::new(":memory:"))?;
         let a = account("first");
         let b = account("second");
         let mut p = enabled(&a);
@@ -428,8 +434,12 @@ mod tests {
         let star = Operation::Star(true);
         let m = mail(&a, "imap-2-1");
         assert!(
-            !db.save_action(&Account::default(), &demo[0], star)
-                .blocking_recv()??
+            !db.save_action(
+                &account("unknown"),
+                &mail(&account("unknown"), "imap-1-1"),
+                star
+            )
+            .blocking_recv()??
         );
         assert!(
             !db.save_action(&a, &Mail::draft(&a), star)
@@ -452,9 +462,9 @@ mod tests {
             db.save_action(&a, &m, Operation::Seen(true))
                 .blocking_recv()??
         );
-        p.toggle(1)?;
+        p.toggle(0)?;
         db.activate(p.clone(), vec![]).blocking_recv()??;
-        p.toggle(1)?;
+        p.toggle(0)?;
         db.activate(p.clone(), vec![]).blocking_recv()??;
         assert!(db.next_action(a.clone(), 0).blocking_recv()??.is_none());
         p.vault.clear();
@@ -463,7 +473,7 @@ mod tests {
             !db.save_action(&a, &m, Operation::Seen(true))
                 .blocking_recv()??
         );
-        p.remove(1)?;
+        p.remove(0)?;
         assert!(!p.links.contains_key(&a.key()));
         Ok(())
     }

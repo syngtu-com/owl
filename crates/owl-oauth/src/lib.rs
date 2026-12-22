@@ -53,7 +53,7 @@ impl Provider {
     fn check(self, a: &Account) -> Result<()> {
         let preset = self.preset();
         ensure!(
-            !a.demo()
+            !a.email.is_empty()
                 && a.imap == preset.imap
                 && a.smtp == preset.smtp
                 && !a.email.chars().any(char::is_control),

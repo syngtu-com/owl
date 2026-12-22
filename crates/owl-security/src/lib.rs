@@ -39,14 +39,17 @@ fn entry(id: &str) -> Result<Entry> {
     Entry::new(&service(kind), id).map_err(|_| anyhow!("系统凭据库不可用"))
 }
 pub fn save(account: &Account, password: String) -> Result<String> {
-    ensure!(!account.demo() && !password.is_empty(), "授权码不能为空");
+    ensure!(
+        !account.email.is_empty() && !password.is_empty(),
+        "授权码不能为空"
+    );
     let id = uuid::Uuid::new_v4().to_string();
     write(account, &id, password)?;
     Ok(id)
 }
 pub fn write_oauth(account: &Account, id: &str, grant: String) -> Result<()> {
     ensure!(
-        id.starts_with("oauth:") && !account.demo() && !grant.is_empty(),
+        id.starts_with("oauth:") && !account.email.is_empty() && !grant.is_empty(),
         "OAuth 凭据无效"
     );
     write(account, id, grant)

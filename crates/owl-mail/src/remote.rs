@@ -16,8 +16,13 @@ mod layout;
 const MAX_IMAGES: usize = 12;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
+#[cfg(debug_assertions)]
+pub type LocalImage = fn(&str) -> Option<&'static [u8]>;
+
 #[derive(Default)]
 pub struct Sources {
+    #[cfg(debug_assertions)]
+    local: Option<LocalImage>,
     layout: layout::Layout,
     pub reading: owl_core::model::reading::Body,
     urls: BTreeMap<(Kind, String), Vec<Url>>,
@@ -27,6 +32,32 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// 本机调试适配器仍经过原信解析和图片分组，未匹配的 URL 禁止回退网络。
+    #[cfg(debug_assertions)]
+    pub fn local(raw: &[u8], expected: &str, image: LocalImage) -> Result<Self> {
+        let msg = MessageParser::default()
+            .parse(raw)
+            .context("本地原信无效")?;
+        ensure!(
+            !expected.is_empty() && msg.message_id() == Some(expected),
+            "本地原信不匹配"
+        );
+        let mut sources = html::sources(&msg);
+        sources.local = Some(image);
+        Ok(sources)
+    }
+
+    pub fn is_local(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.local.is_some()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+
     pub(super) fn mark_count(&self) -> usize {
         self.layout.marks.len()
     }
@@ -137,6 +168,20 @@ impl Sources {
             .urls
             .get(&(kind, domain.to_owned()))
             .context("未找到该来源")?;
+        #[cfg(debug_assertions)]
+        if let Some(image) = self.local {
+            let data = urls
+                .iter()
+                .map(|url| image(url.as_str()).context("没有对应的离线图片"))
+                .collect::<Result<Vec<_>>>()?;
+            return tokio::task::spawn_blocking(move || {
+                data.into_iter()
+                    .enumerate()
+                    .map(|(index, bytes)| Ok((index, normalize(bytes)?)))
+                    .collect()
+            })
+            .await?;
+        }
         let client = timeout(Duration::from_secs(5), client_for(domain)).await??;
         let mut pictures = Vec::new();
         let limit = tokio::time::Instant::now() + Duration::from_secs(25);
@@ -296,6 +341,20 @@ pub fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(debug_assertions)]
+    #[test]
+    fn offline_sources_require_matching_original_and_never_fall_back() {
+        let raw = b"Message-ID: <letter@example.invalid>\r\nContent-Type: text/html\r\n\r\n<img src='https://img.example.invalid/picture.png' width='300' height='200'>";
+        assert!(Sources::local(raw, "other", |_| None).is_err());
+        let src = Sources::local(raw, "letter@example.invalid", |_| None).unwrap();
+        assert!(src.is_local());
+        let result = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(src.load(Kind::Image, "img.example.invalid"));
+        assert_eq!(result.unwrap_err().to_string(), "没有对应的离线图片");
+    }
+
     #[test]
     fn only_explicit_public_https_sources_are_eligible() {
         let mut sources = Sources::default();

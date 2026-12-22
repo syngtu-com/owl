@@ -15,8 +15,7 @@ impl Owl {
             return;
         };
         let key = account.key();
-        let requested =
-            !account.demo() && self.profiles.links.get(&key).is_some_and(|s| s.allows(op));
+        let requested = self.profiles.links.get(&key).is_some_and(|s| s.allows(op));
         if requested && !self.profiles.vault.contains_key(&key) {
             self.status = "仅在本地更改 · 请先在邮箱管理中保存授权码".into();
         } else if requested && owl_app::link::Location::original(&mail.id).is_none() {
@@ -43,7 +42,8 @@ impl Owl {
 
     pub(super) fn push_actions(&mut self, account: Account, cx: &mut Context<Self>) {
         let key = account.key();
-        if !self.profiles.links.get(&key).is_some_and(|s| s.enabled)
+        if protocol::simulated(&account)
+            || !self.profiles.links.get(&key).is_some_and(|s| s.enabled)
             || !self.profiles.enabled().any(|(_, a)| a == &account)
             || !self.profiles.vault.contains_key(&key)
         {
@@ -128,7 +128,6 @@ impl Owl {
                     .profiles
                     .accounts
                     .get(i)
-                    .filter(|a| !a.demo())
                     .ok_or_else(|| anyhow::anyhow!("请先添加真实邮箱"))?;
                 let settings = self
                     .profiles
@@ -149,7 +148,7 @@ impl Owl {
                     return Ok(());
                 };
                 let mut next = self.profiles.clone();
-                let Some(account) = next.accounts.get(i).filter(|a| !a.demo()) else {
+                let Some(account) = next.accounts.get(i) else {
                     return Ok(());
                 };
                 next.links.insert(account.key(), settings);

@@ -317,7 +317,11 @@ impl Owl {
             } else if authorized {
                 "等待加载已授权的图片…"
             } else {
-                "仅本次加载，可能向图片来源透露 IP 和阅读时间。"
+                if self.profiles.owner(m).is_some_and(protocol::simulated) {
+                    "仅本次加载本地样图，不会访问外部网站。"
+                } else {
+                    "仅本次加载，可能向图片来源透露 IP 和阅读时间。"
+                }
             };
             strip = strip.child(text(note.to_owned(), 11.5, SUB));
         }

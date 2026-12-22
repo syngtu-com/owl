@@ -245,7 +245,10 @@ pub(super) fn parts(m: &Mail) -> Result<MultiPart> {
 mod tests {
     use super::*;
     fn draft(nodes: Vec<Node>) -> Mail {
-        let mut m = Mail::draft(&Account::default());
+        let mut m = Mail::draft(&Account {
+            email: "sender@example.invalid".into(),
+            ..Default::default()
+        });
         m.to = "b@example.com".into();
         m.body = "正文与链接".into();
         m.reading = Some(Body::Html(nodes).into());

@@ -63,7 +63,7 @@ impl Owl {
                 Pending::Clean(Cleanup::Cache) => ("清除全部邮箱的缓存？",
                     format!("将清除全部邮箱中从服务器下载的约 {} 封邮件、关联的本地标记以及未被其他邮件使用的附件。保留本机草稿和本机发件副本。已归档和已删除的缓存也会清除。",u.cached),"清除全部邮箱缓存"),
                 Pending::Clean(Cleanup::All) => ("清空本地邮件？",
-                    format!("将永久删除所有邮箱的本地邮件（约 {} 封）和附件（约 {} 个），包括停用或已移除邮箱的缓存、本机草稿、已发送副本及示例邮件。本机独有的内容无法恢复。",u.messages,u.attachments),"确认清空本地邮件"),
+                    format!("将永久删除所有邮箱的本地邮件（约 {} 封）和附件（约 {} 个），包括停用或已移除邮箱的缓存、本机草稿和已发送副本。本机独有的内容无法恢复。",u.messages,u.attachments),"确认清空本地邮件"),
             };
             let mut details = card()
                 .child(text(detail, 14., TEXT))
@@ -264,7 +264,7 @@ impl Owl {
             let (email, host) = row.address();
             let configured = self.profiles.accounts.iter().find(|a| a.key() == row.key);
             let tag = match configured {
-                Some(a) if a.demo() => "仅本地".to_string(),
+                None if host.is_empty() => "仅本地".to_string(),
                 Some(a) if !self.profiles.enabled().any(|(_, x)| x == a) => "已停用".into(),
                 Some(_) => String::new(),
                 None => format!("历史缓存 · {host}"),

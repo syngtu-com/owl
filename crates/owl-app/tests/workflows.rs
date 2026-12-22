@@ -186,7 +186,25 @@ fn blocked_skill_cannot_invoke_model_or_create_tasks() -> Result<()> {
 }
 #[test]
 fn cancelling_old_batch_preserves_next_batch_on_restart() -> Result<()> {
-    let (db, _, mails) = Store::open(Path::new(":memory:"))?;
+    let (db, mut profiles, _) = Store::open(Path::new(":memory:"))?;
+    profiles.upsert(
+        None,
+        Account {
+            email: "queue@example.invalid".into(),
+            ..Default::default()
+        },
+    )?;
+    let mails = db
+        .activate(
+            profiles,
+            (0..2)
+                .map(|n| Mail {
+                    id: format!("q-{n}"),
+                    ..Default::default()
+                })
+                .collect(),
+        )
+        .blocking_recv()??;
     let s = setup();
     let mut schedule = Schedule::default();
     let item = |i: usize| vec![(mails[i].owner.clone(), mails[i].id.clone())];
@@ -201,11 +219,31 @@ fn cancelling_old_batch_preserves_next_batch_on_restart() -> Result<()> {
     Ok(())
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn offline_delivery_keeps_failed_draft_then_records_one_sent_message() -> Result<()> {
     let rt = Arc::new(Runtime::new()?);
-    let (db, profiles, _) = Store::open(Path::new(":memory:"))?;
-    let a = Account::default();
+    let (db, mut profiles, _) = Store::open(Path::new(":memory:"))?;
+    let a = Account {
+        email: "offline@example.invalid".into(),
+        imap: "imap.example.invalid".into(),
+        smtp: "smtp.example.invalid".into(),
+    };
+    profiles.upsert(None, a.clone())?;
+    db.activate(profiles.clone(), vec![]).blocking_recv()??;
+    owl_app::mail::register_offline(owl_app::mail::OfflineMail {
+        matches: |email, imap, smtp| {
+            email == "offline@example.invalid"
+                && imap == "imap.example.invalid"
+                && smtp == "smtp.example.invalid"
+        },
+        original: |_, _, _| None,
+        image: |_| None,
+    });
+    assert!(!owl_app::mail::simulated(&Account {
+        smtp: "elsewhere.invalid".into(),
+        ..a.clone()
+    }));
     let mut draft = Mail::draft(&a);
     draft.subject = "本地测试".into();
     let delivery = rt.block_on(owl_app::mail::save(

@@ -162,7 +162,7 @@ impl Owl {
                     Ok(stats) => {
                         this.usage = Some(stats);
                         if initial {
-                            this.status = "本地存储 · 包含所有邮箱和示例邮件".into();
+                            this.status = "本地存储 · 包含所有邮箱及历史缓存".into();
                         }
                     }
                     Err(e) => {

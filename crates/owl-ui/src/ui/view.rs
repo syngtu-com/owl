@@ -757,6 +757,36 @@ impl Owl {
         let narrow = width < 460.;
         let pane = v_flex().flex_1().min_w_0().h_full().bg(rgb(PAGE));
         let Some(i) = self.selected else {
+            if self.profiles.current().is_none() {
+                let empty = self.profiles.accounts.is_empty();
+                let (title, note, label, action) = if empty {
+                    (
+                        "添加你的第一个邮箱",
+                        "选择邮箱服务商，或使用 IMAP 和 SMTP 手动配置。",
+                        "添加邮箱",
+                        A::Configure(None),
+                    )
+                } else {
+                    (
+                        "邮箱已全部停用",
+                        "启用邮箱后即可查看本地邮件并继续收发。",
+                        "管理邮箱",
+                        A::Settings,
+                    )
+                };
+                return pane
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .px_5()
+                    .child(icon(G::Mail, 36.).text_color(rgb(DIM)))
+                    .child(heading(title))
+                    .child(text(note, 13., SUB))
+                    .child(
+                        self.button("setup-account", G::Plus, label, action, cx)
+                            .primary(),
+                    );
+            }
             return pane
                 .items_center()
                 .justify_center()
@@ -1124,7 +1154,11 @@ impl Owl {
                         self.button(
                             "send",
                             G::Send,
-                            if self.profiles.current().demo() {
+                            if self
+                                .profiles
+                                .sender(editor.sender)
+                                .is_some_and(protocol::simulated)
+                            {
                                 "模拟发送"
                             } else {
                                 "发送"

@@ -7,7 +7,7 @@ pub use owl_workflow as automation;
 pub mod mail;
 pub mod sync;
 pub use owl_ai as ai;
-pub use owl_core::{link, model, safety, sample};
+pub use owl_core::{link, model, safety};
 use owl_mail as protocol;
 use owl_security as vault;
 pub use owl_skills as skills;
