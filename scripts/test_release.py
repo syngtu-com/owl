@@ -34,6 +34,25 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(bundle.read(f'{prefix}/{document}'),
                                  (release.ROOT / document).read_bytes())
 
+    def test_finder_small_icons_use_native_argb(self):
+        """避免把 Finder 的小图层重新打成会显示彩色噪点的 icp4/icp5。"""
+        data = (release.ROOT / 'assets/Owl.icns').read_bytes()
+        self.assertEqual(struct.unpack_from('>4sI', data), (b'icns', len(data)))
+        offset = 8
+        layers = {}
+        while offset < len(data):
+            kind, size = struct.unpack_from('>4sI', data, offset)
+            self.assertGreater(size, 8)
+            self.assertLessEqual(offset + size, len(data))
+            layers[kind] = data[offset + 8:offset + size]
+            offset += size
+        for kind in (b'ic04', b'ic05'):
+            self.assertEqual(layers[kind][:4], b'ARGB')
+        for kind in (b'icp4', b'icp5'):
+            self.assertNotIn(kind, layers)
+        for kind, pixels in [(b'ic11', 32), (b'ic12', 64)]:
+            self.assertEqual(struct.unpack_from('>II', layers[kind], 16), (pixels, pixels))
+
     def test_noncommercial_license_and_attribution(self):
         """许可、权利人、官网及跨平台发布资源应一致。"""
         owner = '四川方寸星图科技有限公司'
