@@ -306,6 +306,7 @@ impl Owl {
         let assistant = matches!(page, Page::Ai(_)) && !permissions;
         let automation = matches!(page, Page::Automation(_));
         let about = matches!(page, Page::About);
+        let extension = matches!(page, Page::Extension(..));
         let guard = matches!(page, Page::Guard(_));
         let logs = matches!(page, Page::Logs(_));
         let storage = matches!(page, Page::Storage(_));
@@ -325,7 +326,14 @@ impl Owl {
                 "邮箱管理",
                 G::Mail,
                 A::Settings,
-                !about && !guard && !logs && !storage && !assistant && !automation && !permissions,
+                !extension
+                    && !about
+                    && !guard
+                    && !logs
+                    && !storage
+                    && !assistant
+                    && !automation
+                    && !permissions,
             ),
             ("AI 助手", G::Sparkles, A::Ai(Op::Settings), assistant),
             ("邮件自动化", G::Workflow, A::Ai(Op::Automation), automation),
@@ -356,6 +364,14 @@ impl Owl {
             ),
         ]
         .into_iter()
+        .chain(self.extensions.iter().enumerate().map(|(index, entry)| {
+            (
+                entry.page.label,
+                G::Settings,
+                A::Extension(index),
+                matches!(page, Page::Extension(i, _) if *i == index),
+            )
+        }))
         .enumerate()
         {
             nav = nav.child(
@@ -394,6 +410,7 @@ impl Owl {
             ),
             Page::Guard(panel) => ("security-center", self.security_center(panel, cx)),
             Page::Logs(panel) => ("runtime-logs", self.runtime_log_view(panel, cx)),
+            Page::Extension(index, view) => (self.extensions[*index].id, div().child(view.clone())),
             Page::About => ("about", self.about()),
         };
         let main = if automation || permissions {

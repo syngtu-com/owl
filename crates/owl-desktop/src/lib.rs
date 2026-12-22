@@ -1,7 +1,9 @@
 //! 桌面入口注入身份、模型后端与权益。
 use gpui_kit::{component, *};
 pub use owl_app::{Product, ai::Backend};
-use owl_license::AiPolicy;
+mod modules;
+pub use gpui_kit as gpui;
+pub use modules::*;
 use owl_platform as desktop;
 use owl_ui::{self as ui, theme};
 use std::sync::Arc;
@@ -32,13 +34,27 @@ impl AssetSource for Assets {
     }
 }
 pub fn run(product: Product, backend: Arc<dyn Backend>, policy: Arc<dyn AiPolicy>) {
-    if let Err(e) = launch(product, backend, policy) {
-        desktop::startup_notice(&format!("无法启动 {}：{e:#}", product.name), true)
-    }
+    DesktopBuilder::new(product)
+        .register(Model(backend))
+        .register(Entitlements(policy))
+        .run();
 }
-fn launch(product: Product, backend: Arc<dyn Backend>, policy: Arc<dyn AiPolicy>) -> Result<()> {
-    let app = owl_app::Application::open_product(product, backend, policy)?;
+
+fn launch(desktop: Desktop) -> Result<()> {
+    let product = desktop.product;
+    let mut app = owl_app::Application::open_product(
+        product,
+        desktop.backend.clone(),
+        desktop.policy.clone(),
+    )?;
+    let (pages, running) = desktop.activate(&app.db, &mut app.assistant)?;
     gpui_kit::application().with_assets(Assets).run(move |cx| {
+        let mut active = Some(running);
+        cx.on_app_quit(move |_| {
+            drop(active.take());
+            async {}
+        })
+        .detach();
         #[cfg(windows)]
         cx.set_app_identity(product.identifier, product.name);
         gpui_kit::init(cx);
@@ -76,7 +92,7 @@ fn launch(product: Product, backend: Arc<dyn Backend>, policy: Arc<dyn AiPolicy>
             cx,
             move |window, cx| {
                 window.set_window_title(&format!("{} · 邮件", product.name));
-                cx.new(|cx| ui::Owl::new(app, layout, window, cx))
+                cx.new(|cx| ui::Owl::new(app, pages, layout, window, cx))
             },
         ) {
             log.note(owl_app::store::diagnostics::Event::Window);

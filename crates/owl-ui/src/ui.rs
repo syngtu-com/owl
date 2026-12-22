@@ -223,6 +223,7 @@ enum Action {
     CancelSync,
     Connect,
     About,
+    Extension(usize),
     Configure(Option<usize>),
     ChooseProvider(model::MailProvider),
     SetMailIcon(model::MailIcon),
@@ -245,6 +246,7 @@ enum Action {
     Quit,
 }
 pub struct Owl {
+    extensions: Vec<crate::SettingsEntry>,
     product: owl_app::Product,
     assistant: owl_app::assistant::AssistantService,
     ai: Assistant,
@@ -279,6 +281,7 @@ pub struct Owl {
 impl Owl {
     pub fn new(
         app: owl_app::Application,
+        extensions: Vec<crate::SettingsEntry>,
         layout: crate::store::layout::MainLayout,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -321,6 +324,7 @@ impl Owl {
         let ai = Assistant::load(&db);
         let load_failed = ai.is_err();
         let mut this = Self {
+            extensions,
             product,
             assistant,
             ai: ai.unwrap_or_default(),
@@ -681,6 +685,7 @@ impl Owl {
                 action,
                 Settings
                     | About
+                    | Extension(_)
                     | Storage(_)
                     | Logs(_)
                     | Guard(_)
@@ -703,6 +708,7 @@ impl Owl {
                 action,
                 Settings
                     | About
+                    | Extension(_)
                     | Storage(_)
                     | Logs(_)
                     | Guard(_)
@@ -720,15 +726,17 @@ impl Owl {
             return;
         }
         // 在模型、权限和自动化之间切换时保留助手的会话和已选邮件。
-        if matches!(action, Settings | About | Storage(_) | Logs(_) | Guard(_))
-            && let Some(id) = self.ai.resume.take()
+        if matches!(
+            action,
+            Settings | About | Extension(_) | Storage(_) | Logs(_) | Guard(_)
+        ) && let Some(id) = self.ai.resume.take()
         {
             self.ai.release_session(id);
         }
         if self.ai.testing
             && matches!(
                 action,
-                Settings | About | Storage(_) | Logs(_) | Guard(_) | Close
+                Settings | About | Extension(_) | Storage(_) | Logs(_) | Guard(_) | Close
             )
         {
             self.ai.cancel_test();
@@ -795,6 +803,7 @@ impl Owl {
                     | Guard(_)
                     | Ai(_)
                     | About
+                    | Extension(_)
                     | Close
                     | Link(_)
                     | Configure(_)
@@ -925,6 +934,15 @@ impl Owl {
             Link(op) => {
                 if let Err(e) = self.link_action(op, cx) {
                     self.status = e.to_string();
+                }
+            }
+            Extension(index) => {
+                if let Some(entry) = self.extensions.get(index) {
+                    let view = (entry.page.open)(entry.preferences.clone(), w, cx);
+                    self.dismiss_assistant(cx);
+                    self.focus.focus(w, cx);
+                    self.status = self.mailbox_status();
+                    self.page = Some(Page::Extension(index, view));
                 }
             }
             Storage(op) => self.storage_action(op, w, cx),

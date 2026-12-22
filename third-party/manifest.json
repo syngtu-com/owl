@@ -1,12 +1,12 @@
 {
   "files": {
-    "Cargo.lock": "2dc579f8161ef464c8ee946ffd090a8492f4489e72878f33fb4c8ee1381cb786",
+    "Cargo.lock": "72f4563ed8a86d05ac045daf00995ef0f54137e989b5891e049318a6debd4ca9",
     "Cargo.toml": "ba45dc7f36cc9c6acc44fd04ed31d9ec0134a2d8d9878528e9315ceb18d160a3",
     "THIRD_PARTY_LICENSES.txt": "0d08086ef7c6919b7750ffcb93de8652a9f0f06aad7551342cab361f95f594d1",
     "crates/owl-ai/Cargo.toml": "d203be6a445acb3a76c6b3f6b9a2fac79fea5012e41e5d8e286c84642bdcd8c9",
     "crates/owl-app/Cargo.toml": "19be30b2437841aed663f3729ecf17fd8040c6301d926c6cbaa969015e7fcb50",
     "crates/owl-core/Cargo.toml": "861ed541c2e5abe1cbc33efdacc16da2513605e795fd095ae028099e409bd0a9",
-    "crates/owl-desktop/Cargo.toml": "00256817c7696f00dfc71b9dc5a73bc8154064a06230afc02c6331adb392bcf8",
+    "crates/owl-desktop/Cargo.toml": "5876be572e7ed4454da9b656cd6f116fc2e9112f26f20b8ca067c0d47680fb2e",
     "crates/owl-license/Cargo.toml": "db0a926309be4c9471bdf5a20ff6b2755103fd968bc1729ee88c3572e0cc6845",
     "crates/owl-mail/Cargo.toml": "b0b39bd5eea2f80b20296106748dcf3a395363fa45b9ac329692fd5e760fbfc0",
     "crates/owl-oauth/Cargo.toml": "23f2ad54ad3d2e07eeb08d33fc652360276776f8460149254c3393f3e90c841b",

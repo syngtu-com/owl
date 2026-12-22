@@ -41,7 +41,7 @@ Owl 以单个桌面进程交付。根包负责组装依赖，17 个内部 Rust �
 
 ## 应用身份与构建
 
-本仓库可独立构建。应用只需为 `owl_desktop::run` 提供 `Product`、`Backend` 和 `AiPolicy`。
+本仓库可独立构建。应用通过 [DesktopBuilder 与模块注册](desktop-modules.md) 组合产品身份、模型后端和权益策略。保留旧版入口兼容调用。
 
 Owl 使用应用标识 `com.owl.desktop`、数据目录 Owl 和路径变量 OWL_DATA_DIR。凭据域在进程初始化后保持不变，测试时请使用独立的邮件目录。
 

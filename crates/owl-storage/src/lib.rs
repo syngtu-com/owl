@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod layout;
 mod link;
 mod meter;
+pub mod modules;
 mod safety;
 pub mod storage;
 pub mod todos;

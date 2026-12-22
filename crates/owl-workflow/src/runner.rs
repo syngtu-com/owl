@@ -186,7 +186,14 @@ impl<D: Dispatcher> Runner<'_, D> {
                 .iter()
                 .any(|f| f.name.to_ascii_lowercase().ends_with(".ics"));
             let granted = match step
-                .authorize(self.settings, Some(rule), calendar, mail.title(), emit)
+                .authorize(
+                    self.service,
+                    self.settings,
+                    Some(rule),
+                    calendar,
+                    mail.title(),
+                    emit,
+                )
                 .await?
             {
                 Gate::Approved(s) => s,

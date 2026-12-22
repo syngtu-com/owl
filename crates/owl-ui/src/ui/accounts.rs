@@ -30,6 +30,7 @@ impl OAuthForm {
 }
 pub(super) enum Page {
     Accounts,
+    Extension(usize, AnyView),
     Logs(super::logs::LogPanel),
     Guard(super::guard::Guard),
     Link(usize, owl_app::link::LinkSettings),

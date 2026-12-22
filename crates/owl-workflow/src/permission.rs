@@ -59,6 +59,7 @@ impl Step<'_> {
     }
     pub async fn authorize<'a>(
         &self,
+        service: &impl Dispatcher,
         settings: &'a Settings,
         rule: Option<RuleId>,
         calendar: bool,
@@ -68,6 +69,18 @@ impl Step<'_> {
         use owl_ai::Capability::{Analyze, MailRead};
         let owner = &self.ticket.owner;
         if rule.is_some_and(|id| self.skip(id)) {
+            return Ok(Gate::Denied);
+        }
+        if let Some(id) = rule
+            && !service.permits_rule(id, self.ticket.origin())
+        {
+            self.db
+                .trace(
+                    &self.ticket.run,
+                    "running",
+                    format!("{} · 扩展策略限制", id.label()),
+                )
+                .await??;
             return Ok(Gate::Denied);
         }
         let needs = rule.map_or(&[MailRead][..], |r| r.needs(calendar));

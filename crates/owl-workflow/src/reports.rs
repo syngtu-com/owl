@@ -174,7 +174,7 @@ impl ReportWindow {
         let outcome: Result<()> = async {
             let target = format!("{} · 最多 50 封 · 写入归档", self.date);
             let granted = match step
-                .authorize(settings, Some(rule), false, &target, &mut emit)
+                .authorize(service, settings, Some(rule), false, &target, &mut emit)
                 .await?
             {
                 Gate::Approved(s) => s,

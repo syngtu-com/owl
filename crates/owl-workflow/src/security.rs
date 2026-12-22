@@ -75,7 +75,14 @@ pub(super) async fn check(
             continue;
         }
         let Gate::Approved(granted) = step
-            .authorize(settings, Some(rule), false, mail.title(), emit)
+            .authorize(
+                runner.service,
+                settings,
+                Some(rule),
+                false,
+                mail.title(),
+                emit,
+            )
             .await?
         else {
             return Ok(false);

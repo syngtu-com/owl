@@ -1423,3 +1423,73 @@ fn ai_security_is_strictly_typed_and_fails_closed_per_mail() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn module_guards_and_entitled_protection_apply_in_real_receipt_processing() -> Result<()> {
+    use owl_app::{
+        ai::Source,
+        automation::{EnterpriseProtection, RuleGuard},
+        safety::{Findings, Risk},
+    };
+    use owl_license::{AiFeature, AiPolicy};
+    struct Enabled;
+    impl AiPolicy for Enabled {
+        fn allows(&self, f: AiFeature) -> bool {
+            LocalPolicy.allows(f) || f == AiFeature::EnterpriseSecurity
+        }
+    }
+    struct Restrict;
+    impl EnterpriseProtection for Restrict {
+        fn restrict(&self, f: &Findings) -> bool {
+            f.local
+        }
+    }
+    impl RuleGuard for Restrict {
+        fn permits(&self, rule: RuleId, source: Source) -> bool {
+            assert_eq!(source, Source::Incoming);
+            rule != RuleId::Translate
+        }
+    }
+    let rt = Runtime::new()?;
+    for enterprise in [false, true] {
+        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        let fake = Arc::new(Fake::default());
+        let policy: Arc<dyn AiPolicy> = if enterprise {
+            Arc::new(Enabled)
+        } else {
+            Arc::new(LocalPolicy)
+        };
+        let mut service = AssistantService::new(fake.clone(), policy);
+        service.add_guard(Arc::new(Restrict));
+        service.set_protection(Arc::new(Restrict));
+        let m = db
+            .ingest(Account::default(), vec![incoming("modules")])
+            .blocking_recv()??
+            .remove(0);
+        let mut s = settings();
+        s.automation
+            .enabled
+            .extend([RuleId::Security, RuleId::Translate]);
+        let mut queue = Schedule::default();
+        let run = queue
+            .enqueue(&db, &s, vec![(m.owner.clone(), m.id)], false)
+            .unwrap();
+        let work = queue.next(run, &db, &s).unwrap();
+        let mut observed = None;
+        rt.block_on(work.process(&db, &rt, &service, &s, |event| {
+            if let Event::Security(mail) = event {
+                observed = Some(
+                    mail.security
+                        .as_ref()
+                        .unwrap()
+                        .risks
+                        .contains(&Risk::Organization),
+                );
+            }
+            Ok(true)
+        }))?;
+        assert_eq!(observed, Some(enterprise));
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+    Ok(())
+}

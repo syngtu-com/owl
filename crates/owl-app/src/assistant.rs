@@ -4,6 +4,7 @@ use crate::store::diagnostics::Event as LogEvent;
 use crate::{ai::Settings, store::Store, vault};
 use anyhow::{Result, anyhow};
 use owl_license::{AiFeature, AiPolicy};
+use owl_workflow::{EnterpriseProtection, RuleGuard};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -11,6 +12,8 @@ pub struct AssistantService {
     backend: Arc<dyn Backend>,
     pub(crate) diagnostics: Option<Store>,
     policy: Arc<dyn AiPolicy>,
+    guards: Vec<Arc<dyn RuleGuard>>,
+    protection: Option<Arc<dyn EnterpriseProtection>>,
     pub(crate) meter: Option<Arc<dyn crate::ai::Meter>>,
 }
 
@@ -20,8 +23,18 @@ impl AssistantService {
             backend,
             diagnostics: None,
             policy,
+            guards: vec![],
+            protection: None,
             meter: None,
         }
+    }
+
+    pub fn add_guard(&mut self, guard: Arc<dyn RuleGuard>) {
+        self.guards.push(guard);
+    }
+
+    pub fn set_protection(&mut self, protection: Arc<dyn EnterpriseProtection>) {
+        self.protection = Some(protection);
     }
 
     pub fn allows(&self, kind: Kind) -> bool {
@@ -154,6 +167,17 @@ pub async fn save_keys(
 }
 
 impl owl_workflow::Dispatcher for AssistantService {
+    fn permits_rule(&self, rule: crate::ai::RuleId, source: crate::ai::Source) -> bool {
+        self.guards.iter().all(|guard| guard.permits(rule, source))
+    }
+
+    fn enterprise_protection(&self) -> Option<&dyn EnterpriseProtection> {
+        let policy = self.protection.as_deref()?;
+        self.policy
+            .allows(AiFeature::EnterpriseSecurity)
+            .then_some(policy)
+    }
+
     fn allows(&self, kind: Kind) -> bool {
         self.allows(kind)
     }

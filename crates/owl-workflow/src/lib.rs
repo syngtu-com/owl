@@ -20,7 +20,14 @@ pub use reports::*;
 pub trait EnterpriseProtection: Send + Sync {
     fn restrict(&self, findings: &owl_core::safety::Findings) -> bool;
 }
+/// 仅接收规则与触发来源，不能授予用户未开放的权限，也不接触邮件内容。
+pub trait RuleGuard: Send + Sync {
+    fn permits(&self, rule: owl_ai::RuleId, source: owl_ai::Source) -> bool;
+}
 pub trait Dispatcher {
+    fn permits_rule(&self, _rule: owl_ai::RuleId, _source: owl_ai::Source) -> bool {
+        true
+    }
     fn enterprise_protection(&self) -> Option<&dyn EnterpriseProtection> {
         None
     }
@@ -244,7 +251,7 @@ async fn process_mail(
         return Ok(());
     };
     let Gate::Approved(scoped) = step
-        .authorize(&settings, None, false, &title, &mut emit)
+        .authorize(service, &settings, None, false, &title, &mut emit)
         .await?
     else {
         return Ok(());
@@ -293,7 +300,14 @@ async fn process_mail(
             continue;
         }
         let granted = match step
-            .authorize(settings, Some(rule), false, mail.title(), &mut emit)
+            .authorize(
+                service,
+                settings,
+                Some(rule),
+                false,
+                mail.title(),
+                &mut emit,
+            )
             .await?
         {
             Gate::Approved(s) => s,

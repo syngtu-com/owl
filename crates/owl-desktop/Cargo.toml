@@ -10,6 +10,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+anyhow.workspace = true
 owl-app.workspace = true
 owl-ui.workspace = true
 owl-platform.workspace = true
