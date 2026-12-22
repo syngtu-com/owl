@@ -12,3 +12,12 @@ fn main() {
         .register(Entitlements(Arc::new(owl_license::Local)))
         .run();
 }
+
+#[test]
+fn application_identity_matches_storage_and_credentials() {
+    let product = Product::OFFICIAL;
+    assert_eq!(product.name, "Owl");
+    assert_eq!(product.identifier, "com.owl.desktop");
+    assert_eq!(product.data_env, "OWL_DATA_DIR");
+    assert_eq!(product.data_directory, "Owl");
+}

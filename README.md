@@ -266,7 +266,7 @@ Owl 需要使用原授权码登录 IMAP 和 SMTP，不能只保存单向哈希�
 
 ### 数据目录
 
-macOS 默认使用 `~/Library/Application Support/Owl/mail.sqlite`，Windows 使用 `%LOCALAPPDATA%\Owl\mail.sqlite`。可通过 `OWL_DATA_DIR` 指定独立的初始目录，同一目录限制一个实例。更改位置后初始目录中的 `storage.json` 记录新路径。若新位置不可用，请重新接入设备或将备份恢复到记录的位置，Owl 不会自动改用空库。SQLite 保存账号地址、服务器配置、启用状态、系统凭据的随机索引、邮件正文和附件，授权码单独保存在系统凭据库中，**数据库未加密**。请在退出后备份实际存储目录及初始目录的位置配置，迁移到其他设备后需重新填写授权码，不要将其放进公开仓库或共享目录。
+官方 Owl 在 macOS 默认使用 `~/Library/Application Support/Owl/mail.sqlite`，Windows 使用 `%LOCALAPPDATA%\Owl\mail.sqlite`。可通过 `OWL_DATA_DIR` 指定独立的初始目录，同一目录限制一个实例。更改位置后初始目录中的 `storage.json` 记录新路径。若新位置不可用，请重新接入设备或将备份恢复到记录的位置，Owl 不会自动改用空库。SQLite 保存账号地址、服务器配置、启用状态、系统凭据的随机索引、邮件正文和附件，授权码单独保存在系统凭据库中，**数据库未加密**。请在退出后备份实际存储目录及初始目录的位置配置，迁移到其他设备后需重新填写授权码，不要将其放进公开仓库或共享目录。
 
 ## 构建与验证
 
@@ -290,7 +290,7 @@ cargo test --locked --workspace
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
-macOS arm64 的验收包默认使用 target/debug/preview-data，与常规应用分开。图标源文件为 assets/owl-icon.png。
+使用 OWL_DATA_DIR 指定独立测试目录。macOS arm64 的验收包默认使用 target/debug/preview-data，与常规应用分开。图标源文件为 assets/owl-icon.png。
 
 ```sh
 python3 scripts/build_icons.py
@@ -306,7 +306,7 @@ cargo build --release --locked -p owl --target x86_64-pc-windows-msvc
 python scripts/release.py package --platform windows-x64 --binary-dir target/x86_64-pc-windows-msvc/release
 ```
 
-产物位于 target/dist。GitHub Actions 对 main 和拉取请求执行测试和开发构建，手动工作流构建两个平台的验收 ZIP，推送与 Cargo 版本匹配的 v 标签时才执行远程发布。双平台归档齐全后可用 `python3 scripts/release.py checksums` 生成 SHA256SUMS.txt。
+安装包位于 target/dist，文件名为 `Owl-v版本-平台.zip`。GitHub Actions 对 main 和拉取请求执行测试和开发构建，手动触发可生成两个平台的构建验收 ZIP。公开仓工作流不创建 Release。下载、升级与构建来源见[统一发行说明](docs/distribution.md)。
 
 更新依赖、版本或许可脚本后，请按 [商业交付核对表](https://github.com/syngtu-com/owl/blob/main/docs/commercial-release.md) 重新生成并审核许可。脚本会验证依赖清单、许可合集、图标原文和 MPL 源码，归档缺失时终止打包。
 

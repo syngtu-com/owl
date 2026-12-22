@@ -1,11 +1,10 @@
 # 原始代码版权归 Andersen，按 Apache-2.0 许可使用。Owl 修改部分版权归四川方寸星图科技有限公司。
-# 日常提交验证双平台；手动运行只提供验收包；版本标签成功后发布成品。
-name: Owl 构建与发布
+# 验证客户端，手动运行可生成验收包。
+name: Owl 源码验证
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +13,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -98,10 +97,8 @@ jobs:
       - name: 校验版本和脚本
         # 此步骤只校验元数据、Python 和格式；保留 Bash 的逐条失败退出语义。
         shell: bash
-        env:
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
         run: |
-          python scripts/release.py metadata --tag "$RELEASE_TAG"
+          python scripts/release.py metadata
           python -m unittest discover -s scripts -p 'test_*.py'
           python scripts/licenses.py
           cargo fmt --all --check
@@ -112,68 +109,21 @@ jobs:
       - name: 测试 macOS 字体兼容补丁
         if: runner.os == 'macOS'
         run: cargo test --locked -p core-text font_traits_compatibility_tests --target '${{ matrix.target }}'
-      - name: 构建开发版本
-        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/')
+      - name: 构建客户端
+        if: github.event_name != 'workflow_dispatch'
         run: cargo build --locked -p owl --target '${{ matrix.target }}'
-      - name: 构建正式版本
-        env:
-          OWL_MICROSOFT_CLIENT_ID: ${{ vars.OWL_MICROSOFT_CLIENT_ID }}
-          OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
-          OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.OWL_GOOGLE_CLIENT_SECRET }}
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+      - name: 构建验收包
+        if: github.event_name == 'workflow_dispatch'
         run: cargo build --release --locked -p owl --target '${{ matrix.target }}'
-      - name: 打包正式版本
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+      - name: 打包 Owl
+        if: github.event_name == 'workflow_dispatch'
         run: python scripts/release.py package --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
       - name: 保存验收产物
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.platform }}
+          name: owl-${{ matrix.platform }}
           path: target/dist/Owl-v*-${{ matrix.platform }}.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-
-  distribution:
-    name: 汇总与分发
-    needs: build
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-x64
-          path: target/dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-arm64
-          path: target/dist
-      - name: 校验成品完整性
-        run: python scripts/release.py checksums
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SHA256SUMS
-          path: target/dist/SHA256SUMS.txt
-          if-no-files-found: error
-      - name: 发布 GitHub Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          python scripts/release.py metadata --tag "$RELEASE_TAG"
-          options=()
-          if [[ "$RELEASE_TAG" == *-* ]]; then options+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" target/dist/*.zip target/dist/SHA256SUMS.txt \
-            --verify-tag --title "Owl $RELEASE_TAG" --generate-notes "${options[@]}"

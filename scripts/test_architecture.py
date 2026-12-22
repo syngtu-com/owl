@@ -40,6 +40,14 @@ class ArchitectureTests(unittest.TestCase):
             self.assertTrue(source.resolve().is_relative_to(root))
             self.assertNotIn('private', source.relative_to(root).parts)
 
+    def test_build_cannot_publish_or_load_official_secrets(self):
+        workflow = (release.ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
+        for forbidden in ('contents: write', 'gh release', 'refs/tags/', 'secrets.', 'tags:'):
+            self.assertNotIn(forbidden, workflow)
+        self.assertIn('Owl-v', workflow)
+        self.assertEqual(release.OFFICIAL.identifier, 'com.owl.desktop')
+        self.assertEqual(release.OFFICIAL.data_env, 'OWL_DATA_DIR')
+
     def test_mail_and_manual_tasks_do_not_require_ai(self):
         for root in ['owl-core', 'owl-mail', 'owl-tasks', 'owl-security']:
             deps = self.deps[root] & self.packages.keys()

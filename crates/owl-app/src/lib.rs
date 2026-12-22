@@ -31,6 +31,7 @@ pub struct Product {
     pub version: &'static str,
     pub identifier: &'static str,
     pub data_env: &'static str,
+    pub data_directory: &'static str,
     pub license: (&'static str, &'static str),
     pub copyright: &'static str,
     pub terms: (&'static str, &'static str),
@@ -42,6 +43,7 @@ impl Product {
         version: env!("CARGO_PKG_VERSION"),
         identifier: "com.owl.desktop",
         data_env: "OWL_DATA_DIR",
+        data_directory: "Owl",
         license: ("公开许可", "PolyForm Noncommercial 1.0.0"),
         copyright: "© 2026 四川方寸星图科技有限公司 · 商业使用须另获授权",
         terms: (
@@ -78,7 +80,7 @@ impl Application {
             Some(path) => path.into(),
             None => dirs::data_local_dir()
                 .context("无法获取用户数据目录")?
-                .join(product.name),
+                .join(product.data_directory),
         };
         let previous = std::panic::take_hook();
         let root = home.clone();
