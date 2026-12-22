@@ -1,0 +1,17 @@
+[package]
+name = "owl-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+owl-app.workspace = true
+owl-ui.workspace = true
+owl-platform.workspace = true
+owl-license.workspace = true
+gpui-kit.workspace = true

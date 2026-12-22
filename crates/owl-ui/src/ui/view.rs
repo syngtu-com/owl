@@ -1,0 +1,1341 @@
+//! 三栏邮箱与独立的写信、账号表单。窄窗口将文件夹收为图标栏。
+mod assistant_view;
+mod assistant_window;
+mod automation;
+mod chat_mail;
+mod dock;
+use dock::Dock;
+mod execution;
+mod history;
+mod link_settings;
+mod mail_icons;
+mod permissions;
+mod protection;
+mod runtime_logs;
+mod security_center;
+mod settings;
+mod storage;
+mod tasks;
+mod timing;
+use super::Action as A;
+use super::*;
+use chrono::{DateTime, Days};
+use gpui_kit::component::menu::ContextMenuExt;
+
+fn icon(g: G, size: f32) -> Icon {
+    Icon::new(g).size(px(size))
+}
+fn text(value: impl Into<SharedString>, size: f32, color: u32) -> Div {
+    div()
+        .text_size(px(size))
+        .text_color(rgb(color))
+        .child(value.into())
+}
+const ACTION_HEIGHT: f32 = 30.;
+const TITLE_HEIGHT: f32 = 46.;
+const ALERT_HEIGHT: f32 = 46.;
+const FORM_LABEL: f32 = 95.;
+const FORM_GAP: f32 = 12.;
+
+fn form_row(label: &'static str, label_width: f32, value: impl IntoElement) -> Div {
+    h_flex()
+        .gap(px(FORM_GAP))
+        .min_h(px(ACTION_HEIGHT))
+        .flex_shrink_0()
+        .child(text(label, 13., SUB).w(px(label_width)).flex_shrink_0())
+        .child(div().flex_1().min_w_0().child(value))
+}
+fn control(field: &Field) -> Input {
+    // Input::h 只作用于多行编辑器，单行输入框要设置外框样式。
+    Styled::h(Input::new(field), px(ACTION_HEIGHT))
+        .rounded(px(8.))
+        .bg(rgb(FIELD))
+}
+
+fn surface() -> Div {
+    v_flex()
+        .rounded(px(11.))
+        .bg(rgb(LIST))
+        .border_1()
+        .border_color(rgb(EDGE))
+}
+
+fn hint_box(message: impl Into<SharedString>) -> Div {
+    h_flex()
+        .items_start()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(8.))
+        .bg(rgba(0xffffff09))
+        .child(icon(G::Info, 15.).text_color(rgb(DIM)).mt(px(2.)))
+        .child(
+            text(message, 12.5, SUB)
+                .line_height(relative(1.55))
+                .flex_1()
+                .min_w_0(),
+        )
+}
+/// 列表操作列不随按钮文案或相邻文本宽度变化。
+fn action_cell(button: Button, width: f32) -> Button {
+    button
+        .w(px(width))
+        .h(px(ACTION_HEIGHT))
+        .flex_shrink_0()
+        .px_1()
+}
+
+fn sidebar_width(compact: bool) -> f32 {
+    if compact { 57. } else { 205. }
+}
+
+struct MailPanes {
+    list: f32,
+    reader: f32,
+}
+
+impl MailPanes {
+    fn fit(work_width: f32, compact: bool) -> Self {
+        let available = work_width - sidebar_width(compact);
+        let list = (work_width * 0.264)
+            .clamp(260., 380.)
+            .min((available - 350.).max(230.));
+        Self {
+            list,
+            reader: available - list,
+        }
+    }
+}
+
+fn spacer() -> Div {
+    div().flex_1().min_w_0()
+}
+fn heading(label: &str) -> Div {
+    text(label.to_string(), 17., TEXT).font_weight(FontWeight::SEMIBOLD)
+}
+fn bar() -> Div {
+    h_flex()
+        .h(px(54.))
+        .flex_shrink_0()
+        .px_4()
+        .gap_2()
+        .border_b_1()
+        .border_color(rgb(EDGE))
+}
+fn line() -> Div {
+    div().h(px(1.)).bg(rgb(EDGE)).flex_shrink_0()
+}
+fn date(time: i64, full: bool) -> String {
+    let Some(date) = DateTime::from_timestamp(time, 0).map(|t| t.with_timezone(&Local)) else {
+        return String::new();
+    };
+    let now = Local::now().date_naive();
+    if full {
+        return date.format("%Y年%-m月%-d日  %H:%M").to_string();
+    }
+    if date.date_naive() == now {
+        date.format("%H:%M").to_string()
+    } else if date.date_naive() == now - Days::new(1) {
+        "昨天".into()
+    } else {
+        date.format("%m/%d").to_string()
+    }
+}
+fn provider_badge(p: model::MailProvider, size: f32) -> Div {
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(img(SharedString::from(format!("mail/{}.svg", p.id))).size(px(size)))
+}
+impl Owl {
+    fn mailbox_avatar(&self, a: &Account, size: f32) -> Div {
+        self.badge(a).render(a.address(), size)
+    }
+    fn mailbox_label(&self, m: &Mail, label: &str, size: f32) -> Div {
+        let mut row = h_flex().gap_1().min_w_0();
+        if let Some(a) = self.profiles.owner(m) {
+            if !label.is_empty() {
+                row = row.child(text(label.to_string(), size, DIM));
+            }
+            row = row.child(self.mailbox_avatar(a, size + 2.));
+            row = row.child(
+                text(a.email.clone(), size, DIM)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            );
+        }
+        row
+    }
+}
+fn avatar(name: &str, size: f32) -> Div {
+    let initial = name
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    let tone = [0x505052, 0x47474a, 0x606062, 0x59595c, 0x464649]
+        [initial.chars().next().unwrap() as usize % 5];
+    h_flex()
+        .justify_center()
+        .size(px(size))
+        .rounded_full()
+        .flex_shrink_0()
+        .bg(rgb(tone))
+        .child(text(initial, size * 0.44, TEXT).font_weight(FontWeight::MEDIUM))
+}
+fn folder_icon(f: Folder) -> G {
+    match f {
+        Folder::Inbox => G::Inbox,
+        Folder::Drafts => G::FilePenLine,
+        Folder::Sent => G::Send,
+        Folder::Archive => G::Archive,
+        Folder::Trash => G::Trash,
+        Folder::Spam => G::MailWarning,
+        Folder::Starred => G::Star,
+        Folder::Unread => G::Mail,
+        Folder::Files => G::Paperclip,
+    }
+}
+impl Owl {
+    fn button(
+        &self,
+        id: impl Into<ElementId>,
+        g: G,
+        label: &'static str,
+        a: A,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .small()
+            .ghost()
+            .h(px(ACTION_HEIGHT))
+            .px_2()
+            .accessibility_label(label)
+            .child(icon(g, 15.))
+            .child(label)
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, _, w, cx| this.act(a, w, cx)))
+    }
+    fn tool(
+        &self,
+        id: impl Into<ElementId>,
+        g: G,
+        label: &'static str,
+        a: A,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .small()
+            .ghost()
+            .size(px(ACTION_HEIGHT))
+            .rounded(px(8.))
+            .p_0()
+            .child(icon(g, 16.))
+            .tooltip(label)
+            .accessibility_label(label)
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, _, w, cx| this.act(a, w, cx)))
+    }
+    fn title(&self, width: f32, cx: &Context<Self>) -> TitleBar {
+        let editing = self.editor.is_some() || self.page.is_some();
+        let keys = if cfg!(target_os = "macos") {
+            "⌘ K"
+        } else {
+            "Ctrl K"
+        };
+        TitleBar::new()
+            .bg(rgb(BAR))
+            .h(px(TITLE_HEIGHT))
+            .border_color(rgb(EDGE))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .pr_3()
+                    .child(img("owl.png").size(px(29.)))
+                    .child(text(self.product.name, 16., TEXT).font_weight(FontWeight::BOLD))
+                    .when(!editing, |el| {
+                        el.child(self.tool(
+                            "side",
+                            G::PanelLeft,
+                            if self.compact_sidebar(width) {
+                                "展开侧边栏"
+                            } else {
+                                "收起侧边栏"
+                            },
+                            A::Sidebar,
+                            cx,
+                        ))
+                    })
+                    .child(spacer())
+                    .when(!editing, |el| {
+                        el.child(
+                            h_flex().w(px((width * 0.34).min(480.))).child(
+                                control(&self.search)
+                                    .small()
+                                    .prefix(icon(G::Search, 15.))
+                                    .cleanable(true)
+                                    .when(self.query.is_empty(), |e| {
+                                        e.suffix(text(keys, 11., DIM))
+                                    }),
+                            ),
+                        )
+                    })
+                    .child(spacer())
+                    .when(self.page.is_none(), |el| {
+                        el.child(
+                            self.tool(
+                                "ai-toggle",
+                                G::Sparkles,
+                                if self.ai.window.is_some() {
+                                    "显示助手窗口"
+                                } else if self.ai.chat.is_some() {
+                                    "收起 AI 助手"
+                                } else {
+                                    "打开 AI 助手"
+                                },
+                                A::Ai(Op::Open),
+                                cx,
+                            )
+                            .when(self.ai.chat.is_some(), |b| b.bg(rgb(ACTIVE))),
+                        )
+                    })
+                    .when(!editing, |el| {
+                        el.child(self.tool("sync", G::RefreshCw, "同步所有已启用邮箱", A::Sync, cx))
+                            .child(self.tool("settings", G::Settings, "设置", A::Settings, cx))
+                    }),
+            )
+    }
+    fn sidebar(&self, compact: bool, cx: &Context<Self>) -> Div {
+        let folders = [
+            Folder::Inbox,
+            Folder::Drafts,
+            Folder::Sent,
+            Folder::Archive,
+            Folder::Trash,
+            Folder::Starred,
+            Folder::Unread,
+            Folder::Files,
+            Folder::Spam,
+        ];
+        let mut nav = v_flex()
+            .id("nav")
+            .overflow_y_scroll()
+            .flex_1()
+            .min_h_0()
+            .gap_1()
+            .px_2();
+        for (i, f) in folders.into_iter().enumerate() {
+            if i == 0 || i == 5 {
+                if !compact {
+                    nav = nav.child(
+                        text(if i == 0 { "文件夹" } else { "智能邮箱" }, 11.5, DIM)
+                            .pl_3()
+                            .mt_4()
+                            .mb_1(),
+                    )
+                } else if i == 5 {
+                    nav = nav.child(div().my_2().child(line()))
+                }
+            }
+            let count = self
+                .mails
+                .iter()
+                .filter(|m| f.matches(m) && (f != Folder::Inbox || m.unread))
+                .count();
+            let active = f == self.folder && !self.planner.visible;
+            let item = h_flex()
+                .id(("folder", i))
+                .h(px(35.))
+                .flex_shrink_0()
+                .px_3()
+                .gap_3()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(rgb(if active { TEXT } else { SUB }))
+                .when(active, |el| el.bg(rgb(ACTIVE)))
+                .when(!active, |el| el.hover(|el| el.bg(rgb(HOVER))))
+                .on_click(cx.listener(move |this, _, w, cx| this.act(A::Folder(f), w, cx)))
+                .child(
+                    icon(folder_icon(f), 16.)
+                        .when(f == Folder::Starred, |e| e.text_color(rgb(STAR)))
+                        .when(f == Folder::Unread, |e| e.text_color(rgb(UNREAD))),
+                )
+                .when(!compact, |el| {
+                    el.child(f.label()).child(spacer()).when(
+                        count > 0 && !matches!(f, Folder::Sent | Folder::Trash | Folder::Archive),
+                        |el| {
+                            el.child(text(
+                                count.to_string(),
+                                12.,
+                                match f {
+                                    Folder::Starred => STAR,
+                                    Folder::Unread | Folder::Inbox => UNREAD,
+                                    _ if active => TEXT,
+                                    _ => DIM,
+                                },
+                            ))
+                        },
+                    )
+                })
+                .when(compact, |el| {
+                    el.tooltip(move |w, cx| tooltip::Tooltip::new(f.label()).build(w, cx))
+                });
+            nav = nav.child(item);
+        }
+        let blocked = self.mails.iter().filter(|m| m.restricted()).count();
+        nav = nav.child(
+            h_flex()
+                .id("security-nav")
+                .h(px(35.))
+                .flex_shrink_0()
+                .px_3()
+                .gap_3()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(rgb(SUB))
+                .hover(|el| el.bg(rgb(HOVER)))
+                .on_click(
+                    cx.listener(|this, _, w, cx| this.act(A::Guard(GuardAction::Open), w, cx)),
+                )
+                .child(icon(G::ShieldAlert, 16.).when(blocked > 0, |e| e.text_color(rgb(0xffac80))))
+                .when(!compact, |el| {
+                    el.child("安全中心").child(spacer()).when(blocked > 0, |e| {
+                        e.child(text(blocked.to_string(), 12., 0xffac80))
+                    })
+                })
+                .when(compact, |el| {
+                    el.tooltip(|w, cx| tooltip::Tooltip::new("安全中心").build(w, cx))
+                }),
+        );
+        nav = nav.child(self.todo_nav(compact, cx)).child(
+            h_flex()
+                .id("assistant-nav")
+                .h(px(35.))
+                .flex_shrink_0()
+                .px_3()
+                .gap_3()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(rgb(if self.ai.chat.is_some() { TEXT } else { SUB }))
+                .when(self.ai.chat.is_some(), |e| e.bg(rgb(ACTIVE)))
+                .hover(|el| el.bg(rgb(HOVER)))
+                .on_click(cx.listener(|this, _, w, cx| this.act(A::Ai(Op::Open), w, cx)))
+                .child(icon(G::Sparkles, 16.))
+                .when(!compact, |el| el.child("AI 助手"))
+                .when(compact, |el| {
+                    el.tooltip(|w, cx| tooltip::Tooltip::new("AI 助手").build(w, cx))
+                }),
+        );
+        let compose = if compact {
+            self.tool("compose", G::SquarePen, "写邮件", A::New, cx)
+        } else {
+            self.button("compose", G::SquarePen, "写邮件", A::New, cx)
+        };
+        v_flex()
+            .w(px(sidebar_width(compact)))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(rgb(EDGE))
+            .bg(rgb(SIDE))
+            .child(
+                div()
+                    .px_3()
+                    .pt_4()
+                    .pb_1()
+                    .child(compose.primary().h(px(35.)).w_full()),
+            )
+            .child(nav)
+            .child(
+                div()
+                    .mx_2()
+                    .my_3()
+                    .flex_shrink_0()
+                    .child(self.switcher(compact, cx)),
+            )
+    }
+    fn list(&self, width: f32, ids: &[usize], cx: &Context<Self>) -> Div {
+        let mut list = v_flex()
+            .flex_1()
+            .min_h_0()
+            .id("messages")
+            .track_scroll(&self.list_scroll)
+            .overflow_y_scroll();
+        for &i in ids {
+            let m = &self.mails[i];
+            let choosing = self.checked.is_some();
+            let chosen = self
+                .checked
+                .as_ref()
+                .map_or(self.selected == Some(i), |keys| {
+                    keys.iter()
+                        .any(|(owner, id)| m.owner == *owner && m.id == *id)
+                });
+            let preview = if m.restricted() {
+                "安全提醒 · 已限制外链和自动处理".to_owned()
+            } else {
+                m.body
+                    .trim()
+                    .chars()
+                    .take(100)
+                    .collect::<String>()
+                    .replace(['\r', '\n', '\t'], " ")
+            };
+            let weight = if m.unread {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            };
+            let priority = self.mail_priority(m);
+            let row = h_flex()
+                .id(("mail", i))
+                .relative()
+                .items_start()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(9.))
+                .cursor_pointer()
+                .border_b_1()
+                .border_color(rgb(EDGE))
+                .when(chosen, |e| {
+                    e.bg(rgb(ACTIVE)).child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(3.))
+                            .bg(rgb(TEXT)),
+                    )
+                })
+                .when(!chosen, |e| e.hover(|e| e.bg(rgb(HOVER))))
+                .on_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
+                    let action = if choosing || ev.modifiers().secondary(cx) {
+                        A::Check(i)
+                    } else {
+                        A::Select(i)
+                    };
+                    this.act(action, w, cx)
+                }))
+                .child(
+                    h_flex()
+                        .w(px(28.))
+                        .flex_shrink_0()
+                        .justify_center()
+                        .pt(px(1.))
+                        .child(if choosing {
+                            chat_mail::check_mark(chosen)
+                        } else {
+                            avatar(m.contact(), 28.)
+                        }),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            h_flex()
+                                .h(px(18.))
+                                .gap(px(6.))
+                                .child(
+                                    text(m.contact().to_owned(), 14., TEXT)
+                                        .truncate()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .when(m.unread, |e| {
+                                    e.child(
+                                        div()
+                                            .size(px(8.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(rgb(UNREAD)),
+                                    )
+                                })
+                                .child(
+                                    text(
+                                        date(m.time, false),
+                                        11.5,
+                                        if m.unread { TEXT } else { SUB },
+                                    )
+                                    .flex_shrink_0(),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .h(px(18.))
+                                .gap_1()
+                                .child(
+                                    text(
+                                        m.filtered(m.title()).into_owned(),
+                                        13.,
+                                        if chosen || m.unread { TEXT } else { SUB },
+                                    )
+                                    .font_weight(weight)
+                                    .truncate()
+                                    .min_w_0()
+                                    .flex_1(),
+                                )
+                                .when(!m.files.is_empty(), |e| {
+                                    e.child(icon(G::Paperclip, 13.).text_color(rgb(SUB)))
+                                })
+                                .when(m.starred, |e| e.child(text("★", 15., STAR).flex_shrink_0())),
+                        )
+                        .child(
+                            text(
+                                if preview.is_empty() {
+                                    "(无正文)".to_string()
+                                } else {
+                                    preview
+                                },
+                                12.,
+                                if m.restricted() {
+                                    0xffac80
+                                } else if chosen {
+                                    SUB
+                                } else {
+                                    DIM
+                                },
+                            )
+                            .line_height(px(16.))
+                            .truncate(),
+                        )
+                        .when(priority.is_some() || self.profiles.unified, |e| {
+                            e.child(
+                                h_flex()
+                                    .h(px(16.))
+                                    .min_w_0()
+                                    .gap(px(8.))
+                                    .when_some(priority, |row, tag| row.child(tag))
+                                    .when(self.profiles.unified, |row| {
+                                        row.child(self.mailbox_label(m, "", 11.).flex_1())
+                                    }),
+                            )
+                        }),
+                );
+            let target = cx.entity().downgrade();
+            list = list.child(
+                row.context_menu(move |menu, _, _| Self::mail_task_menu(menu, i, target.clone())),
+            )
+        }
+        if ids.is_empty() {
+            list = list.child(text("没有符合条件的邮件", 13., DIM).p_5())
+        }
+        v_flex()
+            .w(px(width))
+            .flex_shrink_0()
+            .h_full()
+            .bg(rgb(LIST))
+            .border_r_1()
+            .border_color(rgb(EDGE))
+            .when_some(self.checked.as_ref(),|e,keys|e.child(bar().px_2().gap_1()
+                .child(self.tool("end-multi",G::X,"取消多选",A::Multi,cx))
+                .child(text(format!("已选 {} 封",keys.len()),13.,TEXT)).child(spacer())
+                .child(self.button("batch-ai",G::Sparkles,"AI 分析",A::Ai(Op::Batch),cx).primary().disabled(self.busy||keys.is_empty()).tooltip("在新会话中附带所选邮件"))))
+            .when(self.checked.is_none(),|el|el.child(
+                bar()
+                    .when(width < 328., |e| e.px_2().gap_1())
+                    .child(heading(
+                        if self.profiles.unified && self.folder == Folder::Inbox {
+                            "统一收件箱"
+                        } else {
+                            self.folder.label()
+                        },
+                    ))
+                    .child(text(ids.len().to_string(), 13., DIM).truncate().min_w_0())
+                    .child(spacer())
+                    .child(self.tool("multi",G::ListChecks,"多选邮件", A::Multi,cx))
+                    .when(matches!(self.folder, Folder::Unread|Folder::Inbox),|e|e.child(
+                        if width < 306. {
+                            self.tool("mail-board", G::Grid2x2, "切换到邮件四象限", A::Task(T::Board(true)), cx)
+                        } else {
+                            self.button("mail-board",G::Grid2x2,"四象限",A::Task(T::Board(true)),cx).tooltip("切换到邮件四象限")
+                        }))
+                    .child(self.tool(
+                        "sort",
+                        if self.ascending {
+                            G::ArrowUpWideNarrow
+                        } else {
+                            G::ArrowDownWideNarrow
+                        },
+                        if self.ascending {
+                            "最早在前，切换为最新在前"
+                        } else {
+                            "最新在前，切换为最早在前"
+                        },
+                        A::Sort,
+                        cx,
+                    )),
+            ))
+            .when(self.folder==Folder::Spam,|e|{
+                let on=self.ai.settings.available(crate::ai::Kind::Spam);
+                e.child(v_flex().p_3().gap_2().bg(rgb(SIDE)).child(text(if on{
+                    "仅分析规则范围内的新收件。手动扫描同时受当前视图限制，每次最多 50 封。"
+                }else{"手动标记的邮件会保留在这里。可在邮件自动化中开启垃圾邮件过滤。"},12.,SUB))
+                .child(h_flex().child(if self.ai.schedule.running(){self.button("stop-scan",G::X,"停止分析",A::Ai(Op::Stop),cx)}
+                    else if on {self.button("scan",G::ShieldCheck,"扫描收件箱",A::Ai(Op::Scan),cx)}
+                    else {self.button("scan-settings",G::Settings,"邮件自动化",A::Ai(Op::Automation),cx)})))
+            })
+            .child(list)
+    }
+    fn attachments(&self, files: &[File], draft: bool, cx: &Context<Self>) -> Div {
+        let mut box_ = h_flex().gap_2().flex_wrap();
+        for (i, f) in files.iter().enumerate() {
+            let action = if draft { A::Remove(i) } else { A::Download(i) };
+            let size = if f.len < 1024 {
+                format!("{} B", f.len)
+            } else if f.len < 1024 * 1024 {
+                format!("{:.1} KB", f.len as f64 / 1024.)
+            } else {
+                format!("{:.1} MB", f.len as f64 / 1048576.)
+            };
+            box_ = box_.child(
+                h_flex()
+                    .id(("file", i))
+                    .cursor_pointer()
+                    .bg(rgb(HOVER))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(rgb(0x4a4a4d))
+                    .p_3()
+                    .w(px(215.))
+                    .gap_3()
+                    .hover(|e| e.bg(rgb(ACTIVE)))
+                    .on_click(cx.listener(move |this, _, w, cx| this.act(action, w, cx)))
+                    .child(icon(
+                        if f.name.ends_with(".csv") {
+                            G::FileSpreadsheet
+                        } else {
+                            G::FileText
+                        },
+                        22.,
+                    ))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(text(f.name.clone(), 12.5, TEXT).truncate())
+                            .child(text(size, 11., DIM)),
+                    )
+                    .child(icon(if draft { G::X } else { G::Download }, 15.).text_color(rgb(SUB))),
+            )
+        }
+        box_
+    }
+    fn reader(&self, ids: &[usize], width: f32, short: bool, cx: &Context<Self>) -> Div {
+        let compact = width < 560. || short;
+        let narrow = width < 460.;
+        let pane = v_flex().flex_1().min_w_0().h_full().bg(rgb(PAGE));
+        let Some(i) = self.selected else {
+            return pane
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .text_color(rgb(DIM))
+                .child(icon(G::MailOpen, 40.))
+                .child("暂无邮件");
+        };
+        let m = &self.mails[i];
+        let pos = ids.iter().position(|id| *id == i).unwrap_or_default();
+        let draft = m.folder == Folder::Drafts;
+        let trash = m.folder == Folder::Trash;
+        let archive = m.folder == Folder::Archive;
+        let mut tools = bar()
+            .gap_1()
+            .when(narrow, |e| e.px_2().gap(px(2.)))
+            .when(!draft && !trash && narrow, |e| {
+                e.child(self.tool("reply", G::Reply, "回复", A::Reply, cx))
+                    .child(self.tool("forward", G::Forward, "转发", A::Forward, cx))
+            })
+            .when(!draft && !trash && !narrow, |e| {
+                e.child(self.button("reply", G::Reply, "回复", A::Reply, cx))
+                    .child(self.button("forward", G::Forward, "转发", A::Forward, cx))
+            })
+            .when(draft, |e| {
+                e.child(self.button("edit", G::SquarePen, "继续编辑", A::Edit, cx))
+            })
+            .when(!trash, |e| {
+                e.child(div().h(px(16.)).w(px(1.)).mx_1().bg(rgb(0x535355)))
+            })
+            .child(self.tool(
+                "mark",
+                if m.unread { G::MailOpen } else { G::Mail },
+                if m.unread {
+                    "标为已读"
+                } else {
+                    "标为未读"
+                },
+                A::Mark,
+                cx,
+            ))
+            .when(archive || m.folder == Folder::Inbox, |e| {
+                e.child(self.tool(
+                    "archive",
+                    if archive {
+                        G::ArchiveRestore
+                    } else {
+                        G::Archive
+                    },
+                    if archive { "移回收件箱" } else { "归档" },
+                    A::Archive,
+                    cx,
+                ))
+            })
+            .when(m.folder == Folder::Inbox, |e| {
+                e.child(self.tool("move-spam", G::MailWarning, "标为垃圾邮件", A::Spam, cx))
+            })
+            .child(self.tool(
+                "trash",
+                if trash { G::RotateCcw } else { G::Trash },
+                if trash {
+                    "恢复邮件"
+                } else {
+                    "移至已删除"
+                },
+                A::Trash,
+                cx,
+            ))
+            .child(self.tool("copy", G::Copy, "复制正文", A::Copy, cx))
+            .child(spacer());
+        if !compact {
+            tools = tools.child(text(format!("{} / {}", pos + 1, ids.len()), 12., DIM))
+        }
+        tools = tools
+            .child(
+                self.tool("prev", G::ChevronUp, "上一封", A::Move(-1), cx)
+                    .disabled(pos == 0),
+            )
+            .child(
+                self.tool("next", G::ChevronDown, "下一封", A::Move(1), cx)
+                    .disabled(pos + 1 >= ids.len()),
+            );
+        let star = if m.starred {
+            Button::new("unstar")
+                .small()
+                .ghost()
+                .size(px(ACTION_HEIGHT))
+                .p_0()
+                .accessibility_label("取消星标")
+                .child(text("★", 19., STAR).line_height(px(20.)))
+                .tooltip("取消星标")
+                .on_click(cx.listener(|this, _, w, cx| this.act(A::Star, w, cx)))
+        } else {
+            self.tool("star", G::Star, "添加星标", A::Star, cx)
+        };
+        let details = h_flex()
+            .gap_3()
+            .child(avatar(m.sender(), 40.))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                text(m.sender().to_string(), 14., TEXT)
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .when(!compact && m.sender() != m.from, |e| {
+                                e.child(text(format!("<{}>", m.from), 12., DIM).truncate().flex_1())
+                            }),
+                    )
+                    .when(compact && m.sender() != m.from, |e| {
+                        e.child(text(m.from.clone(), 12., DIM).truncate())
+                    })
+                    .child(text(format!("收件人  {}", m.to), 12., SUB))
+                    .when(self.profiles.unified, |e| {
+                        e.child(self.mailbox_label(m, "所属邮箱", 12.))
+                    })
+                    .when(!m.cc.is_empty(), |e| {
+                        e.child(text(format!("抄送  {}", m.cc), 12., SUB))
+                    })
+                    .when(compact, |e| e.child(text(date(m.time, true), 11., DIM))),
+            )
+            .when(!compact, |e| e.child(text(date(m.time, true), 12., DIM)));
+        let mut content = v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .p(px(if compact { 18. } else { 30. }))
+            .gap_5()
+            .when(short, |e| e.py_2().px_3().gap_1())
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_1()
+                    .child(
+                        text(
+                            m.filtered(m.title()).into_owned(),
+                            if narrow || short { 18. } else { 22. },
+                            TEXT,
+                        )
+                        .line_height(px(ACTION_HEIGHT))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex_1()
+                        .min_w_0(),
+                    )
+                    .child(self.tool(
+                        "task-from-mail",
+                        G::ListTodo,
+                        "添加到待办事项",
+                        A::Task(T::FromMail(i)),
+                        cx,
+                    ))
+                    .child(
+                        if self.checked.as_ref().is_some_and(|keys| !keys.is_empty()) {
+                            self.tool(
+                                "ai-batch",
+                                G::Sparkles,
+                                "用 AI 助手分析勾选的邮件",
+                                A::Ai(Op::Batch),
+                                cx,
+                            )
+                        } else {
+                            self.tool(
+                                "ai-mail",
+                                G::Sparkles,
+                                "用 AI 助手处理邮件",
+                                A::Ai(Op::MailChat),
+                                cx,
+                            )
+                        },
+                    )
+                    .child(star),
+            )
+            .when_some(self.mail_priority(m), |e, tag| e.child(tag))
+            .child(if short {
+                let detail = gpui_kit::component::popover::Popover::new(("mail-details", i))
+                    .w(px(340.))
+                    .p_3()
+                    .bg(rgb(LIST))
+                    .trigger(
+                        Button::new(("mail-info", i))
+                            .ghost()
+                            .size(px(ACTION_HEIGHT))
+                            .p_0()
+                            .accessibility_label("查看收发件详情")
+                            .tooltip("查看收发件详情")
+                            .child(icon(G::ChevronDown, 15.)),
+                    )
+                    .child(
+                        div()
+                            .id(("mail-detail-scroll", i))
+                            .max_h(px(190.))
+                            .overflow_y_scroll()
+                            .child(details),
+                    );
+                h_flex()
+                    .gap_2()
+                    .child(avatar(m.sender(), 26.))
+                    .child(
+                        text(
+                            if m.from.is_empty() || m.sender() == m.from {
+                                m.sender().to_string()
+                            } else {
+                                format!("{}  <{}>", m.sender(), m.from)
+                            },
+                            12.5,
+                            SUB,
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                    )
+                    .child(text(date(m.time, false), 11., DIM).flex_shrink_0())
+                    .child(detail)
+            } else {
+                details
+            })
+            .when(
+                !trash
+                    && !draft
+                    && m.folder != Folder::Spam
+                    && self.checked.is_none()
+                    && self.ai.settings.available(crate::ai::Kind::Summary),
+                |e| {
+                    use crate::ai::Kind;
+                    e.child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .when(!narrow, |row| {
+                                row.child(icon(G::Sparkles, 15.).text_color(rgb(SUB)))
+                            })
+                            .child(
+                                self.button(
+                                    "quick-summary",
+                                    G::FileText,
+                                    "总结邮件",
+                                    A::Ai(Op::Quick(Kind::Summary)),
+                                    cx,
+                                )
+                                .outline()
+                                .when(narrow, |b| b.px_1()),
+                            )
+                            .child(
+                                self.button(
+                                    "quick-tasks",
+                                    G::ListTodo,
+                                    "提取待办",
+                                    A::Ai(Op::Quick(Kind::Tasks)),
+                                    cx,
+                                )
+                                .outline()
+                                .when(narrow, |b| b.px_1()),
+                            )
+                            .when(self.ai.settings.available(Kind::Reply), |e| {
+                                e.child(
+                                    self.button(
+                                        "quick-reply",
+                                        G::Reply,
+                                        "起草回复",
+                                        A::Ai(Op::Quick(Kind::Reply)),
+                                        cx,
+                                    )
+                                    .outline()
+                                    .when(narrow, |b| b.px_1()),
+                                )
+                            }),
+                    )
+                },
+            )
+            .when(m.folder == Folder::Spam, |e| {
+                e.child(
+                    h_flex()
+                        .bg(rgb(LIST))
+                        .rounded_md()
+                        .p_3()
+                        .gap_2()
+                        .child(icon(G::ShieldAlert, 16.))
+                        .child(text(
+                            if m.ai_spam {
+                                "AI 判为垃圾邮件"
+                            } else {
+                                "已标为垃圾邮件"
+                            },
+                            12.,
+                            SUB,
+                        ))
+                        .child(spacer())
+                        .child(self.button("restore-spam", G::Inbox, "移回收件箱", A::Spam, cx)),
+                )
+            })
+            .when_some(m.security.as_ref().filter(|f| f.blocked() || f.remote_images), |e, f| {
+                let color = if f.blocked() { 0xffac80 } else { SUB };
+                let mut note = if f.blocked() {
+                    format!("安全提醒 · {}。已屏蔽正文外链并停止后续收件规则。请先核实发件人，勿打开可疑附件。", f.reason())
+                } else { String::new() };
+                if f.remote_images {
+                    note.push_str("已阻止加载远程图片。");
+                }
+                e.child(h_flex().items_start().p_3().gap_2().rounded_md().bg(rgb(LIST))
+                    .child(icon(if f.blocked() { G::ShieldAlert } else { G::ShieldCheck }, 16.).text_color(rgb(color)))
+                    .child(text(note, 12.5, color).line_height(px(18.)).flex_1().min_w_0())
+                    .when(f.blocked(), |r|r.child(self.button("manage-risk",G::ShieldAlert,"安全中心",A::Guard(GuardAction::Open),cx).outline())))
+            })
+            .child(line())
+            .child(
+                text(m.display_body().into_owned(), 14.5, 0xe8e8ea)
+                    .line_height(px(25.))
+                    .w_full(),
+            );
+        if !m.files.is_empty() {
+            content = content.child(line()).child(
+                v_flex()
+                    .gap_3()
+                    .child(h_flex().gap_2().child(icon(G::Paperclip, 14.)).child(text(
+                        format!("{} 个附件", m.files.len()),
+                        13.,
+                        SUB,
+                    )))
+                    .child(self.attachments(&m.files, false, cx)),
+            )
+        }
+        pane.child(tools).child(
+            div()
+                .id(("reader", i))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content),
+        )
+    }
+    fn input_row(&self, label: &'static str, field: &Field) -> Div {
+        form_row(label, FORM_LABEL, control(field).disabled(self.busy))
+    }
+    fn compose(&self, editor: &Editor, cx: &Context<Self>) -> Div {
+        v_flex()
+            .size_full()
+            .child(
+                bar()
+                    .child(heading("写邮件"))
+                    .child(spacer())
+                    .child(self.button("add", G::Paperclip, "添加附件", A::Attach, cx))
+                    .child(self.button("save", G::Save, "存草稿", A::Save, cx))
+                    .child(
+                        self.button(
+                            "send",
+                            G::Send,
+                            if self.profiles.current().demo() {
+                                "模拟发送"
+                            } else {
+                                "发送"
+                            },
+                            A::Send,
+                            cx,
+                        )
+                        .primary(),
+                    )
+                    .child(self.button("discard", G::X, "放弃更改", A::Close, cx)),
+            )
+            .child(
+                div()
+                    .id("compose-form")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        v_flex()
+                            .p_6()
+                            .gap_3()
+                            .child(self.sender_menu(editor, cx))
+                            .child(self.input_row("收件人", &editor.to))
+                            .child(self.input_row("抄送", &editor.cc))
+                            .child(self.input_row("主题", &editor.subject))
+                            .when(!editor.mail.files.is_empty(), |e| {
+                                e.child(self.attachments(&editor.mail.files, true, cx))
+                            })
+                            .child(
+                                Textarea::new(&editor.body)
+                                    .bg(rgb(FIELD))
+                                    .rounded(px(9.))
+                                    .disabled(self.busy)
+                                    .h(px(390.)),
+                            ),
+                    ),
+            )
+    }
+}
+impl Render for Owl {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = f32::from(w.viewport_size().width);
+        let chat = self
+            .ai
+            .chat
+            .as_ref()
+            .filter(|_| self.page.is_none() && self.ai.window.is_none());
+        let compact = self.compact_sidebar(width);
+        let alerts =
+            !self.planner.alerts.is_empty() && self.page.is_none() && self.editor.is_none();
+        let available_height = f32::from(w.viewport_size().height)
+            - TITLE_HEIGHT
+            - ACTION_HEIGHT
+            - if alerts { ALERT_HEIGHT } else { 0. };
+        let dock = chat.map(|_| {
+            Dock::fit(
+                width,
+                available_height,
+                compact,
+                self.ai.layout.dock_width,
+                self.ai.layout.dock_height,
+            )
+        });
+        let work_width = width - dock.map_or(0., Dock::occupied_width);
+        let work_height = available_height - dock.map_or(0., Dock::occupied_height);
+        let failures = self.reports.values().filter(|r| r.is_err()).count();
+        let work = if let Some(e) = &self.editor {
+            self.compose(e, cx)
+        } else if let Some(page) = &self.page {
+            self.settings(page, width, cx)
+        } else if self.planner.visible || self.planner.mail_board {
+            h_flex()
+                .size_full()
+                .child(self.sidebar(compact, cx))
+                .child(self.todo_board(work_width - sidebar_width(compact), cx))
+        } else {
+            let ids = self.visible();
+            let panes = MailPanes::fit(work_width, compact);
+            h_flex()
+                .size_full()
+                .child(self.sidebar(compact, cx))
+                .child(self.list(panes.list, &ids, cx))
+                .child(self.reader(&ids, panes.reader, work_height < 360., cx))
+        };
+        let workspace = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(work);
+        let split = if matches!(dock, Some(Dock::Bottom(_))) {
+            v_flex()
+        } else {
+            h_flex()
+        };
+        let split = split
+            .items_stretch()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(workspace)
+            .when_some(dock.zip(chat), |e, (dock, chat)| {
+                e.child(self.dock_panel(dock, chat, cx))
+            });
+        v_flex()
+            .id("owl")
+            .relative()
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(rgb(PAGE))
+            .text_color(rgb(TEXT))
+            .font_family(cx.theme().font_family.clone())
+            .text_size(px(13.))
+            .line_height(relative(1.45))
+            .on_action(cx.listener(|this, _: &Compose, w, cx| this.act(A::New, w, cx)))
+            .on_action(cx.listener(|this, _: &FindMail, w, cx| this.act(A::Find, w, cx)))
+            .on_action(cx.listener(|this, _: &AboutOwl, w, cx| this.act(A::About, w, cx)))
+            .on_action(cx.listener(|this, _: &Settings, w, cx| this.act(A::Settings, w, cx)))
+            .on_action(cx.listener(|this, _: &SaveDraft, w, cx| this.act(A::Save, w, cx)))
+            .on_action(cx.listener(|this, _: &Quit, w, cx| this.act(A::Quit, w, cx)))
+            .child(self.title(width, cx))
+            .when(alerts, |e| e.child(self.alert_bar(cx)))
+            .child(split)
+            .child(
+                h_flex()
+                    .px_3()
+                    .gap_2()
+                    .h(px(ACTION_HEIGHT))
+                    .flex_shrink_0()
+                    .bg(rgb(BAR))
+                    .border_t_1()
+                    .border_color(rgb(EDGE))
+                    .text_color(rgb(DIM))
+                    .child(icon(
+                        if self.busy || !self.jobs.is_empty() {
+                            G::Clock
+                        } else {
+                            G::HardDrive
+                        },
+                        13.,
+                    ))
+                    .child(
+                        text(self.status.clone(), 11.5, SUB)
+                            .truncate()
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .when(!self.writers.is_empty(), |e| {
+                        e.child(text("正在同步本地操作…", 11.5, SUB))
+                    })
+                    .when(
+                        self.writers.is_empty() && !self.link_errors.is_empty(),
+                        |e| {
+                            e.child(text(
+                                format!(
+                                    "{} 个邮箱联动异常 · 请查看邮箱管理",
+                                    self.link_errors.len()
+                                ),
+                                11.5,
+                                TEXT,
+                            ))
+                        },
+                    )
+                    .when(!self.ai.pending.is_empty(), |e| {
+                        e.child(
+                            self.button(
+                                "review-link",
+                                G::ShieldCheck,
+                                "待审批",
+                                A::Ai(Op::AuditPage),
+                                cx,
+                            )
+                            .text_color(rgb(STAR))
+                            .disabled(self.busy || self.editor.is_some()),
+                        )
+                    })
+                    .when(self.ai.schedule.running(), |e| {
+                        e.child(text(
+                            format!("AI 分析中 · 等待 {}", self.ai.schedule.waiting()),
+                            11.5,
+                            SUB,
+                        ))
+                        .child(self.tool(
+                            "stop-ai",
+                            G::X,
+                            "停止分析",
+                            A::Ai(Op::Stop),
+                            cx,
+                        ))
+                    })
+                    .when(failures > 0 && self.jobs.is_empty(), |e| {
+                        e.child(text(
+                            format!("{failures} 个邮箱同步失败 · 请查看邮箱管理"),
+                            11.5,
+                            TEXT,
+                        ))
+                    })
+                    .when(!self.jobs.is_empty(), |e| {
+                        e.child(text(
+                            format!("正在同步 {} 个邮箱", self.jobs.len()),
+                            11.5,
+                            SUB,
+                        ))
+                    })
+                    .when(self.cancel_sync.is_some() || !self.jobs.is_empty(), |e| {
+                        e.child(
+                            self.button("stop-sync", G::X, "取消同步", A::CancelSync, cx)
+                                .disabled(false),
+                        )
+                    })
+                    .child(text(
+                        format!(
+                            "{} 封未读",
+                            self.mails
+                                .iter()
+                                .filter(|m| Folder::Unread.matches(m))
+                                .count()
+                        ),
+                        11.5,
+                        DIM,
+                    )),
+            )
+            .when_some(self.planner.form.as_ref(), |e, f| {
+                e.child(self.task_dialog(f, f32::from(w.viewport_size().height) < 540., cx))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Dock, MailPanes, sidebar_width};
+
+    #[test]
+    fn mail_layout_reserves_reader_and_action_space() {
+        for width in [800., 920., 1024., 1080., 1200., 1240., 1380., 1920.] {
+            for compact in [true, false] {
+                for dock in [
+                    None,
+                    Some(Dock::fit(width, 424., compact, Some(620.), None)),
+                ] {
+                    let work = width - dock.map_or(0., Dock::occupied_width);
+                    let panes = MailPanes::fit(work, compact);
+                    assert!(panes.reader >= 350.);
+                    assert!((230. ..=380.).contains(&panes.list));
+                    assert!(
+                        (panes.list + panes.reader + sidebar_width(compact) - work).abs() < 0.01
+                    );
+                }
+            }
+        }
+    }
+}

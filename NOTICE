@@ -15,3 +15,21 @@ See vendor/gpui-pre-macos/LICENSE-APACHE and PATCHES.md in that directory.
 This project includes a modified copy of core-text 21.0.0 from
 The Servo Project Developers, available under the MIT or Apache License 2.0.
 See vendor/core-text/COPYRIGHT, LICENSE-MIT, LICENSE-APACHE and PATCHES.md.
+
+The OpenAI, DeepSeek, Doubao and Qwen SVG icons are from Lobe Icons
+(@lobehub/icons-static-svg 1.107.0, https://github.com/lobehub/lobe-icons).
+Copyright (c) 2023 LobeHub. See assets/providers/LICENSE for the MIT license.
+All trademarks belong to their respective owners.
+
+Owl offers separate commercial licenses for rights held by the company.
+See COMMERCIAL.md. Third-party rights are not restricted by Owl's terms.
+
+Rig 0.47.2 and related Rig crates
+Copyright (c) 2024, Playgrounds Analytics Inc. (MIT)
+See THIRD_PARTY_LICENSES.txt for the license text and dependency inventory.
+
+GPUI Kit embeds Lucide and Feather-derived icons.
+See third-party/LICENSE-LUCIDE for the ISC and MIT notices.
+
+The unmodified MPL-2.0 source of option-ext 0.2.0 is included in
+third-party/option-ext-0.2.0/. See THIRD_PARTY_SOURCES.md for details.

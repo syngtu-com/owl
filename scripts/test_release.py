@@ -19,7 +19,10 @@ class ReleaseTests(unittest.TestCase):
     def assert_vendor_documents(self, bundle, prefix):
         """核对归档中与 NOTICE 引用一致的上游许可证和补丁说明。"""
         for document in [
-            'LICENSE', 'NOTICE', 'third-party/LICENSE-APACHE-2.0',
+            'LICENSE', 'NOTICE', 'third-party/LICENSE-APACHE-2.0', 'assets/providers/LICENSE',
+            'COMMERCIAL.md', 'THIRD_PARTY_SOURCES.md', 'THIRD_PARTY_LICENSES.txt',
+            'third-party/LICENSE-LUCIDE', 'third-party/option-ext-0.2.0/src/lib.rs',
+            'third-party/option-ext-0.2.0/src/impl.rs', 'third-party/option-ext-0.2.0/LICENSE.txt',
             'vendor/gpui-pre-macos/LICENSE-APACHE',
             'vendor/gpui-pre-macos/PATCHES.md',
             'vendor/core-text/COPYRIGHT',
@@ -131,8 +134,9 @@ class ReleaseTests(unittest.TestCase):
                 archive = release.package('windows-x64', '0.4.0', binary_dir, root / 'dist')
                 with zipfile.ZipFile(archive) as bundle:
                     names = {Path(name).name for name in bundle.namelist()
-                             if '/vendor/' not in name}
-                    self.assertEqual(names, {'Owl.exe', 'owl.png', 'LICENSE', 'NOTICE', 'README.md',
+                             if name.count('/') == 1}
+                    self.assertEqual(names, {'Owl.exe', 'LICENSE', 'NOTICE', 'README.md',
+                                             'COMMERCIAL.md', 'THIRD_PARTY_LICENSES.txt', 'THIRD_PARTY_SOURCES.md',
                                              'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'})
                     self.assertEqual(bundle.read('Owl-v0.4.0-windows-x64/Owl.exe'), binary.read_bytes())
                     self.assert_vendor_documents(bundle, 'Owl-v0.4.0-windows-x64')
@@ -159,9 +163,10 @@ class ReleaseTests(unittest.TestCase):
             def fake_run(command, **kwargs):
                 """模拟应用包和 ditto 归档，验证真实打包函数提供的暂存内容。"""
                 if command[0] == sys.executable:
-                    app = binary_dir / 'Owl.app/Contents/MacOS/owl'
+                    app = Path(command[-1]) / 'Owl.app/Contents/MacOS/owl'
                     app.parent.mkdir(parents=True)
                     app.write_bytes(b'macos-fixture')
+                    release.copy_license_documents(app.parents[1] / 'Resources')
                 elif command[0] == 'ditto':
                     staging, target = Path(command[-2]), Path(command[-1])
                     with zipfile.ZipFile(target, 'w') as bundle:
@@ -177,6 +182,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(bundle.read('Owl-v0.4.0-macos-arm64/Owl.app/Contents/MacOS/owl'),
                                  b'macos-fixture')
                 self.assert_vendor_documents(bundle, 'Owl-v0.4.0-macos-arm64')
+                self.assert_vendor_documents(bundle, 'Owl-v0.4.0-macos-arm64/Owl.app/Contents/Resources')
 
     def test_checksums_require_both_platforms(self):
         """只有同版本的完整双平台成品可生成校验清单，内容与真实文件摘要一致。"""

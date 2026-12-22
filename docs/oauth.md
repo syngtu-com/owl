@@ -1,0 +1,25 @@
+# Owl 邮箱授权登录
+
+## 用户操作
+
+进入「设置 → 邮箱管理 → 添加邮箱」，选择 Gmail 或 Outlook.com，填入完整邮箱地址并点击对应的登录按钮。在系统浏览器中选择同一个邮箱，检查访问范围，确认后返回 Owl。浏览器只提示收到了授权回调，最终以 Owl 的 IMAP 验证与同步结果为准。可以在 Owl 取消等待，五分钟未完成则需要重新发起。
+
+已配置应用身份的安装包不需要用户自行注册开发者应用。若页面显示「此版本未预设客户端 ID」，可在「应用配置」中填写自己的桌面客户端参数，或由维护者完成下方配置后重新打包。仅保存配置不会发起登录，也不会保存本次输入的应用参数。Gmail 仍可选择应用专用密码。
+
+## 为发行版本配置应用
+
+| 服务 | 注册要求 | 配置名称 |
+| --- | --- | --- |
+| Google | [Google Cloud](https://console.cloud.google.com/auth/clients) 建立桌面应用 OAuth 客户端，配置同意屏幕与测试用户，启用 Gmail 服务 | `OWL_GOOGLE_CLIENT_ID` 与下载的桌面配置中的 `OWL_GOOGLE_CLIENT_SECRET` |
+| Microsoft | [Microsoft Entra](https://entra.microsoft.com/) 注册支持个人 Microsoft 账户与组织目录的应用，添加「移动和桌面应用程序」平台，注册 `http://localhost`，使用公共客户端 | `OWL_MICROSOFT_CLIENT_ID`，填写应用程序 ID，无需客户端密钥 |
+
+- Google 授权申请 `https://mail.google.com/`，使用 `http://127.0.0.1:<临时端口>/` 回调。正式分发前按 [Google 桌面授权说明](https://developers.google.com/identity/protocols/oauth2/native-app) 和 [Gmail XOAUTH2 要求](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) 完成适用的受限范围审核。测试用户和测试阶段令牌可能受限。
+- Microsoft 添加 Office 365 Exchange Online 的委托权限 `IMAP.AccessAsUser.All` 和 `SMTP.Send`，请求 `offline_access`。Owl 通过 common 登录端点和 `http://localhost:<临时端口>/` 接收授权。参见 [Exchange OAuth 文档](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) 与 [重定向规则](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)。组织策略或邮箱设置关闭 IMAP 或 SMTP AUTH 时，管理员仍需允许相应协议。
+- 本机构建前设置上述同名环境变量。运行时也可设置，运行时环境优先。GitHub Actions 手动验收和标签发布从仓库 Variables 读取两个 ID，从 Secrets 读取 Google 桌面客户端参数。只使用面向分发的桌面应用凭据，打包进客户端的值可被提取。切勿使用 Web 服务的机密密钥或将任何凭据提交到仓库。配置缺失时构建仍可完成。
+- 验收时分别验证同意、拒绝、超时、选错邮箱、重启后同步、令牌过期刷新和撤销授权。IMAP 同步成功不保证 SMTP 已开启，投递需要另行使用有授权的测试账号验证。
+
+## 令牌与本地存储
+
+Owl 使用系统浏览器、授权码、PKCE S256 和一次性 state，监听本机回环地址。只允许预设收发服务器使用授权令牌。首次 IMAP 同步通过后，授权所用的客户端参数和刷新令牌一起写入系统凭据库，邮件数据库保存带类型的随机编号。访问令牌在内存中短暂缓存。同步、联动和投递按邮箱复用有效令牌，到期时使用刷新令牌，供应商如返回新刷新令牌则同步更新本机凭据。
+
+清除本机登录凭据、移除邮箱、修改邮箱地址或服务器后保存会解除原凭据关联。更换授权成功后清理旧凭据。切换、停用或清理缓存不撤销授权。要结束服务商侧的授权，请在对应账号的安全设置中撤销 Owl 的访问。登录失效时进入该邮箱的「编辑」重新授权。

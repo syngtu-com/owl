@@ -1,0 +1,272 @@
+//! 按本地日历切分窗口，避免使用固定 24 小时跨越夏令时。
+use super::*;
+use chrono::{DateTime, Datelike, Days, Local, TimeZone};
+use owl_ai::RuleId;
+use owl_core::model::Account;
+use owl_skills::flows::addresses;
+use owl_storage::workflows::Origin;
+
+#[derive(Clone)]
+pub struct ReportWindow {
+    pub action: Action,
+    pub start: i64,
+    pub end: i64,
+    pub date: String,
+    reservation: String,
+    resume: Option<(Ticket, bool)>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportType {
+    Yesterday,
+    ThisWeek,
+}
+impl ReportType {
+    pub fn rule(self) -> RuleId {
+        match self {
+            Self::Yesterday => RuleId::Daily,
+            Self::ThisWeek => RuleId::Weekly,
+        }
+    }
+    pub fn kind(self) -> Kind {
+        match self {
+            Self::Yesterday => Kind::Daily,
+            Self::ThisWeek => Kind::Weekly,
+        }
+    }
+    fn window(self, now: DateTime<Local>) -> Option<ReportWindow> {
+        let today = now.date_naive();
+        let midnight = |days| {
+            let day = today.checked_sub_days(Days::new(days))?;
+            Local
+                .from_local_datetime(&day.and_hms_opt(0, 0, 0)?)
+                .earliest()
+                .map(|dt| dt.timestamp())
+        };
+        let (action, start, end) = match self {
+            Self::Yesterday => (Action::Daily, midnight(1)?, midnight(0)?),
+            Self::ThisWeek => (
+                Action::Weekly,
+                midnight(now.weekday().num_days_from_monday().into())?,
+                now.timestamp() + 1,
+            ),
+        };
+        Some(ReportWindow {
+            action,
+            start,
+            end,
+            date: today.to_string(),
+            reservation: today.to_string(),
+            resume: None,
+        })
+    }
+
+    /// 仅在用户确认本次可读取的邮箱后调用。临时授权不写回配置，不占用定时名额。
+    pub fn confirmed(
+        self,
+        now: DateTime<Local>,
+        saved: &Settings,
+    ) -> Option<(ReportWindow, Settings)> {
+        saved.current()?;
+        let mut settings = saved.clone();
+        if !self.rule().missing(&settings.access).is_empty() {
+            return None;
+        }
+        settings.automation.enabled.insert(self.rule());
+        let mut window = self.window(now)?;
+        window.reservation = format!(
+            "manual/{}-{}",
+            now.timestamp(),
+            now.timestamp_subsec_nanos()
+        );
+        Some((window, settings))
+    }
+}
+pub fn due(now: DateTime<Local>, settings: &Settings) -> Vec<ReportWindow> {
+    [
+        (ReportType::Yesterday, settings.automation.daily),
+        (ReportType::ThisWeek, settings.automation.weekly),
+    ]
+    .into_iter()
+    .filter(|(ty, time)| settings.available(ty.kind()) && time.due(now))
+    .filter_map(|(ty, _)| ty.window(now))
+    .collect()
+}
+impl ReportWindow {
+    pub(super) fn resume(ticket: Ticket, yes: bool) -> Result<Self> {
+        let Some(w) = &ticket.report else {
+            anyhow::bail!("缺少报告范围")
+        };
+        let action = match ticket.rule {
+            Some(RuleId::Daily) => Action::Daily,
+            Some(RuleId::Weekly) => Action::Weekly,
+            _ => anyhow::bail!("无效的报告类型"),
+        };
+        Ok(Self {
+            action,
+            start: w.start,
+            end: w.end,
+            date: w.date.clone(),
+            reservation: ticket.source.clone(),
+            resume: Some((ticket, yes)),
+        })
+    }
+    pub async fn generate(
+        &self,
+        db: &Store,
+        rt: &Runtime,
+        service: &impl Dispatcher,
+        settings: &Settings,
+        account: &Account,
+        mut emit: impl FnMut(Event<'_>) -> Result<bool>,
+    ) -> Result<()> {
+        let owner = account.key();
+        let action = self.action;
+        let daily = action == Action::Daily;
+        let rule = if daily { RuleId::Daily } else { RuleId::Weekly };
+        let mut ticket = Ticket::timed(
+            owner.clone(),
+            self.reservation.clone(),
+            owl_storage::approvals::Window {
+                start: self.start,
+                end: self.end,
+                date: self.date.clone(),
+            },
+            rule,
+            settings,
+        );
+        if let Some((old, _)) = &self.resume {
+            ticket.run = old.run.clone();
+        }
+        let scoped = settings.scoped([owner.as_str()], ticket.origin());
+        let settings = &scoped;
+        let step = Step {
+            db,
+            ticket,
+            answer: self.resume.as_ref().map(|(_, yes)| *yes),
+        };
+        let kind = if daily { Kind::Daily } else { Kind::Weekly };
+        if !settings.available(kind)
+            || !settings.candidates(Some(&owner)).permits(kind)
+            || !service.allows(kind)
+            || !emit(Event::Access(&owner))?
+        {
+            return Ok(());
+        }
+        let origin = Origin {
+            owner: owner.clone(),
+            source: self.reservation.clone(),
+            action,
+        };
+        if db.completed(origin.clone()).await??
+            || db.enabled_account(owner.clone()).await??.is_none()
+        {
+            return Ok(());
+        }
+        if self.resume.is_none() {
+            if db
+                .report_waiting(owner.clone(), self.reservation.clone(), action.id())
+                .await??
+            {
+                return Ok(());
+            }
+            db.start_report(&step.ticket).await??;
+        }
+        let outcome: Result<()> = async {
+            let target = format!("{} · 最多 50 封 · 写入归档", self.date);
+            let granted = match step
+                .authorize(settings, Some(rule), false, &target, &mut emit)
+                .await?
+            {
+                Gate::Approved(s) => s,
+                Gate::Waiting => return Ok(()),
+                Gate::Denied => {
+                    // 用户明确拒绝当日定时执行后，避免每 30 秒重复提示。取消任务不占名额。
+                    if self.reservation == self.date
+                        && emit(Event::Access(&owner))?
+                        && settings.access.check(rule.required()) == owl_ai::Decision::Ask
+                    {
+                        db.reserve_report(origin).await??;
+                    }
+                    return Ok(());
+                }
+            };
+            let asked = matches!(*granted, std::borrow::Cow::Owned(_));
+            let settings = granted.as_ref();
+            let list = addresses(&settings.customers)
+                .map(|s| s.to_ascii_lowercase())
+                .collect();
+            let rows = settings
+                .execute(owl_ai::Capability::MailRead, || {
+                    db.report_rows(
+                        owner.clone(),
+                        self.start,
+                        self.end,
+                        daily,
+                        list,
+                        self.resume.as_ref().map(|(t, _)| t.targets.clone()),
+                    )
+                })?
+                .await??;
+            if rows.is_empty() {
+                // 需要询问的定时任务已得到本次决定，空结果也不应在下一个时钟周期再次打扰用户。
+                if asked && self.reservation == self.date && emit(Event::Access(&owner))? {
+                    db.reserve_report(origin).await??;
+                }
+                return Ok(());
+            }
+            if !emit(Event::Access(&owner))? || !db.reserve_report(origin.clone()).await?? {
+                return Ok(());
+            }
+            let n = rows.len().min(50);
+            let title = format!("{} · {}", self.date, kind.label());
+            let source = Mail {
+                owner: owner.clone(),
+                subject: title.clone(),
+                ..Default::default()
+            };
+            let runner = runner::Runner {
+                source: step.ticket.origin(),
+                report: Some(&rows),
+                run: &step.ticket.run,
+                cancelled: Default::default(),
+                db,
+                rt,
+                service,
+                settings,
+            };
+            let Some(answer) = runner.model(&source, kind, None, &mut emit).await? else {
+                return Ok(());
+            };
+            if !emit(Event::Access(&owner))? {
+                return Ok(());
+            }
+            let note = if rows.len() > n {
+                "仅汇总最新 50 封".to_owned()
+            } else {
+                format!("共 {n} 封")
+            };
+            let m = owl_tools::archive(
+                &owner,
+                title,
+                format!("{note} · {}\n\n{answer}", account.address()),
+                vec![],
+            );
+            if let Some(product) = settings
+                .execute(owl_ai::Capability::Archive, || {
+                    db.publish_tracked(
+                        origin,
+                        Product::Mail(Box::new(m)),
+                        Some((step.ticket.run.clone(), rule.label())),
+                    )
+                })?
+                .await??
+            {
+                emit(Event::Produced(&source, action, product))?;
+            }
+            Ok(())
+        }
+        .await;
+        db.end_run(&step.ticket.run, outcome.is_err()).await??;
+        outcome
+    }
+}

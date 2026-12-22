@@ -1,0 +1,19 @@
+[package]
+name = "owl-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+owl-app.workspace = true
+gpui-kit.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+dirs.workspace = true

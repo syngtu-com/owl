@@ -18,3 +18,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 本许可不改变第三方代码、字体、库或其他上游材料原有的授权。
 有关上游项目和相关许可文件，请查阅 NOTICE。
+
+公司可对享有相应权利的部分另行授予商业许可。已经取得单独授权的
+用户在相应范围内依授权文件使用。COMMERCIAL.md 说明申请方式，
+不单独授予商业权利。此前获得的许可仍按原条款执行。
+第三方许可及对应源码见 THIRD_PARTY_LICENSES.txt 和 THIRD_PARTY_SOURCES.md。

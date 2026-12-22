@@ -1,0 +1,436 @@
+//! 本机诊断独立于邮件库。只允许固定事件、分类原因和数字编号进入日志。
+use super::*;
+use chrono::{DateTime, Local};
+use std::{io, time::Duration};
+
+const LIMIT: i64 = 1000;
+const PERIOD: i64 = 30 * 86400;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Error,
+    Warning,
+    Info,
+}
+impl Level {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Error => "错误",
+            Self::Warning => "警告",
+            Self::Info => "信息",
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Module {
+    System,
+    Account,
+    Sync,
+    Send,
+    Link,
+    File,
+    Storage,
+    Ai,
+    Workflow,
+}
+impl Module {
+    pub const ALL: [Self; 9] = [
+        Self::System,
+        Self::Account,
+        Self::Sync,
+        Self::Send,
+        Self::Link,
+        Self::File,
+        Self::Storage,
+        Self::Ai,
+        Self::Workflow,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "应用",
+            Self::Account => "邮箱登录",
+            Self::Sync => "邮件同步",
+            Self::Send => "写信与投递",
+            Self::Link => "服务商联动",
+            Self::File => "附件",
+            Self::Storage => "本地存储",
+            Self::Ai => "AI 助手",
+            Self::Workflow => "邮件自动化",
+        }
+    }
+}
+pub struct Detail {
+    pub code: &'static str,
+    pub level: Level,
+    pub module: Module,
+    pub title: &'static str,
+    pub help: &'static str,
+}
+macro_rules! events {
+    ($($name:ident, $code:literal, $level:ident, $module:ident, $title:literal, $help:literal;)+)=>{
+        #[derive(Debug,Clone,Copy,PartialEq,Eq)]
+        pub enum Event{$($name,)+}
+        impl Event{
+            pub fn detail(self)->Detail{
+                match self{$(Self::$name=>Detail{code:$code,level:Level::$level,module:Module::$module,title:$title,help:$help},)+}
+            }
+            fn decode(code:&str)->Option<Self>{match code{$($code=>Some(Self::$name),)+ _=>None}}
+        }
+    }
+}
+events! {
+    Started,"APP-001",Info,System,"应用已启动","本地数据已载入，主窗口已打开。";
+    Startup,"APP-101",Error,System,"启动时无法载入本地数据","检查存储设备、目录访问权限和数据库版本。若另一个 Owl 正在运行，请先关闭它。";
+    Window,"APP-102",Error,System,"主窗口创建失败","重新启动应用，检查显示器和图形环境。";
+    Panic,"APP-103",Error,System,"应用线程发生异常","请保存工作并重启。若反复出现，复制详情并附上复现步骤。";
+    Login,"AUTH-101",Error,Account,"邮箱验证或首次同步失败","检查邮箱地址、IMAP 设置和登录凭据，授权账号须与邮箱一致。";
+    OAuth,"AUTH-102",Error,Account,"浏览器授权未完成","核对桌面客户端配置和访问权限，重新发起登录。";
+    Vault,"AUTH-201",Warning,Account,"旧凭据清理失败","检查系统凭据库权限。如需撤销授权，请在服务商安全设置中操作。";
+    Profiles,"AUTH-103",Error,Account,"邮箱设置更新失败","检查本机凭据库和存储权限，重新打开邮箱管理核对配置。";
+    Receive,"SYNC-101",Error,Sync,"收件同步失败","检查网络、IMAP 服务器与登录状态，可在邮箱管理中重新授权后同步。";
+    Partial,"SYNC-201",Warning,Sync,"部分邮件未能同步","检查已发送文件夹、邮件大小和同步限制。已成功读取的邮件仍会保留。";
+    Manual,"SYNC-001",Info,Sync,"手动同步完成","已完成该邮箱的增量同步。";
+    NoAccount,"SYNC-202",Warning,Sync,"没有可同步的邮箱","在邮箱管理中启用邮箱并完成登录后重试。";
+    Delivery,"SEND-101",Error,Send,"邮件投递未确认","草稿已保留。请检查服务器已发送文件夹，再决定是否重新发送。";
+    SentCopy,"SEND-102",Error,Send,"邮件已投递，本地存档失败","请勿重复发送。检查本地可用空间及存储权限。";
+    Draft,"SEND-103",Error,Send,"草稿未能保存","请先保留编辑内容，检查本地磁盘空间后重试。";
+    Writeback,"LINK-101",Error,Link,"服务商联动未完成","核对服务商中的邮件状态和操作联动设置，重试前先检查执行记录。";
+    AddFile,"FILE-101",Error,File,"添加附件失败","检查文件是否存在、是否可读，以及附件总大小是否超出限制。";
+    SaveFile,"FILE-102",Error,File,"保存附件失败","检查附件缓存、目标目录权限和剩余空间。";
+    Database,"DB-101",Error,Storage,"本地数据库操作失败","检查数据目录和磁盘空间。请保留数据库文件，避免直接删除。";
+    Storage,"DB-102",Error,Storage,"存储维护失败","检查目标文件夹权限、剩余空间和设备连接后重试。";
+    Usage,"DB-103",Error,Storage,"无法统计存储占用","检查存储位置和文件访问权限。";
+    Planner,"DB-104",Error,Storage,"待办事项读取失败","检查本地数据库并重新启动应用。";
+    Preferences,"AI-101",Error,Ai,"AI 设置读取或保存失败","检查系统凭据库与本地数据库，核对当前启用的密钥。";
+    Models,"AI-102",Error,Ai,"模型列表拉取失败","核对 API 地址和密钥权限。如果服务商没有开放模型列表，可手动填写模型 ID。";
+    Inference,"AI-103",Error,Ai,"模型调用失败","检查模型 ID、网络与调用权限，更多调用信息见 AI 助手的调用日志。";
+    Test,"AI-104",Error,Ai,"模型连接测试失败","核对供应商地址、密钥和模型是否支持对话接口。";
+    Automation,"AUTO-101",Error,Workflow,"邮件自动处理暂停","在邮件自动化和权限管理中检查执行状态与待审批操作。";
+    Report,"AUTO-102",Error,Workflow,"邮件报告生成失败","检查报告规则、邮箱范围、模型和执行记录。";
+}
+
+pub(super) fn reason(err: &anyhow::Error) -> String {
+    if let Some(rusqlite::Error::SqliteFailure(sql, _)) = err.downcast_ref::<rusqlite::Error>() {
+        return format!("SQLite {:?} ({})", sql.code, sql.extended_code);
+    }
+    if let Some(e) = err.downcast_ref::<io::Error>() {
+        let kind = match e.kind() {
+            io::ErrorKind::TimedOut => "连接或读写超时",
+            io::ErrorKind::PermissionDenied => "访问被拒绝",
+            io::ErrorKind::NotFound => "文件或目录不存在",
+            io::ErrorKind::ConnectionRefused => "连接被拒绝",
+            io::ErrorKind::ConnectionReset => "连接被重置",
+            io::ErrorKind::StorageFull => "磁盘空间不足",
+            _ => "系统读写异常",
+        };
+        return format!("{kind} · {:?}", e.kind());
+    }
+    // 上游异常可能含有邮件正文、认证 URL、密钥和路径。只提取状态码或已知类别。
+    for source in err.chain() {
+        let s = source.to_string();
+        if let Some((_, tail)) = s.split_once("HTTP ")
+            && let Some(code) = tail.get(..3).and_then(|n| n.parse::<u16>().ok())
+            && (400..600).contains(&code)
+        {
+            return format!("HTTP {code}");
+        }
+        for (needle, label) in [
+            ("客户端 ID", "OAuth 客户端配置缺失或无效"),
+            ("应用程序 ID", "Microsoft 应用配置无效"),
+            ("授权服务", "无法完成授权服务请求"),
+            ("未授予", "授权未获批准"),
+            ("登录已失效", "登录已失效"),
+            ("凭据库", "系统凭据库不可用"),
+            ("登录失败", "身份验证失败"),
+            ("重新授权", "需重新授权"),
+            ("未能清除", "凭据清理失败"),
+            ("授权码", "登录凭据或服务配置异常"),
+            ("拒绝访问", "服务商拒绝访问"),
+            ("不支持模型列表", "接口未开放模型列表"),
+            ("频率", "服务商限流"),
+            ("预算", "预算限制"),
+            ("超时", "请求超时"),
+            ("timeout", "请求超时"),
+            ("加密连接", "TLS 连接失败"),
+            ("无法连接", "无法建立连接"),
+            ("连接失败", "网络连接失败"),
+            ("16 MiB", "附件超过 16 MiB"),
+            ("权限", "权限不足"),
+            ("数据库版本", "数据库版本不兼容"),
+            ("存储设备", "存储设备不可用"),
+            ("其他 Owl", "数据目录正在使用"),
+            ("目录已有", "目标目录已有数据"),
+        ] {
+            if s.contains(needle) {
+                return label.into();
+            }
+        }
+    }
+    String::new()
+}
+pub struct Entry {
+    pub id: i64,
+    pub at: i64,
+    pub event: Event,
+    pub reason: String,
+    pub mailbox: Option<usize>,
+    pub version: String,
+    pub system: String,
+}
+impl Entry {
+    pub fn time(&self) -> String {
+        DateTime::from_timestamp(self.at, 0)
+            .map(|t| {
+                t.with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    }
+    pub fn context(&self) -> String {
+        let mut fields = vec![];
+        if let Some(n) = self.mailbox {
+            fields.push(format!("邮箱 #{n}"));
+        }
+        if !self.reason.is_empty() {
+            fields.push(self.reason.clone());
+        }
+        fields.join(" · ")
+    }
+    pub fn summary(&self) -> String {
+        let d = self.event.detail();
+        format!(
+            "{}  {}  {}  {}  {}  {}\nOwl {} · {} · #{}\n{}",
+            self.time(),
+            d.level.label(),
+            d.module.label(),
+            d.code,
+            d.title,
+            self.context(),
+            self.version,
+            self.system,
+            self.id,
+            d.help
+        )
+    }
+}
+pub struct Snapshot {
+    pub rows: Vec<Entry>,
+    pub temporary: bool,
+    pub failed: bool,
+}
+pub(super) struct Journal {
+    db: Option<Connection>,
+    temporary: bool,
+    failed: bool,
+}
+fn init(path: Option<&Path>) -> Result<Connection> {
+    let db = match path {
+        Some(p) => {
+            let path = p.join("runtime.sqlite");
+            anyhow::ensure!(!path.is_symlink(), "日志路径不可用");
+            Connection::open(path)?
+        }
+        None => Connection::open_in_memory()?,
+    };
+    db.busy_timeout(Duration::from_millis(150))?;
+    db.execute_batch("PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, code TEXT NOT NULL, reason TEXT NOT NULL, mailbox INTEGER, version TEXT NOT NULL, system TEXT NOT NULL);")?;
+    Ok(db)
+}
+impl Journal {
+    pub(super) fn open(root: Option<&Path>) -> Self {
+        let db = init(root).ok();
+        let temporary = db.is_none() || root.is_none();
+        Self {
+            db: db.or_else(|| init(None).ok()),
+            temporary,
+            failed: false,
+        }
+    }
+    fn connection(&mut self) -> Result<&mut Connection> {
+        self.db.as_mut().context("运行日志不可用")
+    }
+    pub(super) fn write(&mut self, event: Event, reason: String, mailbox: Option<usize>, at: i64) {
+        let result: Result<()> = (|| {
+            let tx = self.connection()?.transaction()?;
+            tx.execute(
+                "INSERT INTO events(at,code,reason,mailbox,version,system) VALUES(?,?,?,?,?,?)",
+                params![
+                    at,
+                    event.detail().code,
+                    reason,
+                    mailbox.map(|i| i as i64),
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::consts::OS
+                ],
+            )?;
+            tx.execute(
+                "DELETE FROM events WHERE at < ? OR id <= (SELECT max(id) FROM events) - ?",
+                params![at - PERIOD, LIMIT],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })();
+        self.failed |= result.is_err();
+    }
+    fn read(&mut self, clear: Option<i64>) -> Result<Snapshot> {
+        let temporary = self.temporary;
+        let db = self.connection()?;
+        if let Some(id) = clear {
+            db.execute("DELETE FROM events WHERE id<=?", [id])?;
+        }
+        let mut q=db.prepare("SELECT id,at,code,reason,mailbox,version,system FROM events WHERE at>=? ORDER BY id DESC LIMIT ?")?;
+        let rows = q
+            .query_map(params![Local::now().timestamp() - PERIOD, LIMIT], |r| {
+                let code: String = r.get(2)?;
+                let Some(event) = Event::decode(&code) else {
+                    return Ok(None);
+                };
+                Ok(Some(Entry {
+                    id: r.get(0)?,
+                    at: r.get(1)?,
+                    event,
+                    reason: r.get(3)?,
+                    mailbox: r
+                        .get::<_, Option<i64>>(4)?
+                        .and_then(|i| usize::try_from(i).ok()),
+                    version: r.get(5)?,
+                    system: r.get(6)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        drop(q);
+        Ok(Snapshot {
+            rows,
+            temporary,
+            failed: self.failed,
+        })
+    }
+}
+pub fn emergency(root: &Path, event: Event, err: Option<&anyhow::Error>) {
+    let mut log = Journal::open(Some(root));
+    log.write(
+        event,
+        err.map(reason).unwrap_or_default(),
+        None,
+        Local::now().timestamp(),
+    );
+}
+impl Store {
+    pub fn note(&self, event: Event) {
+        self.log_event(event, None, None);
+    }
+    pub fn error(&self, event: Event, e: &anyhow::Error) {
+        self.log_event(event, Some(e), None);
+    }
+    pub fn log_event(&self, event: Event, error: Option<&anyhow::Error>, mailbox: Option<usize>) {
+        let at = Local::now().timestamp();
+        let reason = error.map(reason).unwrap_or_default();
+        let _ = self.0.send(Box::new(move |_, _, journal| {
+            journal.write(event, reason, mailbox, at)
+        }));
+    }
+    /// 只清理用户确认时已经存在的条目，保留新到的错误。
+    pub fn runtime_logs(&self, clear_through: Option<i64>) -> oneshot::Receiver<Result<Snapshot>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.0.send(Box::new(move |_, _, journal| {
+            let _ = tx.send(journal.read(clear_through));
+        }));
+        rx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_survive_restart_without_storing_credentials() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let (db, _, _) = Store::open_managed(tmp.path())?;
+        let sensitive =
+            anyhow!("HTTP 403  user@example.invalid   Bearer secret-987 /private/mail?code=abc");
+        db.log_event(Event::Receive, Some(&sensitive), Some(2));
+        db.error(
+            Event::Models,
+            &anyhow!("sk-private-456 邮件正文 /directory"),
+        );
+        db.note(Event::Started);
+        db.flush()?;
+        let mut log = Journal::open(Some(tmp.path()));
+        let snap = log.read(None)?;
+        assert_eq!(snap.rows.len(), 3);
+        assert!(!snap.temporary && !snap.failed);
+        assert_eq!(snap.rows[0].event, Event::Started);
+        assert_eq!(snap.rows[2].mailbox, Some(2));
+        assert_eq!(snap.rows[2].reason, "HTTP 403");
+        let raw = std::fs::read(tmp.path().join("runtime.sqlite"))?;
+        let out = snap.rows.iter().map(Entry::summary).collect::<String>();
+        for secret in [
+            "example.invalid",
+            "secret-987",
+            "sk-private-456",
+            "邮件正文",
+            "/private",
+            "/directory",
+        ] {
+            assert!(!String::from_utf8_lossy(&raw).contains(secret) && !out.contains(secret));
+        }
+        db.note(Event::OAuth);
+        let snapshot = db.runtime_logs(Some(snap.rows[0].id)).blocking_recv()??;
+        assert_eq!(snapshot.rows.len(), 1);
+        assert_eq!(snapshot.rows[0].event, Event::OAuth);
+        assert!(!db.runtime_logs(None).blocking_recv()??.rows.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn retention_is_bounded_and_clear_is_isolated() -> Result<()> {
+        let mut log = Journal::open(None);
+        let at = Local::now().timestamp();
+        for _ in 0..LIMIT + 4 {
+            log.write(Event::Started, String::new(), None, at);
+        }
+        log.write(Event::Partial, String::new(), None, at - PERIOD - 10);
+        log.write(Event::Manual, String::new(), None, at);
+        let snapshot = log.read(None)?;
+        assert_eq!(snapshot.rows.len(), LIMIT as usize - 1);
+        assert!(!snapshot.rows.iter().any(|e| e.event == Event::Partial));
+        assert_eq!(
+            log.connection()?
+                .query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))?,
+            LIMIT - 1
+        );
+        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        db.note(Event::Started);
+        let before = db.runtime_logs(None).blocking_recv()??;
+        db.clear_history().blocking_recv()??;
+        assert_eq!(db.runtime_logs(None).blocking_recv()??.rows.len(), 1);
+        assert!(
+            db.runtime_logs(Some(before.rows[0].id))
+                .blocking_recv()??
+                .rows
+                .is_empty()
+        );
+        Ok(())
+    }
+    #[test]
+    fn unavailable_file_uses_memory_and_failed_start_is_visible() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        std::fs::create_dir(tmp.path().join("runtime.sqlite"))?;
+        let (db, _, _) = Store::open_managed(tmp.path())?;
+        db.note(Event::Database);
+        let data = db.runtime_logs(None).blocking_recv()??;
+        assert!(data.temporary && data.rows.len() == 1);
+        let root = tempfile::tempdir()?;
+        std::fs::write(root.path().join("storage.json"), "invalid")?;
+        assert!(Store::open_managed(root.path()).is_err());
+        let mut journal = Journal::open(Some(root.path()));
+        assert_eq!(journal.read(None)?.rows[0].event, Event::Startup);
+        Ok(())
+    }
+}

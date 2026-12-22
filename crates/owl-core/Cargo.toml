@@ -1,0 +1,19 @@
+[package]
+name = "owl-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+uuid.workspace = true
+url.workspace = true
+regex = "1"
+percent-encoding = "2"

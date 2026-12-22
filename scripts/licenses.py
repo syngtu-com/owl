@@ -1,0 +1,186 @@
+"""从两个发布目标生成可离线分发的第三方清单。只读取 Cargo 锁定的本地源码。"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGETS = {'macOS': 'aarch64-apple-darwin', 'Windows': 'x86_64-pc-windows-msvc'}
+OUTPUT = 'THIRD_PARTY_LICENSES.txt'
+MANIFEST = 'third-party/manifest.json'
+SOURCE = 'third-party/option-ext-0.2.0/'
+SOURCE_FILES = ('Cargo.toml', 'Cargo.toml.orig', 'LICENSE.txt', 'README.md', 'src/lib.rs', 'src/impl.rs')
+LUCIDE = 'third-party/LICENSE-LUCIDE'
+INPUTS = ('Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', 'third-party/LICENSE-APACHE-2.0',
+          'third-party/upstream/objc2-MIT.txt', 'third-party/upstream/objc2-LICENSE.md',
+          'third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
+GENERATED = (OUTPUT, LUCIDE, *(SOURCE + path for path in SOURCE_FILES))
+# 只接受已复核的表达式。AND 的附加条款必须有原文，MPL 包需要单独决定源码提供方式。
+REVIEWED = {
+    'MIT', 'Apache-2.0', 'Zlib', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'CC0-1.0',
+    'Unicode-3.0', 'MIT OR Apache-2.0', 'Apache-2.0 OR MIT', 'Unlicense OR MIT',
+    'MIT OR Apache-2.0 OR Zlib', 'Zlib OR Apache-2.0 OR MIT', 'MIT OR Zlib OR Apache-2.0',
+    '0BSD OR MIT OR Apache-2.0', 'Apache-2.0 OR BSL-1.0', 'BSD-3-Clause OR Apache-2.0',
+    'BSD-2-Clause OR Apache-2.0 OR MIT', 'BSD-2-Clause OR MIT OR Apache-2.0',
+    'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT', 'CC0-1.0 OR MIT-0 OR Apache-2.0',
+    '(Apache-2.0 OR MIT) AND BSD-3-Clause', '(MIT OR Apache-2.0) AND Unicode-3.0',
+}
+MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.28.0')}
+
+
+def validate_license(key, expression):
+    normalized = re.sub(r'\s*/\s*', ' OR ', expression or '')
+    if normalized not in REVIEWED and not (normalized == 'MPL-2.0' and key in MPL):
+        raise ValueError(f'待审核许可 {key} {expression}')
+
+
+def cargo(*args):
+    return subprocess.check_output(['cargo', *args, '--locked', '--offline'], cwd=ROOT,
+                                   encoding='utf-8')
+
+
+def packages():
+    selected = {}
+    for platform, target in TARGETS.items():
+        tree = cargo('tree', '--workspace', '--target', target, '-e', 'normal,build', '--prefix', 'none',
+                     '--format', '{p}')
+        metadata = json.loads(cargo('metadata', '--format-version', '1', '--filter-platform', target))
+        by_version = {}
+        for item in metadata['packages']:
+            key = (item['name'], item['version'])
+            if key in by_version:
+                raise ValueError(f'依赖来源重复，需要人工审核 {key}')
+            by_version[key] = item
+        for row in filter(str.strip, tree.splitlines()):
+            name, version = row.split()[:2]
+            key = (name, version.removeprefix('v'))
+            item = by_version[key]
+            if item['id'] in metadata['workspace_members']:
+                continue
+            validate_license(key, item['license'])
+            selected.setdefault(key, (item, set()))[1].add(platform)
+    return selected
+
+
+def documents(key, item, selected):
+    root = Path(item['manifest_path']).parent
+    files = [f for f in sorted(root.iterdir()) if f.is_file() and
+             re.match(r'^(COPYING|LICENSE|LICENCE|COPYRIGHT|NOTICE|UNLICENSE)', f.name, re.I)]
+    if files:
+        return files
+    name, version = key
+    # 部分工作区成员发布到 crates.io 时只在同一提交的根包内提供许可。
+    for parent in [('rig', '0.47.2'), ('pulp', '0.22.3'), ('rust-i18n', '4.2.4')]:
+        if parent not in selected:
+            continue
+        parent_item = selected[parent][0]
+        if item['repository'] and item['repository'] == parent_item['repository']:
+            other = Path(parent_item['manifest_path']).parent
+            def commit(directory):
+                return json.loads((directory / '.cargo_vcs_info.json').read_text())['git']['sha1']
+            if commit(root) == commit(other) and (other / 'LICENSE').is_file():
+                return [other / 'LICENSE']
+    if 'Apache-2.0' in item['license'] and ' AND ' not in item['license']:
+        return [ROOT / 'third-party/LICENSE-APACHE-2.0']
+    if item['repository'] == 'https://github.com/madsmtm/objc2':
+        return [ROOT / 'third-party/upstream/objc2-MIT.txt', ROOT / 'third-party/upstream/objc2-LICENSE.md']
+    if key == ('taffy', '0.15.1'):
+        return [ROOT / 'third-party/upstream/taffy-MIT.txt']
+    if key == ('seahash', '4.1.0'):
+        # 该发布包仅提供 MIT 声明和作者名，附标准 MIT 正文并保留 Cargo 中的作者。
+        return [ROOT / 'third-party/upstream/seahash-MIT.txt']
+    raise ValueError(f'缺少许可原文 {name} {version}')
+
+
+def generate():
+    selected = packages()
+    texts = {}
+    lines = ['Owl | Third-party licenses and attributions',
+             'macOS arm64 / Windows x64, including build-time dependencies.',
+             'Original terms apply to each component. See NOTICE and THIRD_PARTY_SOURCES.md.',
+             'The bracketed numbers refer to shared license texts below.', '']
+    for key, (item, platforms) in sorted(selected.items()):
+        files = documents(key, item, selected)
+        if ' AND ' in item['license'] and not any(
+                f.name in ('LICENSE-UNICODE', 'LICENSE-WHATWG') for f in files):
+            raise ValueError(f'缺少附加条款 {key}')
+        ids = []
+        for path in files:
+            text = path.read_text(encoding='utf-8-sig').strip()
+            if not text:
+                raise ValueError(f'空白许可文件 {path}')
+            ids.append(str(texts.setdefault(text, len(texts) + 1)))
+        name, version = key
+        lines.append(f'{name} {version} | {", ".join(sorted(platforms))} | {item["license"]} | [{", ".join(ids)}]')
+        lines.append(f'  https://crates.io/crates/{name}/{version}')
+        if item['authors']:
+            lines.append('  ' + ', '.join(item['authors']))
+    for text, number in texts.items():
+        lines.extend(['', f'===== [{number}] =====', text])
+    outputs = {OUTPUT: ('\n'.join(lines) + '\n').encode()}
+    def directory(key):
+        return Path(selected[key][0]['manifest_path']).parent
+    outputs[LUCIDE] = (directory(('gpui-kit-assets', '0.9.0')) / 'LICENSE-LUCIDE').read_bytes()
+    for path in SOURCE_FILES:
+        outputs[SOURCE + path] = (directory(('option-ext', '0.2.0')) / path).read_bytes()
+    for name, data in outputs.items():
+        path = ROOT / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    manifest = {'packages': len(selected), 'files': fingerprints(ROOT)}
+    (ROOT / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    print(f'已生成 {len(selected)} 项依赖声明，{len(texts)} 份去重文本')
+
+
+def fingerprints(root):
+    hashes = {}
+    manifests = sorted(p.relative_to(root).as_posix() for p in (root / 'crates').glob('*/Cargo.toml'))
+    for path in (*INPUTS, *manifests, *GENERATED):
+        data = (root / path).read_bytes().replace(b'\r\n', b'\n')
+        if not data.strip():
+            raise ValueError(f'文件为空 {path}')
+        hashes[path] = hashlib.sha256(data).hexdigest()
+    return hashes
+
+
+def verify(root=ROOT):
+    manifest = json.loads((root / MANIFEST).read_text(encoding='utf-8'))
+    if manifest['files'] != fingerprints(root):
+        raise ValueError('依赖或第三方许可文件已变更。请复核后执行 python3 scripts/licenses.py --generate')
+    return GENERATED
+
+
+def verify_tree(target):
+    """与实际构建主机的依赖图核对，避免跨平台解析漏掉宿主工具。"""
+    platform = next(name for name, triple in TARGETS.items() if triple == target)
+    listed = set()
+    for row in (ROOT / OUTPUT).read_text(encoding='utf-8').split('===== [1]')[0].splitlines():
+        parts = row.split(' | ')
+        if len(parts) == 4 and platform in parts[1].split(', '):
+            listed.add(parts[0])
+    tree = cargo('tree', '--workspace', '--target', target, '-e', 'normal,build', '--prefix', 'none',
+                 '--format', '{p}')
+    metadata = json.loads(cargo('metadata', '--no-deps', '--format-version', '1'))
+    local = {(p['name'], 'v' + p['version']) for p in metadata['packages']
+             if p['id'] in metadata['workspace_members']}
+    actual = set()
+    for row in filter(str.strip, tree.splitlines()):
+        name, version = row.split()[:2]
+        if (name, version) not in local:
+            actual.add(f'{name} {version.removeprefix("v")}')
+    if actual - listed:
+        raise ValueError(f'清单缺少 {platform} 依赖 {sorted(actual - listed)}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--generate', action='store_true')
+    parser.add_argument('--target', choices=TARGETS.values())
+    args = parser.parse_args()
+    if args.generate:
+        generate()
+    verify()
+    if args.target:
+        verify_tree(args.target)

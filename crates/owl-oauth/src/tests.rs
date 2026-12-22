@@ -1,0 +1,126 @@
+use super::*;
+use std::{
+    io::{Read, Write},
+    net::TcpStream,
+    thread,
+};
+fn account(p: Provider) -> Account {
+    Account {
+        email: "demo@example.com".into(),
+        imap: p.preset().imap.into(),
+        smtp: p.preset().smtp.into(),
+    }
+}
+
+#[test]
+fn desktop_authorization_and_loopback() -> Result<()> {
+    for provider in [Provider::Google, Provider::Microsoft] {
+        let google = provider == Provider::Google;
+        let id = if google {
+            "demo.apps.googleusercontent.com".to_string()
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let mut a = account(provider);
+        let flow = Flow::start(provider, &a, id.clone(), "private-test".into())?;
+        let params: HashMap<_, _> = flow.url.query_pairs().collect();
+        assert_eq!(params["code_challenge_method"], "S256");
+        assert_eq!(params["code_challenge"], challenge(&flow.verifier));
+        assert_eq!(params["state"], flow.state);
+        assert_eq!(params["redirect_uri"], flow.redirect);
+        assert!(!flow.url.as_str().contains("private-test"));
+        assert!(!flow.url.as_str().contains(&flow.verifier));
+        if google {
+            assert_eq!(params["scope"], "https://mail.google.com/");
+            assert_eq!(params["access_type"], "offline");
+        } else {
+            for scope in ["IMAP.AccessAsUser.All", "SMTP.Send", "offline_access"] {
+                assert!(params["scope"].contains(scope));
+            }
+            assert!(flow.client.secret.is_empty());
+        }
+        let host = flow
+            .redirect
+            .trim_start_matches("http://")
+            .trim_end_matches('/');
+        let mut s = TcpStream::connect(flow.listener.local_addr()?)?;
+        write!(
+            s,
+            "GET /?state={}&code=test%2Bcode HTTP/1.1\r\nHost: {host}\r\n\r\n",
+            flow.state
+        )?;
+        assert_eq!(
+            callback::wait(
+                &flow.listener,
+                &flow.state,
+                &flow.redirect,
+                &AtomicBool::new(false)
+            )?,
+            "test+code"
+        );
+        let mut html = String::new();
+        s.read_to_string(&mut html)?;
+        assert!(html.starts_with("HTTP/1.1 200") && !html.contains(&flow.state));
+        assert!(
+            callback::wait(
+                &flow.listener,
+                &flow.state,
+                &flow.redirect,
+                &AtomicBool::new(true)
+            )
+            .is_err()
+        );
+        a.smtp = "smtp.invalid:465".into();
+        assert!(Flow::start(provider, &a, id, String::new()).is_err());
+    }
+    Ok(())
+}
+#[test]
+fn access_and_rotated_grants_are_separate() -> Result<()> {
+    let rt = tokio::runtime::Runtime::new()?;
+    for (status, json) in [
+        (
+            200,
+            r#"{"token_type":"Bearer","access_token":"test","refresh_token":"rotated","expires_in":3600}"#,
+        ),
+        (
+            200,
+            r#"{"token_type":"bearer","access_token":"test","expires_in":3600}"#,
+        ),
+        (
+            400,
+            r#"{"error":"invalid_grant","error_description":"private"}"#,
+        ),
+    ] {
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let endpoint = format!("http://{}/token", server.local_addr()?);
+        let worker = thread::spawn(move || {
+            let (mut conn, _) = server.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let mut n = 0;
+            while !buf[..n].ends_with(b"grant_type=refresh_token") {
+                let size = conn.read(&mut buf[n..]).unwrap();
+                assert!(size > 0);
+                n += size;
+            }
+            assert!(buf.starts_with(b"POST /token "));
+            write!(
+                conn,
+                "HTTP/1.1 {status} response\r\nConnection: close\r\n\r\n{json}"
+            )
+            .unwrap();
+        });
+        let result = rt.block_on(exchange(&endpoint, "grant_type=refresh_token".into()));
+        worker.join().unwrap();
+        if status == 200 {
+            let (access, refresh) = result?;
+            assert_eq!(access.token, "test");
+            assert!(access.until > Instant::now());
+            assert_eq!(refresh.is_some(), json.contains("rotated"));
+        } else {
+            let msg = result.err().unwrap().to_string();
+            assert!(!msg.contains("private") && msg.contains("重新授权"));
+        }
+    }
+    Ok(())
+}

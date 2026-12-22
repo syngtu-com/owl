@@ -1,0 +1,75 @@
+//! 先保存草稿，再尝试投递，最后记入已发送。投递成功后本地落盘失败不能触发重发。
+pub use crate::protocol::{MAX_BYTES, validate};
+use crate::{
+    model::{Account, Folder, Mail},
+    protocol,
+    store::Store,
+};
+use anyhow::Result;
+use std::sync::Arc;
+use tokio::runtime::Runtime;
+
+pub struct Delivery {
+    pub saved: bool,
+    pub delivered: bool,
+    pub message: Mail,
+    pub result: Result<()>,
+}
+
+pub async fn save(
+    store: Store,
+    rt: Arc<Runtime>,
+    account: Account,
+    credential: Option<String>,
+    mut m: Mail,
+    send: bool,
+) -> Delivery {
+    let mut delivered = false;
+    let mut saved = false;
+    let result: Result<()> = async {
+        store.save_draft(&account, &m).await??;
+        m.owner = account.key();
+        saved = true;
+        if send {
+            for file in &mut m.files {
+                if file.bytes.is_none() {
+                    file.bytes = Some(Arc::new(store.data(file.clone()).await??))
+                }
+            }
+            let outgoing = m.clone();
+            let a = account.clone();
+            rt.spawn_blocking(move || {
+                let password = if a.demo() {
+                    crate::model::MailAuth::Password(String::new())
+                } else {
+                    crate::oauth::load(
+                        &a,
+                        &credential.ok_or_else(|| {
+                            anyhow::anyhow!("请在邮箱管理中为 {} 登录或保存授权码", a.email)
+                        })?,
+                    )?
+                };
+                protocol::send(&a, &password, &outgoing)
+            })
+            .await??;
+            delivered = true;
+            m.folder = Folder::Sent;
+            m.awaiting_confirmation = false;
+            store.put(&account, &m).await??;
+        }
+        Ok(())
+    }
+    .await;
+
+    if saved {
+        for file in &mut m.files {
+            file.bytes = None;
+        }
+    }
+    Delivery {
+        saved,
+        delivered,
+        message: m,
+        result,
+    }
+}

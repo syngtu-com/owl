@@ -1,0 +1,22 @@
+[package]
+name = "owl-workflow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+owl-core.workspace = true
+owl-ai.workspace = true
+owl-skills.workspace = true
+owl-storage.workspace = true
+owl-tools.workspace = true
+owl-tasks.workspace = true
+owl-runtime.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+tokio.workspace = true

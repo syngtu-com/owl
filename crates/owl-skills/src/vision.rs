@@ -1,0 +1,95 @@
+//! 图片文字及二维码仅在本机内存中存在。无识别引擎时不把图片发给模型。
+use owl_core::{
+    model::File,
+    safety::{Findings, Risk},
+};
+
+pub const AVAILABLE: bool = cfg!(target_os = "macos");
+pub fn supported(file: &File) -> bool {
+    file.name.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "png" | "jpg" | "jpeg" | "webp" | "heic"
+        )
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn recognize(bytes: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
+    unsafe extern "C" {
+        fn owl_vision(data: *const u8, size: usize, out: *mut u8, cap: usize) -> usize;
+    }
+    let mut out = vec![0u8; 65536];
+    // SAFETY: The native helper copies the input and writes at most cap bytes synchronously.
+    let len = unsafe { owl_vision(bytes.as_ptr(), bytes.len(), out.as_mut_ptr(), out.len()) };
+    serde_json::from_slice(out.get(..len)?).ok()
+}
+#[cfg(not(target_os = "macos"))]
+fn recognize(_: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
+    None
+}
+
+pub fn inspect(bytes: &[u8]) -> Findings {
+    let mut f = Findings::default();
+    if let Some((codes, text)) = recognize(bytes) {
+        analyze(&mut f, &codes, &text.join("\n"));
+    } else {
+        f.risks.insert(Risk::Incomplete);
+    }
+    f
+}
+fn analyze(f: &mut Findings, codes: &[String], text: &str) {
+    f.qr = !codes.is_empty();
+    for code in codes {
+        let value = code.trim().to_ascii_lowercase();
+        f.text(&value);
+        if f.link(&value).is_some()
+            || value.contains("://")
+            || value.starts_with("bitcoin:")
+            || value.starts_with("upi:")
+        {
+            f.risks.insert(Risk::QrLink);
+        }
+    }
+    f.text(text);
+    let words = text
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<String>();
+    if [
+        "提供验证码",
+        "输入银行卡密码",
+        "立即转账",
+        "更换收款账户",
+        "扫码支付",
+        "扫码登录",
+        "verifyyourpassword",
+        "wirefunds",
+        "sendyourpassword",
+    ]
+    .iter()
+    .any(|s| words.contains(s))
+    {
+        f.risks.insert(Risk::ImageText);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_image_evidence_is_classified_without_keeping_text() {
+        let mut f = Findings::default();
+        analyze(
+            &mut f,
+            &["https://example.invalid/bill.exe".into()],
+            "请 立即转账",
+        );
+        assert!(
+            f.qr && f.risks.contains(&Risk::Download)
+                && f.risks.contains(&Risk::QrLink)
+                && f.risks.contains(&Risk::ImageText)
+        );
+        assert!(!serde_json::to_string(&f).unwrap().contains("example"));
+        assert!(inspect(b"invalid").risks.contains(&Risk::Incomplete));
+    }
+}

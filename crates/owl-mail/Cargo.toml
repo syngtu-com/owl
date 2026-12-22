@@ -1,0 +1,20 @@
+[package]
+name = "owl-mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+owl-core.workspace = true
+anyhow.workspace = true
+uuid.workspace = true
+imap.workspace = true
+native-tls.workspace = true
+lettre.workspace = true
+mail-parser.workspace = true
+html5ever = "0.27"

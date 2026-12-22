@@ -1,0 +1,178 @@
+//! A provider is display metadata and a starting point for server settings.
+//! The actual IMAP/SMTP endpoints remain part of the account, never the badge.
+use crate::model::Account;
+use serde::{Deserialize, Serialize};
+
+/// An account's visual identity never participates in its server or credential key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MailIcon {
+    pub glyph: MailGlyph,
+    pub tone: MailTone,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailGlyph {
+    Mail,
+    Work,
+    Home,
+    Team,
+    Study,
+    Finance,
+    Support,
+    Code,
+    Globe,
+    #[default]
+    #[serde(other)]
+    Initial,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailTone {
+    Blue,
+    Indigo,
+    Violet,
+    Pink,
+    Red,
+    Orange,
+    Green,
+    Teal,
+    Cyan,
+    #[default]
+    #[serde(other)]
+    Gray,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MailProvider {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub imap: &'static str,
+    pub smtp: &'static str,
+    pub hint: &'static str,
+}
+const fn preset(
+    id: &'static str,
+    name: &'static str,
+    imap: &'static str,
+    smtp: &'static str,
+    hint: &'static str,
+) -> MailProvider {
+    MailProvider {
+        id,
+        name,
+        imap,
+        smtp,
+        hint,
+    }
+}
+const NETEASE: &str = "在网页版邮箱的「设置 → POP3/SMTP/IMAP」开启 IMAP 服务，并生成客户端授权码。";
+pub const CUSTOM: MailProvider = preset(
+    "custom",
+    "其他邮箱",
+    "",
+    "",
+    "请向服务商确认 IMAP 和 SMTP 服务器地址、端口及登录方式。",
+);
+pub const OUTLOOK: MailProvider = preset(
+    "outlook",
+    "Outlook.com",
+    "outlook.office365.com:993",
+    "smtp-mail.outlook.com:587",
+    "Outlook.com、Hotmail 和 Live 可使用 Microsoft 登录。请确认已开启 IMAP 访问。",
+);
+pub const PROVIDERS: [MailProvider; 12] = [
+    preset(
+        "qq",
+        "QQ 邮箱",
+        "imap.qq.com:993",
+        "smtp.qq.com:465",
+        "在 QQ 邮箱设置中开启 IMAP/SMTP 服务，填写客户端授权码。也适用于 Foxmail 邮箱地址。",
+    ),
+    preset(
+        "163",
+        "网易 163",
+        "imap.163.com:993",
+        "smtp.163.com:465",
+        NETEASE,
+    ),
+    preset(
+        "126",
+        "网易 126",
+        "imap.126.com:993",
+        "smtp.126.com:465",
+        NETEASE,
+    ),
+    preset(
+        "yeah",
+        "网易 Yeah",
+        "imap.yeah.net:993",
+        "smtp.yeah.net:465",
+        NETEASE,
+    ),
+    preset(
+        "gmail",
+        "Gmail",
+        "imap.gmail.com:993",
+        "smtp.gmail.com:465",
+        "使用 Google 授权登录，也可使用 Google 账号生成的应用专用密码。",
+    ),
+    OUTLOOK,
+    preset(
+        "icloud",
+        "iCloud 邮箱",
+        "imap.mail.me.com:993",
+        "smtp.mail.me.com:587",
+        "请使用完整的 iCloud 邮箱地址和在 Apple 账户中生成的 App 专用密码。",
+    ),
+    preset(
+        "yahoo",
+        "Yahoo 邮箱",
+        "imap.mail.yahoo.com:993",
+        "smtp.mail.yahoo.com:465",
+        "请使用完整邮箱地址和 Yahoo 账户中的应用专用密码。",
+    ),
+    preset(
+        "tencent",
+        "腾讯企业邮",
+        "imap.exmail.qq.com:993",
+        "smtp.exmail.qq.com:465",
+        "请确认企业已允许第三方客户端登录，填写完整企业邮箱地址和客户端专用密码。",
+    ),
+    preset(
+        "aliyun",
+        "阿里企业邮",
+        "imap.qiye.aliyun.com:993",
+        "smtp.qiye.aliyun.com:465",
+        "请填写完整企业邮箱地址。若企业使用专属服务器，可在下方修改收发地址。",
+    ),
+    preset(
+        "feishu",
+        "飞书邮箱",
+        "imap.feishu.cn:993",
+        "smtp.feishu.cn:465",
+        "请在飞书邮箱设置的「第三方邮箱客户端登录」中生成专用密码，并核对服务器地址。",
+    ),
+    CUSTOM,
+];
+impl MailProvider {
+    pub fn by_id(id: &str) -> Option<Self> {
+        PROVIDERS.iter().copied().find(|p| p.id == id)
+    }
+    /// Older accounts have no explicit selection. Match both servers, never just an email suffix.
+    pub fn detect(account: &Account) -> Self {
+        fn host(s: &str) -> &str {
+            s.split_once(':').map_or(s, |(h, _)| h).trim()
+        }
+        let (imap, smtp) = (host(&account.imap), host(&account.smtp));
+        PROVIDERS
+            .iter()
+            .copied()
+            .find(|p| {
+                p != &CUSTOM
+                    && host(p.imap).eq_ignore_ascii_case(imap)
+                    && host(p.smtp).eq_ignore_ascii_case(smtp)
+            })
+            .unwrap_or(CUSTOM)
+    }
+}

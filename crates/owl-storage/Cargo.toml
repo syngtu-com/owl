@@ -1,0 +1,24 @@
+[package]
+name = "owl-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+owl-core.workspace = true
+owl-tasks.workspace = true
+owl-ai.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tempfile.workspace = true
+fs2.workspace = true
+rusqlite.workspace = true

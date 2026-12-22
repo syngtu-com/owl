@@ -1,0 +1,116 @@
+//! 每个邮箱独立拉取并提交，网络等待期间可以继续读写邮件。
+use super::*;
+use std::time::Duration;
+
+const INTERVAL: Duration = Duration::from_secs(300);
+
+impl Owl {
+    pub(super) fn schedule(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(delay) = this.update(cx, |this, cx| {
+                    if this.busy {
+                        return Duration::from_secs(5);
+                    }
+                    this.sync_enabled(false, cx);
+                    INTERVAL
+                }) else {
+                    break;
+                };
+                cx.background_executor().timer(delay).await;
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn cancel_all(&mut self) {
+        for writer in self.writers.values() {
+            writer.stop.store(true, Ordering::Relaxed);
+        }
+        for (_, flag) in self.jobs.drain() {
+            flag.store(true, Ordering::Relaxed)
+        }
+    }
+
+    pub(super) fn sync_enabled(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let targets = self
+            .profiles
+            .enabled()
+            .filter_map(|(_, a)| Some((a.clone(), self.profiles.vault.get(&a.key())?.clone())))
+            .collect::<Vec<_>>();
+        if manual && targets.is_empty() {
+            self.db.note(LogEvent::NoAccount);
+            self.page = Some(Page::Accounts);
+            self.status = "请启用邮箱并保存授权码".into();
+            return;
+        }
+        for (account, id) in targets {
+            self.push_actions(account.clone(), cx);
+            if self.jobs.contains_key(&account) {
+                continue;
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            self.jobs.insert(account.clone(), stop.clone());
+            let db = self.db.clone();
+            let rt = self.runtime.clone();
+            cx.spawn(async move |this, cx| {
+                let result =
+                    owl_app::sync::receive(db, rt, account.clone(), stop.clone(), id).await;
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.jobs.remove(&account);
+                    let now = Local::now().format("%H:%M").to_string();
+                    let index = this.profiles.accounts.iter().position(|a| a == &account);
+                    match &result {
+                        Err(e) => this.db.log_event(LogEvent::Receive, Some(e), index),
+                        Ok((_, info)) if info.partial() => {
+                            this.db.log_event(LogEvent::Partial, None, index)
+                        }
+                        Ok(_) if manual => this.db.log_event(LogEvent::Manual, None, index),
+                        _ => (),
+                    }
+                    let message = match result {
+                        Ok((incoming, info)) => {
+                            let n = incoming.len();
+                            this.enqueue_scan(
+                                incoming
+                                    .iter()
+                                    .filter(|m| m.can_scan())
+                                    .map(|m| (m.owner.clone(), m.id.clone()))
+                                    .collect(),
+                                cx,
+                            );
+                            // 新信追加，不移动当前行索引。显示顺序由 visible 按时间维护。
+                            if this.profiles.includes(&account) {
+                                // 切换视图的查询可能已包含本批次。
+                                for m in incoming {
+                                    if !this
+                                        .mails
+                                        .iter()
+                                        .any(|old| old.owner == m.owner && old.id == m.id)
+                                    {
+                                        this.mails.push(m);
+                                    }
+                                }
+                                if this.selected.is_none() {
+                                    this.first()
+                                }
+                            }
+                            Ok(format!("{now} {}", info.status(n)))
+                        }
+                        Err(e) => Err(format!("{now} 同步失败 · {e:#}")),
+                    };
+                    this.reports.insert(account, message);
+                    cx.notify()
+                });
+            })
+            .detach();
+        }
+        cx.notify()
+    }
+}

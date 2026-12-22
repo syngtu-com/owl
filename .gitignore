@@ -21,3 +21,11 @@ storage.json
 
 /dist/
 __pycache__/
+
+# 本地产品和商业规划，不随公开代码发布。
+/docs/private/
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision

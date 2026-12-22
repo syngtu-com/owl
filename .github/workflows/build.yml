@@ -1,6 +1,6 @@
 # 原始代码版权归 Andersen，按 Apache-2.0 许可使用。Owl 修改部分版权归四川方寸星图科技有限公司。
 # 日常提交验证双平台；手动运行只提供验收包；版本标签成功后发布成品。
-name: 构建与发布
+name: Owl 构建与发布
 
 on:
   push:
@@ -18,7 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTUP_TOOLCHAIN: '1.95.0'
+  RUSTUP_TOOLCHAIN: '1.97.1'
 
 jobs:
   build:
@@ -103,18 +103,25 @@ jobs:
         run: |
           python scripts/release.py metadata --tag "$RELEASE_TAG"
           python -m unittest discover -s scripts -p 'test_*.py'
-          cargo fmt --check
+          python scripts/licenses.py
+          cargo fmt --all --check
       - name: 测试
-        run: cargo test --locked --target '${{ matrix.target }}'
+        run: cargo test --locked --workspace --target '${{ matrix.target }}'
+      - name: 核对目标平台依赖和许可清单
+        run: python scripts/licenses.py --target '${{ matrix.target }}'
       - name: 测试 macOS 字体兼容补丁
         if: runner.os == 'macOS'
         run: cargo test --locked -p core-text font_traits_compatibility_tests --target '${{ matrix.target }}'
       - name: 构建开发版本
         if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/')
-        run: cargo build --locked --target '${{ matrix.target }}'
+        run: cargo build --locked -p owl --target '${{ matrix.target }}'
       - name: 构建正式版本
+        env:
+          OWL_MICROSOFT_CLIENT_ID: ${{ vars.OWL_MICROSOFT_CLIENT_ID }}
+          OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
+          OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.OWL_GOOGLE_CLIENT_SECRET }}
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
-        run: cargo build --release --locked --target '${{ matrix.target }}'
+        run: cargo build --release --locked -p owl --target '${{ matrix.target }}'
       - name: 打包正式版本
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         run: python scripts/release.py package --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
@@ -123,7 +130,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
-          path: target/dist/*.zip
+          path: target/dist/Owl-v*-${{ matrix.platform }}.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
