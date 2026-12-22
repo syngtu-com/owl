@@ -283,6 +283,8 @@ pub struct Owl {
     editor: Option<Editor>,
     page: Option<Page>,
     usage: Option<crate::store::storage::Usage>,
+    storage_tab: storage::Tab,
+    maintenance: crate::store::storage::Policy,
     search: Field,
     query: String,
     writers: HashMap<Account, link::Writer>,
@@ -376,6 +378,8 @@ impl Owl {
             editor: None,
             page: None,
             usage: None,
+            storage_tab: Default::default(),
+            maintenance: Default::default(),
             search,
             query: String::new(),
             writers: HashMap::new(),
@@ -407,6 +411,7 @@ impl Owl {
             this.resume_scans(cx);
             Self::schedule_reports(cx);
         }
+        Self::schedule_maintenance(cx);
         Self::schedule(cx);
         Self::start_reminders(cx);
         this
@@ -811,6 +816,27 @@ impl Owl {
             return;
         }
         if self.busy {
+            return;
+        }
+        if matches!(self.page, Some(Page::Storage(None)))
+            && self
+                .usage
+                .as_ref()
+                .is_some_and(|u| u.policy != self.maintenance)
+            && matches!(
+                action,
+                Settings
+                    | About
+                    | Extension(_)
+                    | Logs(_)
+                    | Guard(_)
+                    | Close
+                    | Storage(StorageAction::Show | StorageAction::Tab(_))
+                    | Ai(Op::Settings | Op::Automation | Op::PermissionsPage | Op::AuditPage)
+            )
+        {
+            self.status = "自动清理有未保存的更改，请先保存或撤销".into();
+            cx.notify();
             return;
         }
         if let Some(Page::Ai(f)) = &self.page

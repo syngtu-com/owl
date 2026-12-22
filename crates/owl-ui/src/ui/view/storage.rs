@@ -1,9 +1,72 @@
 use super::*;
 use crate::{
-    store::storage::{Cleanup, Usage},
-    ui::storage::Pending,
+    store::storage::{Category, Cleanup, Policy, Usage},
+    ui::storage::{Pending, Tab},
 };
 use StorageAction as S;
+use gpui_kit::component::{
+    menu::{DropdownMenu, PopupMenuItem},
+    switch::Switch,
+};
+fn policy_toggle(
+    id: &'static str,
+    label: &'static str,
+    on: bool,
+    next: Policy,
+    cx: &Context<Owl>,
+) -> impl IntoElement + use<> {
+    Switch::new(id)
+        .checked(on)
+        .accessibility_label(label)
+        .on_change(cx.listener(move |this, _, w, cx| this.act(A::Storage(S::Edit(next)), w, cx)))
+}
+fn policy_menu(
+    id: &'static str,
+    title: &'static str,
+    current: u16,
+    values: &'static [u16],
+    capacity: bool,
+    update: impl Fn(u16) -> Policy + Copy + 'static,
+    cx: &Context<Owl>,
+) -> Div {
+    let label = move |n| match (n, capacity) {
+        (0, true) => "不额外限制".to_string(),
+        (0, false) => "不自动清理".into(),
+        (_, true) => format!("{n} KiB"),
+        _ => format!("{n} 天"),
+    };
+    let view = cx.weak_entity();
+    h_flex()
+        .gap_2()
+        .child(text(title, 13., SUB).flex_1())
+        .child(
+            Button::new(id)
+                .outline()
+                .small()
+                .w(px(148.))
+                .h(px(ACTION_HEIGHT))
+                .px_3()
+                .accessibility_label(format!("{} · {}", title, label(current)))
+                .child(text(label(current), 13., TEXT))
+                .child(spacer())
+                .child(icon(G::ChevronDown, 14.))
+                .dropdown_menu(move |mut menu, _, _| {
+                    menu = menu.min_w(px(148.)).check_side(Side::Right);
+                    for &v in values {
+                        let handle = view.clone();
+                        menu =
+                            menu.item(PopupMenuItem::new(label(v)).checked(current == v).on_click(
+                                move |_, w, cx| {
+                                    let _ = handle.update(cx, |this, cx| {
+                                        this.act(A::Storage(S::Edit(update(v))), w, cx)
+                                    });
+                                },
+                            ));
+                    }
+                    menu
+                }),
+        )
+}
 
 fn size_label(n: u64) -> String {
     let mut value = n as f64;
@@ -43,11 +106,25 @@ impl Owl {
                 ))
                 .child(self.button("retry-usage", G::RefreshCw, "刷新", A::Storage(S::Show), cx));
         };
-        let current = u.home.display().to_string();
+        let current = match pending {
+            Some(Pending::Category(Category::Runtime(_))) => u.log_home.display().to_string(),
+            Some(Pending::Move(dir)) if dir == &u.home => u.log_home.display().to_string(),
+            _ => u.home.display().to_string(),
+        };
         if let Some(op) = pending {
             let (title,detail,confirm) = match op {
+                Pending::Run=>("立即执行清理策略？","按已保存的时间和容量限制清理选中项目。删除后无法恢复，不影响邮件、会话、凭据和待审批任务。".to_string(),"立即执行"),
+                Pending::Category(c)=>match c{
+                    Category::Orphans=>("清理未引用附件？",format!("将重新检查 {} 个未引用附件，仅删除没有任何邮件、草稿或本机发件副本引用的文件。",u.orphans),"清理附件"),
+                    Category::Chats=>("清除全部 AI 会话？",format!("将永久删除全部 {} 个已保存会话及对话内容，包括置顶会话。保留原邮件、密钥和用量。",u.chats),"清除会话"),
+                    Category::Calls=>("清除 AI 调用日志？","删除调用明细，保留累计用量、预算、模型配置和会话。".to_string(),"清除日志"),
+                    Category::Content(_)=>("清除内容操作记录？","删除本次统计时已有的内容加载与授权操作记录。保留信任规则、风险标记和邮件。".to_string(),"清除记录"),
+                    Category::Runtime(_)=>("清除运行日志？","删除本次统计时已有的运行日志，保留新事件和日志库基础空间。不会清除 AI 调用日志。".to_string(),"清除日志"),
+                    Category::Tasks=>("清理已结束的任务？","删除已结束任务及其时间线，保留待审批、执行中、待同步任务，以及工作流生成的草稿和报告。".to_string(),"清理任务"),
+                },
+                Pending::Move(dir) if dir==&u.home=>("迁移旧版运行日志？","仅迁移运行日志，邮件库保持原位。校验通过并切换后移除旧日志库，不覆盖目标位置已有日志。".to_string(),"迁移日志"),
                 Pending::Move(_) => ("迁移本地数据？",
-                    "校验通过后立即切换并移除原数据库，不覆盖已有数据库。授权码仍由本机系统保管。请在迁移完成前保持设备连接。".to_string(),"确认迁移"),
+                    "邮件、附件、设置、AI 会话和运行日志将一同迁移。验证通过后切换并移除已迁移的原库，不覆盖已有数据库。授权码仍由本机系统保管。请在迁移完成前保持设备连接。".to_string(),"确认迁移"),
                 Pending::Clean(Cleanup::Compact) => ("整理存储空间？",
                     "移除未被任何邮件引用的附件并压缩数据库。保留所有邮件、有效附件和已保存的授权码。整理期间需要额外的临时磁盘空间。".into(),"开始整理"),
                 Pending::Clean(Cleanup::Mailbox(key)) => {
@@ -63,7 +140,7 @@ impl Owl {
                 Pending::Clean(Cleanup::Cache) => ("清除全部邮箱的缓存？",
                     format!("将清除全部邮箱中从服务器下载的约 {} 封邮件、关联的本地标记以及未被其他邮件使用的附件。保留本机草稿和本机发件副本。已归档和已删除的缓存也会清除。",u.cached),"清除全部邮箱缓存"),
                 Pending::Clean(Cleanup::All) => ("清空本地邮件？",
-                    format!("将永久删除所有邮箱的本地邮件（约 {} 封）和附件（约 {} 个），包括停用或已移除邮箱的缓存、本机草稿和已发送副本。本机独有的内容无法恢复。",u.messages,u.attachments),"确认清空本地邮件"),
+                    format!("将永久删除所有邮箱的本地邮件（约 {} 封）和附件（约 {} 个），包括停用或已移除邮箱的缓存、本机草稿和已发送副本。同时清空审批、任务执行记录和工作流去重记录。本机独有的内容无法恢复。",u.messages,u.attachments),"确认清空本地邮件"),
             };
             let mut details = card()
                 .child(text(detail, 14., TEXT))
@@ -76,12 +153,17 @@ impl Owl {
                     13.,
                     TEXT,
                 ));
-            } else if !matches!(op, Pending::Clean(Cleanup::Compact)) {
+            } else if matches!(
+                op,
+                Pending::Clean(Cleanup::Cache | Cleanup::All | Cleanup::Mailbox(_))
+            ) {
                 details=details.child(line()).child(text("保留邮箱设置、授权码、待办、四象限分类和 AI 会话。待办和会话可能含邮件内容，可在相应页面单独删除。不删除服务器邮件或已另存的文件。下次同步只会重新检查收件箱和已发送各最近 50 封，较早邮件可能无法恢复。",13.,SUB));
             }
             let destructive = matches!(
                 op,
-                Pending::Clean(Cleanup::All | Cleanup::Cache | Cleanup::Mailbox(_))
+                Pending::Run
+                    | Pending::Category(_)
+                    | Pending::Clean(Cleanup::All | Cleanup::Cache | Cleanup::Mailbox(_))
             );
             return page
                 .when(!title.is_empty(), |p| p.child(heading(title)))
@@ -109,92 +191,95 @@ impl Owl {
                         ),
                 );
         }
-        let metrics = [
-            (
-                "邮件及元数据",
-                u.message_bytes,
-                format!("{} 封", u.messages),
-            ),
-            (
-                "附件内容",
-                u.attachment_bytes,
-                format!("{} 个", u.attachments),
-            ),
-            ("数据库空闲页", u.unused_bytes, "可通过整理回收".into()),
-        ];
-        let mut summary = card()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(icon(G::HardDrive, 17.))
-                    .child(label("本机占用"))
-                    .child(spacer())
-                    .child(text(size_label(u.disk), 23., TEXT).font_weight(FontWeight::SEMIBOLD)),
-            )
-            .child(line());
-        for (name, bytes, count) in metrics {
-            summary = summary.child(
-                h_flex()
-                    .gap_3()
-                    .child(text(name, 13., SUB).w(px(96.)).flex_shrink_0())
-                    .child(text(count, 12., DIM))
-                    .child(spacer())
-                    .child(text(size_label(bytes), 13., TEXT)),
+        let mut tabs = h_flex().gap_1().flex_wrap();
+        for (i, (tab, name)) in [
+            (Tab::Overview, "存储概览"),
+            (Tab::Mailboxes, "邮箱缓存"),
+            (Tab::Automatic, "自动清理"),
+            (Tab::Location, "存储位置"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            tabs = tabs.child(
+                Button::new(("storage-tab", i))
+                    .small()
+                    .ghost()
+                    .h(px(ACTION_HEIGHT))
+                    .px_3()
+                    .child(name)
+                    .accessibility_label(name)
+                    .when(self.storage_tab == tab, |b| b.primary())
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| this.act(A::Storage(S::Tab(tab)), w, cx)),
+                    ),
             );
         }
-        summary = summary.child(text(
-            "统计所有邮箱。总占用包含数据库、索引和日志，邮件与附件按内容大小统计。",
-            12.,
-            DIM,
-        ));
-        let location = card()
+        page = page
             .child(
                 h_flex()
-                    .child(label("存储位置"))
+                    .child(heading("本地存储"))
                     .child(spacer())
-                    .when(u.root == u.home, |e| e.child(text("默认位置", 12., DIM))),
-            )
-            .child(text(current, 13., SUB))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        self.button(
-                            "choose-dir",
-                            G::HardDrive,
-                            "更改位置",
-                            A::Storage(S::Choose),
-                            cx,
-                        )
-                        .primary(),
-                    )
                     .child(self.button(
-                        "open-dir",
-                        G::ExternalLink,
-                        "打开文件夹",
-                        A::Storage(S::Open),
+                        "usage-refresh",
+                        G::RefreshCw,
+                        "刷新统计",
+                        A::Storage(S::Show),
                         cx,
-                    ))
-                    .when(u.root != u.home, |e| {
-                        e.child(self.button(
-                            "default-dir",
-                            G::RefreshCw,
-                            "恢复默认位置",
-                            A::Storage(S::DefaultDir),
-                            cx,
-                        ))
-                    }),
-            );
+                    )),
+            )
+            .child(tabs);
+        match self.storage_tab {
+            Tab::Overview => {
+                return page.child(self.breakdown(u, cx)).child(
+                    card()
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .child(icon(G::HardDrive, 16.))
+                                .child(text(current, 13., SUB).flex_1().min_w_0().truncate())
+                                .child(self.button(
+                                    "go-location",
+                                    G::ChevronRight,
+                                    "存储位置",
+                                    A::Storage(S::Tab(Tab::Location)),
+                                    cx,
+                                )),
+                        )
+                        .when(u.log_home != u.home, |c| {
+                            c.child(text(
+                                "运行日志仍保存在默认目录，可在「存储位置」迁移。",
+                                12.,
+                                STAR,
+                            ))
+                        }),
+                );
+            }
+            Tab::Automatic => return page.child(self.automatic_storage(u, cx)),
+            Tab::Location => {
+                let separate = u.log_home != u.home;
+                let location=card().child(h_flex().child(label("邮件数据")).child(spacer())
+                        .child(text(if u.root==u.home{"默认位置"}else{"自定义位置"},12.,DIM)))
+                    .child(text(current,13.,TEXT))
+                    .child(text("包含全部邮箱、邮件、附件、签名、模板、AI 会话、待办、自动化记录和偏好设置。",12.,SUB))
+                    .child(line())
+                    .child(h_flex().child(label("运行日志")).child(spacer())
+                        .child(text(if u.temporary{"临时内存"}else if separate{"仍在默认位置"}else{"与邮件统一存放"},12.,if separate||u.temporary{STAR}else{DIM})))
+                    .when(!u.temporary,|c|c.child(text(u.log_home.display().to_string(),13.,SUB)))
+                    .when(separate&&!u.temporary,|c|c.child(h_flex().gap_2().child(text("可单独将旧版日志迁入当前邮件目录。",12.,DIM).flex_1())
+                        .child(self.button("unify-logs",G::HardDrive,"迁移日志",A::Storage(S::Join),cx).outline())))
+                    .child(line())
+                    .child(h_flex().gap_2().flex_wrap()
+                        .child(self.button("choose-dir",G::HardDrive,"更改位置",A::Storage(S::Choose),cx).primary())
+                        .child(self.button("open-dir",G::ExternalLink,"打开文件夹",A::Storage(S::Open),cx))
+                        .when(u.root!=u.home,|e|e.child(self.button("default-dir",G::RefreshCw,"恢复默认位置",A::Storage(S::DefaultDir),cx))))
+                    .child(text("更改位置会一同迁移邮件库和运行日志。目录指针、启动锁、手动备份和已另存的文件保留原处。系统凭据不随数据库迁移。",12.,DIM));
+                return page.child(location).child(self.credential_help());
+            }
+            Tab::Mailboxes => (),
+        }
         let mut tools = card().child(label("全部邮箱的空间管理"));
         for (id, title, hint, mode, disabled) in [
-            (
-                "compact-db",
-                "整理空间",
-                "清理未引用的附件并压缩数据库，保留全部邮件。".into(),
-                S::Compact,
-                false,
-            ),
             (
                 "clear-cache",
                 "清除全部缓存",
@@ -218,41 +303,254 @@ impl Owl {
                     .gap_4()
                     .child(text(hint, 12.5, SUB).flex_1().min_w_0())
                     .child(
-                        self.button(
-                            id,
-                            if matches!(mode, S::Compact) {
-                                G::RefreshCw
-                            } else {
-                                G::Trash
-                            },
-                            title,
-                            A::Storage(mode),
-                            cx,
-                        )
-                        .w(px(116.))
-                        .disabled(disabled || self.busy),
+                        self.button(id, G::Trash, title, A::Storage(mode), cx)
+                            .w(px(116.))
+                            .disabled(disabled || self.busy),
                     ),
             );
         }
-        page = page.child(
-            h_flex()
-                .child(heading("本地存储"))
-                .child(spacer())
-                .child(self.button(
-                    "usage-refresh",
-                    G::RefreshCw,
-                    "刷新统计",
-                    A::Storage(S::Show),
-                    cx,
-                )),
-        );
-        page.child(summary)
-            .child(self.mailbox_storage(u, cx))
-            .child(location)
-            .child(tools)
-            .child(self.credential_help())
+        page.child(self.mailbox_storage(u, cx)).child(tools)
+    }
+    fn breakdown(&self, u: &Usage, cx: &Context<Self>) -> Div {
+        let rows = [
+            (
+                "邮件及元数据",
+                0x73b5ff,
+                u.message_bytes,
+                format!("{} 封 · {} 封服务器缓存", u.messages, u.cached),
+                Some(("管理邮箱", S::Tab(Tab::Mailboxes))),
+            ),
+            (
+                "附件",
+                0x68d0b5,
+                u.attachment_bytes,
+                format!("{} 个 · {} 个未引用", u.attachments, u.orphans),
+                Some(("清理未引用", S::Category(Category::Orphans))),
+            ),
+            (
+                "AI 会话",
+                0xb09afa,
+                u.chat_bytes,
+                format!("{} 个会话", u.chats),
+                Some(("清除会话", S::Category(Category::Chats))),
+            ),
+            (
+                "AI 调用日志",
+                0x8e9ff1,
+                u.call_bytes,
+                format!("{} 条 · 保留用量统计", u.calls),
+                Some(("清除日志", S::Category(Category::Calls))),
+            ),
+            (
+                "自动化任务",
+                0xf2bd67,
+                u.task_bytes,
+                format!("{} 项可清理 · 保留未完成任务", u.finished),
+                Some(("清理已结束", S::Category(Category::Tasks))),
+            ),
+            (
+                "内容操作记录",
+                0xe18f86,
+                u.content_bytes,
+                format!("{} 条 · 保留安全规则", u.events),
+                Some(("清除记录", S::Category(Category::Content(u.event_id)))),
+            ),
+            (
+                "运行日志",
+                0x7fc8df,
+                u.runtime_bytes,
+                if u.temporary {
+                    "只保存在内存".into()
+                } else {
+                    format!("{} 条 · 含日志库基础空间", u.runtime_count)
+                },
+                Some(("清除日志", S::Category(Category::Runtime(u.runtime_id)))),
+            ),
+            (
+                "工作数据",
+                0x99c08a,
+                u.work_bytes,
+                "待办、四象限、签名和模板".into(),
+                None,
+            ),
+            (
+                "系统数据",
+                0x898b95,
+                u.system_bytes,
+                "配置、索引、其他数据及运行文件".into(),
+                None,
+            ),
+        ];
+        let mut bar = h_flex()
+            .h(px(10.))
+            .w_full()
+            .rounded_full()
+            .overflow_hidden()
+            .bg(rgb(EDGE));
+        for (_, color, n, _, _) in &rows {
+            if *n > 0 {
+                bar = bar.child(
+                    div()
+                        .h_full()
+                        .w(relative(*n as f32 / u.disk.max(1) as f32))
+                        .bg(rgb(*color)),
+                );
+            }
+        }
+        let mut summary = card()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(icon(G::HardDrive, 17.))
+                    .child(label("本机占用"))
+                    .child(spacer())
+                    .child(text(size_label(u.disk), 23., TEXT).font_weight(FontWeight::SEMIBOLD)),
+            )
+            .child(bar);
+        if u.messages == 0 && u.attachments == 0 {
+            summary = summary.child(text(
+                "没有本地邮件。空数据库、索引和运行文件也会占用空间。",
+                12.,
+                SUB,
+            ));
+        }
+        let mut fields = v_flex().gap_1();
+        for (i, (name, color, n, hint, action)) in rows.into_iter().enumerate() {
+            let mut row = h_flex()
+                .gap_2()
+                .min_h(px(31.))
+                .child(
+                    div()
+                        .size(px(8.))
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .bg(rgb(color)),
+                )
+                .child(text(name, 13., TEXT).w(px(96.)).flex_shrink_0())
+                .child(text(hint, 12., DIM).min_w_0().flex_1())
+                .child(
+                    text(size_label(n), 13., SUB)
+                        .w(px(86.))
+                        .text_right()
+                        .flex_shrink_0(),
+                );
+            if let Some((title, op)) = action {
+                let enabled = match op {
+                    S::Category(Category::Orphans) => u.orphans > 0,
+                    S::Category(Category::Chats) => u.chats > 0,
+                    S::Category(Category::Calls) => u.calls > 0,
+                    S::Category(Category::Tasks) => u.finished > 0,
+                    S::Category(Category::Content(_)) => u.events > 0,
+                    S::Category(Category::Runtime(_)) => u.runtime_count > 0,
+                    _ => true,
+                };
+                let action = self
+                    .button(
+                        ("storage-row", i),
+                        if matches!(op, S::Tab(_)) {
+                            G::ChevronRight
+                        } else {
+                            G::Trash
+                        },
+                        title,
+                        A::Storage(op),
+                        cx,
+                    )
+                    .accessibility_label(format!("{name} · {title}"))
+                    .disabled(!enabled || self.busy);
+                row = row.child(action_cell(action, 102.));
+            } else {
+                row = row.child(div().w(px(102.)).flex_shrink_0());
+            }
+            fields = fields.child(row);
+        }
+        summary.child(fields).child(line()).child(h_flex().gap_3().child(v_flex().gap_1().flex_1().min_w_0()
+            .child(text(format!("预计可回收 {}",size_label(u.unused_bytes+u.orphan_bytes)),13.,TEXT).font_weight(FontWeight::MEDIUM))
+            .child(text(format!("空闲页 {} · 未引用附件 {}，已包含在上方分类中。",size_label(u.unused_bytes),size_label(u.orphan_bytes)),12.,DIM)))
+            .child(self.button("compact-db",G::RefreshCw,"整理空间",A::Storage(S::Compact),cx).outline()))
+            .child(text("按邮件库与日志库文件总大小统计。清理后的空闲页可复用，整理后才可能缩小文件。远程图片仅在预览时占用内存。",12.,DIM))
     }
 
+    fn automatic_storage(&self, u: &Usage, cx: &Context<Self>) -> Div {
+        let p = self.maintenance;
+        let dirty = p != u.policy;
+        let mut form=card().child(h_flex().gap_3().child(label("自动清理")).child(spacer())
+            .child(policy_toggle("maintenance","自动清理",p.enabled,Policy{enabled:!p.enabled,..p},cx)))
+            .child(text("开启后按保存的策略执行，首次在启动或保存后的空闲检查时运行，之后每隔 24 小时到期，空闲时执行。应用关闭期间不会执行。",12.,DIM));
+        if p.enabled {
+            form = form
+                .child(line())
+                .child(label("运行日志"))
+                .child(policy_menu(
+                    "runtime-days",
+                    "保留时间",
+                    p.log_days,
+                    &[1, 7, 14, 30],
+                    false,
+                    move |v| Policy { log_days: v, ..p },
+                    cx,
+                ))
+                .child(policy_menu(
+                    "runtime-size",
+                    "日志库容量",
+                    p.log_kib,
+                    &[0, 64, 128, 256],
+                    true,
+                    move |v| Policy { log_kib: v, ..p },
+                    cx,
+                ))
+                .child(text(
+                    "清理时先按时间删除，再从最早的日志开始回收，直到满足容量限制。",
+                    12.,
+                    DIM,
+                ))
+                .child(line())
+                .child(label("历史记录和附件"))
+                .child(policy_menu(
+                    "task-days",
+                    "已结束的自动化任务",
+                    p.task_days,
+                    &[0, 7, 30, 90],
+                    false,
+                    move |v| Policy { task_days: v, ..p },
+                    cx,
+                ))
+                .child(policy_menu(
+                    "content-days",
+                    "内容操作记录",
+                    p.content_days,
+                    &[0, 7, 30, 90],
+                    false,
+                    move |v| Policy {
+                        content_days: v,
+                        ..p
+                    },
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(text("清理未被邮件引用的附件", 13., SUB).flex_1())
+                        .child(policy_toggle(
+                            "auto-orphan",
+                            "清理未引用附件",
+                            p.orphans,
+                            Policy {
+                                orphans: !p.orphans,
+                                ..p
+                            },
+                            cx,
+                        )),
+                );
+        }
+        form=form.child(line()).child(text("不自动删除邮件、草稿、会话、待办、授权或待审批任务。运行日志始终最多保留 30 天、1,000 条。权限管理中的记录保留限制仍生效。",12.,SUB))
+            .child(h_flex().gap_2().flex_wrap()
+                .child(self.button("save-maintenance",G::Save,"保存设置",A::Storage(S::Save),cx).primary().disabled(!dirty||self.busy))
+                .when(dirty,|b|b.child(self.button("undo-maintenance",G::X,"撤销更改",A::Storage(S::Edit(u.policy)),cx)))
+                .when(u.policy.enabled&&!dirty,|b|b.child(self.button("run-policy",G::RefreshCw,"立即执行",A::Storage(S::Run),cx).outline()))
+                .child(spacer()).child(text(if dirty{"尚未保存".into()}else if u.last_run>0{format!("上次执行 · {}",date(u.last_run,true))}else if p.enabled{"等待首次执行".into()}else{"已关闭".into()},12.,DIM)));
+        form
+    }
     fn mailbox_storage(&self, u: &Usage, cx: &Context<Self>) -> Div {
         let mut section = card().child(
             h_flex()

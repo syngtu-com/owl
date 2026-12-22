@@ -96,7 +96,12 @@ impl Store {
         persist_profiles(&tx, &profiles)?;
         let mails = read(&tx, &profiles)?;
         tx.commit()?;
-        let mut journal = Journal::open(root);
+        let log_home = location
+            .as_ref()
+            .map(|loc| loc.journal_dir(&db))
+            .transpose()?
+            .or(root);
+        let mut journal = Journal::open(log_home);
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::Builder::new()
             .name("owl-sqlite".into())
@@ -105,6 +110,7 @@ impl Store {
                     job(&mut db, &mut location, &mut journal)
                 }
                 drop(db);
+                drop(journal);
                 drop(location);
             })?;
         Ok((Self(tx), profiles, mails))
@@ -119,9 +125,17 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Connection, &mut Option<Location>) -> Result<T> + Send + 'static,
     ) -> oneshot::Receiver<Result<T>> {
+        self.with_journal(move |db, location, _| f(db, location))
+    }
+    fn with_journal<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection, &mut Option<Location>, &mut Journal) -> Result<T>
+        + Send
+        + 'static,
+    ) -> oneshot::Receiver<Result<T>> {
         let (tx, rx) = oneshot::channel();
         let _ = self.0.send(Box::new(move |db, location, journal| {
-            let result = f(db, location);
+            let result = f(db, location, journal);
             if let Err(e) = &result
                 && (e.is::<rusqlite::Error>() || e.is::<serde_json::Error>())
             {

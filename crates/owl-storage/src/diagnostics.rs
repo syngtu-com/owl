@@ -221,7 +221,7 @@ pub struct Snapshot {
 }
 pub(super) struct Journal {
     db: Option<Connection>,
-    temporary: bool,
+    pub(super) temporary: bool,
     failed: bool,
 }
 fn init(path: Option<&Path>) -> Result<Connection> {
@@ -233,10 +233,14 @@ fn init(path: Option<&Path>) -> Result<Connection> {
         }
         None => Connection::open_in_memory()?,
     };
+    configure(&db)?;
+    Ok(db)
+}
+pub(super) fn configure(db: &Connection) -> Result<()> {
     db.busy_timeout(Duration::from_millis(150))?;
     db.execute_batch("PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, code TEXT NOT NULL, reason TEXT NOT NULL, mailbox INTEGER, version TEXT NOT NULL, system TEXT NOT NULL);")?;
-    Ok(db)
+    Ok(())
 }
 impl Journal {
     pub(super) fn open(root: Option<&Path>) -> Self {
@@ -248,7 +252,7 @@ impl Journal {
             failed: false,
         }
     }
-    fn connection(&mut self) -> Result<&mut Connection> {
+    pub(super) fn connection(&mut self) -> Result<&mut Connection> {
         self.db.as_mut().context("运行日志不可用")
     }
     pub(super) fn write(&mut self, event: Event, reason: String, mailbox: Option<usize>, at: i64) {
@@ -312,7 +316,8 @@ impl Journal {
     }
 }
 pub fn emergency(root: &Path, event: Event, err: Option<&anyhow::Error>) {
-    let mut log = Journal::open(Some(root));
+    let home = storage::migration::emergency_dir(root);
+    let mut log = Journal::open(Some(home.as_deref().unwrap_or(root)));
     log.write(
         event,
         err.map(reason).unwrap_or_default(),

@@ -337,6 +337,6 @@ impl Owl {
             }
         }
         view.child(list).when(n>p.limit,|v|v.child(self.button("logs-more",G::ChevronDown,"加载更多",A::Logs(L::More),cx).outline()))
-            .child(text("仅在本机保留近 30 天内的 1,000 条记录。邮箱编号按当时的管理列表顺序显示。日志不保存邮箱地址、邮件内容或密钥。",12.,DIM))
+            .child(text("本机最多保留 30 天、1,000 条，可在本地存储设置更短期限。邮箱编号按当时的管理列表顺序显示。日志不保存邮箱地址、邮件内容或密钥。",12.,DIM))
     }
 }

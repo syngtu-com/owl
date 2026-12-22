@@ -52,11 +52,15 @@ impl Meter for Store {
         Box::pin(async move { rx.await? })
     }
 }
-pub(super) fn prune(db: &Connection, cutoff: i64) -> Result<()> {
-    db.execute("DELETE FROM task_runs WHERE updated<? AND state IN ('done','partial','rejected','skipped','cancelled','expired','interrupted','failed')
+pub(super) const FINISHED:&str = "updated<? AND state IN ('done','partial','rejected','skipped','cancelled','expired','interrupted','failed')
     AND NOT EXISTS(SELECT 1 FROM provider_queue WHERE run=task_runs.id)
     AND NOT EXISTS(SELECT 1 FROM approvals WHERE json_extract(payload,'$.run')=task_runs.id)
-    AND NOT EXISTS(SELECT 1 FROM skill_queue WHERE run=task_runs.id)",[cutoff])?;
+    AND NOT EXISTS(SELECT 1 FROM skill_queue WHERE run=task_runs.id)";
+pub(super) fn prune_tasks(db: &Connection, cutoff: i64) -> Result<usize> {
+    Ok(db.execute(&format!("DELETE FROM task_runs WHERE {FINISHED}"), [cutoff])?)
+}
+pub(super) fn prune(db: &Connection, cutoff: i64) -> Result<()> {
+    prune_tasks(db, cutoff)?;
     db.execute("UPDATE preferences SET value=(SELECT json_group_array(json(j.value)) FROM json_each(preferences.value) j WHERE json_extract(j.value,'$.time')>=?1) WHERE key='permission_history'",[cutoff])?;
     db.execute("UPDATE preferences SET value=json_set(value,'$.logs',json((SELECT json_group_array(json(j.value)) FROM json_each(preferences.value,'$.logs') j WHERE json_extract(j.value,'$.time')>=?1))) WHERE key='ai_stats'",[cutoff])?;
     Ok(())

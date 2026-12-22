@@ -8,6 +8,12 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod maintenance;
+pub(crate) mod migration;
+mod usage;
+pub use maintenance::{Category, Policy};
+pub use usage::Usage;
+
 const CONFIG: &str = "storage.json";
 const DB: &str = "mail.sqlite";
 const DB_FILES: [&str; 4] = [
@@ -65,79 +71,6 @@ impl Location {
             _instance: instance,
             target_lock,
         })
-    }
-
-    fn relocate(&mut self, db: &mut Connection, dir: &Path) -> Result<String> {
-        let target = dir.canonicalize().context("无法访问所选目录")?;
-        ensure!(target.is_dir() && target != self.home, "请选择其他文件夹");
-        for name in DB_FILES {
-            ensure!(
-                target
-                    .join(name)
-                    .symlink_metadata()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
-                "目标目录已有邮件数据或无法访问，请选择其他文件夹"
-            );
-        }
-        ensure!(
-            target == self.root || !target.join(CONFIG).try_exists()?,
-            "目标目录已有 Owl 配置"
-        );
-        let guard = (target != self.root).then(|| lock(&target)).transpose()?;
-        let old = self.home.join(DB);
-        ensure!(
-            old.is_file() && !old.is_symlink(),
-            "原数据库路径异常，已取消迁移"
-        );
-
-        // SQLite 生成包含 WAL 最新提交的独立快照，避免直接复制正在使用的数据库。
-        let temp = NamedTempFile::new_in(&target)?.into_temp_path();
-        db.execute(
-            "VACUUM INTO ?1",
-            [temp.to_str().context("存储路径编码无效")?],
-        )
-        .context("创建数据库副本失败，请检查磁盘空间和写入权限")?;
-        OpenOptions::new().write(true).open(&temp)?.sync_all()?;
-        let new_path = target.join(DB);
-        temp.persist_noclobber(&new_path)
-            .context("目标文件已存在或不可写")?;
-        let result = (|| -> Result<Connection> {
-            let copy = Connection::open_with_flags(
-                &new_path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-            )?;
-            let check: String = copy.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
-            ensure!(check == "ok", "迁移校验失败，原数据未改动");
-            copy.execute_batch("PRAGMA journal_mode=WAL;")?;
-            if target == self.root {
-                fs::remove_file(self.root.join(CONFIG)).context("恢复默认位置失败")?;
-            } else {
-                let mut pointer = NamedTempFile::new_in(&self.root)?;
-                serde_json::to_writer(&mut pointer, &target)?;
-                pointer.as_file().sync_all()?;
-                pointer
-                    .persist(self.root.join(CONFIG))
-                    .context("保存存储位置失败")?;
-            }
-            Ok(copy)
-        })();
-        let copy = match result {
-            Ok(copy) => copy,
-            Err(err) => {
-                let _ = fs::remove_file(&new_path);
-                return Err(err);
-            }
-        };
-        // 新库和持久化指针都就绪后再释放旧连接及其目录锁。
-        *db = copy;
-        self.home = target;
-        let removed = fs::remove_file(&old).is_ok();
-        self.target_lock = guard;
-        if removed {
-            Ok("迁移完成，已切换到新位置".into())
-        } else {
-            Ok(format!("迁移完成，旧副本未能移除：{}", old.display()))
-        }
     }
 }
 
@@ -224,56 +157,6 @@ fn mailbox_usage(db: &Connection) -> Result<Vec<MailboxUsage>> {
     Ok(list)
 }
 
-pub struct Usage {
-    pub mailboxes: Vec<MailboxUsage>,
-    pub home: PathBuf,
-    pub root: PathBuf,
-    pub disk: u64,
-    pub messages: u64,
-    pub message_bytes: u64,
-    pub cached: u64,
-    pub attachments: u64,
-    pub attachment_bytes: u64,
-    pub unused_bytes: u64,
-}
-
-fn usage(db: &Connection, loc: &Location) -> Result<Usage> {
-    let mut disk = 0;
-    for name in DB_FILES {
-        match fs::metadata(loc.home.join(name)) {
-            Ok(meta) => disk += meta.len(),
-            Err(e) if name != DB && e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let mailboxes = mailbox_usage(db)?;
-    let messages = mailboxes.iter().map(|m| m.messages).sum();
-    let message_bytes = mailboxes.iter().map(|m| m.message_bytes).sum();
-    let cached = mailboxes.iter().map(|m| m.cached).sum();
-    let (attachments, attachment_bytes) = db.query_row(
-        "SELECT count(*), coalesce(sum(length(content)),0) FROM files",
-        [],
-        |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
-    )?;
-    let unused_bytes = db.query_row(
-        "SELECT freelist_count * page_size FROM pragma_freelist_count, pragma_page_size",
-        [],
-        |r| r.get::<_, i64>(0),
-    )? as u64;
-    Ok(Usage {
-        mailboxes,
-        home: loc.home.clone(),
-        root: loc.root.clone(),
-        disk,
-        messages,
-        message_bytes,
-        cached,
-        attachments,
-        attachment_bytes,
-        unused_bytes,
-    })
-}
-
 pub struct ChangeResult {
     pub mails: Vec<Mail>,
     pub message: String,
@@ -322,13 +205,7 @@ fn clean(db: &mut Connection, mode: Cleanup, profiles: &Profiles) -> Result<Chan
     let files = if scope.is_some() {
         files
     } else {
-        tx.execute(
-            "DELETE FROM files WHERE id NOT IN (
-                SELECT json_extract(f.value,'$.id') FROM messages m, json_each(m.payload,'$.files') f
-                WHERE json_extract(f.value,'$.id') IS NOT NULL
-            )",
-            [],
-        )?
+        maintenance::orphans(&tx)?
     };
     let mails = read(&tx, profiles)?;
     tx.commit()?;
@@ -351,7 +228,9 @@ fn clean(db: &mut Connection, mode: Cleanup, profiles: &Profiles) -> Result<Chan
 
 impl Store {
     pub fn usage(&self) -> oneshot::Receiver<Result<Usage>> {
-        self.dispatch(|db, loc| usage(db, loc.as_ref().context("未配置存储位置")?))
+        self.with_journal(|db, loc, journal| {
+            usage::measure(db, loc.as_ref().context("未配置存储位置")?, journal)
+        })
     }
     pub fn clean(
         &self,
@@ -365,13 +244,20 @@ impl Store {
         dir: PathBuf,
         profiles: Profiles,
     ) -> oneshot::Receiver<Result<ChangeResult>> {
-        self.dispatch(move |db, loc| {
+        self.with_journal(move |db, loc, journal| {
             let mails = read(db, &profiles)?;
-            let message = loc.as_mut().context("未配置存储位置")?.relocate(db, &dir)?;
+            let message = loc
+                .as_mut()
+                .context("未配置存储位置")?
+                .relocate(db, journal, &dir)?;
             Ok(ChangeResult { mails, message })
         })
     }
 }
+
+#[cfg(test)]
+#[path = "storage/tests.rs"]
+mod maintenance_tests;
 
 #[cfg(test)]
 mod tests {
@@ -379,7 +265,7 @@ mod tests {
     use owl_core::model::{Account, File as Attachment, Folder};
     use tempfile::tempdir;
 
-    fn reopen(root: &Path) -> Result<(Store, Profiles, Vec<Mail>)> {
+    pub(super) fn reopen(root: &Path) -> Result<(Store, Profiles, Vec<Mail>)> {
         // 等上一实例的工作线程关闭 SQLite 连接并释放目录锁。
         for _ in 0..100 {
             if let Ok(guard) = lock(root) {
