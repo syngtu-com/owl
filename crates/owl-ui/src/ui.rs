@@ -293,7 +293,7 @@ pub struct Owl {
     busy: bool,
     risk_writes: guard::ReviewWrites,
     cancel_sync: Option<Arc<AtomicBool>>,
-    list_scroll: ScrollHandle,
+    list_scroll: VirtualListScrollHandle,
 }
 // 已读邮件只在它仍是当前阅读对象时保留这一行，真实未读统计和四象限仍按 Folder::matches。
 fn list_matches(folder: Folder, mail: &Mail, current: bool) -> bool {
@@ -386,7 +386,7 @@ impl Owl {
             busy: false,
             risk_writes: Default::default(),
             cancel_sync: None,
-            list_scroll: ScrollHandle::new(),
+            list_scroll: VirtualListScrollHandle::new(),
         };
         this.track_main_window(w, cx);
         this.first();
@@ -1033,7 +1033,7 @@ impl Owl {
                 if self.folder == self::Folder::Unread
                     && let Some(row) = self.visible().iter().position(|id| *id == i)
                 {
-                    self.list_scroll.scroll_to_item(row);
+                    self.list_scroll.scroll_to_item(row, ScrollStrategy::Top);
                 }
             }
             Move(delta) => {
@@ -1044,7 +1044,7 @@ impl Owl {
                         self.select(*i, cx);
                         // 切换后上一封已读邮件已从筛选结果移除，重新查找当前行。
                         if let Some(row) = self.visible().iter().position(|id| id == i) {
-                            self.list_scroll.scroll_to_item(row);
+                            self.list_scroll.scroll_to_item(row, ScrollStrategy::Top);
                         }
                     }
                 }

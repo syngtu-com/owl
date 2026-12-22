@@ -6,8 +6,39 @@
 """
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import tempfile
+
+
+def compress_icon(data, temp):
+    """仅压缩系统已生成的 PNG 条目，原样保留 Finder 的 ARGB 小图与其他元数据。"""
+    if not shutil.which('xcrun'):
+        return data
+    tool = subprocess.run(['xcrun', '--find', 'pngcrush'], capture_output=True, text=True)
+    if tool.returncode:
+        return data
+    offset = 8
+    body = bytearray()
+    cache = {}
+    while offset < len(data):
+        tag, length = struct.unpack_from('>4sI', data, offset)
+        if tag == b'TOC ' or length <= 8 or offset + length > len(data):
+            return data  # 保留带独立偏移表或未知布局的系统产物
+        payload = data[offset + 8:offset + length]
+        if payload.startswith(b'\x89PNG\r\n\x1a\n'):
+            if payload not in cache:
+                src = temp / f'raw-{offset}.png'
+                dst = temp / f'compressed-{offset}.png'
+                src.write_bytes(payload)
+                subprocess.run([tool.stdout.strip(), '-q', str(src), str(dst)], check=True)
+                cache[payload] = min(payload, dst.read_bytes(), key=len)
+            payload = cache[payload]
+        body.extend(struct.pack('>4sI', tag, len(payload) + 8))
+        body.extend(payload)
+        offset += length
+    return struct.pack('>4sI', b'icns', len(body) + 8) + body
+
 
 # 从脚本位置定位仓库根目录，不依赖执行命令时的工作目录。
 root = Path(__file__).resolve().parent.parent
@@ -26,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix='owl-icon-') as temp:
     # 让系统编码 Finder 列表使用的 16、32 像素图层。手写 icp4/icp5 PNG 在部分系统解码为噪点。
     native_icon = Path(temp) / 'Owl.icns'
     subprocess.run(['iconutil', '-c', 'icns', '-o', str(native_icon), str(iconset)], check=True)
-    (root / 'assets' / 'Owl.icns').write_bytes(native_icon.read_bytes())
+    (root / 'assets' / 'Owl.icns').write_bytes(compress_icon(native_icon.read_bytes(), Path(temp)))
     # Windows 10/11 支持 ICO 内嵌 PNG；目录中 0 表示 256 像素。
     images = []
     for size in [16, 32, 48, 64, 128, 256]:

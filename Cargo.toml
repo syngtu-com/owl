@@ -74,6 +74,9 @@ embed-resource = "=3.0.12"
 debug = 0
 
 [profile.release]
+# 保留异常展开和清理语义。只调整发行构建，不改变开发与测试体验。
+opt-level = "z"
+codegen-units = 1
 lto = "thin"
 strip = true
 

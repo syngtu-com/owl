@@ -13,3 +13,5 @@
 本仓库可独立运行 cargo test --workspace --locked、cargo build --release --locked 和 [README 的打包步骤](../README.md)。不要让多个进程打开同一邮件数据库。
 
 公开仓库的工作流仅执行验证和手动构建，不负责官方发布。构建产物和源码的使用范围请查阅各自附带的 LICENSE、COMMERCIAL.md 及 NOTICE。
+
+体积检查、报告位置和回归方法见[发行体积与性能回归](size-budget.md)。

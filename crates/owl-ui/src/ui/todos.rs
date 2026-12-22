@@ -186,7 +186,7 @@ impl Owl {
         self.folder = self.mails[index].folder;
         self.select(index, cx);
         if let Some(i) = self.visible().iter().position(|x| *x == index) {
-            self.list_scroll.scroll_to_item(i);
+            self.list_scroll.scroll_to_item(i, ScrollStrategy::Top);
         }
     }
     pub(super) fn task_action(
@@ -291,7 +291,7 @@ impl Owl {
                     self.planner.mail_board = false;
                     self.select(i, cx);
                     if let Some(index) = self.visible().iter().position(|id| *id == i) {
-                        self.list_scroll.scroll_to_item(index);
+                        self.list_scroll.scroll_to_item(index, ScrollStrategy::Top);
                     }
                 }
             }

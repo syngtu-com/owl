@@ -7401,7 +7401,9 @@ name = "owl-desktop"
 version = "0.7.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "gpui-kit",
+ "gpui-kit-assets",
  "owl-app",
  "owl-license",
  "owl-platform",

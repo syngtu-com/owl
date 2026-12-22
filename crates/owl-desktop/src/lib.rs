@@ -3,6 +3,7 @@ use gpui_kit::{component, *};
 #[cfg(debug_assertions)]
 pub use owl_app::mail::{OfflineMail, register_offline};
 pub use owl_app::{Product, ai::Backend};
+mod icons;
 mod modules;
 pub use gpui_kit as gpui;
 pub use modules::*;
@@ -27,12 +28,12 @@ impl AssetSource for Assets {
             "mail/tencent.svg" => include_bytes!("../../../assets/mail/tencent.svg"),
             "mail/yahoo.svg" => include_bytes!("../../../assets/mail/yahoo.svg"),
             "mail/yeah.svg" => include_bytes!("../../../assets/mail/yeah.svg"),
-            _ => return gpui_kit::assets::AllAssets.load(path),
+            _ => return icons::load(path),
         };
         Ok(Some(std::borrow::Cow::Borrowed(data)))
     }
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        gpui_kit::assets::AllAssets.list(path)
+        Ok(icons::list(path))
     }
 }
 pub fn run(product: Product, backend: Arc<dyn Backend>, policy: Arc<dyn AiPolicy>) {

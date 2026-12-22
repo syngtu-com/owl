@@ -370,7 +370,7 @@ impl Owl {
                     self.selected = Some(i);
                     self.focus.focus(w, cx);
                     if let Some(idx) = self.visible().iter().position(|&n| n == i) {
-                        self.list_scroll.scroll_to_item(idx);
+                        self.list_scroll.scroll_to_item(idx, ScrollStrategy::Top);
                     }
                     self.status = "安全预览 · 已保留邮件的未读状态".into();
                 }

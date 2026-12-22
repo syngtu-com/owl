@@ -17,6 +17,7 @@ import tempfile
 import zipfile
 
 import licenses
+import size_budget
 
 try:
     import tomllib
@@ -205,7 +206,7 @@ def package(platform, version, binary_dir, output_dir, product=OFFICIAL):
             shutil.copy2(binary, staging / (product.name + '.exe'))
             for library in windows_runtime().glob('*.dll'):
                 shutil.copy2(library, staging / library.name)
-            with zipfile.ZipFile(archive.with_suffix('.tmp'), 'w', zipfile.ZIP_DEFLATED) as bundle:
+            with zipfile.ZipFile(archive.with_suffix('.tmp'), 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
                 for path in sorted(staging.rglob('*')):
                     if path.is_file():
                         bundle.write(path, f'{name}/{path.relative_to(staging).as_posix()}')
@@ -221,10 +222,15 @@ def package(platform, version, binary_dir, output_dir, product=OFFICIAL):
             app = product.name + '.app'
             shutil.move(clean / app, staging / app)
             # ditto 保留 .app 的执行权限与资源属性，便于解压后直接启动。
-            subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent',
+            subprocess.run(['ditto', '-c', '-k', '--zlibCompressionLevel', '9', '--sequesterRsrc', '--keepParent',
                             str(staging), str(archive.with_suffix('.tmp'))], check=True)
-        verify_archive(archive.with_suffix('.tmp'), name, platform, product)
-        archive.with_suffix('.tmp').replace(archive)
+        draft = archive.with_suffix('.tmp')
+        try:
+            verify_archive(draft, name, platform, product)
+            size_budget.check(draft, name, product, platform)
+            draft.replace(archive)
+        finally:
+            draft.unlink(missing_ok=True)
     return archive
 
 

@@ -159,6 +159,12 @@ class ReleaseTests(unittest.TestCase):
                                              'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'})
                     self.assertEqual(bundle.read('Owl-v0.4.0-windows-x64/Owl.exe'), binary.read_bytes())
                     self.assert_vendor_documents(bundle, 'Owl-v0.4.0-windows-x64')
+                previous = archive.read_bytes()
+                with patch.object(release.size_budget, 'check', side_effect=ValueError('预算')):
+                    with self.assertRaisesRegex(ValueError, '预算'):
+                        release.package('windows-x64', '0.4.0', binary_dir, root / 'dist')
+                self.assertEqual(archive.read_bytes(), previous)
+                self.assertFalse(archive.with_suffix('.tmp').exists())
                 (runtime / 'vcruntime140.dll').unlink()
                 with self.assertRaises(ValueError):
                     release.windows_runtime()

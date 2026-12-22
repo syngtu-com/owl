@@ -1,0 +1,19 @@
+{
+  "macos-arm64": {
+    "baseline": {
+      "archive": 11500000,
+      "installed": 26100000,
+      "binary": 24200000
+    },
+    "warn_percent": 3,
+    "fail_percent": 8
+  },
+  "windows-x64": {
+    "baseline": {
+      "archive": 18000000,
+      "installed": 45000000,
+      "binary": 38000000
+    },
+    "warn_percent": 5
+  }
+}

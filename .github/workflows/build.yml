@@ -118,6 +118,14 @@ jobs:
       - name: 打包 Owl
         if: github.event_name == 'workflow_dispatch'
         run: python scripts/release.py package --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
+      - name: 保存体积报告
+        if: always() && (github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@v4
+        with:
+          name: size-report-owl-${{ matrix.platform }}
+          path: target/metrics/*.size.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: 保存验收产物
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
