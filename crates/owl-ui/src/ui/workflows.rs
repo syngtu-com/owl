@@ -30,7 +30,7 @@ impl Owl {
                         .any(|m| m.owner == mail.owner && m.id == mail.id)
                 {
                     self.mails.push(*mail);
-                    if self.selected.is_none() {
+                    if self.selected.is_none() && self.folder != Folder::Unread {
                         self.first()
                     }
                 }

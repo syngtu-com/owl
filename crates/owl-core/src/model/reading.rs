@@ -62,6 +62,8 @@ pub struct Style {
     pub background: Option<u32>,
     pub padding: [u8; 4],
     pub border: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_accent: Option<u32>,
     pub radius: u8,
     pub width: Option<Width>,
     pub line_height: u8,

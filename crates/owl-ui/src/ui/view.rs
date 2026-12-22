@@ -466,6 +466,11 @@ impl Owl {
             )
     }
     fn list(&self, width: f32, ids: &[usize], cx: &Context<Self>) -> Div {
+        let count = if self.folder == Folder::Unread {
+            ids.iter().filter(|&&i| self.mails[i].unread).count()
+        } else {
+            ids.len()
+        };
         let mut list = v_flex()
             .flex_1()
             .min_h_0()
@@ -558,6 +563,9 @@ impl Owl {
                                         .flex_1()
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
+                                .when(self.folder == Folder::Unread && !m.unread, |e| {
+                                    e.child(text("已读", 11., SUB).flex_shrink_0())
+                                })
                                 .when(m.unread, |e| {
                                     e.child(
                                         div()
@@ -657,7 +665,7 @@ impl Owl {
                             self.folder.label()
                         },
                     ))
-                    .child(text(ids.len().to_string(), 13., DIM).truncate().min_w_0())
+                    .child(text(count.to_string(), 13., DIM).truncate().min_w_0())
                     .child(spacer())
                     .child(self.tool("multi",G::ListChecks,"多选邮件", A::Multi,cx))
                     .when(matches!(self.folder, Folder::Unread|Folder::Inbox),|e|e.child(
@@ -748,7 +756,11 @@ impl Owl {
                 .gap_3()
                 .text_color(rgb(DIM))
                 .child(icon(G::MailOpen, 40.))
-                .child("暂无邮件");
+                .child(if self.folder == Folder::Unread && !ids.is_empty() {
+                    "请选择一封未读邮件"
+                } else {
+                    "暂无邮件"
+                });
         };
         let m = &self.mails[i];
         let pos = ids.iter().position(|id| *id == i).unwrap_or_default();
@@ -812,7 +824,7 @@ impl Owl {
             ))
             .child(self.tool("copy", G::Copy, "复制正文", A::Copy, cx))
             .child(spacer());
-        if !compact {
+        if !compact && self.folder != Folder::Unread {
             tools = tools.child(text(format!("{} / {}", pos + 1, ids.len()), 12., DIM))
         }
         tools = tools
@@ -1080,6 +1092,17 @@ impl Owl {
     fn input_row(&self, label: &'static str, field: &Field) -> Div {
         form_row(label, FORM_LABEL, control(field).disabled(self.busy))
     }
+    fn address_row(&self, label: &'static str, field: &Field, subject: bool) -> Div {
+        let input = Styled::h(
+            Input::new(field).appearance(false).disabled(self.busy),
+            px(34.),
+        )
+        .px_2()
+        .when(subject, |el| {
+            el.text_size(px(15.)).font_weight(FontWeight::SEMIBOLD)
+        });
+        form_row(label, 58., input)
+    }
     fn compose(&self, editor: &Editor, cx: &Context<Self>) -> Div {
         v_flex()
             .size_full()
@@ -1114,17 +1137,29 @@ impl Owl {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(
-                        v_flex()
-                            .p_6()
-                            .gap_3()
-                            .child(self.sender_menu(editor, cx))
-                            .child(self.input_row("收件人", &editor.to))
-                            .child(self.input_row("抄送", &editor.cc))
-                            .child(self.input_row("主题", &editor.subject))
-                            .when(!editor.mail.files.is_empty(), |e| {
-                                e.child(self.attachments(&editor.mail.files, true, cx))
-                            })
-                            .child(self.writing(editor, cx)),
+                        v_flex().w_full().items_center().px_5().py_4().child(
+                            v_flex()
+                                .w_full()
+                                .min_w_0()
+                                .max_w(px(1040.))
+                                .gap_3()
+                                .child(
+                                    surface()
+                                        .px_4()
+                                        .py_1()
+                                        .child(self.sender_menu(editor, cx))
+                                        .child(line())
+                                        .child(self.address_row("收件人", &editor.to, false))
+                                        .child(line())
+                                        .child(self.address_row("抄送", &editor.cc, false))
+                                        .child(line())
+                                        .child(self.address_row("主题", &editor.subject, true)),
+                                )
+                                .when(!editor.mail.files.is_empty(), |e| {
+                                    e.child(self.attachments(&editor.mail.files, true, cx))
+                                })
+                                .child(self.writing(editor, cx)),
+                        ),
                     ),
             )
     }

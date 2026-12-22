@@ -241,23 +241,23 @@ impl Owl {
         if self.profiles.current().demo() {
             return form_row(
                 "发件人",
-                FORM_LABEL,
+                58.,
                 text(
                     format!("{}  ·  仅模拟发送", self.profiles.current().address()),
                     13.,
                     SUB,
                 )
-                .pl_3(),
+                .pl_2(),
             );
         }
         form_row(
             "发件人",
-            FORM_LABEL,
+            58.,
             Button::new("sender")
-                .outline()
+                .ghost()
                 .w_full()
-                .h(px(ACTION_HEIGHT))
-                .px_3()
+                .h(px(34.))
+                .px_2()
                 .disabled(self.busy)
                 .accessibility_label("选择发件邮箱")
                 .when_some(self.profiles.accounts.get(sender), |e, a| {

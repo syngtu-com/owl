@@ -2,36 +2,56 @@ use super::*;
 
 impl Owl {
     pub(in crate::ui::view) fn writer_modes(&self, r: &Rich, cx: &Context<Self>) -> Div {
+        let preview = r.preview.is_some();
         let mut modes = h_flex()
-            .gap_1()
-            .rounded_md()
-            .bg(rgb(LIST))
-            .p(px(2.))
+            .gap(px(2.))
+            .rounded(px(9.))
+            .bg(rgb(BAR))
+            .p(px(3.))
+            .ml_2()
             .flex_shrink_0();
-        for (md, label) in [(false, "富文本"), (true, "Markdown")] {
-            let active = r.doc.markdown == md;
+        for (i, label) in ["富文本", "Markdown", "预览"].into_iter().enumerate() {
+            let active = if preview {
+                i == 2
+            } else {
+                i == usize::from(r.doc.markdown)
+            };
+            let action = match i {
+                2 if preview => "返回编辑",
+                2 => "预览邮件排版",
+                1 => "切换到Markdown编辑",
+                _ => "切换到富文本编辑",
+            };
             modes = modes.child(
-                Button::new(label)
+                Button::new(("editor-mode", i))
                     .small()
                     .ghost()
-                    .h(px(26.))
-                    .px_2()
+                    .h(px(27.))
+                    .px(px(11.))
+                    .rounded(px(7.))
                     .disabled(self.busy || r.panel.is_some() || r.marked.is_some())
-                    .when(active, |b| b.bg(rgb(HOVER)))
-                    .child(text(label, 12., if active { TEXT } else { SUB }))
-                    .accessibility_label(format!("切换到{label}编辑"))
+                    .when(active, |b| b.bg(rgb(ACTIVE)))
+                    .when(i == 2, |b| b.child(icon(G::Eye, 14.)))
+                    .child(text(label, 12.5, if active { TEXT } else { SUB }))
+                    .accessibility_label(action)
+                    .tooltip(action)
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        if let Some(e) = &mut this.editor {
-                            let r = &mut e.rich;
-                            if r.doc.markdown != md {
+                        let Some(e) = &mut this.editor else { return };
+                        let r = &mut e.rich;
+                        if i == 2 && r.preview.is_none() {
+                            r.selecting = false;
+                            r.preview = Some(r.doc.formatted(0..r.doc.text.len()));
+                            r.scroll.set_offset(point(px(0.), px(0.)));
+                        } else {
+                            if i < 2 && r.doc.markdown != (i == 1) {
                                 r.switch_markdown();
-                            } else {
-                                r.preview = None;
                             }
+                            r.preview = None;
                             r.focus.focus(w, cx);
+                            r.follow.set(true);
                             w.notify_text_input_changed(&r.focus);
-                            cx.notify();
                         }
+                        cx.notify();
                     })),
             );
         }
@@ -39,41 +59,9 @@ impl Owl {
     }
 
     pub(super) fn markdown_tools(&self, r: &Rich, frozen: bool, cx: &Context<Self>) -> Div {
-        let preview = r.preview.is_some();
-        let mut tools = h_flex()
-            .flex_wrap()
-            .gap_1()
-            .child(
-                Button::new("md-preview")
-                    .small()
-                    .outline()
-                    .h(px(29.))
-                    .disabled(frozen || r.marked.is_some())
-                    .child(if preview { "返回编辑" } else { "预览" })
-                    .accessibility_label(if preview {
-                        "返回 Markdown 编辑"
-                    } else {
-                        "预览邮件排版"
-                    })
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        if let Some(e) = &mut this.editor {
-                            let r = &mut e.rich;
-                            if r.preview.take().is_some() {
-                                r.focus.focus(w, cx);
-                                r.follow.set(true);
-                            } else {
-                                r.selecting = false;
-                                r.preview = Some(r.doc.output(0..r.doc.text.len()));
-                            }
-                            cx.notify()
-                        }
-                    })),
-            )
-            .child(separator());
-        let blocked = frozen
-            || preview
-            || r.marked.is_some()
-            || r.doc.objects.range(r.doc.selection()).next().is_some();
+        let mut tools = h_flex().flex_wrap().gap(px(2.));
+        let blocked =
+            frozen || r.marked.is_some() || r.doc.objects.range(r.doc.selection()).next().is_some();
         for (label, glyph, short, before, sample, after, block) in [
             ("一级标题", None, "H1", "# ", "标题", "", true),
             ("二级标题", None, "H2", "## ", "小标题", "", true),
@@ -88,7 +76,7 @@ impl Owl {
                 "~~",
                 false,
             ),
-            ("引用", None, "❝", "> ", "引用内容", "", true),
+            ("引用", Some(G::Quote), "", "> ", "引用内容", "", true),
             ("项目符号", Some(G::List), "", "- ", "列表项", "", true),
             (
                 "编号列表",
@@ -126,7 +114,7 @@ impl Owl {
                 " | 状态 |\n| --- | --- |\n| 内容 | 待确认 |",
                 true,
             ),
-            ("行内代码", None, "<>", "`", "代码", "`", false),
+            ("行内代码", Some(G::Code), "", "`", "代码", "`", false),
             (
                 "代码块",
                 Some(G::CodeXml),
@@ -138,6 +126,9 @@ impl Owl {
             ),
             ("分割线", None, "—", "\n---\n", "", "", true),
         ] {
+            if matches!(label, "引用" | "插入链接" | "行内代码") {
+                tools = tools.child(separator());
+            }
             let button = if let Some(g) = glyph {
                 tool(label, g, blocked, false)
             } else {

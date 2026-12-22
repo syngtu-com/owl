@@ -87,6 +87,7 @@ struct Piece {
 pub(in crate::ui) struct TextBlock {
     owner: Entity<Owl>,
     pieces: Vec<Piece>,
+    source: bool,
     align: Align,
     start: usize,
     end: usize,
@@ -156,6 +157,7 @@ impl TextBlock {
         Self {
             owner,
             pieces,
+            source: doc.markdown,
             align,
             start: range.start,
             end: range.end,
@@ -204,7 +206,7 @@ impl TextBlock {
                 len: part.value.len(),
                 font,
                 color: rgb(f.color).into(),
-                background_color: None,
+                background_color: f.background.map(|c| rgb(c).into()),
                 underline: f.underline.then(|| UnderlineStyle {
                     thickness: px(1.),
                     ..Default::default()
@@ -255,7 +257,11 @@ impl TextBlock {
                 };
                 let bounds = Bounds::new(point(x, px(0.)), size(line.width, px(0.)));
                 x += line.width;
-                h = h.max(px(f.size as f32 * 1.55));
+                h = h.max(px(if self.source {
+                    25.
+                } else {
+                    typeset::leading(f.size) as f32
+                }));
                 lines.push(Fragment {
                     bounds,
                     line,

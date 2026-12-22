@@ -136,8 +136,10 @@ fn group(kind: Block, s: &LayoutStyle) -> Div {
         };
     }
     match kind {
-        Block::Paragraph => view = view.py_1(),
-        Block::Quote => view = view.border_l_2().border_color(rgb(0xb1b8c4)).pl_3().my_1(),
+        Block::Paragraph if s.line_height == 0 => view = view.py_1(),
+        Block::Quote if s.left_accent.is_none() => {
+            view = view.border_l_2().border_color(rgb(0xb1b8c4)).pl_3().my_1()
+        }
         Block::List => view = view.pl_4(),
         Block::Cell(_) if s.padding == [0; 4] => view = view.p_1(),
         _ => {}
@@ -148,6 +150,12 @@ fn group(kind: Block, s: &LayoutStyle) -> Div {
     }
     view.when_some(s.background, |v, c| v.bg(rgb(c)))
         .when_some(s.border, |v, c| v.border_1().border_color(rgb(c)))
+        .when_some(s.left_accent, |v, c| {
+            v.border_l(px(3.)).border_color(rgb(c))
+        })
+        .when(kind == Block::Table && s.radius > 0, |v| {
+            v.overflow_hidden()
+        })
         .when(s.radius > 0, |v| v.rounded(px(s.radius as f32)))
         .when(s.align == Align::Center && kind != Block::Row, |v| {
             v.items_center()
@@ -231,7 +239,14 @@ fn render_nodes(
                         h_flex()
                             .items_start()
                             .w_full()
-                            .child(text(mark, 15., 0x202124).w(px(32.)).text_right().pr_2())
+                            .py(px(2.))
+                            .child(
+                                text(mark, 15., 0x536887)
+                                    .line_height(px(26.))
+                                    .w(px(32.))
+                                    .text_right()
+                                    .pr_2(),
+                            )
                             .child(line),
                     );
                     continue;
@@ -478,8 +493,9 @@ impl Owl {
                     .overflow_hidden()
                     .bg(rgb(0xffffff))
                     .text_color(rgb(0x202124))
-                    .rounded(px(9.))
-                    .p_3();
+                    .rounded(px(10.))
+                    .px(relative(0.05))
+                    .py(px(22.));
                 area.child(render_nodes(
                     nodes,
                     &LayoutStyle::default(),

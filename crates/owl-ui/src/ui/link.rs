@@ -166,6 +166,10 @@ pub(super) enum LinkAction {
     Save,
 }
 
+pub(super) fn mark_opened(mail: &mut Mail) -> Option<Operation> {
+    std::mem::take(&mut mail.unread).then_some(Operation::Seen(true))
+}
+
 /// 本机更新和联动由同一个动作产生，避免把星标或移动误记为已读。
 pub(super) fn apply_manual(m: &mut Mail, action: Action) -> Option<Operation> {
     Some(match action {
@@ -195,6 +199,30 @@ pub(super) fn apply_manual(m: &mut Mail, action: Action) -> Option<Operation> {
 #[cfg(test)]
 mod tests {
     use super::{Action, Folder, Mail, Operation, apply_manual};
+    #[test]
+    fn reading_in_unread_keeps_only_current_row_and_writes_once() {
+        use super::{list_matches, mark_opened};
+        let mut mail = Mail {
+            unread: true,
+            folder: Folder::Inbox,
+            ..Default::default()
+        };
+        assert!(list_matches(Folder::Unread, &mail, false));
+        assert_eq!(mark_opened(&mut mail), Some(Operation::Seen(true)));
+        assert!(!Folder::Unread.matches(&mail));
+        assert!(list_matches(Folder::Unread, &mail, true));
+        assert!(!list_matches(Folder::Unread, &mail, false));
+        assert_eq!(mark_opened(&mut mail), None);
+        assert_eq!(
+            apply_manual(&mut mail, Action::Mark),
+            Some(Operation::Seen(false))
+        );
+        assert!(Folder::Unread.matches(&mail));
+        for folder in [Folder::Trash, Folder::Spam] {
+            mail.folder = folder;
+            assert!(!list_matches(Folder::Unread, &mail, true));
+        }
+    }
     #[test]
     fn toolbar_toggles_target_the_matching_provider_operation() {
         let mut m = Mail {

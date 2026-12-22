@@ -294,6 +294,13 @@ pub struct Owl {
     cancel_sync: Option<Arc<AtomicBool>>,
     list_scroll: ScrollHandle,
 }
+// 已读邮件只在它仍是当前阅读对象时保留这一行，真实未读统计和四象限仍按 Folder::matches。
+fn list_matches(folder: Folder, mail: &Mail, current: bool) -> bool {
+    folder.matches(mail)
+        || (folder == Folder::Unread
+            && current
+            && !matches!(mail.folder, Folder::Trash | Folder::Spam))
+}
 impl Owl {
     pub fn new(
         app: owl_app::Application,
@@ -407,7 +414,13 @@ impl Owl {
             .mails
             .iter()
             .enumerate()
-            .filter(|(_, m)| self.folder.matches(m) && m.contains(&self.query))
+            .filter(|(i, m)| {
+                list_matches(
+                    self.folder,
+                    m,
+                    !self.planner.mail_board && self.selected == Some(*i),
+                ) && m.contains(&self.query)
+            })
             .map(|(i, _)| i)
             .collect();
         ids.sort_by_key(|i| std::cmp::Reverse(self.mails[*i].time));
@@ -418,7 +431,12 @@ impl Owl {
     }
     fn first(&mut self) {
         self.checked = None;
-        self.selected = self.visible().first().copied();
+        // 智能未读箱只在明确打开邮件后标记。切换邮箱、筛选、排序不代替用户阅读。
+        self.selected = if self.folder == Folder::Unread {
+            None
+        } else {
+            self.visible().first().copied()
+        };
         self.list_scroll.set_offset(point(px(0.), px(0.)));
     }
     fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
@@ -757,9 +775,8 @@ impl Owl {
     }
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
         self.selected = Some(i);
-        if self.mails[i].unread && self.folder != Folder::Unread {
-            self.mails[i].unread = false;
-            self.persist_action(i, owl_app::link::Operation::Seen(true), cx)
+        if let Some(op) = link::mark_opened(&mut self.mails[i]) {
+            self.persist_action(i, op, cx);
         }
     }
     fn act(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
@@ -1010,7 +1027,12 @@ impl Owl {
             }
             Select(i) => {
                 self.focus.focus(w, cx);
-                self.select(i, cx)
+                self.select(i, cx);
+                if self.folder == self::Folder::Unread
+                    && let Some(row) = self.visible().iter().position(|id| *id == i)
+                {
+                    self.list_scroll.scroll_to_item(row);
+                }
             }
             Move(delta) => {
                 let ids = self.visible();
@@ -1018,7 +1040,10 @@ impl Owl {
                     let next = pos.saturating_add_signed(delta);
                     if let Some(i) = ids.get(next) {
                         self.select(*i, cx);
-                        self.list_scroll.scroll_to_item(next)
+                        // 切换后上一封已读邮件已从筛选结果移除，重新查找当前行。
+                        if let Some(row) = self.visible().iter().position(|id| id == i) {
+                            self.list_scroll.scroll_to_item(row);
+                        }
                     }
                 }
             }
@@ -1108,7 +1133,8 @@ impl Owl {
                             return;
                         };
                         self.persist_action(i, op, cx);
-                        if !self.folder.matches(&self.mails[i]) {
+                        if !list_matches(self.folder, &self.mails[i], matches!(action, Star | Mark))
+                        {
                             self.first()
                         }
                     }

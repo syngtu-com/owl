@@ -90,7 +90,9 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align)
                     span(html, run)?;
                 }
             }
-            Node::Divider => html.push_str("<hr>"),
+            Node::Divider => {
+                html.push_str(r#"<hr style="border:0;border-top:1px solid #dce3ee;margin:14px 0">"#)
+            }
             Node::Group(block, style, children) => {
                 let tag = match block {
                     Block::Table => "table",
@@ -128,7 +130,14 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align)
                     " style=\"text-align:{align};padding:{t}px {r}px {b}px {l}px;max-width:100%;"
                 )?;
                 if *block == Block::Table {
-                    html.push_str("border-collapse:collapse;");
+                    if style.radius > 0 {
+                        html.push_str("border-collapse:separate;border-spacing:0;overflow:hidden;table-layout:fixed;");
+                    } else {
+                        html.push_str("border-collapse:collapse;");
+                    }
+                }
+                if let Some(c) = style.left_accent {
+                    write!(html, "margin:0;border-left:3px solid #{c:06x};")?;
                 }
                 if let Some(bg) = style.background {
                     write!(html, "background-color:#{bg:06x};")?;
@@ -194,10 +203,11 @@ pub(super) fn parts(m: &Mail) -> Result<MultiPart> {
     let mut parts;
     if let Some(Body::Html(nodes)) = m.reading.as_deref() {
         let mut html = String::from(
-            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"background-color:#ffffff;color:#202124;white-space:pre-wrap;\">",
+            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"background-color:#ffffff;color:#202124;white-space:pre-wrap;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere;\">",
         );
+        html.push_str(r#"<div style="max-width:780px;margin:0 auto;padding:16px 4%;">"#);
         render(&mut html, nodes, &mut images, Align::Left)?;
-        html.push_str("</body></html>");
+        html.push_str("</div></body></html>");
         let alternatives = MultiPart::alternative().singlepart(plain);
         let rich = SinglePart::html(html);
         parts = MultiPart::mixed().multipart(if images.is_empty() {
@@ -385,6 +395,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn preview_styles_are_inlined_for_email_clients() {
+        let m = draft(vec![
+            Node::Group(
+                Block::Quote,
+                Style {
+                    left_accent: Some(0x3667b3),
+                    background: Some(0xf0f5fc),
+                    ..Default::default()
+                },
+                vec![],
+            ),
+            Node::Group(
+                Block::Table,
+                Style {
+                    radius: 8,
+                    ..Default::default()
+                },
+                vec![],
+            ),
+        ]);
+        let bytes = build(&m).unwrap().formatted();
+        let parsed = MessageParser::default().parse(&bytes).unwrap();
+        let html = parsed.body_html(0).unwrap();
+        for rule in [
+            "max-width:780px",
+            "border-left:3px solid #3667b3",
+            "background-color:#f0f5fc",
+            "border-radius:8px",
+            "table-layout:fixed",
+        ] {
+            assert!(html.contains(rule), "{html}");
+        }
+    }
     #[test]
     fn markdown_source_only_travels_as_an_explicit_attachment() {
         use std::sync::Arc;

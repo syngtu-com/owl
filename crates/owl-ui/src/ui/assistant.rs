@@ -1593,8 +1593,10 @@ fn refresh_selection(
     mail: &Mail,
     query: &str,
 ) -> bool {
-    let matches = folder.matches(mail) && mail.contains(query);
-    (selected.is_none() && matches) || (selected == Some(index) && !matches)
+    let matches =
+        super::list_matches(folder, mail, selected == Some(index)) && mail.contains(query);
+    (folder != Folder::Unread && selected.is_none() && matches)
+        || (selected == Some(index) && !matches)
 }
 
 #[cfg(test)]

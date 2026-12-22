@@ -5,8 +5,8 @@ use model::reading::{Family, web_link};
 
 fn code(mut font: Font) -> Font {
     font.family = Some(Family::Mono);
-    font.background = Some(0xeff2f6);
-    font.color = 0x354864;
+    font.background = Some(0xeff3fa);
+    font.color = 0x37568c;
     font
 }
 
@@ -126,7 +126,15 @@ impl Renderer<'_> {
                             body.splice(0..0, first);
                         }
                         if let Some(checked) = item.checked {
-                            let mark = run(if checked { "☑ " } else { "☐ " }, f, None);
+                            let mark = run(
+                                if checked { "☑ " } else { "☐ " },
+                                Font {
+                                    color: if checked { 0x217957 } else { 0x64748b },
+                                    size: 16,
+                                    ..f
+                                },
+                                None,
+                            );
                             if let Some(Node::Line(runs)) = body.first_mut() {
                                 runs.insert(0, mark);
                             } else {
@@ -138,7 +146,12 @@ impl Renderer<'_> {
                         } else {
                             0
                         };
-                        items.push(Node::Group(Block::ListItem(number), Style::default(), body));
+                        let block = if item.checked.is_some() {
+                            Block::Paragraph
+                        } else {
+                            Block::ListItem(number)
+                        };
+                        items.push(Node::Group(block, Style::default(), body));
                     }
                     // 不把相邻的独立列表拼成连续编号。
                     Node::Group(Block::Section, style, items)
@@ -417,7 +430,7 @@ impl Document {
             return Self::as_source(&self.nodes(0..self.text.len()));
         }
         let mut nodes = vec![];
-        for node in self.output(0..self.text.len()) {
+        for node in self.formatted(0..self.text.len()) {
             match node {
                 Node::Group(Block::Paragraph | Block::ListItem(_),_,_) => nodes.push(node),
                 Node::Group(Block::Section,_,items)
@@ -479,6 +492,41 @@ mod tests {
         };
         doc.replace(0..0, value);
         doc
+    }
+
+    #[test]
+    fn rich_and_markdown_use_the_same_table_style_and_readable_code() {
+        let doc = source(
+            "| 项目 | 状态 |\n| --- | --- |\n| 展览 | 已确认 |\n\n> 说明\n\n```\nlet a = 1;\n```",
+        );
+        let md = doc.formatted(0..doc.text.len());
+        let rich = doc.converted();
+        let formatted = rich.formatted(0..rich.text.len());
+        for nodes in [&md, &formatted] {
+            let Node::Group(Block::Paragraph, outer, table) = &nodes[0] else {
+                panic!()
+            };
+            assert_eq!(outer.padding, [4, 0, 10, 0]);
+            let Node::Group(Block::Table, s, rows) = &table[0] else {
+                panic!()
+            };
+            assert!(s.radius > 0);
+            let Node::Group(Block::Row, _, cells) = &rows[0] else {
+                panic!()
+            };
+            assert!(
+                matches!(&cells[0],Node::Group(Block::Cell(_),st,_) if st.border.is_none() && st.background.is_some())
+            );
+        }
+        let Node::Group(Block::Section, _, quote) = &md[1] else {
+            panic!()
+        };
+        assert!(matches!(&quote[0],Node::Group(Block::Quote,st,_) if st.left_accent.is_some()));
+        let Node::Group(Block::Section, s, code) = &md[2] else {
+            panic!()
+        };
+        assert!(s.background.unwrap() < 0x404040);
+        assert!(matches!(&code[0],Node::Line(runs) if runs[0].font.color>0xcccccc));
     }
 
     #[test]

@@ -153,7 +153,15 @@ impl Rich {
                     } else {
                         r
                     };
+                    let reset_title = key == "enter"
+                        && !d.markdown
+                        && pos == end()
+                        && d.typing.bold
+                        && matches!(d.typing.size, 28 | 24 | 21);
                     self.checkpoint();
+                    if reset_title {
+                        self.doc.typing = Font::default();
+                    }
                     self.doc
                         .replace(range, if key == "enter" { "\n" } else { "" });
                 }

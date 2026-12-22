@@ -97,7 +97,7 @@ impl Owl {
                                         this.mails.push(m);
                                     }
                                 }
-                                if this.selected.is_none() {
+                                if this.selected.is_none() && this.folder != Folder::Unread {
                                     this.first()
                                 }
                             }

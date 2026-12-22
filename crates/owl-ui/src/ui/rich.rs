@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, ops::Range};
 mod input;
 mod md;
 mod paper;
+pub(super) mod typeset;
 pub(super) use paper::TextBlock;
 
 pub(super) enum Panel {
@@ -43,6 +44,7 @@ pub(super) struct Rich {
     pub focus: FocusHandle,
     pub doc: Document,
     pub preview: Option<Vec<Node>>,
+    pub narrow_preview: bool,
     pub attach_source: bool,
     alternate: Option<Document>,
     pub panel: Option<Panel>,
@@ -92,14 +94,16 @@ pub(super) fn table(rows: Vec<Vec<String>>) -> Node {
             Node::Group(Block::Row, Style::default(), cells)
         })
         .collect();
-    Node::Group(
+    let mut node = Node::Group(
         Block::Table,
         Style {
             width: Some(Width::Percent(100)),
             ..Default::default()
         },
         rows,
-    )
+    );
+    typeset::arrange(std::slice::from_mut(&mut node));
+    node
 }
 
 fn plain(nodes: &[Node]) -> String {
@@ -280,7 +284,10 @@ impl Document {
                         }
                     }
                 }
-                _ => self.object(self.selection(), n.clone()),
+                _ => {
+                    self.typing = Font::default();
+                    self.object(self.selection(), n.clone());
+                }
             }
         }
     }
@@ -307,6 +314,9 @@ impl Document {
             } else {
                 doc.append(std::slice::from_ref(n));
             }
+        }
+        for node in doc.objects.values_mut() {
+            typeset::arrange(std::slice::from_mut(node));
         }
         doc.select(0, false);
         doc
@@ -389,6 +399,11 @@ impl Document {
             ));
             start = end + 1;
         }
+        nodes
+    }
+    pub fn formatted(&self, selection: Range<usize>) -> Vec<Node> {
+        let mut nodes = self.output(selection);
+        typeset::body(&mut nodes);
         nodes
     }
     pub fn selected_text(&self) -> String {
@@ -474,6 +489,7 @@ impl Rich {
             focus: cx.focus_handle(),
             doc,
             preview: None,
+            narrow_preview: false,
             attach_source,
             alternate: None,
             panel: None,
@@ -520,7 +536,11 @@ impl Rich {
     }
     pub fn format(&mut self, change: impl Fn(&mut Font), w: &mut Window, cx: &mut Context<Owl>) {
         self.checkpoint();
-        let r = self.doc.selection();
+        self.apply_format(self.doc.selection(), change);
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+    fn apply_format(&mut self, r: Range<usize>, change: impl Fn(&mut Font)) {
         if r.is_empty() {
             change(&mut self.doc.typing);
         } else {
@@ -537,6 +557,26 @@ impl Rich {
                 }
             }
         }
+    }
+    pub fn heading(&mut self, size: u8, w: &mut Window, cx: &mut Context<Owl>) {
+        let range = self.doc.selection();
+        self.checkpoint();
+        let start = self.doc.text[..range.start]
+            .rfind('\n')
+            .map_or(0, |i| i + 1);
+        let end = if !range.is_empty() && self.doc.text[..range.end].ends_with('\n') {
+            range.end - 1
+        } else {
+            self.doc.text[range.end..]
+                .find('\n')
+                .map_or(self.doc.text.len(), |i| i + range.end)
+        };
+        let set = |font: &mut Font| {
+            font.size = size;
+            font.bold = size > 15;
+        };
+        self.apply_format(start..end, set);
+        set(&mut self.doc.typing);
         self.focus.focus(w, cx);
         cx.notify();
     }
@@ -597,7 +637,7 @@ impl Rich {
         let mut nodes = if self.doc.text.is_empty() {
             vec![]
         } else {
-            self.doc.output(0..self.doc.text.len())
+            self.doc.formatted(0..self.doc.text.len())
         };
         nodes.extend(self.quote.clone());
         collect(&mut nodes, &self.images, &mut m.files);
@@ -628,7 +668,7 @@ impl Rich {
         if range.is_empty() {
             range = 0..self.doc.text.len();
         }
-        let mut nodes = self.doc.output(range);
+        let mut nodes = self.doc.formatted(range);
         let mut files = vec![];
         collect(&mut nodes, &self.images, &mut files);
         crate::store::stationery::Content {

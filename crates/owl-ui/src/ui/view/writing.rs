@@ -10,6 +10,7 @@ use rich::{Panel, Rich};
 
 #[derive(Clone, Copy)]
 enum Format {
+    Heading(u8),
     Family(Option<Family>),
     Size(u8),
     Color(u32),
@@ -22,6 +23,10 @@ enum Format {
 impl Format {
     fn apply(self, f: &mut Font) {
         match self {
+            Self::Heading(size) => {
+                f.size = size;
+                f.bold = size > 15;
+            }
             Self::Family(v) => f.family = v,
             Self::Size(v) => f.size = v,
             Self::Color(v) => f.color = v,
@@ -47,18 +52,40 @@ fn menu(
         .h(px(29.))
         .disabled(disabled)
         .accessibility_label(label.clone())
-        .child(label)
+        .child(label.clone())
         .child(icon(G::ChevronDown, 12.))
         .dropdown_menu(move |mut menu, _, _| {
+            menu = menu.check_side(Side::Right);
             for &(name, op) in &items {
                 let weak = weak.clone();
-                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, w, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if let Some(e) = &mut this.editor {
-                            e.rich.format(|f| op.apply(f), w, cx);
-                        }
-                    });
-                }));
+                let item = if let Format::Heading(size) = op {
+                    PopupMenuItem::element(move |_, _| {
+                        text(
+                            name,
+                            if size == 15 { 13. } else { size as f32 * 0.72 },
+                            TEXT,
+                        )
+                        .when(size > 15, |t| t.font_weight(FontWeight::SEMIBOLD))
+                        .py_1()
+                        .min_w(px(86.))
+                    })
+                } else {
+                    PopupMenuItem::new(name)
+                };
+                menu = menu.item(
+                    item.checked(name == label.trim_end_matches(" px"))
+                        .on_click(move |_, w, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                if let Some(e) = &mut this.editor {
+                                    if let Format::Heading(size) = op {
+                                        e.rich.heading(size, w, cx)
+                                    } else {
+                                        e.rich.format(|f| op.apply(f), w, cx);
+                                    }
+                                }
+                            });
+                        }),
+                );
             }
             menu
         })
@@ -298,9 +325,24 @@ impl Owl {
             .iter()
             .find(|(_, v)| *v == f.family)
             .map_or("默认字体", |(s, _)| *s);
+        let heading = match (f.bold, f.size) {
+            (true, 28) => "标题 1",
+            (true, 24) => "标题 2",
+            (true, 21) => "标题 3",
+            _ => "正文",
+        };
         let mut tools = h_flex()
             .flex_wrap()
-            .gap_1()
+            .gap(px(2.))
+            .child(menu(
+                "heading",
+                heading.into(),
+                [("正文", 15), ("标题 1", 28), ("标题 2", 24), ("标题 3", 21)]
+                    .map(|(name, size)| (name, Format::Heading(size)))
+                    .to_vec(),
+                frozen,
+                cx,
+            ))
             .child(menu(
                 "font",
                 family.into(),
@@ -326,7 +368,8 @@ impl Owl {
                 .to_vec(),
                 frozen,
                 cx,
-            ));
+            ))
+            .child(separator());
         for (name, g, op, active) in [
             ("加粗", G::Bold, Format::Bold, f.bold),
             ("斜体", G::Italic, Format::Italic, f.italic),
@@ -342,45 +385,68 @@ impl Owl {
                 },
             )));
         }
-        for (i, (label, color)) in [
-            ("墨黑", 0x202124),
-            ("灰色", 0x667085),
-            ("红色", 0xc93737),
-            ("橙色", 0xc25a08),
-            ("绿色", 0x12805b),
-            ("蓝色", 0x1565c0),
-            ("紫色", 0x7c3cb8),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            tools = tools.child(
-                Button::new(("ink", i))
-                    .small()
-                    .ghost()
-                    .w(px(19.))
-                    .h(px(26.))
-                    .p_0()
-                    .tooltip(label)
-                    .disabled(frozen)
-                    .child(
-                        div()
-                            .size(px(15.))
-                            .rounded_full()
-                            .bg(rgb(color))
-                            .border_1()
-                            .border_color(rgb(if color == f.color { TEXT } else { 0x818187 })),
-                    )
-                    .when(!frozen, |d| {
-                        d.on_click(cx.listener(move |this, _, w, cx| {
-                            if let Some(e) = &mut this.editor {
-                                e.rich.format(|f| Format::Color(color).apply(f), w, cx);
-                            }
-                        }))
-                    })
-                    .accessibility_label(label),
-            );
-        }
+        let weak = cx.weak_entity();
+        tools = tools.child(
+            Button::new("font-color")
+                .small()
+                .ghost()
+                .h(px(29.))
+                .px_2()
+                .disabled(frozen)
+                .accessibility_label("文字颜色")
+                .tooltip("文字颜色")
+                .child(
+                    div()
+                        .size(px(15.))
+                        .bg(rgb(f.color))
+                        .border_1()
+                        .border_color(rgb(0x979ba6))
+                        .rounded_full(),
+                )
+                .child(icon(G::ChevronDown, 12.))
+                .dropdown_menu(move |mut menu, _, _| {
+                    menu = menu.min_w(px(120.)).check_side(Side::Right);
+                    for (label, color) in [
+                        ("墨黑", 0x202124),
+                        ("灰色", 0x667085),
+                        ("红色", 0xc93737),
+                        ("橙色", 0xc25a08),
+                        ("绿色", 0x12805b),
+                        ("蓝色", 0x1565c0),
+                        ("紫色", 0x7c3cb8),
+                    ] {
+                        let weak = weak.clone();
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, _| {
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .size(px(14.))
+                                            .rounded_full()
+                                            .bg(rgb(color))
+                                            .border_1()
+                                            .border_color(rgb(0x858992)),
+                                    )
+                                    .child(text(label, 13., TEXT))
+                            })
+                            .checked(color == f.color)
+                            .on_click(move |_, w, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    if let Some(e) = &mut this.editor {
+                                        e.rich.format(
+                                            |font| Format::Color(color).apply(font),
+                                            w,
+                                            cx,
+                                        );
+                                    }
+                                });
+                            }),
+                        );
+                    }
+                    menu
+                }),
+        );
         let para = r.doc.para(r.doc.row(range.start));
         tools = tools.child(separator());
         for (name, g, align, list) in [
@@ -422,30 +488,31 @@ impl Owl {
     pub(super) fn writing(&self, e: &Editor, cx: &Context<Self>) -> Div {
         let r = &e.rich;
         let frozen = self.busy || r.panel.is_some();
+        if let Some(nodes) = &r.preview {
+            return self.mail_preview(r, nodes, cx);
+        }
         let mut tools = if r.doc.markdown {
             self.markdown_tools(r, frozen, cx)
         } else {
             self.rich_tools(r, frozen, cx)
         };
-        let frozen = frozen || r.preview.is_some();
         tools = tools
             .child(
                 tool("插入图片", G::Image, frozen, false)
                     .on_click(cx.listener(|this, _, w, cx| this.attach(true, w, cx))),
             )
             .child(spacer());
+        let mut library = h_flex().gap_1().flex_shrink_0();
         for (label, g, sig) in [
             ("签名", G::Signature, true),
             ("模板", G::LayoutTemplate, false),
         ] {
-            tools = tools.child(
+            library = library.child(
                 Button::new(label)
                     .small()
                     .ghost()
                     .disabled(
-                        self.busy
-                            || r.preview.is_some()
-                            || matches!(r.panel, Some(Panel::Table(_) | Panel::Link(..))),
+                        self.busy || matches!(r.panel, Some(Panel::Table(_) | Panel::Link(..))),
                     )
                     .accessibility_label(label)
                     .child(icon(g, 15.))
@@ -454,7 +521,8 @@ impl Owl {
                     .on_click(cx.listener(move |this, _, w, cx| this.open_library(sig, w, cx))),
             );
         }
-        let mut area = v_flex().gap_2().child(tools);
+        tools = tools.child(library);
+        let mut area = v_flex().gap_2().child(toolbar(tools));
         if let Some(panel) = &r.panel {
             area = area.child(match panel {
                 Panel::Library(sig, name, delete) => self.library_panel(e, *sig, name, *delete, cx),
@@ -485,37 +553,111 @@ impl Owl {
                     ),
             );
         }
-        if r.doc.markdown {
-            let note = if r.doc.text.len() > 128 * 1024 {
-                "长文本可能按原文发送，请先预览。"
-            } else if r.attach_source {
+        if r.doc.markdown
+            && (r.attach_source || !r.doc.objects.is_empty() || r.doc.text.len() > 128 * 1024)
+        {
+            let note = if r.attach_source {
                 "将附带 message.md 源码，包含原文中的链接和标记。内嵌对象以文字表示，不含独立原信引用。"
-            } else if !r.doc.objects.is_empty() {
-                "图片及特殊排版作为独立内容保留。切回富文本可调整原有排版。"
+            } else if r.doc.text.len() > 128 * 1024 {
+                "长文本可能按原文发送，请先预览。"
             } else {
-                "发送排版后的 HTML 和纯文本。外部图片不会加载，请直接粘贴图片。"
+                "图片及特殊排版作为独立内容保留。切回富文本可调整原有排版。"
             };
-            area = area.child(text(note, 12., SUB));
-        }
-        if let Some(nodes) = &r.preview {
-            let mut page = v_flex()
-                .min_h(px(320.))
-                .w_full()
-                .min_w_0()
-                .p_5()
-                .rounded(px(10.))
-                .bg(rgb(0xffffff))
-                .text_color(rgb(0x202124))
-                .overflow_hidden()
-                .child(static_nodes(nodes, &r.pictures));
-            if let Some(q) = &r.quote {
-                page = page.child(static_nodes(std::slice::from_ref(q), &r.pictures));
-            }
-            return area.child(page);
+            area = area.child(text(note, 12., SUB).px_2());
         }
         area.child(self.paper(r, frozen, cx))
     }
+
+    fn mail_preview(&self, r: &Rich, nodes: &[Node], cx: &Context<Self>) -> Div {
+        let mut bar = h_flex()
+            .w_full()
+            .gap_1()
+            .child(icon(G::Eye, 15.).text_color(rgb(DIM)))
+            .child(text("邮件预览", 13., TEXT))
+            .child(spacer());
+        if r.doc.markdown && r.attach_source {
+            bar = bar
+                .child(icon(G::Paperclip, 14.))
+                .child(text("message.md", 12., SUB))
+                .child(separator());
+        }
+        for (label, g, narrow) in [("桌面", G::Monitor, false), ("手机", G::Smartphone, true)] {
+            bar = bar.child(
+                Button::new(label)
+                    .small()
+                    .ghost()
+                    .h(px(29.))
+                    .px_2()
+                    .when(narrow == r.narrow_preview, |b| b.bg(rgb(ACTIVE)))
+                    .accessibility_label(format!("{label}宽度预览"))
+                    .child(icon(g, 15.))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(e) = &mut this.editor {
+                            e.rich.narrow_preview = narrow;
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        bar = bar.child(separator()).child(
+            Button::new("back-edit")
+                .small()
+                .ghost()
+                .child(icon(G::PencilLine, 14.))
+                .child("返回编辑")
+                .accessibility_label("返回编辑")
+                .on_click(cx.listener(|this, _, w, cx| {
+                    if let Some(e) = &mut this.editor {
+                        e.rich.preview = None;
+                        e.rich.focus.focus(w, cx);
+                        e.rich.follow.set(true);
+                        cx.notify();
+                    }
+                })),
+        );
+        let mut content = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(px(rich::typeset::COLUMN))
+            .min_h(px(400.))
+            .child(static_nodes(nodes, &r.pictures));
+        if let Some(q) = &r.quote {
+            content = content.child(static_nodes(std::slice::from_ref(q), &r.pictures));
+        }
+        v_flex().w_full().gap_2().child(toolbar(bar)).child(
+            v_flex()
+                .w_full()
+                .items_center()
+                .child(sheet(r.narrow_preview).child(content)),
+        )
+    }
 }
+
+fn toolbar(bar: Div) -> Div {
+    bar.w_full()
+        .min_w_0()
+        .rounded(px(10.))
+        .px_2()
+        .py(px(7.))
+        .bg(rgb(SIDE))
+        .border_1()
+        .border_color(rgb(EDGE))
+}
+fn sheet(narrow: bool) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .px(px(32.))
+        .py(px(34.))
+        .when(narrow, |p| p.max_w(px(390.)).px(px(20.)).py(px(24.)))
+        .rounded(px(11.))
+        .bg(rgb(0xffffff))
+        .text_color(rgb(0x202124))
+        .overflow_hidden()
+}
+
 fn separator() -> Div {
     div().h(px(17.)).w(px(1.)).mx_1().bg(rgb(EDGE))
 }
@@ -551,7 +693,6 @@ impl Owl {
         let mut frame = div()
             .relative()
             .flex_shrink_0()
-            .my_1()
             .max_w_full()
             .rounded_sm()
             .border_1()
@@ -692,7 +833,12 @@ impl Owl {
         let doc = &r.doc;
         r.layout.clear();
         let mut body = v_flex()
-            .min_h(px(320.))
+            .min_h(px(400.))
+            .max_w(px(if doc.markdown {
+                916.
+            } else {
+                rich::typeset::COLUMN
+            }))
             .w_full()
             .min_w_0()
             .cursor(CursorStyle::IBeam)
@@ -712,9 +858,31 @@ impl Owl {
             );
         let mut start = 0;
         let mut count = 0;
+        let cursor_row = doc.row(doc.cursor);
         for (i, s) in doc.text.split('\n').enumerate() {
             let end = start + s.len();
             let para = doc.para(i);
+            let spacing = if doc.markdown {
+                None
+            } else {
+                let object = doc
+                    .objects
+                    .get(&start)
+                    .filter(|_| s == "\u{fffc}" && para.list == rich::List::None);
+                Some(
+                    object
+                        .and_then(rich::typeset::object_spacing)
+                        .unwrap_or_else(|| {
+                            let size = doc
+                                .styles(start..end)
+                                .iter()
+                                .map(|(_, f)| f.size)
+                                .max()
+                                .unwrap_or(15);
+                            rich::typeset::spacing(size, i == 0, para.list != rich::List::None)
+                        }),
+                )
+            };
             let mut inner = v_flex()
                 .min_w_0()
                 .flex_1()
@@ -748,6 +916,26 @@ impl Owl {
                 ));
             }
             let mut row = h_flex().w_full().min_w_0().items_start().flex_shrink_0();
+            if let Some((top, bottom)) = spacing {
+                row = row.pt(px(top as f32)).pb(px(bottom as f32));
+            } else {
+                let active = cursor_row == i;
+                row = row.child(
+                    text(
+                        (i + 1).to_string(),
+                        12.,
+                        if active { 0x3264aa } else { 0x8794a7 },
+                    )
+                    .w(px(35.))
+                    .flex_shrink_0()
+                    .pr_3()
+                    .text_right()
+                    .line_height(px(25.))
+                    .border_r_1()
+                    .border_color(rgb(0xe4e9ef))
+                    .mr_4(),
+                );
+            }
             if para.list != rich::List::Number {
                 count = 0;
             }
@@ -759,24 +947,17 @@ impl Owl {
                     format!("{count}.")
                 };
                 row = row.child(
-                    text(mark, 15., 0x39465b)
+                    text(mark, 15., 0x536887)
                         .w(px(33.))
                         .pr_2()
                         .text_right()
-                        .line_height(px(23.)),
+                        .line_height(px(26.)),
                 );
             }
             body = body.child(row.child(inner));
             start = end + 1;
         }
-        let mut page = v_flex()
-            .w_full()
-            .min_w_0()
-            .p_5()
-            .rounded(px(10.))
-            .bg(rgb(0xffffff))
-            .text_color(rgb(0x202124))
-            .overflow_hidden();
+        let mut page = sheet(false);
         if !frozen {
             body = body
                 .on_mouse_down(
@@ -882,7 +1063,9 @@ impl Owl {
         }
         page = page.child(body);
         if let Some(q) = &r.quote {
-            page = page.child(static_nodes(std::slice::from_ref(q), &r.pictures));
+            page = page.child(
+                static_nodes(std::slice::from_ref(q), &r.pictures).max_w(px(rich::typeset::COLUMN)),
+            );
         }
         page
     }

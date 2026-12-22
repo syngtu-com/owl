@@ -395,6 +395,28 @@ mod tests {
     }
 
     #[test]
+    fn reading_persists_across_restart_without_writeback() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mail.sqlite");
+        let (db, _, letters) = Store::open(&path)?;
+        let mut opened = letters.into_iter().find(|m| m.unread).unwrap();
+        opened.unread = false;
+        assert!(
+            !db.save_action(&Account::default(), &opened, Operation::Seen(true))
+                .blocking_recv()??
+        );
+        drop(db);
+        let (db, _, restored) = Store::open(&path)?;
+        assert!(!restored.iter().find(|m| m.id == opened.id).unwrap().unread);
+        assert!(
+            db.next_action(Account::default(), 0)
+                .blocking_recv()??
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn only_authorized_changes_on_downloaded_mail_are_queued() -> Result<()> {
         let (db, _, demo) = Store::open(Path::new(":memory:"))?;
         let a = account("first");
