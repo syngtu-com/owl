@@ -31,6 +31,6 @@ pub(crate) fn window_appearance_from_native(appearance: Option<&NSAppearance>) -
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
-    static NSAppearanceNameAqua: *mut AnyObject;
-    static NSAppearanceNameDarkAqua: *mut AnyObject;
+    pub static NSAppearanceNameAqua: *mut AnyObject;
+    pub static NSAppearanceNameDarkAqua: *mut AnyObject;
 }

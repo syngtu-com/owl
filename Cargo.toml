@@ -19,7 +19,7 @@ owl-workflow = { path = "crates/owl-workflow" }
 owl-tools = { path = "crates/owl-tools" }
 rig = { version = "=0.47.2", default-features = false, features = ["agent", "reqwest", "native-tls"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls-no-alpn", "json"] }
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
+gpui-kit = "=1.1.0"
 rusqlite = { version = "0.41", features = ["bundled"] }
 chrono = "0.4"
 dirs = "6"
@@ -82,5 +82,5 @@ lto = "fat"
 strip = true
 
 [patch.crates-io]
-gpui-fast-macos = { path = "vendor/gpui-fast-macos" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
 core-text = { path = "vendor/core-text" }

@@ -16,7 +16,6 @@ mod storage;
 mod sync;
 mod todos;
 mod view;
-mod web;
 mod window;
 mod workflows;
 use crate::{
@@ -274,7 +273,6 @@ pub struct Owl {
     picture_cache: view::content_preview::PictureCache,
     prefer_plain: bool,
     prefer_original: bool,
-    web: web::Renderer,
     content_book: Option<crate::store::content::Book>,
     mails: Vec<Mail>,
     folder: Folder,
@@ -300,6 +298,7 @@ pub struct Owl {
     risk_writes: guard::ReviewWrites,
     cancel_sync: Option<Arc<AtomicBool>>,
     list_scroll: VirtualListScrollHandle,
+    list_drag: Option<(Pixels, f32)>,
 }
 // 已读邮件只在它仍是当前阅读对象时保留这一行，真实未读统计和四象限仍按 Folder::matches。
 fn list_matches(folder: Folder, mail: &Mail, current: bool) -> bool {
@@ -371,7 +370,6 @@ impl Owl {
             picture_cache: Default::default(),
             prefer_plain: false,
             prefer_original: false,
-            web: Default::default(),
             content_book,
             reports: HashMap::new(),
             mails,
@@ -398,6 +396,7 @@ impl Owl {
             risk_writes: Default::default(),
             cancel_sync: None,
             list_scroll: VirtualListScrollHandle::new(),
+            list_drag: None,
         };
         this.track_main_window(w, cx);
         this.first();

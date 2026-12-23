@@ -1,7 +1,7 @@
 //! 写信工具栏和单区原生富文本画布。
 mod library;
 mod markdown;
-use super::content_preview::reading::{picture, static_nodes};
+use super::content_preview::reading::{draft_nodes, picture, static_nodes};
 use super::*;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -618,50 +618,22 @@ impl Owl {
                 })),
         );
         let width = (width - 40.).min(if r.narrow_preview { 390. } else { 1040. });
-        let key = web::Key {
-            id: format!("draft-{:p}", nodes.as_ptr()),
-            document: None,
-            temporary: true,
-            width: width as u32,
-            resources: r
-                .pictures
-                .iter()
-                .map(|(i, img)| (String::new(), *i, img.id))
-                .collect(),
-        };
-        if let Some(frame) = self
-            .web
-            .show(key, false, nodes, r.quote.as_ref(), |source, i| {
-                if !matches!(source, model::reading::ImageSource::Embedded) {
-                    return None;
-                }
-                r.pictures
-                    .iter()
-                    .find(|(index, _)| *index == i)
-                    .map(|(_, img)| img.clone())
-            })
-        {
-            return v_flex().w_full().gap_2().child(toolbar(bar)).child(
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .child(frame.max_w(px(width))),
-            );
-        }
+        let inner =
+            (width - if r.narrow_preview { 40. } else { 64. }).clamp(1., rich::typeset::COLUMN);
         let mut content = v_flex()
             .w_full()
             .min_w_0()
             .max_w(px(rich::typeset::COLUMN))
             .min_h(px(400.))
-            .child(static_nodes(nodes, &r.pictures));
+            .child(draft_nodes(nodes, &r.pictures, inner));
         if let Some(q) = &r.quote {
-            content = content.child(static_nodes(std::slice::from_ref(q), &r.pictures));
+            content = content.child(draft_nodes(std::slice::from_ref(q), &r.pictures, inner));
         }
         v_flex().w_full().gap_2().child(toolbar(bar)).child(
             v_flex()
                 .w_full()
                 .items_center()
-                .child(sheet(r.narrow_preview).child(content)),
+                .child(sheet(r.narrow_preview).max_w(px(width)).child(content)),
         )
     }
 }
@@ -669,7 +641,7 @@ impl Owl {
 fn toolbar(bar: Div) -> Div {
     bar.w_full()
         .min_w_0()
-        .rounded(px(10.))
+        .rounded(px(6.))
         .px_2()
         .py(px(7.))
         .bg(rgb(SIDE))
@@ -684,7 +656,7 @@ fn sheet(narrow: bool) -> Div {
         .px(px(32.))
         .py(px(34.))
         .when(narrow, |p| p.max_w(px(390.)).px(px(20.)).py(px(24.)))
-        .rounded(px(11.))
+        .rounded(px(8.))
         .bg(rgb(0xffffff))
         .text_color(rgb(0x202124))
         .overflow_hidden()

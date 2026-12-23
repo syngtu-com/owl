@@ -25,6 +25,7 @@ pub(in crate::ui) struct Preview {
     embedded: Option<Pictures>,
     decoding: Option<tokio::task::AbortHandle>,
     expanded: bool,
+    image_details: bool,
     inline: inline::Inline,
     key: MailKey,
     pub(in crate::ui) opened_from_risk: bool,
@@ -67,6 +68,7 @@ impl Preview {
             sources: None,
             loading: None,
             pictures: vec![],
+            image_details: false,
             codes: vec![],
             once: vec![],
             pending: None,
@@ -80,7 +82,6 @@ impl Preview {
 impl Owl {
     pub(in crate::ui) fn invalidate_mail_images(&mut self) {
         self.picture_cache = PictureCache::default();
-        self.web.invalidate();
     }
 
     pub(in crate::ui) fn refresh_content(&mut self, cx: &mut Context<Self>) {

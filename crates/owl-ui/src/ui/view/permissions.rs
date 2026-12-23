@@ -257,7 +257,9 @@ impl Owl {
                     .ghost()
                     .h(px(ACTION_HEIGHT))
                     .label(preset.label())
-                    .when(current == Some(preset), |b| b.primary())
+                    .when(current == Some(preset), |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.act(action(Op::Preset(preset)), w, cx)
@@ -588,7 +590,7 @@ impl Owl {
     }
     pub(super) fn permission_page(&self, f: &Form, cx: &Context<Self>) -> Div {
         let changed = f.edited(&self.ai.settings, cx);
-        let mut tabs = h_flex().gap_1().flex_wrap();
+        let mut tabs = section_tabs();
         for (p, label) in [
             (Panel::Operations, "操作权限"),
             (Panel::Data, "数据访问"),
@@ -610,7 +612,9 @@ impl Owl {
                     .small()
                     .h(px(ACTION_HEIGHT))
                     .label(name)
-                    .when(p == f.panel, |b| b.primary())
+                    .when(p == f.panel, |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.act(action(Op::AccessPanel(p)), w, cx)
                     })),
@@ -626,7 +630,7 @@ impl Owl {
             .count();
         let header = v_flex()
             .w_full()
-            .max_w(px(780.))
+            .max_w(px(820.))
             .pt_5()
             .pb_3()
             .gap_3()
@@ -679,7 +683,7 @@ impl Owl {
         };
         let footer = h_flex()
             .w_full()
-            .max_w(px(780.))
+            .max_w(px(820.))
             .gap_2()
             .border_t_1()
             .border_color(rgb(EDGE))
@@ -714,7 +718,7 @@ impl Owl {
                     v_flex().items_center().px_6().pb_4().child(
                         v_flex()
                             .w_full()
-                            .max_w(px(780.))
+                            .max_w(px(820.))
                             .gap_3()
                             .when_some(
                                 f.focus_rule
@@ -741,7 +745,7 @@ impl Owl {
                     v_flex().px_6().items_center().child(
                         div()
                             .w_full()
-                            .max_w(px(780.))
+                            .max_w(px(820.))
                             .pb_2()
                             .child(hint_box(f.impact(
                                 &self.ai.settings,

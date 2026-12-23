@@ -10,6 +10,8 @@ pub struct MainLayout {
     pub maximized: bool,
     /// 未手动切换过时，侧栏随可用空间自动适配。
     pub sidebar_collapsed: Option<bool>,
+    /// 手动调整的列表宽度，空值使用自适应布局。
+    pub list_width: Option<f32>,
 }
 
 /// 独立窗口使用显示器的逻辑坐标，停靠的两个方向分别保留尺寸。
@@ -59,6 +61,7 @@ fn main_layout_survives_restart_and_ignores_invalid_data() -> Result<()> {
         bounds: Some([-1500., 45., 1350., 750.]),
         maximized: true,
         sidebar_collapsed: Some(true),
+        list_width: Some(324.),
     };
     db.save_preference("main_layout", layout.clone())
         .blocking_recv()??;

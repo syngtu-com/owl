@@ -21,27 +21,27 @@ use gpui::{
     ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, Image, ImageFormat, hash,
 };
 
-pub(crate) struct Pasteboard {
+pub struct Pasteboard {
     inner: Retained<NSPasteboard>,
     text_hash_type: Retained<NSString>,
     metadata_type: Retained<NSString>,
 }
 
 impl Pasteboard {
-    pub(crate) fn general() -> Option<Self> {
+    pub fn general() -> Option<Self> {
         let pasteboard: Option<Retained<NSPasteboard>> =
             unsafe { msg_send![class!(NSPasteboard), generalPasteboard] };
         pasteboard.map(Self::new)
     }
 
-    pub(crate) fn find() -> Option<Self> {
+    pub fn find() -> Option<Self> {
         let pasteboard: Option<Retained<NSPasteboard>> =
             unsafe { msg_send![class!(NSPasteboard), pasteboardWithName: NSPasteboardNameFind] };
         pasteboard.map(Self::new)
     }
 
     #[cfg(test)]
-    fn unique() -> Self {
+    pub fn unique() -> Self {
         let name = NSString::from_str(&format!("zed-test-pasteboard-{}", Uuid::new_v4()));
         Self::new(NSPasteboard::pasteboardWithName(&name))
     }
@@ -56,7 +56,7 @@ impl Pasteboard {
         }
     }
 
-    pub(crate) fn read(&self) -> Option<ClipboardItem> {
+    pub fn read(&self) -> Option<ClipboardItem> {
         unsafe {
             // Check for file paths first
             #[expect(
@@ -159,7 +159,7 @@ impl Pasteboard {
         self.inner.dataForType(kind).map(|data| data.to_vec())
     }
 
-    pub(crate) fn write(&self, item: ClipboardItem) {
+    pub fn write(&self, item: ClipboardItem) {
         match item.entries.as_slice() {
             [] => {
                 // Writing an empty list of entries just clears the clipboard.
@@ -250,50 +250,50 @@ impl From<ImageFormat> for UTType {
 }
 
 // See https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/
-struct UTType(Retained<NSString>);
+pub struct UTType(Retained<NSString>);
 
 impl UTType {
-    fn png() -> Self {
+    pub fn png() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/png
         Self(unsafe { NSPasteboardTypePNG }.retain()) // This is a rare case where there's a built-in NSPasteboardType
     }
 
-    fn jpeg() -> Self {
+    pub fn jpeg() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/jpeg
         Self(NSString::from_str("public.jpeg"))
     }
 
-    fn gif() -> Self {
+    pub fn gif() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/gif
         Self(NSString::from_str("com.compuserve.gif"))
     }
 
-    fn webp() -> Self {
+    pub fn webp() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/webp
         Self(NSString::from_str("org.webmproject.webp"))
     }
 
-    fn bmp() -> Self {
+    pub fn bmp() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/bmp
         Self(NSString::from_str("com.microsoft.bmp"))
     }
 
-    fn svg() -> Self {
+    pub fn svg() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/svg
         Self(NSString::from_str("public.svg-image"))
     }
 
-    fn ico() -> Self {
+    pub fn ico() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/ico
         Self(NSString::from_str("com.microsoft.ico"))
     }
 
-    fn tiff() -> Self {
+    pub fn tiff() -> Self {
         // https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/tiff
         Self(unsafe { NSPasteboardTypeTIFF }.retain()) // This is a rare case where there's a built-in NSPasteboardType
     }
 
-    fn pnm() -> Self {
+    pub fn pnm() -> Self {
         //https://en.wikipedia.org/w/index.php?title=Netpbm&oldid=1336679433 under Uniform Type Identifier
         Self(NSString::from_str("public.pbm"))
     }

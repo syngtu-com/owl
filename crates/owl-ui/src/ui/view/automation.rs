@@ -532,7 +532,7 @@ impl Owl {
                 .iter()
                 .filter(|m| m.awaiting_confirmation && m.folder == Folder::Drafts)
                 .count();
-        let mut tabs = h_flex().gap_1().flex_wrap();
+        let mut tabs = section_tabs();
         for (i, (section, label)) in [
             (Section::Incoming, "新邮件处理"),
             (Section::Reports, "定时报告"),
@@ -554,7 +554,9 @@ impl Owl {
                     .ghost()
                     .label(name)
                     .disabled(self.busy)
-                    .when(f.section == section, |b| b.primary())
+                    .when(f.section == section, |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.act(A::Ai(Op::Section(section)), w, cx)
                     })),
@@ -569,7 +571,7 @@ impl Owl {
             .pt_5()
             .pb_4()
             .w_full()
-            .max_w(px(780.))
+            .max_w(px(820.))
             .child(
                 h_flex()
                     .gap_3()
@@ -613,7 +615,7 @@ impl Owl {
             .gap_3()
             .py_3()
             .w_full()
-            .max_w(px(780.))
+            .max_w(px(820.))
             .border_t_1()
             .border_color(rgb(EDGE))
             .child(
@@ -652,7 +654,7 @@ impl Owl {
                         .items_center()
                         .px_6()
                         .pb_4()
-                        .child(body.w_full().max_w(px(780.))),
+                        .child(body.w_full().max_w(px(820.))),
                 ),
             )
             .child(v_flex().items_center().px_6().flex_shrink_0().child(footer))

@@ -15,7 +15,7 @@ SOURCE_FILES = ('Cargo.toml', 'Cargo.toml.orig', 'LICENSE.txt', 'README.md', 'sr
 LUCIDE = 'third-party/LICENSE-LUCIDE'
 INPUTS = ('Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', 'third-party/LICENSE-APACHE-2.0',
           'third-party/upstream/objc2-MIT.txt', 'third-party/upstream/objc2-LICENSE.md',
-          'third-party/upstream/webview2-rs-MIT.txt','third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
+          'third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
 GENERATED = (OUTPUT, LUCIDE, *(SOURCE + path for path in SOURCE_FILES))
 # 只接受已复核的表达式。AND 的附加条款必须有原文，MPL 包需要单独决定源码提供方式。
 REVIEWED = {
@@ -27,7 +27,7 @@ REVIEWED = {
     'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT', 'CC0-1.0 OR MIT-0 OR Apache-2.0',
     '(Apache-2.0 OR MIT) AND BSD-3-Clause', '(MIT OR Apache-2.0) AND Unicode-3.0',
 }
-MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.29.4')}
+MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.28.0')}
 
 
 def validate_license(key, expression):
@@ -43,9 +43,15 @@ def cargo(*args):
                                    encoding='utf-8')
 
 
+def check_native_ui(name):
+    # 检查目标平台的实际依赖，锁文件可能列出未启用的可选后端。
+    if name.startswith(('gpui-fast', 'webview2-')) or name in {'wry', 'objc2-web-kit', 'webkit2gtk'}:
+        raise ValueError(f'桌面界面仅使用 GPUI Kit 默认后端，请复核依赖 {name}')
+
+
 def packages():
     selected = {}
-    # Wry 的构建脚本按宿主平台选择依赖，交叉构建时必须同时解析宿主元数据。
+    # 构建脚本按宿主平台选择依赖，交叉构建时必须同时解析宿主元数据。
     host = subprocess.check_output(['rustc', '-vV'], text=True).split('host: ')[1].splitlines()[0]
     host_metadata = json.loads(cargo('metadata', '--format-version', '1', '--filter-platform', host))
     for platform, target in TARGETS.items():
@@ -62,6 +68,7 @@ def packages():
             by_version.setdefault((item['name'], item['version']), item)
         for row in filter(str.strip, tree.splitlines()):
             name, version = row.split()[:2]
+            check_native_ui(name)
             key = (name, version.removeprefix('v'))
             item = by_version[key]
             if item['id'] in metadata['workspace_members']:
@@ -93,9 +100,6 @@ def documents(key, item, selected):
         return [ROOT / 'third-party/LICENSE-APACHE-2.0']
     if item['repository'] == 'https://github.com/madsmtm/objc2':
         return [ROOT / 'third-party/upstream/objc2-MIT.txt', ROOT / 'third-party/upstream/objc2-LICENSE.md']
-    if item['repository'] == 'https://github.com/wravery/webview2-rs' and key in {
-            ('webview2-com','0.39.1'), ('webview2-com-sys','0.39.1'), ('webview2-com-macros','0.8.1')}:
-        return [ROOT / 'third-party/upstream/webview2-rs-MIT.txt']
     if key == ('taffy', '0.16.1'):
         return [ROOT / 'third-party/upstream/taffy-MIT.txt']
     if key == ('seahash', '4.1.0'):
@@ -128,7 +132,7 @@ def generate():
         if item['authors']:
             lines.append('  ' + ', '.join(item['authors']))
     for text, number in texts.items():
-        lines.extend(['', f'===== [{number}] =====', text])
+        lines.extend(['', f'===== [{number}] =====', '\n'.join(line.rstrip() for line in text.split('\n'))])
     outputs = {OUTPUT: ('\n'.join(lines) + '\n').encode()}
     def directory(key):
         return Path(selected[key][0]['manifest_path']).parent
@@ -178,6 +182,7 @@ def verify_tree(target):
     actual = set()
     for row in filter(str.strip, tree.splitlines()):
         name, version = row.split()[:2]
+        check_native_ui(name)
         if (name, version) not in local:
             actual.add(f'{name} {version.removeprefix("v")}')
     if actual - listed:

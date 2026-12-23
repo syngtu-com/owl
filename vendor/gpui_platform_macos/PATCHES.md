@@ -1,8 +1,8 @@
-# 本地兼容补丁
+# Owl macOS 兼容补丁
 
-上游版本为 [gpui-fast-macos 0.1.24](https://crates.io/crates/gpui-fast-macos/0.1.24)，源自 [Longbridge GPUI Fast](https://github.com/longbridge/gpui-fast)。本目录保存上游源码副本及以下本地补丁，通过根目录 `Cargo.toml` 的 `[patch.crates-io]` 引用。
+上游版本为 [gpui_platform_macos 0.3.0](https://crates.io/crates/gpui_platform_macos/0.3.0)，来自 [Zed GPUI](https://github.com/zed-industries/gpui/tree/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9)。本目录保存上游源码副本及以下本地补丁，通过根目录 `Cargo.toml` 的 `[patch.crates-io]` 引用。
 
-许可证：Apache-2.0，保留原始 `LICENSE` 及上游署名。本地修改维护者为 Andersen，不将整个上游依赖标记为项目原创。
+许可证：Apache-2.0，保留原始 `LICENSE-APACHE` 及上游署名。本地修改维护者为 Andersen，不将整个上游依赖标记为项目原创。
 
 ## 1. stable Rust 兼容
 

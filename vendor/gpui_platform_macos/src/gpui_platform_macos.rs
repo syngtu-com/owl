@@ -1,4 +1,3 @@
-// Modified by Longbridge for gpui-fast.
 #![cfg(target_os = "macos")]
 //! macOS platform implementation for GPUI.
 //!
@@ -8,23 +7,20 @@
 mod display;
 mod display_link;
 mod events;
-mod fast;
 mod keyboard;
 mod pasteboard;
 mod quick_look;
 mod system_notifications;
 
-use gpui_platform_apple::metal_renderer as renderer;
+#[cfg(feature = "screen-capture")]
+mod screen_capture;
 
-/// The CoreText text system, for code that needs one without a [`MacPlatform`], which can only
-/// be created on the main thread.
-#[cfg(feature = "font-kit")]
-pub use gpui_platform_apple::AppleTextSystem;
+use gpui_platform_apple::metal_renderer as renderer;
 
 pub mod metal_renderer {
     pub use gpui_platform_apple::metal_renderer::SurfaceBounds;
 
-    #[cfg(any(test, feature = "headless-renderer"))]
+    #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     pub use gpui_platform_apple::metal_renderer::MetalHeadlessRenderer;
 }
 
@@ -82,8 +78,8 @@ impl NSStringExt for *mut AnyObject {
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
 struct NSRange {
-    location: NSUInteger,
-    length: NSUInteger,
+    pub location: NSUInteger,
+    pub length: NSUInteger,
 }
 
 impl NSRange {

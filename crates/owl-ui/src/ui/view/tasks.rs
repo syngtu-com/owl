@@ -80,14 +80,14 @@ impl Owl {
             .count();
         h_flex()
             .id("planner")
-            .h(px(35.))
+            .h(px(32.))
             .flex_shrink_0()
             .px_3()
             .gap_3()
             .rounded(px(6.))
             .cursor_pointer()
             .text_color(rgb(if self.planner.visible { TEXT } else { SUB }))
-            .when(self.planner.visible, |e| e.bg(rgb(ACTIVE)))
+            .when(self.planner.visible, |e| e.bg(rgb(SELECTED)))
             .when(!self.planner.visible, |e| e.hover(|e| e.bg(rgb(HOVER))))
             .on_click(cx.listener(|this, _, w, cx| this.act(task(T::Open), w, cx)))
             .child(icon(G::ListTodo, 16.))
@@ -254,7 +254,9 @@ impl Owl {
                     .h(px(ACTION_HEIGHT))
                     .ghost()
                     .label(label)
-                    .when(p.mode == mode, |b| b.primary())
+                    .when(p.mode == mode, |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(task(T::Mode(mode)), w, cx)),
                     ),
@@ -355,7 +357,9 @@ impl Owl {
                         .h(px(ACTION_HEIGHT))
                         .ghost()
                         .label(format!("{}  {}", f.label(), n))
-                        .when(f == p.filter, |b| b.primary())
+                        .when(f == p.filter, |b| {
+                            b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        })
                         .on_click(
                             cx.listener(move |this, _, w, cx| this.act(task(T::Filter(f)), w, cx)),
                         ),
@@ -484,6 +488,7 @@ impl Owl {
                 }
                 band = band.child(
                     panel()
+                        .child(div().h(px(2.)).flex_shrink_0().bg(rgb(accent(q))))
                         .flex_1()
                         .min_w_0()
                         .child(
@@ -497,7 +502,12 @@ impl Owl {
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
                                 .child(text(q.label(), 14., TEXT).font_weight(FontWeight::SEMIBOLD))
-                                .child(text(count.to_string(), 12., DIM))
+                                .child(
+                                    text(count.to_string(), 12., SUB)
+                                        .px_1()
+                                        .bg(rgb(HOVER))
+                                        .rounded(px(4.)),
+                                )
                                 .child(spacer())
                                 .when(width >= 680., |e| e.child(text(q.hint(), 11.5, DIM)))
                                 .when(mode != Mode::Mail, |e| {

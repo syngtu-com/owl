@@ -8,9 +8,9 @@ Copyright 2026 Andersen
 Licensed under the Apache License 2.0. Owl has modified these files.
 See third-party/LICENSE-APACHE-2.0.
 
-This project includes a modified copy of gpui-fast-macos 0.1.24 from
-Longbridge, Zed Industries and contributors, licensed under the Apache License 2.0.
-See vendor/gpui-fast-macos/LICENSE and PATCHES.md in that directory.
+This project includes a modified copy of gpui_platform_macos 0.3.0 from
+Zed Industries and contributors, licensed under the Apache License 2.0.
+See vendor/gpui_platform_macos/LICENSE-APACHE and PATCHES.md in that directory.
 
 This project includes a modified copy of core-text 21.0.0 from
 The Servo Project Developers, available under the MIT or Apache License 2.0.

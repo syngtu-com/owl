@@ -12,13 +12,14 @@
 use gpui_util::collections::FxHashMap;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::mpsc::{Sender, channel};
 
 use block2::RcBlock;
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui::{
-    ForegroundExecutor, SharedString, SystemNotification, SystemNotificationAction,
-    SystemNotificationResponse, Task,
+    BackgroundExecutor, ForegroundExecutor, SharedString, SystemNotification,
+    SystemNotificationAction, SystemNotificationResponse, Task,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{Bool, ProtocolObject};
@@ -42,7 +43,7 @@ pub(crate) enum NotificationCommand {
 
 pub(crate) struct SystemNotificationState {
     initialized: bool,
-    commands: Option<mpsc::UnboundedSender<(NotificationCommand, oneshot::Sender<()>)>>,
+    commands: Option<Sender<(NotificationCommand, oneshot::Sender<()>)>>,
     callback: ResponseCallback,
     /// The center's `delegate` property is weak; keeping the delegate retained
     /// here keeps response handling alive for the app's lifetime.
@@ -64,6 +65,7 @@ impl SystemNotificationState {
     pub(crate) fn send(
         &mut self,
         foreground_executor: &ForegroundExecutor,
+        background_executor: &BackgroundExecutor,
         command: NotificationCommand,
     ) -> Task<()> {
         self.initialize(foreground_executor);
@@ -71,11 +73,11 @@ impl SystemNotificationState {
             return Task::ready(());
         };
         let (completed, completion) = oneshot::channel();
-        if let Err(error) = commands.unbounded_send((command, completed)) {
+        if let Err(error) = commands.send((command, completed)) {
             log::error!("system notification worker disconnected: {error}");
             return Task::ready(());
         }
-        foreground_executor.background_executor().spawn(async move {
+        background_executor.spawn(async move {
             if let Err(error) = completion.await {
                 log::error!(
                     "system notification worker stopped before completing a command: {error}"
@@ -119,16 +121,12 @@ impl SystemNotificationState {
         });
         self._delegate = Some(delegate);
 
-        let (commands, mut pending_commands) =
-            mpsc::unbounded::<(NotificationCommand, oneshot::Sender<()>)>();
-        // The task ends once this state drops its command sender.
-        executor
-            .background_executor()
-            .dedicated()
-            .name("system-notifications")
-            .spawn(move |_| async move {
+        let (commands, pending_commands) = channel::<(NotificationCommand, oneshot::Sender<()>)>();
+        let worker = std::thread::Builder::new()
+            .name("system-notifications".into())
+            .spawn(move || {
                 let mut center = autoreleasepool(|_| NotificationCenter::new());
-                while let Some((command, completed)) = pending_commands.next().await {
+                for (command, completed) in pending_commands {
                     autoreleasepool(|_| match command {
                         NotificationCommand::Show(notification) => center.show(notification),
                         NotificationCommand::Dismiss(tag) => center.dismiss(&tag),
@@ -136,8 +134,11 @@ impl SystemNotificationState {
                     // The caller may stop waiting without cancelling the operation.
                     _ = completed.send(());
                 }
-            })
-            .detach();
+            });
+        if let Err(error) = worker {
+            log::error!("failed to start system notification worker: {error}");
+            return;
+        }
         self.commands = Some(commands);
 
         // Responses arrive from the delegate on an arbitrary thread; this task
@@ -358,7 +359,7 @@ mod tests {
 
     #[gpui::test]
     async fn test_notification_commands_do_not_wait_for_the_service(cx: &mut gpui::TestAppContext) {
-        let (sender, mut receiver) = mpsc::unbounded();
+        let (sender, receiver) = channel();
         let mut state = SystemNotificationState {
             initialized: true,
             commands: Some(sender),
@@ -375,14 +376,17 @@ mod tests {
         let mut tasks = [
             state.send(
                 &cx.foreground_executor,
+                &cx.background_executor,
                 NotificationCommand::Show(notification.clone()),
             ),
             state.send(
                 &cx.foreground_executor,
+                &cx.background_executor,
                 NotificationCommand::Dismiss("thread".into()),
             ),
             state.send(
                 &cx.foreground_executor,
+                &cx.background_executor,
                 NotificationCommand::Show(notification.clone()),
             ),
         ];
@@ -390,8 +394,7 @@ mod tests {
             assert!(task.now_or_never().is_none());
         }
 
-        let (commands, completions): (Vec<_>, Vec<_>) =
-            std::iter::from_fn(|| receiver.try_recv().ok()).unzip();
+        let (commands, completions): (Vec<_>, Vec<_>) = receiver.try_iter().unzip();
         assert_eq!(
             commands,
             vec![

@@ -17,7 +17,7 @@ owl-platform.workspace = true
 owl-license.workspace = true
 gpui-kit.workspace = true
 # 通过 links 元数据定位与 GPUI 当前版本完全一致的图标目录。
-gpui-kit-assets = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "bundled"] }
+gpui-kit-assets = "=1.1.0"
 flate2 = "1"
 
 [build-dependencies]

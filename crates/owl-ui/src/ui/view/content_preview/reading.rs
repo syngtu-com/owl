@@ -684,7 +684,7 @@ impl Owl {
             d.child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
                 .child(text(
                     if has_original && self.prefer_original {
-                        "静态预览"
+                        "原始宽度"
                     } else {
                         "原生阅读"
                     },
@@ -715,8 +715,58 @@ impl Owl {
                 }
                 let mut images = Vec::new();
                 if let Some(p) = preview {
-                    for (idx, item) in p.image_items(m).iter().enumerate() {
-                        area = area.child(self.image_strip(m, p, item, idx, width, cx));
+                    let items = p.image_items(m);
+                    // 只收起已完整加载的长期授权，临时授权、拦截和错误仍逐项可见。
+                    let trusted = !items.is_empty()
+                        && p.pending.is_none()
+                        && items.iter().all(|item| {
+                            self.content_decision(m, item) == Decision::Allow
+                                && p.pictures.iter().any(|(key, pics)| {
+                                    key == item && !pics.is_empty() && pics.len() >= item.count
+                                })
+                        });
+                    if trusted {
+                        let token = p.token;
+                        area = area.child(
+                            h_flex()
+                                .gap_2()
+                                .child(icon(G::ShieldCheck, 14.).text_color(rgb(0x69cca7)))
+                                .child(text(format!("已信任 {} 个图片来源", items.len()), 12., SUB))
+                                .child(spacer())
+                                .child(
+                                    Button::new("image-access")
+                                        .small()
+                                        .ghost()
+                                        .child(if p.image_details {
+                                            "收起"
+                                        } else {
+                                            "管理权限"
+                                        })
+                                        .child(icon(
+                                            if p.image_details {
+                                                G::ChevronUp
+                                            } else {
+                                                G::ChevronDown
+                                            },
+                                            13.,
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(p) = this
+                                                .content_preview
+                                                .as_mut()
+                                                .filter(|p| p.token == token)
+                                            {
+                                                p.image_details = !p.image_details;
+                                                cx.notify();
+                                            }
+                                        })),
+                                ),
+                        );
+                    }
+                    if !trusted || p.image_details {
+                        for (idx, item) in items.iter().enumerate() {
+                            area = area.child(self.image_strip(m, p, item, idx, width, cx));
+                        }
                     }
                     for (item, pictures) in &p.pictures {
                         if item.kind == Kind::Image
@@ -730,61 +780,29 @@ impl Owl {
                     .filter(|_| self.local_images_allowed(m))
                     .and_then(|p| p.embedded.as_deref())
                     .unwrap_or_default();
-                let web = preview
-                    .and_then(|p| p.sources.as_ref())
-                    .map(|s| s.web.clone())
-                    .unwrap_or_else(|| m.web.clone());
-                // 仅主动选择原信排版时才请求静态快照。
-                if self.prefer_original && m.folder != Folder::Spam && web.is_some() {
-                    let key = web::Key {
-                        id: format!("{:?}", (&m.owner, &m.id, &m.message_id)),
-                        document: web,
-                        temporary: preview.is_some_and(|p| !p.once.is_empty()),
-                        width: width as u32,
-                        resources: images
-                            .iter()
-                            .flat_map(|(item, pics)| {
-                                pics.iter()
-                                    .map(move |(i, img)| (item.host.clone(), *i, img.id))
-                            })
-                            .chain(local.iter().map(|(i, img)| (String::new(), *i, img.id)))
-                            .collect(),
-                    };
-                    let settling = preview.is_some_and(|p| {
-                        p.inline.queued || p.loading.is_some() || p.decoding.is_some()
-                    });
-                    if let Some(frame) = self.web.show(key, settling, nodes, None, |source, i| {
-                        let pictures = match source {
-                            ImageSource::Embedded => local,
-                            ImageSource::Remote(host) => images
-                                .iter()
-                                .find(|(item, _)| &item.host == host)?
-                                .1
-                                .as_slice(),
-                        };
-                        pictures
-                            .iter()
-                            .find(|(index, _)| *index == i)
-                            .map(|(_, img)| img.clone())
-                    }) {
-                        return area.child(frame);
-                    }
-                }
+                let original = self.prefer_original
+                    && m.folder != Folder::Spam
+                    && preview
+                        .and_then(|p| p.sources.as_ref())
+                        .map_or(m.web.is_some(), |s| s.web.is_some());
                 let template = flow::template(nodes);
+                let page_width = flow::page_width(nodes, width, original);
+                let pad = if template {
+                    0.
+                } else {
+                    (page_width * 0.05).clamp(14., 36.)
+                };
                 let page = v_flex()
-                    .w_full()
+                    .w(px(page_width))
+                    .flex_shrink_0()
                     .min_w_0()
                     .overflow_hidden()
                     .bg(rgb(0xffffff))
                     .text_color(rgb(0x202124))
-                    .rounded(px(10.))
-                    .when(!template, |v| v.px(relative(0.05)).py(px(22.)));
-                let (page, width) = if template {
-                    (page.max_w(px(1200.)), width.min(1200.))
-                } else {
-                    (page, width * 0.9)
-                };
-                area.child(render_nodes(
+                    .rounded(px(7.))
+                    .px(px(pad))
+                    .when(!template, |v| v.py(px(22.)));
+                let content = render_nodes(
                     nodes,
                     &LayoutStyle::default(),
                     &mut Resources {
@@ -793,9 +811,21 @@ impl Owl {
                         reader: Some(kit::Reader::new(m, cx)),
                     },
                     page,
-                    Surface::Mail(width),
+                    Surface::Mail((page_width - pad * 2.).max(1.)),
                     Flow::Normal,
-                ))
+                );
+                if page_width > width {
+                    area.child(
+                        div()
+                            .id(SharedString::from(format!("original-{}-{}", m.owner, m.id)))
+                            .w_full()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .child(content),
+                    )
+                } else {
+                    area.child(v_flex().w_full().items_center().child(content))
+                }
             }
             Some(Body::Fallback) => area
                 .child(text("无法安全还原排版，已显示纯文本。", 12., SUB))
@@ -827,6 +857,21 @@ impl Owl {
             _ => self.plain_body(m, cx),
         }
     }
+}
+
+/// 写信和阅读复用表格、分栏、图片约束。预览只能使用本机内嵌资源。
+pub(in crate::ui) fn draft_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)], width: f32) -> Div {
+    render_nodes(
+        nodes,
+        &LayoutStyle::default(),
+        &mut Resources {
+            local: pics,
+            ..Default::default()
+        },
+        v_flex().w_full().min_w_0(),
+        Surface::Mail(width),
+        Flow::Normal,
+    )
 }
 
 pub(in crate::ui) fn static_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)]) -> Div {

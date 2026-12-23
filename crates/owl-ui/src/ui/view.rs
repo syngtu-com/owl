@@ -42,7 +42,8 @@ fn text(value: impl Into<SharedString>, size: f32, color: u32) -> Div {
         .child(value.into())
 }
 const ACTION_HEIGHT: f32 = 30.;
-const TITLE_HEIGHT: f32 = 46.;
+const TITLE_HEIGHT: f32 = 42.;
+const BAR_HEIGHT: f32 = 46.;
 const ALERT_HEIGHT: f32 = 46.;
 const FORM_LABEL: f32 = 95.;
 const FORM_GAP: f32 = 12.;
@@ -58,13 +59,13 @@ fn form_row(label: &'static str, label_width: f32, value: impl IntoElement) -> D
 fn control(field: &Field) -> Input {
     // Input::h 只作用于多行编辑器，单行输入框要设置外框样式。
     Styled::h(Input::new(field), px(ACTION_HEIGHT))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .bg(rgb(FIELD))
 }
 
 fn surface() -> Div {
     v_flex()
-        .rounded(px(11.))
+        .rounded(px(8.))
         .bg(rgb(LIST))
         .border_1()
         .border_color(rgb(EDGE))
@@ -76,9 +77,9 @@ fn hint_box(message: impl Into<SharedString>) -> Div {
         .gap_2()
         .px_3()
         .py_2()
-        .rounded(px(8.))
-        .bg(rgba(0xffffff09))
-        .child(icon(G::Info, 15.).text_color(rgb(DIM)).mt(px(2.)))
+        .rounded(px(6.))
+        .bg(rgba(0x88bbff0e))
+        .child(icon(G::Info, 15.).text_color(rgb(ACCENT)).mt(px(2.)))
         .child(
             text(message, 12.5, SUB)
                 .line_height(relative(1.55))
@@ -96,7 +97,7 @@ fn action_cell(button: Button, width: f32) -> Button {
 }
 
 fn sidebar_width(compact: bool) -> f32 {
-    if compact { 57. } else { 205. }
+    if compact { 55. } else { 188. }
 }
 
 struct MailPanes {
@@ -105,11 +106,13 @@ struct MailPanes {
 }
 
 impl MailPanes {
-    fn fit(work_width: f32, compact: bool) -> Self {
+    fn fit(work_width: f32, compact: bool, preferred: Option<f32>) -> Self {
         let available = work_width - sidebar_width(compact);
-        let list = (work_width * 0.264)
-            .clamp(260., 380.)
-            .min((available - 350.).max(230.));
+        let auto = (work_width * 0.25).clamp(264., 360.);
+        let list = preferred
+            .filter(|n| n.is_finite())
+            .unwrap_or(auto)
+            .clamp(232., (available - 350.).clamp(232., 480.));
         Self {
             list,
             reader: available - list,
@@ -117,15 +120,24 @@ impl MailPanes {
     }
 }
 
+fn section_tabs() -> Div {
+    h_flex()
+        .gap_1()
+        .flex_wrap()
+        .border_b_1()
+        .border_color(rgb(EDGE))
+        .pb_2()
+}
 fn spacer() -> Div {
     div().flex_1().min_w_0()
 }
 fn heading(label: &str) -> Div {
-    text(label.to_string(), 17., TEXT).font_weight(FontWeight::SEMIBOLD)
+    text(label.to_string(), 16., TEXT).font_weight(FontWeight::SEMIBOLD)
 }
 fn bar() -> Div {
     h_flex()
-        .h(px(54.))
+        .h(px(BAR_HEIGHT))
+        .bg(rgb(SIDE))
         .flex_shrink_0()
         .px_4()
         .gap_2()
@@ -185,15 +197,20 @@ fn avatar(name: &str, size: f32) -> Div {
         .unwrap_or('?')
         .to_uppercase()
         .to_string();
-    let tone = [0x505052, 0x47474a, 0x606062, 0x59595c, 0x464649]
-        [initial.chars().next().unwrap() as usize % 5];
+    let (tone, ink) = [
+        (0x283c53, 0xbcdbff),
+        (0x3a344f, 0xd6c8ff),
+        (0x22433e, 0x9ce4d0),
+        (0x493a32, 0xf1cfac),
+        (0x323b49, 0xd6dfee),
+    ][initial.chars().next().unwrap() as usize % 5];
     h_flex()
         .justify_center()
         .size(px(size))
         .rounded_full()
         .flex_shrink_0()
         .bg(rgb(tone))
-        .child(text(initial, size * 0.44, TEXT).font_weight(FontWeight::MEDIUM))
+        .child(text(initial, size * 0.44, ink).font_weight(FontWeight::MEDIUM))
 }
 fn folder_icon(f: Folder) -> G {
     match f {
@@ -240,7 +257,7 @@ impl Owl {
             .small()
             .ghost()
             .size(px(ACTION_HEIGHT))
-            .rounded(px(8.))
+            .rounded(px(6.))
             .p_0()
             .child(icon(g, 16.))
             .tooltip(label)
@@ -264,7 +281,7 @@ impl Owl {
                     .w_full()
                     .gap_2()
                     .pr_3()
-                    .child(img("owl.png").size(px(29.)))
+                    .child(img("owl.png").size(px(25.)))
                     .child(text(self.product.name, 16., TEXT).font_weight(FontWeight::BOLD))
                     .when(!editing, |el| {
                         el.child(self.tool(
@@ -282,13 +299,18 @@ impl Owl {
                     .child(spacer())
                     .when(!editing, |el| {
                         el.child(
-                            h_flex().w(px((width * 0.34).min(480.))).child(
+                            h_flex().w(px((width * 0.36).min(500.))).child(
                                 control(&self.search)
                                     .small()
                                     .prefix(icon(G::Search, 15.))
                                     .cleanable(true)
                                     .when(self.query.is_empty(), |e| {
-                                        e.suffix(text(keys, 11., DIM))
+                                        e.suffix(
+                                            text(keys, 11., SUB)
+                                                .rounded(px(4.))
+                                                .px_1()
+                                                .bg(rgb(ACTIVE)),
+                                        )
                                     }),
                             ),
                         )
@@ -359,7 +381,8 @@ impl Owl {
                     nav = nav.child(
                         text(if i == 0 { "文件夹" } else { "智能邮箱" }, 11.5, DIM)
                             .pl_3()
-                            .mt_4()
+                            .font_weight(FontWeight::MEDIUM)
+                            .mt(px(if i == 0 { 8. } else { 15. }))
                             .mb_1(),
                     )
                 } else if i == 5 {
@@ -374,14 +397,16 @@ impl Owl {
             let active = f == self.folder && !self.planner.visible;
             let item = h_flex()
                 .id(("folder", i))
-                .h(px(35.))
+                .h(px(32.))
                 .flex_shrink_0()
                 .px_3()
                 .gap_3()
                 .rounded(px(6.))
                 .cursor_pointer()
                 .text_color(rgb(if active { TEXT } else { SUB }))
-                .when(active, |el| el.bg(rgb(ACTIVE)))
+                .when(active, |el| {
+                    el.bg(rgb(SELECTED)).font_weight(FontWeight::SEMIBOLD)
+                })
                 .when(!active, |el| el.hover(|el| el.bg(rgb(HOVER))))
                 .on_click(cx.listener(move |this, _, w, cx| this.act(A::Folder(f), w, cx)))
                 .child(
@@ -393,16 +418,21 @@ impl Owl {
                     el.child(f.label()).child(spacer()).when(
                         count > 0 && !matches!(f, Folder::Sent | Folder::Trash | Folder::Archive),
                         |el| {
-                            el.child(text(
-                                count.to_string(),
-                                12.,
-                                match f {
-                                    Folder::Starred => STAR,
-                                    Folder::Unread | Folder::Inbox => UNREAD,
-                                    _ if active => TEXT,
-                                    _ => DIM,
-                                },
-                            ))
+                            el.child(
+                                text(
+                                    count.to_string(),
+                                    12.,
+                                    match f {
+                                        Folder::Starred => STAR,
+                                        Folder::Unread | Folder::Inbox => UNREAD,
+                                        _ if active => TEXT,
+                                        _ => DIM,
+                                    },
+                                )
+                                .px(px(5.))
+                                .rounded(px(5.))
+                                .bg(rgba(0xffffff0b)),
+                            )
                         },
                     )
                 })
@@ -419,7 +449,7 @@ impl Owl {
         nav = nav.child(
             h_flex()
                 .id("security-nav")
-                .h(px(35.))
+                .h(px(32.))
                 .flex_shrink_0()
                 .px_3()
                 .gap_3()
@@ -443,7 +473,7 @@ impl Owl {
         nav = nav.child(self.todo_nav(compact, cx)).child(
             h_flex()
                 .id("assistant-nav")
-                .h(px(35.))
+                .h(px(32.))
                 .flex_shrink_0()
                 .px_3()
                 .gap_3()
@@ -472,11 +502,11 @@ impl Owl {
             .border_color(rgb(EDGE))
             .bg(rgb(SIDE))
             .child(
-                div()
-                    .px_3()
-                    .pt_4()
-                    .pb_1()
-                    .child(compose.primary().h(px(35.)).w_full()),
+                h_flex()
+                    .flex_shrink_0()
+                    .px_2()
+                    .h(px(BAR_HEIGHT))
+                    .child(compose.primary().h(px(31.)).w_full()),
             )
             .child(nav)
             .child(
@@ -530,14 +560,14 @@ impl Owl {
             .border_b_1()
             .border_color(rgb(EDGE))
             .when(chosen, |e| {
-                e.bg(rgb(ACTIVE)).child(
+                e.bg(rgb(SELECTED)).child(
                     div()
                         .absolute()
                         .left_0()
                         .top_0()
                         .bottom_0()
                         .w(px(3.))
-                        .bg(rgb(TEXT)),
+                        .bg(rgb(ACCENT)),
                 )
             })
             .when(!chosen, |e| e.hover(|e| e.bg(rgb(HOVER))))
@@ -571,11 +601,15 @@ impl Owl {
                             .h(px(18.))
                             .gap(px(6.))
                             .child(
-                                text(m.contact().to_owned(), 14., TEXT)
+                                text(m.contact().to_owned(), 13.5, TEXT)
                                     .truncate()
                                     .min_w_0()
                                     .flex_1()
-                                    .font_weight(FontWeight::SEMIBOLD),
+                                    .font_weight(if m.unread {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    }),
                             )
                             // 蓝点与已读标签共用固定宽度，切换状态时发件人和日期不跳动。
                             .child(
@@ -702,8 +736,6 @@ impl Owl {
             .flex_shrink_0()
             .h_full()
             .bg(rgb(LIST))
-            .border_r_1()
-            .border_color(rgb(EDGE))
             .when_some(self.checked.as_ref(),|e,keys|e.child(bar().px_2().gap_1()
                 .child(self.tool("end-multi",G::X,"取消多选",A::Multi,cx))
                 .child(text(format!("已选 {} 封",keys.len()),13.,TEXT)).child(spacer())
@@ -969,8 +1001,8 @@ impl Owl {
         let mut content = v_flex()
             .w_full()
             .flex_shrink_0()
-            .p(px(if compact { 18. } else { 30. }))
-            .gap_5()
+            .p(px(if compact { 14. } else { 24. }))
+            .gap_4()
             .when(short, |e| e.py_2().px_3().gap_1())
             .child(
                 h_flex()
@@ -1150,7 +1182,7 @@ impl Owl {
             })
             .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
             .child(line())
-            .child(self.reader_body(m, width - if short {24.} else if compact {36.} else {60.}, cx));
+            .child(self.reader_body(m, width - if short {24.} else if compact {28.} else {48.}, cx));
         if !m.files.is_empty() {
             content = content.child(line()).child(
                 v_flex()
@@ -1194,8 +1226,16 @@ impl Owl {
                     .child(heading("写邮件"))
                     .child(self.writer_modes(&editor.rich, cx))
                     .child(spacer())
-                    .child(self.button("add", G::Paperclip, "添加附件", A::Attach, cx))
-                    .child(self.button("save", G::Save, "存草稿", A::Save, cx))
+                    .child(if width < 900. {
+                        self.tool("add", G::Paperclip, "添加附件", A::Attach, cx)
+                    } else {
+                        self.button("add", G::Paperclip, "添加附件", A::Attach, cx)
+                    })
+                    .child(if width < 900. {
+                        self.tool("save", G::Save, "存草稿", A::Save, cx)
+                    } else {
+                        self.button("save", G::Save, "存草稿", A::Save, cx)
+                    })
                     .child(
                         self.button(
                             "send",
@@ -1214,7 +1254,11 @@ impl Owl {
                         )
                         .primary(),
                     )
-                    .child(self.button("discard", G::X, "放弃更改", A::Close, cx)),
+                    .child(if width < 900. {
+                        self.tool("discard", G::X, "放弃更改", A::Close, cx)
+                    } else {
+                        self.button("discard", G::X, "放弃更改", A::Close, cx)
+                    }),
             )
             .child(
                 div()
@@ -1292,11 +1336,15 @@ impl Render for Owl {
                 .child(self.todo_board(work_width - sidebar_width(compact), cx))
         } else {
             let ids = self.visible();
-            let panes = MailPanes::fit(work_width, compact);
+            let panes = MailPanes::fit(work_width, compact, self.layout.list_width);
             h_flex()
                 .size_full()
                 .child(self.sidebar(compact, cx))
-                .child(self.list(panes.list, &ids, cx))
+                .child(
+                    self.list(panes.list, &ids, cx)
+                        .relative()
+                        .child(self.list_edge(panes.list, work_width, compact, cx)),
+                )
                 .child(self.reader(&ids, panes.reader, work_height < 360., cx))
         };
         let workspace = div()
@@ -1319,7 +1367,6 @@ impl Render for Owl {
             .when_some(dock.zip(chat), |e, (dock, chat)| {
                 e.child(self.dock_panel(dock, chat, cx))
             });
-        self.flush_web(w, cx);
         v_flex()
             .id("owl")
             .relative()
@@ -1466,7 +1513,11 @@ mod tests {
                     Some(Dock::fit(width, 424., compact, Some(620.), None)),
                 ] {
                     let work = width - dock.map_or(0., Dock::occupied_width);
-                    let panes = MailPanes::fit(work, compact);
+                    let panes = MailPanes::fit(work, compact, None);
+                    for target in [0., 330., 999., f32::NAN] {
+                        let custom = MailPanes::fit(work, compact, Some(target));
+                        assert!(custom.reader >= 350. && (232. ..=480.).contains(&custom.list));
+                    }
                     assert!(panes.reader >= 350.);
                     assert!((230. ..=380.).contains(&panes.list));
                     assert!(

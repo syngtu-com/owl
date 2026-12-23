@@ -3,19 +3,21 @@ use gpui_kit::{
     component::{Theme, ThemeMode},
     *,
 };
+pub const SELECTED: u32 = 0x23364b;
+pub const ACCENT: u32 = 0x94c9ff;
 pub const STAR: u32 = 0xffcc4d;
 pub const UNREAD: u32 = 0x61b5ff;
-pub const BAR: u32 = 0x1b1b1d;
-pub const SIDE: u32 = 0x202022;
-pub const LIST: u32 = 0x242426;
-pub const PAGE: u32 = 0x29292b;
-pub const EDGE: u32 = 0x404044;
-pub const HOVER: u32 = 0x333336;
-pub const FIELD: u32 = 0x323235;
-pub const ACTIVE: u32 = 0x414144;
-pub const TEXT: u32 = 0xf6f6f7;
-pub const SUB: u32 = 0xd2d2d8;
-pub const DIM: u32 = 0xb1b1b9;
+pub const BAR: u32 = 0x101114;
+pub const SIDE: u32 = 0x141619;
+pub const LIST: u32 = 0x191b1f;
+pub const PAGE: u32 = 0x1d2025;
+pub const EDGE: u32 = 0x30343b;
+pub const HOVER: u32 = 0x252930;
+pub const FIELD: u32 = 0x24282e;
+pub const ACTIVE: u32 = 0x313740;
+pub const TEXT: u32 = 0xf4f6f9;
+pub const SUB: u32 = 0xc8cdd6;
+pub const DIM: u32 = 0x9fa8b7;
 pub fn apply(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
@@ -24,8 +26,8 @@ pub fn apply(cx: &mut App) {
         {
             theme.font_family = "PingFang SC".into();
         }
-        theme.radius = px(8.);
-        theme.radius_lg = px(12.);
+        theme.radius = px(6.);
+        theme.radius_lg = px(9.);
         theme.shadow = true;
         let t = &mut theme.colors;
         t.background = rgb(PAGE).into();
@@ -34,12 +36,12 @@ pub fn apply(cx: &mut App) {
         t.foreground = rgb(TEXT).into();
         t.primary = rgb(TEXT).into();
         t.primary_foreground = rgb(BAR).into();
-        t.popover = rgb(0x242427).into();
+        t.popover = rgb(0x20242a).into();
         t.popover_foreground = t.foreground;
         t.overlay = rgba(0x09090ba8).into();
         t.secondary = rgb(HOVER).into();
         t.secondary_hover = rgb(ACTIVE).into();
-        t.secondary_active = rgb(0x4d4d52).into();
+        t.secondary_active = rgb(0x424953).into();
         t.secondary_foreground = t.foreground;
         t.button = t.secondary;
         t.button_foreground = t.foreground;
@@ -61,9 +63,9 @@ pub fn apply(cx: &mut App) {
         t.muted = rgb(HOVER).into();
         t.accent = rgb(ACTIVE).into();
         t.accent_foreground = t.foreground;
-        t.input = rgb(0x515157).into();
+        t.input = rgb(0x414751).into();
         t.caret = t.foreground;
-        t.ring = rgba(0xf1f1f54a).into();
-        t.selection = rgba(0xffffff40).into();
+        t.ring = rgba(0x82bfff85).into();
+        t.selection = rgba(0x69adff55).into();
     });
 }

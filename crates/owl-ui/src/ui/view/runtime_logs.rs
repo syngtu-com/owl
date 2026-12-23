@@ -151,7 +151,7 @@ impl Owl {
                         .h(px(ACTION_HEIGHT))
                         .px_3()
                         .accessibility_label(name)
-                        .when(active, |b| b.primary())
+                        .when(active, |b| b.bg(rgb(SELECTED)).text_color(rgb(ACCENT)))
                         .when_some(level, |b, l| {
                             b.child(div().size(px(7.)).rounded_full().bg(rgb(color(l))))
                         })

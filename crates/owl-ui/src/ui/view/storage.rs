@@ -191,7 +191,7 @@ impl Owl {
                         ),
                 );
         }
-        let mut tabs = h_flex().gap_1().flex_wrap();
+        let mut tabs = section_tabs();
         for (i, (tab, name)) in [
             (Tab::Overview, "存储概览"),
             (Tab::Mailboxes, "邮箱缓存"),
@@ -209,7 +209,9 @@ impl Owl {
                     .px_3()
                     .child(name)
                     .accessibility_label(name)
-                    .when(self.storage_tab == tab, |b| b.primary())
+                    .when(self.storage_tab == tab, |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(A::Storage(S::Tab(tab)), w, cx)),
                     ),

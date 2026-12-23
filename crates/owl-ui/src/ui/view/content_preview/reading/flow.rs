@@ -139,9 +139,43 @@ pub(super) fn navigation(runs: &[Run], s: &LayoutStyle, reader: &mut kit::Reader
     Some(row)
 }
 
+/// 原信模式保留模板的声明宽度，横向滚动仅发生在正文内。
+pub(super) fn page_width(nodes: &[Node], available: f32, original: bool) -> f32 {
+    fn declared(nodes: &[Node]) -> u16 {
+        nodes
+            .iter()
+            .filter_map(|node| {
+                let Node::Group(_, s, children) = node else {
+                    return None;
+                };
+                let fixed = match (s.width, s.layout.as_deref().and_then(|l| l.max_width)) {
+                    (Some(Width::Px(n)), Some(Width::Px(max))) => n.min(max),
+                    (Some(Width::Px(n)), _) | (_, Some(Width::Px(n))) => n,
+                    _ => 0,
+                };
+                Some(fixed.max(declared(children)))
+            })
+            .max()
+            .unwrap_or(0)
+    }
+    let fit = available.clamp(1., 1200.);
+    if !original {
+        return fit;
+    }
+    let n = declared(nodes);
+    let desired = if n >= 460 {
+        f32::from(n)
+    } else if template(nodes) {
+        1000.
+    } else {
+        700.
+    };
+    desired.clamp(fit.min(700.), 1600.)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Block, Flow, ImageSource, LayoutStyle, Node, Width, band};
+    use super::{Block, Flow, ImageSource, LayoutStyle, Node, Width, band, page_width};
 
     fn image() -> Node {
         Node::Image {
@@ -190,5 +224,19 @@ mod tests {
             band(&[image(), image()], &LayoutStyle::default(), 800.),
             None
         );
+    }
+    #[test]
+    fn native_layout_respects_template_width_and_bounds() {
+        let doc = vec![Node::Group(
+            Block::Section,
+            LayoutStyle {
+                width: Some(Width::Px(1200)),
+                ..Default::default()
+            },
+            vec![],
+        )];
+        assert_eq!(page_width(&doc, 390., false), 390.);
+        assert_eq!(page_width(&doc, 390., true), 1200.);
+        assert_eq!(page_width(&doc, 1440., false), 1200.);
     }
 }

@@ -21,7 +21,12 @@ fn card(title: &'static str, value: usize, c: u32) -> Div {
         .px_3()
         .py_2()
         .gap_1()
-        .child(text(title, 12., SUB))
+        .child(
+            h_flex()
+                .gap_2()
+                .child(div().size(px(6.)).rounded_full().bg(rgb(c)))
+                .child(text(title, 12., SUB)),
+        )
         .child(text(value.to_string(), 22., c).font_weight(FontWeight::SEMIBOLD))
 }
 impl Owl {
@@ -177,7 +182,7 @@ impl Owl {
             .iter()
             .filter(|(_, _, s)| s.blocked() && s.acknowledged_at.is_some())
             .count();
-        let mut tabs = h_flex().gap_1().flex_wrap();
+        let mut tabs = section_tabs();
         for (i, (tab, name)) in [
             (Tab::Risk, "风险邮件"),
             (Tab::Content, "受限内容"),
@@ -196,7 +201,7 @@ impl Owl {
                     .px_3()
                     .accessibility_label(name)
                     .when(p.tab == tab || (p.tab.risk() && tab == Tab::Risk), |b| {
-                        b.primary()
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
                     })
                     .child(name)
                     .on_click(

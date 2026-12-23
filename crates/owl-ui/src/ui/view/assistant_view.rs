@@ -544,7 +544,7 @@ impl Owl {
 
     pub(super) fn ai_settings(&self, f: &Form, cx: &Context<Self>) -> Div {
         let active = self.ai.settings.current();
-        let mut tabs = h_flex().gap_1().flex_wrap();
+        let mut tabs = section_tabs();
         for (index, (tab, label)) in [
             (Tab::Model, "API Key 管理"),
             (Tab::Usage, "消耗统计"),
@@ -560,7 +560,9 @@ impl Owl {
                     .ghost()
                     .label(label)
                     .disabled(self.busy || self.ai.testing)
-                    .when(f.tab == tab, |b| b.primary())
+                    .when(f.tab == tab, |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(A::Ai(Op::Tab(tab)), w, cx)),
                     ),
@@ -930,7 +932,9 @@ impl Owl {
                         A::Ai(Op::Panel(tab)),
                         cx,
                     )
-                    .when(chat.tab == tab, |b| b.bg(rgb(ACTIVE)))
+                    .when(chat.tab == tab, |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .disabled(self.busy || self.ai.testing),
                 );
             }
@@ -939,8 +943,8 @@ impl Owl {
         let top = bar()
             .px_2()
             .gap_1()
-            .h(px(if bottom { 44. } else { 54. }))
-            .child(icon(G::Sparkles, 16.))
+            .h(px(if bottom { 44. } else { BAR_HEIGHT }))
+            .child(icon(G::Sparkles, 16.).text_color(rgb(ACCENT)))
             .child(
                 text("AI 助手", 15., TEXT)
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1115,9 +1119,9 @@ impl Owl {
                 .child(
                     h_flex().justify_end().child(
                         text(t.ask.clone(), 13., TEXT)
-                            .max_w(px(460.))
+                            .max_w(relative(0.88))
                             .min_w_0()
-                            .bg(rgb(ACTIVE))
+                            .bg(rgb(SELECTED))
                             .rounded_lg()
                             .p_3(),
                     ),

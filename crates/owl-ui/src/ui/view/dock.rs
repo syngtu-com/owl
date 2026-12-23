@@ -120,6 +120,84 @@ impl Owl {
     }
 }
 
+struct DragList;
+impl Render for DragList {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+impl Owl {
+    pub(super) fn list_edge(
+        &self,
+        width: f32,
+        work: f32,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let resize = move |this: &mut Owl, point: Point<Pixels>, cx: &mut Context<Owl>| {
+            if let Some((origin, initial)) = this.list_drag {
+                let target = initial + f32::from(point.x - origin);
+                this.layout.list_width = Some(MailPanes::fit(work, compact, Some(target)).list);
+                cx.notify();
+            }
+        };
+        let finish =
+            move |this: &mut Owl, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Owl>| {
+                if this.list_drag.is_some() {
+                    if let Some((origin, _)) = this.list_drag
+                        && event.position.x != origin
+                    {
+                        resize(this, event.position, cx);
+                        this.save_main_layout(cx);
+                    }
+                    this.list_drag = None;
+                    cx.notify();
+                }
+            };
+        div()
+            .id("mail-list-edge")
+            .absolute()
+            .right_0()
+            .top_0()
+            .h_full()
+            .w(px(6.))
+            .occlude()
+            .cursor_col_resize()
+            .border_r_1()
+            .border_color(rgb(if self.list_drag.is_some() {
+                ACCENT
+            } else {
+                EDGE
+            }))
+            .hover(|e| e.border_color(rgb(ACCENT)))
+            .tooltip(|w, cx| {
+                tooltip::Tooltip::new("拖动调整邮件列表，双击恢复自动宽度").build(w, cx)
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if event.click_count == 2 {
+                        this.list_drag = None;
+                        this.layout.list_width = None;
+                        this.save_main_layout(cx);
+                    } else {
+                        this.list_drag = Some((event.position.x, width));
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_drag(DragList, |_, _, _, cx| cx.new(|_| DragList))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DragList>, _, cx| {
+                    resize(this, event.event.position, cx)
+                }),
+            )
+            .on_mouse_up(MouseButton::Left, cx.listener(finish))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(finish))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Dock;

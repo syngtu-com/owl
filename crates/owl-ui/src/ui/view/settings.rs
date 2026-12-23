@@ -289,17 +289,18 @@ impl Owl {
         let guard = matches!(page, Page::Guard(_));
         let logs = matches!(page, Page::Logs(_));
         let storage = matches!(page, Page::Storage(_));
+        let narrow = width < 900.;
         let mut nav = v_flex()
             .id("settings-nav")
             .overflow_y_scroll()
             .gap_1()
-            .w(px(if width < 940. { 152. } else { 190. }))
+            .w(px(if narrow { 56. } else { 188. }))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(SIDE))
             .border_r_1()
             .border_color(rgb(EDGE))
-            .p_3();
+            .p_2();
         for (i, (label, g, a, chosen)) in [
             (
                 "邮箱管理",
@@ -353,20 +354,46 @@ impl Owl {
         }))
         .enumerate()
         {
+            if matches!(i, 0 | 3 | 6) {
+                if !narrow {
+                    let caption = match i {
+                        0 => "邮箱与智能",
+                        3 => "权限与数据",
+                        _ => "系统",
+                    };
+                    nav = nav.child(
+                        text(caption, 11.5, DIM)
+                            .px_3()
+                            .mt(px(if i == 0 { 8. } else { 16. }))
+                            .mb_1()
+                            .flex_shrink_0(),
+                    );
+                } else if i > 0 {
+                    nav = nav.child(div().my_2().child(line()));
+                }
+            }
+            let name = label.to_owned();
             nav = nav.child(
                 h_flex()
                     .id(("preferences", i))
+                    .accessibility_id(label.to_owned())
+                    .when(narrow, |e| {
+                        e.justify_center()
+                            .tooltip(move |w, cx| tooltip::Tooltip::new(name.clone()).build(w, cx))
+                    })
                     .gap_3()
-                    .h(px(37.))
+                    .h(px(34.))
                     .flex_shrink_0()
                     .px_3()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .when(chosen, |e| e.bg(rgb(ACTIVE)))
+                    .when(chosen, |e| {
+                        e.bg(rgb(SELECTED)).font_weight(FontWeight::SEMIBOLD)
+                    })
                     .when(!chosen, |e| e.hover(|e| e.bg(rgb(HOVER))))
                     .on_click(cx.listener(move |this, _, w, cx| this.act(a, w, cx)))
-                    .child(icon(g, 16.))
-                    .child(label.to_owned()),
+                    .child(icon(g, 16.).when(chosen, |i| i.text_color(rgb(ACCENT))))
+                    .when(!narrow, |e| e.child(label.to_owned())),
             )
         }
         let (id, content) = match page {
@@ -399,8 +426,8 @@ impl Owl {
                 div().id(id).size_full().overflow_y_scroll().child(
                     v_flex()
                         .items_center()
-                        .p_6()
-                        .child(content.w_full().max_w(px(750.))),
+                        .p(px(if narrow { 16. } else { 24. }))
+                        .child(content.w_full().max_w(px(820.))),
                 ),
             )
         };

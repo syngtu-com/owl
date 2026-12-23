@@ -44,7 +44,7 @@ impl Owl {
         .detach();
     }
 
-    fn save_main_layout(&self, cx: &mut Context<Self>) {
+    pub(super) fn save_main_layout(&self, cx: &mut Context<Self>) {
         let rx = self.db.save_preference("main_layout", self.layout.clone());
         cx.spawn(async move |this, cx| {
             if !matches!(rx.await, Ok(Ok(()))) {
