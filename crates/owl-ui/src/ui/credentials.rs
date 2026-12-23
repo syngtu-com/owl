@@ -19,14 +19,9 @@ pub(super) struct Panel {
     pub failed: Option<usize>,
     pub error: bool,
     pub completed: bool,
-    pub tip: Option<usize>,
 }
 
 impl Panel {
-    pub fn toggle_tip(&mut self, index: usize) {
-        self.tip = (self.tip != Some(index)).then_some(index);
-    }
-
     fn queue(&self, selected: Option<usize>) -> Vec<usize> {
         self.states
             .iter()
@@ -129,24 +124,6 @@ impl Owl {
 #[cfg(test)]
 mod tests {
     use super::{Panel, Status};
-    #[test]
-    fn tips_toggle_independently_of_pending_operations() {
-        let mut p = Panel {
-            states: vec![Status::Pending],
-            current: Some(0),
-            ..Panel::default()
-        };
-        assert!(p.tip.is_none());
-        p.toggle_tip(1);
-        assert_eq!(p.tip, Some(1));
-        p.toggle_tip(2);
-        assert_eq!(p.tip, Some(2));
-        p.toggle_tip(2);
-        assert!(p.tip.is_none());
-        assert_eq!(p.current, Some(0));
-        assert_eq!(p.queue(None), [0]);
-    }
-
     #[test]
     fn migration_never_touches_completed_or_invalid_items() {
         let p = Panel {

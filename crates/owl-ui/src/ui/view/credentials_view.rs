@@ -60,73 +60,72 @@ fn badge(value: impl Into<SharedString>, color: u32, background: u32) -> Div {
 }
 
 impl Owl {
-    fn credential_tips(&self, panel: &Panel, cx: &Context<Self>) -> Div {
+    fn credential_notes(&self) -> Div {
         let topics = [
-            ("系统授权", G::LockKeyhole, ACCENT, SELECTED,
-             format!("首次使用或升级后，系统可能请求访问 {}.vault。阅读本地邮件无需登录凭据。",self.product.identifier)),
-            ("凭据保留", G::ShieldCheck, 0x85d8be, 0x1c3833,
-             "停用邮箱、切换密钥、迁移邮件目录和清空本地邮件都会保留凭据。换机后需重新授权。".into()),
-            ("替换与清除", G::ArrowRightLeft, 0xeac178, 0x3a3023,
-             "新凭据会替换旧凭据。移除邮箱、清除登录信息、更改邮箱地址或服务器后保存、删除 API Key，都会清除对应的本机凭据。".into()),
-            ("撤销授权", G::Unplug, 0xd2b9fb, 0x302941,
-             "如需彻底撤销授权，请前往服务商的安全设置。请勿手动删除主密钥，以免凭据无法恢复。".into()),
-        ];
-        let mut strip = h_flex().w_full().gap_2();
-        for (i, (name, g, fg, bg, _)) in topics.iter().enumerate() {
-            let active = panel.tip == Some(i);
-            let tile = Button::new(("credential-tip", i))
-                .ghost()
-                .w_full()
-                .h(px(58.))
-                .px_2()
-                .accessibility_label(*name)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(Page::Credentials(p)) = &mut this.page {
-                        p.toggle_tip(i);
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .items_center()
-                        .child(symbol(*g, *fg, *bg))
-                        .child(
-                            text(*name, 13., if active { *fg } else { TEXT }).line_height(px(20.)),
-                        )
-                        .child(spacer())
-                        .child(
-                            icon(if active { G::ChevronUp } else { G::ChevronDown }, 14.)
-                                .text_color(rgb(DIM)),
-                        ),
-                );
-            strip = strip.child(
-                surface()
-                    .flex_1()
-                    .min_w_0()
-                    .when(active, |v| v.border_color(rgb(*fg)))
-                    .child(tile),
-            );
-        }
-        let mut block = v_flex().gap_2().child(title("凭据使用说明")).child(strip);
-        if let Some((_, _, fg, _, detail)) = panel.tip.and_then(|i| topics.get(i)) {
-            block = block.child(
-                surface().px_4().py_3().child(
-                    h_flex()
-                        .items_start()
-                        .gap_3()
-                        .child(icon(G::Info, 15.).mt(px(2.)).text_color(rgb(*fg)))
-                        .child(
-                            text(detail.clone(), 13., SUB)
-                                .line_height(px(20.))
-                                .min_w_0()
-                                .flex_1(),
-                        ),
+            (
+                "系统授权",
+                G::LockKeyhole,
+                ACCENT,
+                format!(
+                    "首次使用或升级后，系统可能请求访问 {}.vault。阅读本地邮件无需登录凭据。",
+                    self.product.identifier
                 ),
+            ),
+            (
+                "凭据保留",
+                G::ShieldCheck,
+                0x85d8be,
+                "停用邮箱、切换密钥、迁移邮件目录或清空本地邮件时，凭据仍会保留。换机后需重新授权。".into(),
+            ),
+            (
+                "替换与清除",
+                G::ArrowRightLeft,
+                0xeac178,
+                "保存新凭据会替换旧凭据。移除邮箱、清除登录信息、修改邮箱地址或服务器后保存、删除 API Key，都会清除对应的本机凭据。".into(),
+            ),
+            (
+                "撤销授权",
+                G::Unplug,
+                0xd2b9fb,
+                "如需彻底撤销授权，请前往服务商的安全设置。请勿手动删除主密钥，以免凭据无法恢复。".into(),
+            ),
+        ];
+        let mut notes = v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .child(title("凭据使用说明"));
+        for (i, (name, glyph, color, detail)) in topics.into_iter().enumerate() {
+            if i > 0 {
+                notes = notes.child(line());
+            }
+            notes = notes.child(
+                row()
+                    .items_start()
+                    .py_3()
+                    .child(
+                        h_flex()
+                            .w(px(SYMBOL))
+                            .h(px(20.))
+                            .flex_shrink_0()
+                            .justify_center()
+                            .child(icon(glyph, 15.).text_color(rgb(color))),
+                    )
+                    .child(
+                        text(name, 13., TEXT)
+                            .w(px(80.))
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(px(20.)),
+                    )
+                    .child(
+                        text(detail, 13., SUB)
+                            .line_height(px(20.))
+                            .flex_1()
+                            .min_w_0(),
+                    ),
             );
         }
-        block
+        notes
     }
 
     // Keep button content centered independently of glyph widths. A trailing
@@ -417,6 +416,6 @@ impl Owl {
                 ));
             }
         }
-        page.child(self.credential_tips(p, cx))
+        page.child(self.credential_notes())
     }
 }
