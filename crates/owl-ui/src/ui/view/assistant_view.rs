@@ -1106,9 +1106,9 @@ impl Owl {
         let mut answers = chat.answers.borrow_mut();
         answers.resize_with(turns.len(), Default::default);
         for (i, t) in turns.iter().enumerate() {
-            let (source, nodes) = &mut answers[i];
+            let (source, display) = &mut answers[i];
             if source != &t.answer {
-                *nodes = answer::format_answer(&t.answer);
+                *display = answer::prepare(&t.answer);
                 source.clone_from(&t.answer);
             }
             let mut row = v_flex()
@@ -1138,37 +1138,37 @@ impl Owl {
                         )
                         .child(text(date(t.time, true), 11., DIM)),
                 );
+            if !t.answer.is_empty() {
+                row = row.child(answer::view(chat.id, i, source, display.as_ref()));
+            }
             if let Some(items) = &t.proposals {
-                row = row.child(content_preview::reading::answer_nodes(nodes));
                 if !items.is_empty() {
                     row = row.child(self.suggestions(i, items, cx));
                 }
             } else if !t.answer.is_empty() {
-                row = row
-                    .child(content_preview::reading::answer_nodes(nodes))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(self.button(
-                                ("copy-answer", i),
-                                G::Copy,
-                                "复制",
-                                A::Ai(Op::Copy(i)),
-                                cx,
-                            ))
-                            .when(reply && session.can_reply_to(i), |e| {
-                                e.child(
-                                    self.button(
-                                        ("draft-answer", i),
-                                        G::Reply,
-                                        "放入回复草稿",
-                                        A::Ai(Op::Draft(i)),
-                                        cx,
-                                    )
-                                    .outline(),
+                row = row.child(
+                    h_flex()
+                        .gap_2()
+                        .child(self.button(
+                            ("copy-answer", i),
+                            G::Copy,
+                            "复制",
+                            A::Ai(Op::Copy(i)),
+                            cx,
+                        ))
+                        .when(reply && session.can_reply_to(i), |e| {
+                            e.child(
+                                self.button(
+                                    ("draft-answer", i),
+                                    G::Reply,
+                                    "放入回复草稿",
+                                    A::Ai(Op::Draft(i)),
+                                    cx,
                                 )
-                            }),
-                    );
+                                .outline(),
+                            )
+                        }),
+                );
             } else if session.pending && i + 1 == turns.len() {
                 row = row.child(text("正在生成…", 13., DIM));
             } else {

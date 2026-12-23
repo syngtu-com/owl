@@ -30,7 +30,7 @@ pub(super) enum AssistantTab {
 }
 pub(super) struct Chat {
     pub id: Uuid,
-    pub answers: std::cell::RefCell<Vec<(String, Vec<model::reading::Node>)>>,
+    pub answers: std::cell::RefCell<Vec<(String, Option<SharedString>)>>,
     pub input: Field,
     pub search: Field,
     pub picker: Option<Field>,

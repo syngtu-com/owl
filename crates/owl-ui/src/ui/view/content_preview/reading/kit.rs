@@ -13,10 +13,26 @@ enum Target {
 #[derive(Default)]
 struct Paragraph {
     html: String,
+    gap: f32,
     targets: Vec<Target>,
 }
 
 impl Paragraph {
+    fn runs(&mut self, runs: &[Run], prefix: usize) {
+        for (i, r) in runs.iter().enumerate() {
+            let text = if i == 0 { &r.text[prefix..] } else { &r.text };
+            if !text.is_empty() {
+                self.append(text, r.font, r.anchor, r.href.as_deref());
+            }
+        }
+    }
+
+    fn paragraph(&mut self, runs: &[Run]) {
+        self.html.push_str("<p>");
+        self.runs(runs, 0);
+        self.html.push_str("</p>");
+    }
+
     fn escape(&mut self, value: &str) {
         for ch in value.chars() {
             match ch {
@@ -77,6 +93,66 @@ impl Paragraph {
             let _ = write!(self.html, "</{tag}>");
         }
     }
+}
+
+fn representative(runs: &[Run]) -> Font {
+    runs.iter()
+        .filter(|r| r.anchor.is_none())
+        .max_by_key(|r| r.text.len())
+        .or(runs.first())
+        .map(|r| r.font)
+        .unwrap_or_default()
+}
+
+// 同一 TextView 共享正文的字体、颜色与行高。只合并无需独立盒模型的相邻同类段落。
+// 仍在各段内部编码强调、换行与链接，整组使用一张目标表。
+fn prose(node: &Node) -> Option<(Block, &LayoutStyle, &[Run])> {
+    let Node::Group(kind @ (Block::Paragraph | Block::Section), s, children) = node else {
+        return None;
+    };
+    let [Node::Line(runs)] = children.as_slice() else {
+        return None;
+    };
+    (s.layout.is_none()
+        && s.padding == [0; 4]
+        && s.background.is_none()
+        && s.border.is_none()
+        && s.left_accent.is_none()
+        && s.width.is_none()
+        && s.radius == 0
+        && runs.iter().any(|r| !r.text.trim().is_empty()))
+    .then_some((*kind, s, runs))
+}
+
+fn continuous(nodes: &[Node]) -> Option<(usize, Paragraph, Font, &LayoutStyle)> {
+    let (kind, style, first) = prose(nodes.first()?)?;
+    let font = representative(first);
+    let mut p = Paragraph {
+        gap: if kind == Block::Paragraph && style.line_height == 0 {
+            0.5
+        } else {
+            0.
+        },
+        ..Default::default()
+    };
+    p.paragraph(first);
+    let mut count = 1;
+    for node in &nodes[1..] {
+        let Some((next, s, runs)) = prose(node) else {
+            break;
+        };
+        let f = representative(runs);
+        if kind != next
+            || s.line_height != style.line_height
+            || s.align != style.align
+            || (font.family, font.size, font.color) != (f.family, f.size, f.color)
+        {
+            break;
+        }
+        p.paragraph(runs);
+        count += 1;
+    }
+    Some((count, p, font, style))
 }
 
 #[derive(Clone)]
@@ -141,27 +217,21 @@ impl Reader {
         self.view(p, run.font, style, false, Some(run.font.color))
     }
 
-    pub(super) fn line(&mut self, runs: &[Run], style: &LayoutStyle) -> Div {
-        self.line_after(runs, style, 0)
+    pub(super) fn paragraphs(&mut self, nodes: &[Node]) -> Option<(usize, Div)> {
+        let (count, p, font, style) = continuous(nodes)?;
+        let padded = p.gap > 0.;
+        let view = self
+            .view(p, font, style, false, None)
+            .when(padded, |v| v.py_1());
+        Some((count, view))
     }
 
     pub(super) fn line_after(&mut self, runs: &[Run], style: &LayoutStyle, prefix: usize) -> Div {
         let mut p = Paragraph::default();
-        for (i, r) in runs.iter().enumerate() {
-            let value = if i == 0 { &r.text[prefix..] } else { &r.text };
-            if !value.is_empty() {
-                p.append(value, r.font, r.anchor, r.href.as_deref());
-            }
-        }
-        let font = runs
-            .iter()
-            .filter(|r| r.anchor.is_none())
-            .max_by_key(|r| r.text.len())
-            .or(runs.first())
-            .map(|r| r.font)
-            .unwrap_or_default();
-        self.view(p, font, style, false, None)
+        p.runs(runs, prefix);
+        self.view(p, representative(runs), style, false, None)
     }
+
     fn view(
         &mut self,
         p: Paragraph,
@@ -180,32 +250,27 @@ impl Reader {
             "mail-{:?}",
             (&key.0, &key.1, &key.2, self.seq, dark)
         ));
-        let view = TextView::html(id, p.html)
-            .selectable(true)
-            .style(
-                TextViewStyle::default()
-                    .with_dark(dark)
-                    .with_foreground(rgb(font.color).into())
-                    .with_paragraph_gap(rems(0.))
-                    .with_link(rgb(color).into())
-                    .with_link_hover(rgb(if dark { 0xa5d6ff } else { 0x084ca6 }).into()),
-            )
-            .on_link_click(move |slot, event, w, cx| {
-                if event.is_secondary() {
-                    return;
-                }
-                let Some(target) = slot.parse::<usize>().ok().and_then(|n| p.targets.get(n)) else {
-                    return;
-                };
-                let _ = owner.update(cx, |this, cx| {
-                    this.follow_mail_link(key.clone(), target, w, cx)
-                });
+        let view = document::read_only(
+            TextView::html(id, p.html),
+            TextViewStyle::default()
+                .with_dark(dark)
+                .with_foreground(rgb(font.color).into())
+                .with_paragraph_gap(rems(p.gap))
+                .with_link(rgb(color).into())
+                .with_link_hover(rgb(if dark { 0xa5d6ff } else { 0x084ca6 }).into()),
+        )
+        .on_link_click(move |slot, event, w, cx| {
+            if event.is_secondary() {
+                return;
+            }
+            let Some(target) = slot.parse::<usize>().ok().and_then(|n| p.targets.get(n)) else {
+                return;
+            };
+            let _ = owner.update(cx, |this, cx| {
+                this.follow_mail_link(key.clone(), target, w, cx)
             });
-        div()
-            .min_w_0()
-            .w_full()
-            .text_size(px(size))
-            .line_height(px(height))
+        });
+        document::frame(size, height)
             .text_color(rgb(font.color))
             .when_some(font.family, |d, f| d.font_family(family(f)))
             .when(style.align == Align::Right, |d| d.text_right())
@@ -413,5 +478,68 @@ mod tests {
         );
         assert!(matches!(&p.targets[0],Target::Visible(u) if u=="https://www.example.org"));
         assert!(matches!(&p.targets[1], Target::Original(3, _)));
+    }
+}
+
+#[cfg(test)]
+mod document_tests {
+    use super::{Block, Font, LayoutStyle, Node, Run, Target, continuous};
+
+    fn paragraph(text: &str, anchor: Option<u8>) -> Node {
+        Node::Group(
+            Block::Paragraph,
+            LayoutStyle::default(),
+            vec![Node::Line(vec![Run {
+                text: text.into(),
+                anchor,
+                href: None,
+                font: Font::default(),
+            }])],
+        )
+    }
+
+    #[test]
+    fn one_kit_document_uses_distinct_verified_slots_across_paragraphs() {
+        let nodes = [
+            paragraph("<img>", None),
+            paragraph("详情", Some(5)),
+            paragraph("详情", Some(1)),
+            Node::Divider,
+            paragraph("后记", None),
+        ];
+        let (count, p, ..) = continuous(&nodes).unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(
+            p.html,
+            r#"<p>&lt;img&gt;</p><p><a href="0">详情</a></p><p><a href="1">详情</a></p>"#
+        );
+        assert!(matches!(
+            &p.targets[..],
+            [Target::Original(5, _), Target::Original(1, _)]
+        ));
+        assert_eq!(p.gap, 0.5);
+    }
+
+    #[test]
+    fn spacing_typography_and_box_boundaries_are_not_flattened() {
+        let first = paragraph("甲", None);
+        let mut second = paragraph("乙", None);
+        let mut decorated = second.clone();
+        if let Node::Group(_, style, _) = &mut decorated {
+            style.layout_mut().margin[0] = 10;
+        }
+        if let Node::Group(_, _, children) = &mut second
+            && let Node::Line(runs) = &mut children[0]
+        {
+            runs[0].font.size = 20;
+        }
+        for boundary in [second, decorated, paragraph(" ", None), Node::Divider] {
+            assert_eq!(
+                continuous(&[first.clone(), boundary, first.clone()])
+                    .unwrap()
+                    .0,
+                1
+            );
+        }
     }
 }

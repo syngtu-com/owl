@@ -1,7 +1,7 @@
 //! 在同一组塑形结果上绘制文字、命中选区和定位输入法候选窗。
 //! 表格与图片由相邻的原生元素绘制，两者共用文档偏移。
 use super::*;
-use crate::ui::view::content_preview::reading::family;
+use crate::ui::document::family;
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -186,36 +186,21 @@ impl TextBlock {
                 f.bounds.size.height = h;
             }
         };
+        let base = TextStyle {
+            font_weight: FontWeight::NORMAL,
+            font_style: FontStyle::Normal,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+            ..w.text_style()
+        };
         for part in &self.pieces {
-            let mut font = w.text_style().font();
             let f = part.font;
+            let mut style = base.clone().highlight(document::highlight(f));
             if let Some(name) = f.family {
-                font.family = family(name).into();
+                style.font_family = family(name).into();
             }
-            font.weight = if f.bold {
-                FontWeight::BOLD
-            } else {
-                FontWeight::NORMAL
-            };
-            font.style = if f.italic {
-                FontStyle::Italic
-            } else {
-                FontStyle::Normal
-            };
-            let run = TextRun {
-                len: part.value.len(),
-                font,
-                color: rgb(f.color).into(),
-                background_color: f.background.map(|c| rgb(c).into()),
-                underline: f.underline.then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    ..Default::default()
-                }),
-                strikethrough: f.strike.then(|| StrikethroughStyle {
-                    thickness: px(1.),
-                    ..Default::default()
-                }),
-            };
+            let run = style.to_run(part.value.len());
             let mut rest = w.text_system().shape_line(
                 part.value.clone().into(),
                 px(f.size as f32),

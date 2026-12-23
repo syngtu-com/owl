@@ -1,7 +1,7 @@
 //! 写信工具栏和单区原生富文本画布。
 mod library;
 mod markdown;
-use super::content_preview::reading::{draft_nodes, picture, static_nodes};
+use super::content_preview::reading::{picture, preview_nodes};
 use super::*;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -627,9 +627,13 @@ impl Owl {
             .min_w_0()
             .max_w(px(rich::typeset::COLUMN))
             .min_h(px(400.))
-            .child(draft_nodes(nodes, &r.pictures, inner));
+            .child(preview_nodes(nodes, &r.pictures, Some(inner)));
         if let Some(q) = &r.quote {
-            content = content.child(draft_nodes(std::slice::from_ref(q), &r.pictures, inner));
+            content = content.child(preview_nodes(
+                std::slice::from_ref(q),
+                &r.pictures,
+                Some(inner),
+            ));
         }
         v_flex().w_full().gap_2().child(toolbar(bar)).child(
             v_flex()
@@ -806,7 +810,7 @@ impl Owl {
         } else {
             frame = frame
                 .w_full()
-                .child(static_nodes(std::slice::from_ref(n), &r.pictures));
+                .child(preview_nodes(std::slice::from_ref(n), &r.pictures, None));
         }
         frame
             .id(("inline-item", pos))
@@ -907,7 +911,7 @@ impl Owl {
                     ));
                 }
                 inner = if frozen {
-                    inner.child(static_nodes(std::slice::from_ref(n), &r.pictures))
+                    inner.child(preview_nodes(std::slice::from_ref(n), &r.pictures, None))
                 } else {
                     inner.child(self.media(r, pos, n, cx))
                 };
@@ -1070,7 +1074,8 @@ impl Owl {
         page = page.child(body);
         if let Some(q) = &r.quote {
             page = page.child(
-                static_nodes(std::slice::from_ref(q), &r.pictures).max_w(px(rich::typeset::COLUMN)),
+                preview_nodes(std::slice::from_ref(q), &r.pictures, None)
+                    .max_w(px(rich::typeset::COLUMN)),
             );
         }
         page

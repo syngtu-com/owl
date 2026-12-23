@@ -4,40 +4,10 @@ mod flow;
 pub(super) mod kit;
 mod prose;
 mod table;
-use flow::{Flow, Surface};
+use document::family;
+use flow::Flow;
 use model::reading::ImageSource;
-use model::reading::{Align, Block, Body, Family, Node, Run, Style as LayoutStyle, Width};
-
-pub(in crate::ui) fn family(f: Family) -> &'static str {
-    match f {
-        Family::Sans => "Arial",
-        Family::Serif => "Times New Roman",
-        Family::Georgia => "Georgia",
-        Family::Verdana => "Verdana",
-        Family::Tahoma => "Tahoma",
-        Family::Mono => {
-            if cfg!(target_os = "macos") {
-                "Menlo"
-            } else {
-                "Consolas"
-            }
-        }
-        Family::CjkSans => {
-            if cfg!(target_os = "macos") {
-                "PingFang SC"
-            } else {
-                "Microsoft YaHei"
-            }
-        }
-        Family::CjkSerif => {
-            if cfg!(target_os = "macos") {
-                "Songti SC"
-            } else {
-                "SimSun"
-            }
-        }
-    }
-}
+use model::reading::{Align, Block, Body, Node, Run, Style as LayoutStyle, Width};
 
 fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
     // GPUI 的单个 StyledText 共用字号。按显式换行拆分，让标题字号只影响所在行。
@@ -88,23 +58,8 @@ fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
         if let Some(name) = f.family {
             families.push((range.clone(), family(name).into()));
         }
-        let highlight = HighlightStyle {
-            color: Some(rgb(f.color).into()),
-            background_color: f.background.map(|c| rgb(c).into()),
-            font_weight: f.bold.then_some(FontWeight::BOLD),
-            font_style: f.italic.then_some(FontStyle::Italic),
-            underline: f.underline.then(|| UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            }),
-            strikethrough: f.strike.then(|| StrikethroughStyle {
-                thickness: px(1.),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
         if !range.is_empty() {
-            highlights.push((range, highlight));
+            highlights.push((range, document::highlight(f)));
         }
     }
     let size = size.clamp(10, 42) as f32;
@@ -113,11 +68,7 @@ fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
     } else {
         (style.line_height as f32).clamp(size * 1.12, 80.)
     };
-    div()
-        .min_w_0()
-        .w_full()
-        .text_size(px(size))
-        .line_height(px(height))
+    document::frame(size, height)
         .when(style.align == Align::Right, |d| d.text_right())
         .when(style.align == Align::Center, |d| d.text_center())
         .child(
@@ -262,27 +213,24 @@ fn render_nodes(
     style: &LayoutStyle,
     resources: &mut Resources,
     mut parent: Div,
-    surface: Surface,
+    available_width: Option<f32>,
     mode: Flow,
 ) -> Div {
     let columns = nodes.iter().map(span).sum::<usize>().max(1);
-    let answer = surface == Surface::Answer;
-    let tracks = match surface {
-        Surface::Mail(w) if resources.reader.is_some() && mode == Flow::Normal => {
-            table::tracks(nodes, w)
-        }
+    let tracks = match available_width {
+        Some(w) if resources.reader.is_some() && mode == Flow::Normal => table::tracks(nodes, w),
         _ => Vec::new(),
     };
     let mut column_index = 0;
     if mode == Flow::Normal
-        && let Surface::Mail(w) = surface
+        && let Some(w) = available_width
         && let Some(reader) = resources.reader.as_mut()
         && let Some(links) = flow::inline_links(nodes)
     {
         return parent.child(flow::navigation(links, style, w, reader));
     }
-    let band_width = match surface {
-        Surface::Mail(w) if matches!(mode, Flow::Columns | Flow::Stacked) => Some(w),
+    let band_width = match available_width {
+        Some(w) if matches!(mode, Flow::Columns | Flow::Stacked) => Some(w),
         _ => None,
     };
     let header = band_width.is_some() && flow::masthead(nodes);
@@ -300,7 +248,7 @@ fn render_nodes(
             continue;
         }
         if mode == Flow::Normal
-            && let Surface::Mail(width) = surface
+            && let Some(width) = available_width
             && let Some((len, flow)) = flow::band(rest, style, width)
         {
             let (set, next) = rest.split_at(len);
@@ -319,7 +267,7 @@ fn render_nodes(
                 style,
                 resources,
                 row,
-                Surface::Mail(inner.max(1.)),
+                Some(inner.max(1.)),
                 flow,
             ));
             // 图文页脚后若紧跟独立说明行，给接下来的文字留出明确的分隔。
@@ -335,6 +283,18 @@ fn render_nodes(
                 parent = parent.child(div().h(px(1.)).mt_2().flex_shrink_0().bg(rgba(0x0000000d)));
             }
             rest = next;
+            continue;
+        }
+        if mode == Flow::Normal
+            && !style
+                .layout
+                .as_deref()
+                .is_some_and(|l| l.horizontal || l.column)
+            && let Some(reader) = resources.reader.as_mut()
+            && let Some((count, view)) = reader.paragraphs(rest)
+        {
+            parent = parent.child(view);
+            rest = &rest[count..];
             continue;
         }
         let node = if mode == Flow::Columns
@@ -376,29 +336,20 @@ fn render_nodes(
                     flow::legacy_navigation(
                         runs,
                         style,
-                        match surface {
-                            Surface::Mail(w) => w,
-                            _ => 0.,
-                        },
+                        available_width.unwrap_or_default(),
                         reader,
                     )
-                    .unwrap_or_else(|| reader.line(runs, style))
+                    .unwrap_or_else(|| reader.line_after(runs, style, 0))
                 } else {
                     paragraph(runs, style)
                 }
             }
-            Node::Divider => {
-                div()
-                    .w_full()
-                    .my_2()
-                    .h(px(1.))
-                    .bg(rgb(if answer { EDGE } else { 0xd4d8de }))
-            }
+            Node::Divider => div().w_full().my_2().h(px(1.)).bg(rgb(0xd4d8de)),
             Node::Group(kind, format, children) => {
                 let mut container =
                     group(*kind, format, matches!(mode, Flow::Stacked | Flow::Columns));
-                let mut nested = surface;
-                if let Surface::Mail(available) = surface {
+                let mut nested = available_width;
+                if let Some(available) = available_width {
                     let mut width = column
                         .or_else(|| cell.map(|ratio| ratio * available))
                         .unwrap_or_else(|| {
@@ -456,7 +407,7 @@ fn render_nodes(
                         container = container.p(px(pad)).gap_3();
                         width -= 2. * pad;
                     }
-                    nested = Surface::Mail(width.max(1.));
+                    nested = Some(width.max(1.));
                 }
                 if matches!(kind, Block::Paragraph | Block::ListItem(_)) && children.is_empty() {
                     container = container.min_h(px(22.));
@@ -477,10 +428,7 @@ fn render_nodes(
                     && let Some((mark, body, remaining, indent)) =
                         prose::item(children, format, nodes.len(), reader)
                 {
-                    let inner = match nested {
-                        Surface::Mail(w) => Surface::Mail((w - indent).max(1.)),
-                        other => other,
-                    };
+                    let inner = nested.map(|w| (w - indent).max(1.));
                     let content =
                         render_nodes(remaining, format, resources, body, inner, Flow::Normal);
                     parent = parent.child(
@@ -514,18 +462,14 @@ fn render_nodes(
                             .items_start()
                             .w_full()
                             .py(px(2.))
-                            .when(answer, |v| v.min_w_0())
+                            .min_w_0()
                             .child(
-                                text(
-                                    mark,
-                                    if answer { 14. } else { 15. },
-                                    if answer { DIM } else { 0x536887 },
-                                )
-                                .line_height(px(if answer { 22. } else { 26. }))
-                                .flex_shrink_0()
-                                .min_w(px(if answer { 20. } else { 32. }))
-                                .text_right()
-                                .pr_2(),
+                                text(mark, 15., 0x536887)
+                                    .line_height(px(26.))
+                                    .flex_shrink_0()
+                                    .min_w(px(32.))
+                                    .text_right()
+                                    .pr_2(),
                             )
                             .child(line),
                     );
@@ -959,7 +903,7 @@ impl Owl {
                         reader: Some(kit::Reader::new(m, cx)),
                     },
                     page,
-                    Surface::Mail((page_width - pad * 2.).max(1.)),
+                    Some((page_width - pad * 2.).max(1.)),
                     Flow::Normal,
                 );
                 area.child(v_flex().w_full().min_w_0().items_center().child(content))
@@ -997,7 +941,11 @@ impl Owl {
 }
 
 /// 写信和阅读复用表格、分栏、图片约束。预览只能使用本机内嵌资源。
-pub(in crate::ui) fn draft_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)], width: f32) -> Div {
+pub(in crate::ui) fn preview_nodes(
+    nodes: &[Node],
+    pics: &[(usize, Arc<Image>)],
+    width: Option<f32>,
+) -> Div {
     render_nodes(
         nodes,
         &LayoutStyle::default(),
@@ -1006,36 +954,7 @@ pub(in crate::ui) fn draft_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)], w
             ..Default::default()
         },
         v_flex().w_full().min_w_0(),
-        Surface::Mail(width),
-        Flow::Normal,
-    )
-}
-
-pub(in crate::ui) fn static_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)]) -> Div {
-    render_nodes(
-        nodes,
-        &LayoutStyle::default(),
-        &mut Resources {
-            local: pics,
-            ..Default::default()
-        },
-        v_flex().w_full().min_w_0(),
-        Surface::Preview,
-        Flow::Normal,
-    )
-}
-
-pub(in crate::ui) fn answer_nodes(nodes: &[Node]) -> Div {
-    render_nodes(
-        nodes,
-        &LayoutStyle::default(),
-        &mut Resources::default(),
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .font_weight(FontWeight::NORMAL),
-        Surface::Answer,
+        width,
         Flow::Normal,
     )
 }

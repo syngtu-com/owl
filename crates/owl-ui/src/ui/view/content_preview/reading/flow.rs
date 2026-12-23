@@ -1,13 +1,6 @@
 //! 将安全排版树的相邻分栏组合成一行，不改变正文、图片序号或授权。
 use super::*;
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Surface {
-    Mail(f32),
-    Preview,
-    Answer,
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Flow<'a> {
     Normal,

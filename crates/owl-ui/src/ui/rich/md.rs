@@ -197,21 +197,8 @@ impl Renderer<'_> {
     }
 }
 
-pub(in crate::ui) fn parse(text: &str) -> Vec<Node> {
-    if text.trim().is_empty() {
-        return vec![];
-    }
-    let fallback = || {
-        vec![Node::Group(
-            Block::Paragraph,
-            Style::default(),
-            vec![line(text.into())],
-        )]
-    };
-    let mut options = ParseOptions::gfm();
-    options.constructs.gfm_footnote_definition = false;
-    options.constructs.gfm_label_start_footnote = false;
-    options.gfm_strikethrough_single_tilde = false;
+// 写信与助手共用输入限制，助手不再构造用于发信的排版树。
+pub(in crate::ui) fn checked<T>(text: &str, render: impl FnOnce(&[M], Vec<&M>) -> T) -> Option<T> {
     if text.len() > 128 * 1024
         || text.lines().any(|line| {
             line.chars()
@@ -221,31 +208,59 @@ pub(in crate::ui) fn parse(text: &str) -> Vec<Node> {
                 > 32
         })
     {
-        return fallback();
+        return None;
     }
-    let Ok(M::Root(root)) = to_mdast(text, &options) else {
-        return fallback();
+    let M::Root(root) = std::panic::catch_unwind(|| {
+        let mut options = ParseOptions::gfm();
+        options.constructs.gfm_footnote_definition = false;
+        options.constructs.gfm_label_start_footnote = false;
+        options.gfm_strikethrough_single_tilde = false;
+        to_mdast(text, &options)
+    })
+    .ok()?
+    .ok()?
+    else {
+        return None;
     };
-    let mut render = Renderer {
-        source: text,
-        definitions: HashMap::new(),
-    };
-    let mut stack: Vec<_> = root.children.iter().map(|n| (n, 0)).collect();
-    let mut count = 0;
+    // 限制结构复杂度，并按原文顺序提供引用与图片的位置。
+    let mut nodes = Vec::new();
+    let mut stack: Vec<_> = root.children.iter().rev().map(|n| (n, 0)).collect();
     while let Some((n, depth)) = stack.pop() {
-        count += 1;
-        if count > 8192 || depth > 16 {
-            return fallback();
+        if nodes.len() >= 8192 || depth > 16 {
+            return None;
         }
-        if let M::Definition(d) = n {
-            render.definitions.entry(&d.identifier).or_insert(&d.url);
-        }
+        nodes.push(n);
         if let Some(children) = n.children() {
-            stack.extend(children.iter().map(|child| (child, depth + 1)));
+            stack.extend(children.iter().rev().map(|child| (child, depth + 1)));
         }
     }
-    let out = render.blocks(&root.children);
-    if out.is_empty() { fallback() } else { out }
+    Some(render(&root.children, nodes))
+}
+
+fn parse(text: &str) -> Vec<Node> {
+    if text.trim().is_empty() {
+        return vec![];
+    }
+    checked(text, |children, nodes| {
+        let mut render = Renderer {
+            source: text,
+            definitions: HashMap::new(),
+        };
+        for node in nodes.into_iter().rev() {
+            if let M::Definition(d) = node {
+                render.definitions.entry(&d.identifier).or_insert(&d.url);
+            }
+        }
+        render.blocks(children)
+    })
+    .filter(|out| !out.is_empty())
+    .unwrap_or_else(|| {
+        vec![Node::Group(
+            Block::Paragraph,
+            Style::default(),
+            vec![line(text.into())],
+        )]
+    })
 }
 
 // 富文本转源码时只改写能准确表达的格式，其余内容保留为原生对象。

@@ -4,6 +4,7 @@ mod rich;
 use crate::store::diagnostics::Event as LogEvent;
 mod assistant;
 mod control;
+mod document;
 mod guard;
 mod link;
 mod logs;
