@@ -94,36 +94,3 @@ pub(super) fn family(f: Family) -> &'static str {
         Family::CjkSerif => "SimSun",
     }
 }
-
-// 只决定链接前的可选换行。链接本身仍交给 Kit 排版，不插入零宽符，不修改目标或复制原文。
-pub(super) fn advance(ch: char, size: f32) -> f32 {
-    size * if ch.is_ascii() { 0.54 } else { 1. }
-}
-pub(super) fn break_before_link(label: &str, size: f32, used: f32, width: f32) -> bool {
-    if used <= 0. || used >= width || width < 10. * size {
-        return false;
-    }
-    let len = label.chars().map(|ch| advance(ch, size)).sum::<f32>();
-    let remaining = width - used;
-    len > remaining
-        && (len <= width
-            || (label.starts_with("https://") || label.starts_with("http://"))
-                && remaining < 12. * size)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::break_before_link;
-    #[test]
-    fn short_labels_and_schemes_stay_together() {
-        assert!(break_before_link("操作说明", 14., 285., 320.));
-        assert!(break_before_link(
-            "https://docs.example.org/long-path/to/guide",
-            14.,
-            250.,
-            320.
-        ));
-        assert!(!break_before_link("操作说明", 14., 120., 320.));
-        assert!(!break_before_link("https://example.org", 14., 0., 100.));
-    }
-}

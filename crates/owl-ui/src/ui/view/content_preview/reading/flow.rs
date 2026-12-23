@@ -63,6 +63,35 @@ pub(super) fn gallery(nodes: &[Node]) -> bool {
         })
 }
 
+// 仅在原信明确的横向容器内组合插图和文案。窄栏继续使用上下排列。
+pub(super) fn media_card(
+    nodes: &[Node],
+    s: &LayoutStyle,
+    available: f32,
+) -> Option<(usize, f32, f32)> {
+    let layout = s.layout.as_deref()?;
+    if !layout.horizontal || layout.column || nodes.len() != 2 {
+        return None;
+    }
+    let index = usize::from(!matches!(nodes[0], Node::Image { .. }));
+    let Node::Image { width, .. } = &nodes[index] else {
+        return None;
+    };
+    if !matches!(
+        &nodes[1 - index],
+        Node::Group(Block::Section | Block::Paragraph, _, _) | Node::Line(_)
+    ) {
+        return None;
+    }
+    let image = match width {
+        Some(Width::Px(n)) if *n > 72 => f32::from(*n),
+        Some(Width::Percent(n @ 1..=50)) => available * f32::from(*n) / 100.,
+        _ => return None,
+    };
+    let gap = f32::from(layout.gap);
+    (available - image - gap >= 224.).then_some((index, image, gap))
+}
+
 pub(super) fn media_pair(nodes: &[Node]) -> bool {
     matches!(nodes,[Node::Group(Block::Section,_,_), Node::Group(Block::Section,s,c)]
         if matches!(s.width, Some(Width::Percent(1..=40))) && gallery(c))
@@ -201,10 +230,7 @@ pub(super) fn navigation(
     width: f32,
     reader: &mut kit::Reader,
 ) -> Div {
-    let sizes: Vec<_> = links
-        .iter()
-        .map(|r| r.text.chars().count() as f32 * f32::from(r.font.size) + 2.)
-        .collect();
+    let sizes: Vec<_> = links.iter().map(|r| reader.label_width(r)).collect();
     let rows = nav_rows(&sizes, width);
     let multiple = rows.len() > 1;
     let mut nav = v_flex().min_w_0().w_full().gap_2();

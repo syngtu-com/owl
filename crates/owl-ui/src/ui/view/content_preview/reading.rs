@@ -194,15 +194,7 @@ fn span(node: &Node) -> usize {
 
 pub(in crate::ui) fn picture(image: &Arc<Image>, width: Option<Width>, height: Option<u16>) -> Div {
     // 输入仅为受限解码并转码后的静态 PNG。按实际像素比例缩放，限制占用高度。
-    let dimensions = image
-        .bytes()
-        .get(16..24)
-        .map(|n| {
-            let w = u32::from_be_bytes(n[..4].try_into().unwrap());
-            let h = u32::from_be_bytes(n[4..].try_into().unwrap());
-            (w.max(1) as f32, h.max(1) as f32)
-        })
-        .unwrap_or((600., 240.));
+    let dimensions = dimensions(image);
     let ratio = dimensions.0 / dimensions.1;
     let cap = match width {
         Some(Width::Px(n)) => n as f32,
@@ -229,11 +221,39 @@ pub(in crate::ui) fn picture(image: &Arc<Image>, width: Option<Width>, height: O
         )
 }
 
+fn dimensions(image: &Image) -> (f32, f32) {
+    image
+        .bytes()
+        .get(16..24)
+        .map(|n| {
+            let w = u32::from_be_bytes(n[..4].try_into().unwrap());
+            let h = u32::from_be_bytes(n[4..].try_into().unwrap());
+            (w.max(1) as f32, h.max(1) as f32)
+        })
+        .unwrap_or((600., 240.))
+}
+
 #[derive(Default)]
 struct Resources<'a> {
     images: &'a [(&'a Item, &'a Pictures)],
     local: &'a [(usize, Arc<Image>)],
     reader: Option<kit::Reader>,
+}
+
+impl Resources<'_> {
+    // 只从当前邮件已经通过授权和解码的图片集合获取，排版阶段没有下载入口。
+    fn picture(&self, source: &ImageSource, index: usize) -> Option<&Arc<Image>> {
+        let all = match source {
+            ImageSource::Remote(host) => self
+                .images
+                .iter()
+                .find(|(item, _)| item.host == *host)?
+                .1
+                .as_slice(),
+            ImageSource::Embedded => self.local,
+        };
+        all.iter().find(|(n, _)| *n == index).map(|(_, v)| v)
+    }
 }
 
 fn render_nodes(
@@ -244,11 +264,42 @@ fn render_nodes(
     available_width: Option<f32>,
     mode: Flow,
 ) -> Div {
+    if mode == Flow::Normal
+        && resources.reader.is_some()
+        && let Some(width) = available_width
+        && let Some(grid) = table::merged(nodes, width)
+    {
+        return grid.render(resources, parent, width);
+    }
     let columns = nodes.iter().map(span).sum::<usize>().max(1);
     let tracks = match available_width {
         Some(w) if resources.reader.is_some() && mode == Flow::Normal => table::tracks(nodes, w),
         _ => Vec::new(),
     };
+    if mode == Flow::Normal
+        && resources.reader.is_some()
+        && let Some(width) = available_width
+        && let Some((index, image_width, gap)) = flow::media_card(nodes, style, width)
+    {
+        let mut row = h_flex().w_full().min_w_0().items_center().gap(px(gap));
+        for (i, child) in nodes.iter().enumerate() {
+            let w = if i == index {
+                image_width
+            } else {
+                width - image_width - gap
+            };
+            let box_ = v_flex().w(px(w)).min_w_0().flex_shrink_0();
+            row = row.child(render_nodes(
+                std::slice::from_ref(child),
+                style,
+                resources,
+                box_,
+                Some(w),
+                Flow::Normal,
+            ));
+        }
+        return parent.child(row);
+    }
     let mut column_index = 0;
     if mode == Flow::Normal
         && let Some(w) = available_width
@@ -265,8 +316,14 @@ fn render_nodes(
     let media = band_width.is_some() && flow::media_pair(nodes);
     let mut rest = nodes;
     while let Some((first, tail)) = rest.split_first() {
-        if let Some(reader) = resources.reader.as_mut() {
-            reader.width = available_width;
+        if mode == Flow::Normal
+            && resources.reader.is_some()
+            && !style.layout.as_deref().is_some_and(|l| l.column)
+            && let Some((n, icons)) = kit::mixed(rest, resources, style)
+        {
+            parent = parent.child(icons);
+            rest = &rest[n..];
+            continue;
         }
         if mode == Flow::Normal
             && resources.reader.is_some()
@@ -459,7 +516,13 @@ fn render_nodes(
                         width -= 2. * pad;
                     } else {
                         let [_, r, _, l] = format.padding;
-                        width -= f32::from(r) + f32::from(l);
+                        width -= f32::from(r.min(40)) + f32::from(l.min(40));
+                        if matches!(kind, Block::Cell(_))
+                            && format.padding == [0; 4]
+                            && layout.is_none_or(|l| !l.flush)
+                        {
+                            width -= 8.;
+                        }
                     }
                     if *kind == Block::Section
                         && format.background.is_some()
@@ -572,15 +635,7 @@ fn render_nodes(
                 height,
                 alt,
             } => {
-                let image = match source {
-                    ImageSource::Remote(host) => resources
-                        .images
-                        .iter()
-                        .find(|(item, _)| item.host == *host)
-                        .and_then(|(_, pics)| pics.iter().find(|(n, _)| n == index)),
-                    ImageSource::Embedded => resources.local.iter().find(|(n, _)| n == index),
-                };
-                if let Some((_, image)) = image {
+                if let Some(image) = resources.picture(source, *index) {
                     let w = if mode == Flow::Pictures && matches!(width, Some(Width::Percent(_))) {
                         Some(Width::Percent(100))
                     } else {
@@ -878,7 +933,13 @@ impl Owl {
         }
     }
 
-    pub(in crate::ui::view) fn reader_body(&self, m: &Mail, width: f32, cx: &Context<Self>) -> Div {
+    pub(in crate::ui::view) fn reader_body(
+        &self,
+        m: &Mail,
+        width: f32,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let preview = self
             .content_preview
             .as_ref()
@@ -997,7 +1058,7 @@ impl Owl {
                     &mut Resources {
                         images: &images,
                         local,
-                        reader: Some(kit::Reader::new(m, cx)),
+                        reader: Some(kit::Reader::new(m, cx).with_window(w)),
                     },
                     page,
                     Some((page_width - pad * 2.).max(1.)),
@@ -1248,6 +1309,45 @@ impl Owl {
         )])));
         missing
     }
+}
+
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+pub fn visual_mail(
+    html: &str,
+    width: f32,
+    window: &Window,
+    click: Arc<std::sync::atomic::AtomicUsize>,
+) -> Div {
+    use gpui_kit::base::ElementExt;
+    let raw = format!(
+        "Message-ID: <visual@example.invalid>\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}"
+    );
+    let doc = Sources::local(raw.as_bytes(), "visual@example.invalid", |_| None).unwrap();
+    let Body::Html(nodes) = doc.reading else {
+        panic!("invalid fixture")
+    };
+    let icon = Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../../../../../assets/owl-icon.png").to_vec(),
+    ));
+    let source = Item::new(Kind::Image, "example.invalid");
+    let pictures = vec![(0, icon.clone()), (1, icon)];
+    let mut resources = Resources {
+        images: &[(&source, &pictures)],
+        local: &[],
+        reader: Some(kit::Reader::fixture(window, click)),
+    };
+    let body = render_nodes(
+        &nodes,
+        &LayoutStyle::default(),
+        &mut resources,
+        v_flex().w_full().min_w_0(),
+        Some(width),
+        Flow::Normal,
+    );
+    div()
+        .w_full()
+        .child(body.contain_text_selection("test-reader"))
 }
 
 #[cfg(test)]

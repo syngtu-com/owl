@@ -1,8 +1,12 @@
 //! 只向 GPUI Kit 提交由排版树生成的文本标记。地址不进入组件，图片由宿主单独绘制。
 use super::*;
+mod measured;
+mod wrap;
 use gpui_kit::base::text::TextView;
+use measured::Part;
 use model::reading::Font;
 use std::fmt::Write;
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 enum Target {
@@ -15,10 +19,34 @@ struct Paragraph {
     html: String,
     gap: f32,
     ink: Option<u32>,
-    width: Option<f32>,
-    used: f32,
-    size: f32,
     targets: Vec<Target>,
+}
+
+fn segments(
+    text: &str,
+    anchor: Option<u8>,
+    href: Option<&str>,
+    mut emit: impl FnMut(&str, Option<Target>),
+) {
+    if let Some(slot) = anchor {
+        emit(text, Some(Target::Original(slot, text.to_owned())));
+    } else if let Some(address) = href {
+        emit(text, Some(Target::Visible(address.to_owned())));
+    } else {
+        let mut pos = 0;
+        for range in model::reading::visible_urls(text) {
+            emit(&text[pos..range.start], None);
+            pos = range.end;
+            let value = &text[range];
+            let address = if value.to_ascii_lowercase().starts_with("www.") {
+                format!("https://{value}")
+            } else {
+                value.to_owned()
+            };
+            emit(value, Some(Target::Visible(address)));
+        }
+        emit(&text[pos..], None);
+    }
 }
 
 impl Paragraph {
@@ -32,7 +60,6 @@ impl Paragraph {
     }
 
     fn paragraph(&mut self, runs: &[Run]) {
-        self.used = 0.;
         self.html.push_str("<p>");
         self.runs(runs, 0);
         self.html.push_str("</p>");
@@ -40,13 +67,6 @@ impl Paragraph {
 
     fn escape(&mut self, value: &str) {
         for ch in value.chars() {
-            if self.width.is_some() {
-                if ch == '\n' {
-                    self.used = 0.
-                } else {
-                    self.used += document::advance(ch, self.size);
-                }
-            }
             match ch {
                 '<' => self.html.push_str("&lt;"),
                 '>' => self.html.push_str("&gt;"),
@@ -59,13 +79,6 @@ impl Paragraph {
     }
 
     fn link(&mut self, label: &str, target: Target) {
-        // 在文字之后剩余空间仅够放协议或半个短标签时，整段链接另起一行。
-        if let Some(width) = self.width
-            && document::break_before_link(label, self.size, self.used, width)
-        {
-            self.html.push_str("<br>");
-            self.used = 0.;
-        }
         let _ = write!(self.html, "<a href=\"{}\">", self.targets.len());
         self.targets.push(target);
         self.escape(label);
@@ -73,7 +86,6 @@ impl Paragraph {
     }
 
     fn append(&mut self, text: &str, font: Font, anchor: Option<u8>, href: Option<&str>) {
-        self.size = f32::from(font.size);
         let tags = [
             (font.bold, "b"),
             (font.italic, "i"),
@@ -90,25 +102,10 @@ impl Paragraph {
         if anchor.is_some() && font.color != 0x2563c7 && self.ink.is_none() {
             self.ink = Some(font.color);
         }
-        if let Some(slot) = anchor {
-            self.link(text, Target::Original(slot, text.to_owned()));
-        } else if let Some(address) = href {
-            self.link(text, Target::Visible(address.to_owned()));
-        } else {
-            let mut pos = 0;
-            for range in model::reading::visible_urls(text) {
-                self.escape(&text[pos..range.start]);
-                pos = range.end;
-                let value = &text[range];
-                let address = if value.to_ascii_lowercase().starts_with("www.") {
-                    format!("https://{value}")
-                } else {
-                    value.to_owned()
-                };
-                self.link(value, Target::Visible(address));
-            }
-            self.escape(&text[pos..]);
-        }
+        segments(text, anchor, href, |s, target| match target {
+            Some(t) => self.link(s, t),
+            None => self.escape(s),
+        });
         if font.background.is_some() {
             self.html.push_str("</mark>");
         }
@@ -152,7 +149,9 @@ fn prose(node: &Node) -> Option<(Block, &LayoutStyle, &[Run])> {
     let [Node::Line(runs)] = children.as_slice() else {
         return None;
     };
-    (!different_lines(runs)
+    (s.align == Align::Left
+        && !different_lines(runs)
+        && !measured::needs(runs)
         && s.layout.is_none()
         && s.padding == [0; 4]
         && s.background.is_none()
@@ -164,14 +163,10 @@ fn prose(node: &Node) -> Option<(Block, &LayoutStyle, &[Run])> {
     .then_some((*kind, s, runs))
 }
 
-fn continuous(
-    nodes: &[Node],
-    width: Option<f32>,
-) -> Option<(usize, Paragraph, Font, &LayoutStyle)> {
+fn continuous(nodes: &[Node]) -> Option<(usize, Paragraph, Font, &LayoutStyle)> {
     let (kind, style, first) = prose(nodes.first()?)?;
     let font = representative(first);
     let mut p = Paragraph {
-        width,
         gap: if kind == Block::Paragraph && style.line_height == 0 {
             0.5
         } else {
@@ -222,23 +217,109 @@ impl Message {
     }
 }
 
+type Activate = Arc<dyn Fn(&Target, &mut Window, &mut App) + Send + Sync>;
 pub(in super::super) struct Reader {
-    owner: WeakEntity<Owl>,
+    activate: Activate,
+    system: Option<(Rc<WindowTextSystem>, TextStyle)>,
     key: Arc<Message>,
     seq: usize,
-    pub(super) width: Option<f32>,
+}
+
+// 显式尺寸的小图随相邻文字排版。未加载时沿用原来的受限图片占位。
+pub(super) fn mixed(
+    nodes: &[Node],
+    res: &mut Resources,
+    style: &LayoutStyle,
+) -> Option<(usize, Div)> {
+    if !matches!(
+        nodes,
+        [Node::Image { .. }, Node::Line(_), ..] | [Node::Line(_), Node::Image { .. }, ..]
+    ) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let (mut count, mut total, mut text, mut icon) = (0, 0, false, false);
+    for node in nodes.iter().take(32) {
+        match node {
+            Node::Line(runs) if !runs.iter().any(|r| r.text.contains('\n')) => {
+                total += runs.iter().map(|r| r.text.len()).sum::<usize>();
+                if total > 16384 {
+                    break;
+                }
+                for r in runs {
+                    Part::append(&mut parts, r, &r.text);
+                }
+                text = true;
+            }
+            Node::Image {
+                source,
+                index,
+                width: Some(Width::Px(width @ 2..=72)),
+                height,
+                ..
+            } => {
+                let Some(image) = res.picture(source, *index) else {
+                    break;
+                };
+                let (x, y) = dimensions(image);
+                let w = f32::from(*width);
+                let h = height.map(f32::from).unwrap_or(w * y / x);
+                if !(2.0..=72.).contains(&h) {
+                    break;
+                }
+                parts.push(Part::icon(image.clone(), w, h));
+                icon = true;
+            }
+            _ => break,
+        }
+        count += 1;
+    }
+    if !(text && icon) {
+        return None;
+    }
+    Some((count, res.reader.as_mut()?.measured(parts, style)))
 }
 
 impl Reader {
     pub(in super::super) fn new(m: &Mail, cx: &Context<Owl>) -> Self {
+        let owner = cx.weak_entity();
+        let key = Arc::new(Message(m.owner.clone(), m.id.clone(), m.message_id.clone()));
         Self {
-            owner: cx.weak_entity(),
-            key: Arc::new(Message(m.owner.clone(), m.id.clone(), m.message_id.clone())),
+            key: key.clone(),
+            activate: Arc::new(move |target, w, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.follow_mail_link(key.clone(), target, w, cx)
+                });
+            }),
+            system: None,
             seq: 0,
-            width: None,
         }
     }
 
+    pub(super) fn with_window(mut self, w: &Window) -> Self {
+        self.system = Some((w.text_system().clone(), w.text_style()));
+        self
+    }
+    pub(super) fn label_width(&self, r: &Run) -> f32 {
+        let (sys, base) = self
+            .system
+            .as_ref()
+            .expect("navigation is part of HTML reading");
+        measured::measure(sys, base, r).ceil() + 2.
+    }
+    #[cfg(all(feature = "visual-tests", debug_assertions))]
+    pub(super) fn fixture(w: &Window, click: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        Self {
+            activate: Arc::new(move |target, _, _| {
+                assert!(matches!(target,Target::Original(0,label) if label=="查看完整说明"));
+                click.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }),
+            system: None,
+            key: Arc::new(Message("visual".into(), String::new(), String::new())),
+            seq: 0,
+        }
+        .with_window(w)
+    }
     pub(in super::super) fn plain(&mut self, s: &str) -> Div {
         let mut p = Paragraph::default();
         let font = Font {
@@ -264,7 +345,7 @@ impl Reader {
     }
 
     pub(super) fn paragraphs(&mut self, nodes: &[Node]) -> Option<(usize, Div)> {
-        let (count, p, font, style) = continuous(nodes, self.width)?;
+        let (count, p, font, style) = continuous(nodes)?;
         let padded = p.gap > 0.;
         let view = self
             .view(p, font, style, false, None)
@@ -273,6 +354,43 @@ impl Reader {
     }
 
     pub(super) fn line_after(&mut self, runs: &[Run], style: &LayoutStyle, prefix: usize) -> Div {
+        if (style.align != Align::Left || measured::needs(runs))
+            && runs.iter().map(|r| r.text.len()).sum::<usize>() <= 32768
+            && !runs
+                .iter()
+                .any(|r| r.text.contains('\n') && (r.anchor.is_some() || r.href.is_some()))
+            && runs
+                .iter()
+                .map(|r| r.text.matches('\n').count())
+                .sum::<usize>()
+                <= 48
+        {
+            let mut view = v_flex().w_full().min_w_0().flex_shrink_0();
+            let mut parts = Vec::new();
+            for (index, r) in runs.iter().enumerate() {
+                let text = if index == 0 {
+                    &r.text[prefix..]
+                } else {
+                    &r.text
+                };
+                for (i, s) in text.split('\n').enumerate() {
+                    if i > 0 {
+                        view = view.child(if parts.is_empty() {
+                            div().h(px(prose::line_height(r.font.size as f32, style)))
+                        } else {
+                            self.measured(std::mem::take(&mut parts), style)
+                        });
+                    }
+                    if !s.is_empty() {
+                        Part::append(&mut parts, r, s);
+                    }
+                }
+            }
+            if !parts.is_empty() {
+                view = view.child(self.measured(parts, style));
+            }
+            return view;
+        }
         if prefix == 0 && different_lines(runs) {
             let mut view = v_flex().min_w_0().w_full();
             let mut line = Vec::new();
@@ -300,10 +418,7 @@ impl Reader {
                 v.child(self.line_after(&line, style, 0))
             });
         }
-        let mut p = Paragraph {
-            width: self.width,
-            ..Default::default()
-        };
+        let mut p = Paragraph::default();
         p.runs(runs, prefix);
         self.view(p, representative(runs), style, false, None)
     }
@@ -318,7 +433,7 @@ impl Reader {
     ) -> Div {
         self.seq += 1;
         let key = self.key.clone();
-        let owner = self.owner.clone();
+        let activate = self.activate.clone();
         let size = font.size.clamp(10, 42) as f32;
         let height = prose::line_height(size, style);
 
@@ -337,9 +452,7 @@ impl Reader {
             let Some(target) = slot.parse::<usize>().ok().and_then(|n| p.targets.get(n)) else {
                 return;
             };
-            let _ = owner.update(cx, |this, cx| {
-                this.follow_mail_link(key.clone(), target, w, cx)
-            });
+            activate(target, w, cx);
         });
         document::frame(size, height)
             .text_color(rgb(font.color))
@@ -578,7 +691,7 @@ mod document_tests {
             Node::Divider,
             paragraph("后记", None),
         ];
-        let (count, p, ..) = continuous(&nodes, None).unwrap();
+        let (count, p, ..) = continuous(&nodes).unwrap();
         assert_eq!(count, 3);
         assert_eq!(
             p.html,
@@ -606,7 +719,7 @@ mod document_tests {
         }
         for boundary in [second, decorated, paragraph(" ", None), Node::Divider] {
             assert_eq!(
-                continuous(&[first.clone(), boundary, first.clone()], None)
+                continuous(&[first.clone(), boundary, first.clone()])
                     .unwrap()
                     .0,
                 1

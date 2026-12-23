@@ -24,6 +24,7 @@ mod timing;
 use super::Action as A;
 use super::*;
 use chrono::{DateTime, Days};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::menu::ContextMenuExt;
 
 fn message_row_height(unified: bool, tagged: bool) -> Pixels {
@@ -830,7 +831,14 @@ impl Owl {
         }
         box_
     }
-    fn reader(&self, ids: &[usize], width: f32, short: bool, cx: &Context<Self>) -> Div {
+    fn reader(
+        &self,
+        ids: &[usize],
+        width: f32,
+        short: bool,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let compact = width < 560. || short;
         let narrow = width < 460.;
         let pane = v_flex().flex_1().min_w_0().h_full().bg(rgb(PAGE));
@@ -1182,7 +1190,7 @@ impl Owl {
             })
             .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
             .child(line())
-            .child(self.reader_body(m, width - if short {24.} else if compact {28.} else {48.}, cx));
+            .child(self.reader_body(m, width - if short {24.} else if compact {28.} else {48.}, w,cx).contain_text_selection(("reading-body",i)));
         if !m.files.is_empty() {
             content = content.child(line()).child(
                 v_flex()
@@ -1346,7 +1354,7 @@ impl Render for Owl {
                         .relative()
                         .child(self.list_edge(panes.list, work_width, compact, cx)),
                 )
-                .child(self.reader(&ids, panes.reader, work_height < 360., cx))
+                .child(self.reader(&ids, panes.reader, work_height < 360., w, cx))
         };
         let workspace = div()
             .flex_1()

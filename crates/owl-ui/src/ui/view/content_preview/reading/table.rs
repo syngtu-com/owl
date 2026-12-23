@@ -36,6 +36,11 @@ pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
             return vec![];
         }
     }
+    normalize(widths)
+}
+
+fn normalize(mut widths: Vec<f32>) -> Vec<f32> {
+    let count = widths.len();
     let specified = widths.iter().sum::<f32>();
     let auto = widths.iter().filter(|w| **w == 0.).count() as f32;
     if specified == 0. {
@@ -52,6 +57,127 @@ pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
         }
     }
     widths
+}
+
+struct Slot<'a> {
+    row: usize,
+    col: usize,
+    rows: usize,
+    cols: usize,
+    style: &'a super::LayoutStyle,
+    row_style: &'a super::LayoutStyle,
+    children: &'a [Node],
+}
+pub(super) struct Grid<'a> {
+    cells: Vec<Slot<'a>>,
+    edges: Vec<i16>,
+}
+
+// 行跨度只在本级表内占位，嵌套表重新建网格。超限或非表格内容保留原来的递归路径。
+pub(super) fn merged(rows: &[Node], width: f32) -> Option<Grid<'_>> {
+    if rows.len() > 512 || !rows.iter().any(|row| matches!(row, Node::Group(Block::Row,_,cells)
+        if cells.iter().any(|c| matches!(c, Node::Group(Block::Cell(_),s,_) if s.layout.as_deref().and_then(|l|l.row_span).is_some())))) {
+        return None;
+    }
+    let mut occupied = [0usize; 64];
+    let mut widths = [0.; 64];
+    let mut count = 0;
+    let mut cells = Vec::new();
+    for (row, node) in rows.iter().enumerate() {
+        let Node::Group(Block::Row, row_style, items) = node else {
+            return None;
+        };
+        let mut col = 0;
+        for item in items {
+            let Node::Group(Block::Cell(_), style, children) = item else {
+                return None;
+            };
+            let cols = span(item);
+            let height = usize::from(
+                style
+                    .layout
+                    .as_deref()
+                    .and_then(|l| l.row_span)
+                    .unwrap_or(1)
+                    .clamp(1, 64),
+            )
+            .min(rows.len() - row);
+            while occupied
+                .get(col..col + cols)?
+                .iter()
+                .any(|until| *until > row)
+            {
+                col += 1;
+            }
+            occupied[col..col + cols].fill(row + height);
+            if cols == 1 && widths[col] == 0. {
+                widths[col] = match style.width {
+                    Some(Width::Percent(p)) => f32::from(p) / 100.,
+                    Some(Width::Px(p)) => f32::from(p) / width.max(1.),
+                    None => 0.,
+                };
+            }
+            cells.push(Slot {
+                row,
+                col,
+                rows: height,
+                cols,
+                style,
+                row_style,
+                children,
+            });
+            col += cols;
+            count = count.max(col);
+        }
+    }
+    // GPUI 的等分网格使用百分位列线。每个逻辑列至少占一格，行高交给内容撑开。
+    let mut edges = vec![1i16];
+    let mut total = 0.;
+    for (i, w) in normalize(widths[..count].to_vec()).iter().enumerate() {
+        total += 100. * w;
+        edges.push((1 + total.round() as i16).clamp(edges[i] + 1, 102 - (count - i) as i16));
+    }
+    Some(Grid { cells, edges })
+}
+
+impl Grid<'_> {
+    pub(super) fn render(
+        self,
+        res: &mut super::Resources,
+        parent: super::Div,
+        width: f32,
+    ) -> super::Div {
+        use gpui_kit::{ParentElement, Styled};
+        let mut view = super::div().grid().grid_cols(100).w_full().min_w_0();
+        for c in self.cells {
+            let (left, right) = (self.edges[c.col], self.edges[c.col + c.cols]);
+            let top = c.row as i16 + 1;
+            let mut s = c.style.clone();
+            s.background = s.background.or(c.row_style.background);
+            let flush = s.layout.as_deref().is_some_and(|l| l.flush);
+            let padding = if s.padding == [0; 4] && !flush {
+                8.
+            } else {
+                f32::from(s.padding[1].min(40) + s.padding[3].min(40))
+            };
+            let inner = width * f32::from(right - left) / 100. - padding;
+            let cell = super::group(Block::Cell(c.cols as u8), &s, false)
+                .col_start(left)
+                .col_end(right)
+                .row_start(top)
+                .row_end(top + c.rows as i16)
+                .overflow_hidden();
+            view = view.child(super::render_nodes(
+                c.children,
+                &s,
+                res,
+                cell,
+                Some(inner.max(1.)),
+                super::Flow::Normal,
+            ));
+        }
+        parent.child(view)
+    }
 }
 
 #[cfg(test)]
@@ -71,6 +197,26 @@ mod tests {
     }
     fn row(cells: Vec<Node>) -> Node {
         Node::Group(Block::Row, Style::default(), cells)
+    }
+
+    #[test]
+    fn merged_cells_reserve_tracks_only_for_their_own_rows() {
+        let mut merged = cell(1, Some(Width::Percent(30)));
+        if let Node::Group(_, s, _) = &mut merged {
+            s.layout_mut().row_span = Some(2);
+        }
+        let rows = [
+            row(vec![merged, cell(2, None)]),
+            row(vec![cell(1, None), cell(1, None)]),
+            row(vec![cell(3, None)]),
+        ];
+        let grid = super::merged(&rows, 360.).unwrap();
+        assert_eq!(grid.edges, [1, 31, 66, 101]);
+        assert_eq!(
+            grid.cells.iter().map(|s| s.col).collect::<Vec<_>>(),
+            [0, 1, 1, 2, 0]
+        );
+        assert!(super::merged(&[row(vec![cell(1, None)])], 300.).is_none());
     }
 
     #[test]

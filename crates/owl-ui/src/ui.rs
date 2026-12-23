@@ -1193,3 +1193,6 @@ impl Owl {
         cx.notify()
     }
 }
+
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+pub use view::content_preview::reading::visual_mail;

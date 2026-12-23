@@ -18,6 +18,16 @@ uuid.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 markdown = "=1.0.0"
+unicode-segmentation = "=1.13.3"
 
 [dev-dependencies]
 owl-core = { workspace = true, features = ["test-fixtures"] }
+
+[features]
+visual-tests = ["gpui-kit/test-support"]
+
+[[test]]
+name = "mail_visual"
+path = "tests/mail_visual.rs"
+harness = false
+required-features = ["visual-tests"]

@@ -130,6 +130,12 @@ impl Builder {
         if matches!(name, "th" | "td")
             && let Some(table) = self.stack.iter().rev().find(|f| f.name == "table")
         {
+            if let Some(n) = attr(tag, "rowspan")
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|n| *n > 1)
+            {
+                format.style.layout_mut().row_span = Some(n.min(64) as u8);
+            }
             if format.style.padding == [0; 4]
                 && !format.style.layout.as_ref().is_some_and(|l| l.flush)
                 && let Some(pad) = table.cell_padding

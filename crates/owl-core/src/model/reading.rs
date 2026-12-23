@@ -75,6 +75,8 @@ pub struct Style {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_span: Option<u8>,
     pub min_width: Option<Width>,
     pub justify: Option<Placement>,
     pub items: Option<Placement>,
@@ -105,7 +107,7 @@ pub enum Placement {
 }
 
 /// 独立于静态 HTML 和锚点索引版本。只用于阅读树。
-pub const LAYOUT_VERSION: u8 = 1;
+pub const LAYOUT_VERSION: u8 = 2;
 impl Style {
     pub fn layout_mut(&mut self) -> &mut Layout {
         self.layout.get_or_insert_with(Default::default)

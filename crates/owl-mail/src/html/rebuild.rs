@@ -270,6 +270,26 @@ mod tests {
         assert_eq!(lines(&children(&ns[1]).1[0])[0].font.size, 15);
     }
     #[test]
+    fn upgrades_previous_table_cache_without_replacing_nested_rows() {
+        let m = mail(
+            r#"<table><tr><td rowspan="2">A</td><td><table><tr><td>B</td></tr></table></td></tr><tr><td>C</td></tr></table>"#,
+        );
+        let old = mail(
+            "<table><tr><td>A</td><td><table><tr><td>B</td></tr></table></td></tr><tr><td>C</td></tr></table>",
+        );
+        let new = LayoutCache::default()
+            .upgrade(&m.web.unwrap(), &old.reading.unwrap(), 1)
+            .unwrap();
+        let (_, rows) = children(&root(&new)[0]);
+        let (_, cells) = children(&rows[0]);
+        assert_eq!(
+            children(&cells[0]).0.layout.as_ref().unwrap().row_span,
+            Some(2)
+        );
+        assert_eq!(children(&children(&cells[1]).1[0]).1.len(), 1);
+    }
+
+    #[test]
     fn flex_children_keep_their_own_box_and_alignment() {
         let m = mail(
             r#"<style>.column{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}.column > span {margin-bottom:12px;max-width:70%;text-align:center;font-weight:600;font-size:24px}</style><div class="column"><span>Title</span><span>Caption</span></div>"#,

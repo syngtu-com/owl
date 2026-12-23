@@ -20,3 +20,7 @@ pub struct SettingsEntry {
     pub page: SettingsPage,
     pub preferences: ModulePreferences,
 }
+
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+#[doc(hidden)]
+pub use ui::visual_mail;
