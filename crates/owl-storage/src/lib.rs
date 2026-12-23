@@ -673,6 +673,14 @@ mod tests {
             }])])
             .into(),
         );
+        m.web = Some(
+            owl_core::model::reading::WebDocument {
+                version: 1,
+                markup: "<p>previous</p>".into(),
+                images: vec![],
+            }
+            .into(),
+        );
         store.put(a.current().unwrap(), &m).blocking_recv()??;
         m.owner = a.current().unwrap().key();
         m.web = Some(

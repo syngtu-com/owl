@@ -223,10 +223,12 @@ impl Owl {
         cx: &mut Context<Self>,
     ) {
         let Some(m) = key.current(self) else { return };
-        let Target::Original(slot, label) = target else {
-            let Target::Visible(url) = target else { return };
-            self.confirm_mail_link(key, Link::inspect(url), w, cx);
-            return;
+        let (slot, label) = match target {
+            Target::Visible(url) => {
+                self.confirm_mail_link(key, Link::inspect(url), w, cx);
+                return;
+            }
+            Target::Original(slot, label) => (*slot, label),
         };
         if let Some(src) = self
             .content_preview
@@ -234,7 +236,7 @@ impl Owl {
             .filter(|p| p.reader && p.matches(m))
             .and_then(|p| p.sources.as_ref())
         {
-            self.confirm_mail_link(key, original(src, *slot, label), w, cx);
+            self.confirm_mail_link(key, original(src, slot, label), w, cx);
             return;
         }
         let Some(account) = self
@@ -254,26 +256,46 @@ impl Owl {
         if self.busy {
             return;
         }
+        // 复用当前阅读会话，换信即取消。来源查找不得引发重复的邮箱授权提示。
+        let mut preview = Preview::new(m);
+        preview.reader = true;
+        let panel = self.content_preview.get_or_insert(preview);
+        if !panel.reader || panel.key.0 != key.0 || panel.key.1 != key.1 || panel.loading.is_some()
+        {
+            self.status = "正在核对邮件来源，请稍后再试".into();
+            cx.notify();
+            return;
+        }
+        let token = panel.token;
         let job = self.runtime.spawn(image_sources(
             self.db.clone(),
             self.runtime.clone(),
             account,
-            m.id.clone(),
-            m.message_id.clone(),
+            key.1.clone(),
+            key.2.clone(),
         ));
-        let (index, label) = (*slot, label.clone());
+        panel.loading = Some(job.abort_handle());
+        let label = label.clone();
         self.status = "正在核对原信链接…".into();
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
-            let link = job
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .and_then(|src| original(&src, index, &label));
+            let source = job.await.ok().and_then(Result::ok);
             let _ = this.update_in(cx, |this, w, cx| {
-                if key.current(this).is_some() {
-                    this.confirm_mail_link(key, link, w, cx)
+                let Some(panel) = this.content_preview.as_mut().filter(|p| p.token == token) else {
+                    return;
+                };
+                panel.loading = None;
+                let Some(mail) = key.current(this) else {
+                    return;
+                };
+                let link = source.as_ref().and_then(|s| original(s, slot, &label));
+                // 只有排版与缓存一致时才能复用来源，避免将已授权的图片套到另一份排版上。
+                if let Some(src) = source.filter(|s| s.web.is_some() && s.web == mail.web)
+                    && let Some(p) = this.content_preview.as_mut()
+                {
+                    p.sources = Some(Arc::new(src));
                 }
+                this.confirm_mail_link(key, link, w, cx);
             });
         })
         .detach();
@@ -328,7 +350,22 @@ impl Owl {
 
 #[cfg(test)]
 mod tests {
-    use super::{Font, Paragraph, Target};
+    use super::{Body, Font, Link, Node, Paragraph, Run, Sources, Target, original};
+    #[test]
+    fn hidden_links_require_matching_label_and_slot() {
+        let mut src = Sources::default();
+        src.links
+            .push(Link::inspect("https://example.org/docs").unwrap());
+        src.reading = Body::Html(vec![Node::Line(vec![Run {
+            font: Font::default(),
+            text: "详情".into(),
+            anchor: Some(0),
+            href: None,
+        }])]);
+        assert!(original(&src, 0, "详情").unwrap().visit);
+        assert!(original(&src, 0, "其他内容").is_none());
+        assert!(original(&src, 1, "详情").is_none());
+    }
     #[test]
     fn kit_never_receives_untrusted_tags_or_urls_as_destinations() {
         let mut p = Paragraph::default();

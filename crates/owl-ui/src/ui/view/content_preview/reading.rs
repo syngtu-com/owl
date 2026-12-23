@@ -613,7 +613,7 @@ impl Owl {
                 this.prefer_plain = false;
                 this.inspect_sources(token, cx)
             }))
-            .tooltip("从邮箱只读获取原信，补齐本地排版。图片仍按原有授权加载。")
+            .tooltip("从邮箱只读获取原信，补齐排版和链接索引。图片仍按原有授权加载。")
     }
 
     fn reading_switch(&self, m: &Mail, preview: Option<&Preview>, cx: &Context<Self>) -> Div {
@@ -656,7 +656,7 @@ impl Owl {
             && !matches!(m.folder, Folder::Drafts | Folder::Spam)
             && m.web
                 .as_ref()
-                .is_none_or(|doc| doc.version != model::reading::WebDocument::VERSION)
+                .is_none_or(|doc| doc.version < model::reading::WebDocument::VERSION)
             && preview.is_none_or(|p| p.sources.is_none())
             && (owl_app::link::Location::original(&m.id).is_some()
                 || self.profiles.owner(m).is_some_and(protocol::simulated));
@@ -668,6 +668,8 @@ impl Owl {
                 waiting,
                 if waiting {
                     "读取中…"
+                } else if m.web.is_some() {
+                    "补齐原信链接"
                 } else {
                     "读取原信排版"
                 },

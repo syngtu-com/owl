@@ -226,13 +226,14 @@ pub struct WebDocument {
     pub images: Vec<(usize, ImageSource, usize)>,
 }
 impl WebDocument {
-    pub const VERSION: u8 = 1;
+    // 第二版补齐同批次原生排版树的锚点序号，静态文档格式保持兼容。
+    pub const VERSION: u8 = 2;
     /// 仅由宿主插入当前会话可见的图片，邮件文本不能伪造占位符。
     pub fn materialize(
         &self,
         mut lookup: impl FnMut(&ImageSource, usize) -> Option<usize>,
     ) -> Option<String> {
-        if self.version != Self::VERSION
+        if !(1..=Self::VERSION).contains(&self.version)
             || self.markup.len() > 768 * 1024
             || self.images.len() > 128
         {
@@ -254,4 +255,19 @@ impl WebDocument {
         html.push_str(self.markup.get(start..)?);
         Some(html)
     }
+}
+
+#[test]
+fn legacy_static_layout_stays_readable_until_anchor_refresh() {
+    let mut doc = WebDocument {
+        version: 1,
+        markup: "<b>hello</b>".into(),
+        images: vec![],
+    };
+    assert_eq!(
+        doc.materialize(|_, _| None).as_deref(),
+        Some("<b>hello</b>")
+    );
+    doc.version = WebDocument::VERSION + 1;
+    assert!(doc.materialize(|_, _| None).is_none());
 }
