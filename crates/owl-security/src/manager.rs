@@ -27,7 +27,7 @@ struct State {
 // Only key store and local database work is serialized. Network operations
 // never hold this mutex. UI actions only touch atomics.
 pub(super) struct CredentialManager<P> {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     domain: &'static str,
     provider: P,
     inner: Mutex<State>,
@@ -65,6 +65,7 @@ impl<P: Provider> CredentialManager<P> {
     }
     fn run<T>(
         &self,
+        requested: Option<&str>,
         f: impl FnOnce(&mut State, &mut Connection, &Encryptor) -> Result<T>,
     ) -> Result<T> {
         let mut state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
@@ -82,6 +83,12 @@ impl<P: Provider> CredentialManager<P> {
                     .retain(|key| key != "master" && key.starts_with("ai/") != (i == 1));
                 state.retry[i] = retry;
             }
+        }
+        // Explicit migration retries only this reference, never the whole category.
+        if let Some(index) = requested {
+            state.blocked.remove("master");
+            state.blocked.remove(index);
+            state.cleanup_attempted.remove(index);
         }
         ensure!(
             !state.blocked.contains("master"),
@@ -116,7 +123,9 @@ impl<P: Provider> CredentialManager<P> {
         result
     }
     pub fn save(&self, kind: &str, id: &str, bytes: Zeroizing<Vec<u8>>) -> Result<()> {
-        self.run(|_, db, cipher| cipher.write(db, kind, id, &bytes, false))
+        self.run(None, |_, db, cipher| {
+            cipher.write(db, kind, id, &bytes, false)
+        })
     }
     pub fn load<T>(
         &self,
@@ -124,9 +133,18 @@ impl<P: Provider> CredentialManager<P> {
         id: &str,
         decode: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
+        self.read_record(kind, id, false, decode)
+    }
+    pub(super) fn read_record<T>(
+        &self,
+        kind: &str,
+        id: &str,
+        manual: bool,
+        decode: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         let epoch = self.epoch.load(Ordering::SeqCst);
-        let result = self.run(|state, db, cipher| {
-            let index = format!("{kind}/{id}");
+        let index = format!("{kind}/{id}");
+        let result = self.run(manual.then_some(index.as_str()), |state, db, cipher| {
             let value = match cipher.read(db, kind, id)? {
                 Some((bytes, false)) => return decode(&bytes),
                 Some((bytes, true)) => decode(&bytes)?,
@@ -152,7 +170,13 @@ impl<P: Provider> CredentialManager<P> {
             };
             // A crash on either side of delete leaves a readable committed row.
             // Failure to remove must never turn into a prompt on each sync.
-            if state.cleanup_attempted.insert(index) && self.provider.remove(kind, id).is_ok() {
+            if state.cleanup_attempted.insert(index.clone()) {
+                if let Err(error) = self.provider.remove(kind, id) {
+                    if manual {
+                        return Err(error);
+                    }
+                    return Ok(value);
+                }
                 db.execute(
                     "UPDATE secrets SET pending=0 WHERE kind=?1 AND id=?2",
                     [kind, id],

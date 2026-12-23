@@ -4,6 +4,7 @@ mod rich;
 use crate::store::diagnostics::Event as LogEvent;
 mod assistant;
 mod control;
+mod credentials;
 mod document;
 mod guard;
 mod link;
@@ -231,6 +232,7 @@ enum Action {
     Download(usize),
     Settings,
     Storage(StorageAction),
+    Credentials(credentials::Operation),
     Logs(LogAction),
     Guard(GuardAction),
     Sync,
@@ -838,6 +840,7 @@ impl Owl {
                 Settings
                     | About
                     | Extension(_)
+                    | Credentials(_)
                     | Logs(_)
                     | Guard(_)
                     | Close
@@ -856,6 +859,7 @@ impl Owl {
                 Settings
                     | About
                     | Extension(_)
+                    | Credentials(_)
                     | Storage(_)
                     | Logs(_)
                     | Guard(_)
@@ -879,6 +883,7 @@ impl Owl {
                 Settings
                     | About
                     | Extension(_)
+                    | Credentials(_)
                     | Storage(_)
                     | Logs(_)
                     | Guard(_)
@@ -898,7 +903,7 @@ impl Owl {
         // 在模型、权限和自动化之间切换时保留助手的会话和已选邮件。
         if matches!(
             action,
-            Settings | About | Extension(_) | Storage(_) | Logs(_) | Guard(_)
+            Settings | About | Extension(_) | Credentials(_) | Storage(_) | Logs(_) | Guard(_)
         ) && let Some(id) = self.ai.resume.take()
         {
             self.ai.release_session(id);
@@ -906,7 +911,14 @@ impl Owl {
         if self.ai.testing
             && matches!(
                 action,
-                Settings | About | Extension(_) | Storage(_) | Logs(_) | Guard(_) | Close
+                Settings
+                    | About
+                    | Extension(_)
+                    | Credentials(_)
+                    | Storage(_)
+                    | Logs(_)
+                    | Guard(_)
+                    | Close
             )
         {
             self.ai.cancel_test();
@@ -975,6 +987,7 @@ impl Owl {
                     | Ai(_)
                     | About
                     | Extension(_)
+                    | Credentials(_)
                     | Close
                     | Link(_)
                     | Configure(_)
@@ -1141,6 +1154,7 @@ impl Owl {
                     self.page = Some(Page::Extension(index, view));
                 }
             }
+            Credentials(op) => self.credential_action(op, w, cx),
             Storage(op) => self.storage_action(op, w, cx),
             Guard(op) => self.guard_action(op, w, cx),
             Logs(op) => self.logs_action(op, w, cx),

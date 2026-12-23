@@ -71,6 +71,20 @@ fn platform_roundtrip() -> Result<()> {
         } else {
             id.clone()
         };
+        let entry = if kind == "ai" {
+            inventory::Reference::Ai(Some(URL.into()), id.clone())
+        } else {
+            inventory::Reference::Mail(a.clone(), reference.clone())
+        };
+        assert_eq!(
+            inventory::inspect(std::slice::from_ref(&entry))?,
+            [inventory::Status::Pending]
+        );
+        entry.migrate()?;
+        assert_eq!(
+            inventory::inspect(&[entry])?,
+            [inventory::Status::Encrypted]
+        );
         if kind == "ai" {
             assert_eq!(ai_load(&id, URL)?, "mock-credential-456");
             ai_remove(&id)?;
@@ -339,5 +353,82 @@ fn rotated_token_can_finish_during_lock_but_cannot_restore_a_deleted_record() ->
     let rotate = m.rotation("token")?;
     m.remove("oauth", "token")?;
     assert!(rotate(Zeroizing::new(vec![3])).is_err());
+    Ok(())
+}
+
+#[test]
+fn settings_inspection_is_passive_and_manual_cleanup_is_resumable() -> Result<()> {
+    use inventory::{Reference, Status::*, inspect_with};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    let m = CredentialManager::new(path.clone(), "test", os.clone());
+    let id = Uuid::new_v4().to_string();
+    let entry = Reference::Ai(Some(URL.into()), id.clone());
+    let broken = Reference::Ai(None, id.clone());
+    let inspect = || inspect_with(&m, &[entry.clone(), broken.clone()]);
+    assert_eq!(inspect()?, [Pending, Invalid]);
+    assert!(!path.exists());
+    assert!(os.lock().unwrap().master.is_none());
+    os.lock()
+        .unwrap()
+        .legacy
+        .insert(format!("ai/{id}"), value());
+    os.lock().unwrap().deny = true;
+    assert!(entry.migrate_with(&m).is_err());
+    assert_eq!(inspect()?, [Pending, Invalid]);
+    assert_eq!(os.lock().unwrap().reads, 1);
+    os.lock().unwrap().deny = false;
+    os.lock().unwrap().deny_delete = true;
+    assert!(entry.migrate_with(&m).is_err());
+    assert_eq!(inspect()?, [Cleanup, Invalid]);
+    assert_eq!(os.lock().unwrap().legacy.len(), 1);
+    os.lock().unwrap().deny_delete = false;
+    entry.migrate_with(&m)?;
+    assert_eq!(inspect()?, [Encrypted, Invalid]);
+    entry.migrate_with(&m)?;
+    m.suspend();
+    assert_eq!(inspect()?, [Encrypted, Invalid]);
+    assert!(entry.migrate_with(&m).is_err());
+    let state = os.lock().unwrap();
+    assert_eq!((state.reads, state.legacy_reads, state.deletes), (2, 1, 2));
+    assert!(state.legacy.is_empty());
+    Ok(())
+}
+
+#[test]
+fn settings_migration_checks_binding_and_never_falls_back_on_bad_schema() -> Result<()> {
+    use inventory::{Reference, Status::*, inspect_with};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    let m = CredentialManager::new(path.clone(), "test", os.clone());
+    let a = Account {
+        email: "test@example.invalid".into(),
+        ..Account::default()
+    };
+    let mut entries = vec![];
+    for kind in ["mail", "oauth"] {
+        let id = Uuid::new_v4().to_string();
+        os.lock().unwrap().legacy.insert(
+            format!("{kind}/{id}"),
+            encode(&a, "fixture".into())?.to_vec(),
+        );
+        let reference = if kind == "oauth" {
+            format!("oauth:{id}")
+        } else {
+            id
+        };
+        let wrong = Reference::Mail(Account::default(), reference.clone());
+        assert!(wrong.migrate_with(&m).is_err());
+        assert_eq!(os.lock().unwrap().legacy.len(), 1);
+        let entry = Reference::Mail(a.clone(), reference);
+        entry.migrate_with(&m)?;
+        entries.push(entry);
+    }
+    assert_eq!(inspect_with(&m, &entries)?, [Encrypted, Encrypted]);
+    store::open(&path)?.execute_batch("PRAGMA user_version=2")?;
+    assert!(inspect_with(&m, &entries).is_err());
+    assert_eq!(os.lock().unwrap().deletes, 2);
     Ok(())
 }

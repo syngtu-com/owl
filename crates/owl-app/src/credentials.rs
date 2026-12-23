@@ -1,0 +1,105 @@
+//! Inventory is scoped to saved settings, independent of enabled/active filters.
+use crate::{ai::Config, model::Profiles};
+pub use owl_security::inventory::Status;
+use owl_security::inventory::{self, Reference};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Password,
+    OAuth,
+    ApiKey,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Item {
+    pub kind: Kind,
+    pub position: usize,
+    reference: Reference,
+}
+
+pub fn items(profiles: &Profiles, keys: &[Config]) -> Vec<Item> {
+    let mut items = Vec::new();
+    for (position, account) in profiles.accounts.iter().enumerate() {
+        if let Some(id) = profiles.vault.get(&account.key()) {
+            items.push(Item {
+                position,
+                kind: if id.starts_with("oauth:") {
+                    Kind::OAuth
+                } else {
+                    Kind::Password
+                },
+                reference: Reference::Mail(account.clone(), id.clone()),
+            });
+        }
+    }
+    for (position, key) in keys.iter().enumerate() {
+        if let Some(id) = &key.secret {
+            items.push(Item {
+                position,
+                kind: Kind::ApiKey,
+                reference: Reference::Ai(key.chat_url().ok().map(Into::into), id.clone()),
+            });
+        }
+    }
+    items
+}
+
+pub fn inspect(items: &[Item]) -> anyhow::Result<Vec<Status>> {
+    inventory::inspect(
+        &items
+            .iter()
+            .map(|item| item.reference.clone())
+            .collect::<Vec<_>>(),
+    )
+}
+
+impl Item {
+    pub fn migrate(&self) -> anyhow::Result<()> {
+        self.reference.migrate()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Account;
+
+    #[test]
+    fn includes_disabled_accounts_and_inactive_keys_but_skips_empty_slots() {
+        let a = Account {
+            email: "test@example.invalid".into(),
+            ..Account::default()
+        };
+        let b = Account {
+            email: "second@example.invalid".into(),
+            ..Account::default()
+        };
+        let mut profiles = Profiles::from_legacy(a.clone());
+        profiles.upsert(None, b.clone()).unwrap();
+        profiles.toggle(0).unwrap();
+        profiles.vault.insert(a.key(), "mail".into());
+        profiles.vault.insert(b.key(), "oauth:token".into());
+        profiles.vault.insert("orphan".into(), "unused".into());
+        let mut config = Config {
+            id: String::new(),
+            usage_id: None,
+            name: String::new(),
+            provider: "custom".into(),
+            endpoint: "https://example.invalid/v1/".into(),
+            model: "test".into(),
+            secret: None,
+        };
+        let no_key = config.clone();
+        config.secret = Some("key".into());
+        let rows = items(&profiles, &[no_key, config]);
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.kind, r.position))
+                .collect::<Vec<_>>(),
+            [(Kind::Password, 0), (Kind::OAuth, 1), (Kind::ApiKey, 1)]
+        );
+        assert!(
+            matches!(&rows[2].reference,Reference::Ai(Some(url),_) if url=="https://example.invalid/v1/chat/completions")
+        );
+    }
+}

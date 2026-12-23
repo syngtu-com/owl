@@ -30,6 +30,7 @@ impl OAuthForm {
 }
 pub(super) enum Page {
     Accounts,
+    Credentials(super::credentials::Panel),
     Extension(usize, AnyView),
     Logs(super::logs::LogPanel),
     Guard(super::guard::Guard),

@@ -3,6 +3,7 @@ mod assistant_view;
 mod assistant_window;
 mod automation;
 mod chat_mail;
+mod credentials_view;
 mod dock;
 use dock::Dock;
 mod content;

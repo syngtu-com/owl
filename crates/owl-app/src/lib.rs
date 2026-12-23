@@ -1,5 +1,6 @@
 //! Owl 应用层。统一初始化状态、运行时和服务，业务代码不依赖窗口或具体模型 SDK。
 pub mod accounts;
+pub mod credentials;
 pub use owl_oauth as oauth;
 pub mod assistant;
 pub use owl_tools as tools;

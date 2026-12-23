@@ -288,6 +288,7 @@ impl Owl {
         let extension = matches!(page, Page::Extension(..));
         let guard = matches!(page, Page::Guard(_));
         let logs = matches!(page, Page::Logs(_));
+        let credentials = matches!(page, Page::Credentials(_));
         let storage = matches!(page, Page::Storage(_));
         let narrow = width < 900.;
         let mut nav = v_flex()
@@ -311,6 +312,7 @@ impl Owl {
                     && !guard
                     && !logs
                     && !storage
+                    && !credentials
                     && !assistant
                     && !automation
                     && !permissions,
@@ -322,6 +324,12 @@ impl Owl {
                 G::ShieldCheck,
                 A::Ai(Op::PermissionsPage),
                 permissions,
+            ),
+            (
+                "凭据安全",
+                G::KeyRound,
+                A::Credentials(credentials::Operation::Show),
+                credentials,
             ),
             (
                 "本地存储",
@@ -354,7 +362,7 @@ impl Owl {
         }))
         .enumerate()
         {
-            if matches!(i, 0 | 3 | 6) {
+            if matches!(i, 0 | 3 | 7) {
                 if !narrow {
                     let caption = match i {
                         0 => "邮箱与智能",
@@ -406,6 +414,7 @@ impl Owl {
             Page::Link(i, s) => ("account-link", self.link_settings(*i, *s, cx)),
             Page::Edit(form) => ("edit-account", self.account_form(form, width, cx)),
             Page::Remove(i) => ("remove-account", self.confirm_removal(*i, cx)),
+            Page::Credentials(panel) => ("credentials", self.credential_page(panel, cx)),
             Page::Storage(pending) => (
                 if pending.is_some() {
                     "confirm-storage"
@@ -609,53 +618,6 @@ impl Owl {
             ));
         }
         list
-    }
-
-    pub(super) fn credential_help(&self) -> Div {
-        let vault = if cfg!(target_os = "macos") {
-            "macOS 钥匙串"
-        } else if cfg!(target_os = "windows") {
-            "Windows 凭据管理器"
-        } else {
-            "系统凭据库"
-        };
-        let mut help = v_flex().gap_2().p_4().rounded(px(11.)).bg(rgb(LIST))
-            .border_1().border_color(rgb(EDGE))
-            .child(h_flex().gap_2().child(icon(G::Info,15.))
-                .child(text("授权码存储说明",14.,TEXT).font_weight(FontWeight::MEDIUM)))
-            .child(text(format!("授权码、OAuth 凭据和 AI 密钥在本机单独加密，主密钥由 {vault} 保管。旧凭据首次使用时迁移，系统可能请求确认。换机需重新授权。"),12.5,SUB))
-            .child(line());
-        for (title, detail) in [
-            (
-                "清除",
-                "点击「清除已保存授权码」、移除邮箱，或更改邮箱地址、IMAP / SMTP 服务器或端口并保存，都会清除本机旧码。",
-            ),
-            (
-                "替换",
-                "填写新授权码并成功保存后，新码替换旧码。地址和服务器配置不变时，留空保存会沿用原码。",
-            ),
-            (
-                "保留",
-                "停用邮箱、切换邮箱、迁移存储位置、整理空间、清除缓存或清空本地邮件，都保留授权码。",
-            ),
-        ] {
-            help = help.child(
-                h_flex()
-                    .items_start()
-                    .gap_3()
-                    .child(
-                        text(title, 12.5, TEXT)
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::MEDIUM),
-                    )
-                    .child(text(detail, 12.5, SUB).min_w_0().flex_1()),
-            );
-        }
-        help.child(text(
-            "本机清除后需重新填写才能收发邮件。如需让授权码彻底失效，请在邮箱服务商处撤销。",
-            12.,
-            DIM,
-        ))
     }
 
     fn oauth_view(&self, f: &Login, o: &OAuthForm, cx: &Context<Self>) -> Div {
@@ -932,7 +894,7 @@ impl Owl {
                     DIM,
                 ))
             })
-            .child(self.credential_help())
+            .child(text("授权码在本机加密保存。邮箱和服务器不变时，留空沿用原码。更改地址或服务器后保存会清除旧码。详见「凭据安全」。",12.,DIM))
     }
 
     fn confirm_removal(&self, i: usize, cx: &Context<Self>) -> Div {

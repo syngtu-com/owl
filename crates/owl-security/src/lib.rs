@@ -1,5 +1,6 @@
 //! Credentials are referenced by the existing random IDs. Only the OS adapter
 //! can access the master key and legacy entries. There is no plaintext fallback.
+pub mod inventory;
 mod manager;
 mod platform;
 mod store;

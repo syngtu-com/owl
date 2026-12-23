@@ -11,7 +11,7 @@ use std::path::Path;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub(super) fn open(path: &Path) -> Result<Connection> {
+fn canonical_file(path: &Path) -> Result<std::path::PathBuf> {
     // macOS exposes the temporary directory through /var -> /private/var.
     // Resolve the parent only, keeping NOFOLLOW for the credential file.
     let path = path
@@ -22,6 +22,40 @@ pub(super) fn open(path: &Path) -> Result<Connection> {
             path.file_name()
                 .ok_or_else(|| anyhow!("无效的凭据文件名"))?,
         );
+    ensure!(!path.is_symlink(), "凭据文件不能为符号链接");
+    Ok(path)
+}
+
+// Settings must neither create a vault nor unlock it to count records.
+pub(super) fn inspect(path: &Path) -> Result<Option<Connection>> {
+    let path = canonical_file(path)?;
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    use rusqlite::OpenFlags as F;
+    let db = Connection::open_with_flags(
+        path,
+        F::SQLITE_OPEN_READ_ONLY | F::SQLITE_OPEN_NO_MUTEX | F::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; BEGIN")?;
+    ensure!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 1,
+        "本机凭据库版本不兼容"
+    );
+    ensure!(
+        db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM vault WHERE version<>1)
+        AND (EXISTS(SELECT 1 FROM vault WHERE singleton=1) OR NOT EXISTS(SELECT 1 FROM secrets))",
+            [],
+            |r| r.get::<_, bool>(0)
+        )?,
+        "主密钥元数据异常"
+    );
+    Ok(Some(db))
+}
+
+pub(super) fn open(path: &Path) -> Result<Connection> {
+    let path = canonical_file(path)?;
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -29,7 +63,6 @@ pub(super) fn open(path: &Path) -> Result<Connection> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    ensure!(!path.is_symlink(), "凭据文件不能为符号链接");
     opts.open(&path)?;
     let db = Connection::open_with_flags(
         path,
@@ -82,28 +115,29 @@ impl Encryptor {
                 (Uuid::new_v4().to_string(), None)
             }
         };
-        let mut initial = Zeroizing::new([0u8; 32]);
-        if proof.is_none() {
-            getrandom::fill(&mut initial[..]).map_err(|_| anyhow!("无法生成本机主密钥"))?;
-            provider.create(&id, &initial[..])?;
-        }
-        // Even on first use, encrypt only with a key read back from the OS.
-        let key = provider.master(&id)?;
-        ensure!(
-            proof.is_some() || key[..] == initial[..],
-            "主密钥写入回读失败"
-        );
-        let this = Self {
-            cipher: XChaCha20Poly1305::new_from_slice(&key)
-                .map_err(|_| anyhow!("主密钥长度无效"))?,
-            context: format!("{domain}/{id}/key-v1"),
+        let from_key = |key: &[u8]| -> Result<Self> {
+            Ok(Self {
+                cipher: XChaCha20Poly1305::new_from_slice(key)
+                    .map_err(|_| anyhow!("主密钥长度无效"))?,
+                context: format!("{domain}/{id}/key-v1"),
+            })
         };
-        if let Some(proof) = proof {
-            this.decrypt("proof", "", &proof)?;
-        } else {
-            let proof = this.encrypt("proof", "", &[])?;
-            db.execute("INSERT INTO vault VALUES (1,?1,1,?2)", params![id, proof])?;
-        }
+        let proof = match proof {
+            Some(proof) => proof,
+            None => {
+                let mut initial = Zeroizing::new([0u8; 32]);
+                getrandom::fill(&mut initial[..]).map_err(|_| anyhow!("无法生成本机主密钥"))?;
+                let proof = from_key(&initial[..])?.encrypt("proof", "", &[])?;
+                provider.create(&id, &initial[..])?;
+                // Remember the ID before the first OS read, which may be cancelled.
+                // Only the empty proof exists until the stored key is verified.
+                db.execute("INSERT INTO vault VALUES (1,?1,1,?2)", params![id, proof])?;
+                proof
+            }
+        };
+        let key = provider.master(&id)?;
+        let this = from_key(&key)?;
+        this.decrypt("proof", "", &proof)?;
         Ok(this)
     }
     fn aad(&self, kind: &str, id: &str) -> String {
