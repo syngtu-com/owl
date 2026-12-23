@@ -13,6 +13,7 @@ pub(super) const ORPHANS: &str = "id NOT IN (
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
     Orphans,
+    Pictures,
     Chats,
     Calls,
     Tasks,
@@ -29,6 +30,8 @@ pub struct Policy {
     pub task_days: u16,
     pub content_days: u16,
     pub orphans: bool,
+    pub image_days: u16,
+    pub image_mib: u16,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -39,13 +42,17 @@ impl Default for Policy {
             task_days: 0,
             content_days: 0,
             orphans: false,
+            image_days: 30,
+            image_mib: 256,
         }
     }
 }
 impl Policy {
     fn validate(&self) -> Result<()> {
         ensure!(
-            matches!(self.log_days, 1 | 7 | 14 | 30)
+            matches!(self.image_days, 1 | 7 | 14 | 30 | 90)
+                && matches!(self.image_mib, 0 | 64 | 128 | 256 | 512)
+                && matches!(self.log_days, 1 | 7 | 14 | 30)
                 && matches!(self.log_kib, 0 | 64 | 128 | 256)
                 && matches!(self.task_days, 0 | 7 | 30 | 90)
                 && matches!(self.content_days, 0 | 7 | 30 | 90),
@@ -53,7 +60,7 @@ impl Policy {
         );
         Ok(())
     }
-    pub(super) fn load(db: &Connection) -> Result<Self> {
+    pub(crate) fn load(db: &Connection) -> Result<Self> {
         let raw: Option<String> = db
             .query_row("SELECT value FROM preferences WHERE key=?", [POLICY], |r| {
                 r.get(0)
@@ -97,6 +104,7 @@ fn clear(db: &mut Connection, journal: &mut Journal, kind: Category) -> Result<S
     }
     let tx = db.transaction()?;
     let n = match kind {
+        Category::Pictures => tx.execute("DELETE FROM image_slots", [])?,
         Category::Orphans => orphans(&tx)?,
         Category::Content(through) => {
             tx.execute("DELETE FROM content_events WHERE id<=?", [through])?
@@ -148,6 +156,7 @@ fn trim_runtime(db: &Connection, policy: Policy, now: i64) -> Result<()> {
 
 fn maintain(db: &mut Connection, journal: &mut Journal, now: i64, force: bool) -> Result<bool> {
     let policy = Policy::load(db)?;
+    crate::pictures::trim(db, policy)?;
     if !policy.enabled {
         return Ok(false);
     }
@@ -189,6 +198,7 @@ impl Store {
                 "INSERT OR REPLACE INTO preferences VALUES(?,?)",
                 (POLICY, serde_json::to_string(&policy)?),
             )?;
+            crate::pictures::trim(&tx, policy)?;
             tx.execute("DELETE FROM preferences WHERE key=?", [LAST])?;
             tx.commit()?;
             Ok(())

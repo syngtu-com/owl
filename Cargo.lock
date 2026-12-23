@@ -8028,6 +8028,7 @@ dependencies = [
  "native-tls",
  "owl-core",
  "reqwest 0.13.5",
+ "sha2 0.11.1",
  "tokio",
  "uuid",
 ]
@@ -8117,6 +8118,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "uuid",

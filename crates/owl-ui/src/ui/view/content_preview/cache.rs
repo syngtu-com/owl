@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_BYTES: usize = 8 * 1024 * 1024;
-const TTL: Duration = Duration::from_secs(5 * 60);
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+const TTL: Duration = Duration::from_secs(30 * 60);
 
 struct Entry {
     key: MailKey,
@@ -31,9 +31,52 @@ impl Entry {
 }
 
 #[derive(Default)]
-pub(in crate::ui) struct PictureCache(Vec<Entry>);
+pub(in crate::ui) struct PictureCache(Vec<Entry>, Vec<Recent>);
+
+struct Recent {
+    key: MailKey,
+    mid: String,
+    source: Arc<Sources>,
+    time: Instant,
+}
 
 impl PictureCache {
+    pub(in crate::ui) fn synced(&mut self, mail: &Mail, source: Sources) {
+        if mail.restricted()
+            || mail.folder != Folder::Inbox
+            || mail.web.is_none()
+            || mail.web != source.web
+        {
+            return;
+        }
+        self.1.retain(|r| r.time.elapsed() < TTL);
+        if self.1.len() >= 12 {
+            self.1.remove(0);
+        }
+        self.1.push(Recent {
+            key: (mail.owner.clone(), mail.id.clone()),
+            mid: mail.message_id.clone(),
+            source: Arc::new(source),
+            time: Instant::now(),
+        });
+    }
+    pub(super) fn recent(&mut self, m: &Mail) -> Option<Arc<Sources>> {
+        self.1.retain(|r| r.time.elapsed() < TTL);
+        self.1
+            .iter()
+            .find(|r| {
+                r.key.0 == m.owner
+                    && r.key.1 == m.id
+                    && r.mid == m.message_id
+                    && r.source
+                        .web
+                        .as_ref()
+                        .zip(m.web.as_ref())
+                        .is_some_and(|(old, new)| Arc::ptr_eq(old, new))
+            })
+            .map(|r| r.source.clone())
+    }
+
     pub(super) fn remember(&mut self, m: &Mail, p: &Preview, decide: impl Fn(&Item) -> Decision) {
         let Some(doc) = &m.web else { return };
         if !p.reader
@@ -42,7 +85,7 @@ impl PictureCache {
             || m.folder == Folder::Spam
             || p.sources
                 .as_ref()
-                .is_none_or(|s| s.web.as_ref() != Some(doc))
+                .is_some_and(|s| s.web.as_ref() != Some(doc))
         {
             return;
         }
@@ -71,7 +114,8 @@ impl PictureCache {
         self.0.retain(|e| {
             !e.matches(m) && e.created.elapsed() < TTL && e.document.strong_count() > 0
         });
-        while self.0.len() >= 4 || self.0.iter().map(|e| e.bytes).sum::<usize>() + bytes > MAX_BYTES
+        while self.0.len() >= 256
+            || self.0.iter().map(|e| e.bytes).sum::<usize>() + bytes > MAX_BYTES
         {
             self.0.remove(0);
         }

@@ -153,6 +153,25 @@ impl Sources {
             .map(|((_, host), urls)| (host.as_str(), urls.len()))
     }
 
+    /// 仅无查询参数的静态文件可在同一授权范围复用，动态地址只绑定当前邮件。
+    pub fn static_keys(&self, host: &str) -> Vec<Option<[u8; 32]>> {
+        use sha2::{Digest, Sha256};
+        self.urls
+            .get(&(Kind::Image, host.to_owned()))
+            .into_iter()
+            .flatten()
+            .map(|u| {
+                (u.query().is_none()
+                    && u.path().rsplit_once('.').is_some_and(|(_, ext)| {
+                        matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "png" | "jpg" | "jpeg" | "webp" | "gif"
+                        )
+                    }))
+                .then(|| Sha256::digest(u.as_str().as_bytes()).into())
+            })
+            .collect()
+    }
     /// 每一次操作只访问一个经用户确认的来源，返回静态 PNG，不让渲染层访问 URL。
     pub async fn load(&self, kind: Kind, domain: &str) -> Result<Vec<Vec<u8>>> {
         Ok(self
@@ -184,18 +203,47 @@ impl Sources {
             .await?;
         }
         let client = timeout(Duration::from_secs(5), client_for(domain)).await??;
+        static GLOBAL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
         let mut pictures = Vec::new();
         let limit = tokio::time::Instant::now() + Duration::from_secs(25);
+        // 同组共用已固定解析结果的客户端。丢弃任务集会取消剩余下载。
+        let mut jobs = tokio::task::JoinSet::new();
         for (index, url) in urls.iter().enumerate() {
-            let data = match tokio::time::timeout_at(limit, download(&client, url)).await {
-                Ok(Ok(data)) => data,
-                Ok(Err(_)) => continue,
-                Err(_) => break,
-            };
-            if let Ok(Ok(png)) = tokio::task::spawn_blocking(move || normalize(&data)).await {
-                pictures.push((index, png));
+            if jobs.len() >= 2
+                && let Some(Ok(Some(pic))) = jobs.join_next().await
+            {
+                pictures.push(pic)
+            }
+            if tokio::time::Instant::now() >= limit {
+                break;
+            }
+            let url = url.clone();
+            let client = client.clone();
+            jobs.spawn(async move {
+                let permit = tokio::time::timeout_at(limit, GLOBAL.acquire())
+                    .await
+                    .ok()?
+                    .ok()?;
+                let bytes = tokio::time::timeout_at(limit, download(&client, &url))
+                    .await
+                    .ok()?
+                    .ok()?;
+                let png = tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    normalize(&bytes)
+                })
+                .await
+                .ok()?
+                .ok()?;
+                Some((index, png))
+            });
+        }
+        while let Some(result) = jobs.join_next().await {
+            if let Ok(Some(pic)) = result {
+                pictures.push(pic)
             }
         }
+        pictures.sort_by_key(|(index, _)| *index);
         ensure!(!pictures.is_empty(), "未加载到可显示的图片");
         Ok(pictures)
     }
@@ -356,6 +404,17 @@ mod tests {
         assert_eq!(result.unwrap_err().to_string(), "没有对应的离线图片");
     }
 
+    #[test]
+    fn static_resources_exclude_queries_and_dynamic_paths() {
+        let mut src = Sources::default();
+        for path in ["header.png", "sample.jpg?token=example", "dynamic"] {
+            src.add(Kind::Image, &format!("https://static.example.org/{path}"));
+        }
+        assert!(matches!(
+            src.static_keys("static.example.org").as_slice(),
+            [Some(_), None, None]
+        ));
+    }
     #[test]
     fn only_explicit_public_https_sources_are_eligible() {
         let mut sources = Sources::default();

@@ -116,6 +116,9 @@ impl Store {
                 Scope::Message(id) => Some(id.as_str()),
                 _ => None,
             };
+            if rule.kind==Kind::Image {
+                tx.execute("DELETE FROM image_slots WHERE (?1 IS NULL OR account=?1) AND (?2='' OR host=?2)",params![rule.owner,rule.host])?;
+            }
             let action = if next.is_some() {
                 tx.execute(
                     "INSERT INTO content_rules(account,mail_id,payload) VALUES(?,?,?)",

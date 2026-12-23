@@ -16,6 +16,7 @@ fn verify_usage(u: &Usage) -> Result<()> {
     assert_eq!(
         u.disk,
         u.message_bytes
+            + u.image_bytes
             + u.attachment_bytes
             + u.chat_bytes
             + u.call_bytes
@@ -132,6 +133,7 @@ fn automatic_policy_is_opt_in_bounded_and_survives_restart() -> Result<()> {
         task_days: 7,
         content_days: 30,
         orphans: true,
+        ..Policy::default()
     };
     assert!(
         db.set_maintenance(Policy {

@@ -3,7 +3,10 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Inline {
-    inspected: bool,
+    pub(super) inspected: bool,
+    disk_checked: bool,
+    shared_checked: bool,
+    pub(super) batch: Vec<String>,
     pub(super) queued: bool,
     requested: Option<String>,
     pub(super) attempted: Vec<String>,
@@ -35,11 +38,27 @@ impl Preview {
                 items.extend(verified);
             }
         }
+        // HTML 正文若有明确的远程图片位置，只处理可展示的来源。
+        // 安全中心仍保留所有来源，旧邮件缺少位置时沿用原信核对流程。
+        if self.reader
+            && let Some(doc) = &m.web
+        {
+            use model::reading::ImageSource;
+            if doc
+                .images
+                .iter()
+                .any(|(_, source, _)| matches!(source, ImageSource::Remote(_)))
+            {
+                items.retain(|item|item.host.is_empty() || doc.images.iter().any(|(_,src,_)|matches!(src,ImageSource::Remote(host) if host==&item.host)));
+            }
+        }
         items
     }
 
     pub(super) fn reset_inline_rule(&mut self, changed: Option<&Rule>) {
         let pending = self.inline.inflight.take();
+        let cancelled = std::mem::take(&mut self.inline.batch);
+        self.inline.attempted.retain(|h| !cancelled.contains(h));
         self.inline.requested = None;
         self.inline.inspected = self.sources.is_some();
         let affected = |host: &str| {
@@ -55,7 +74,7 @@ impl Preview {
         self.codes.clear();
     }
 
-    fn requested(&self, item: &Item) -> bool {
+    pub(super) fn requested(&self, item: &Item) -> bool {
         self.inline.requested.as_ref().is_some_and(|host| {
             host == &item.host
                 || (host.is_empty()
@@ -83,7 +102,8 @@ impl Owl {
     pub(super) fn close_details(&mut self) {
         if let Some(p) = self.content_preview.as_mut().filter(|p| p.reader) {
             p.expanded = false;
-            if p.inline.inflight.is_none()
+            if p.inline.batch.is_empty()
+                && p.inline.inflight.is_none()
                 && let Some(job) = p.loading.take()
             {
                 job.abort();
@@ -130,6 +150,9 @@ impl Owl {
                     .filter(|i| self.content_decision(m, i) == Decision::Allow)
                     .collect::<Vec<_>>();
                 self.picture_cache.restore(m, &allowed, &mut p);
+                if !m.restricted() && m.folder != Folder::Spam && !allowed.is_empty() {
+                    p.sources = self.picture_cache.recent(m);
+                }
             }
             self.content_preview = Some(p);
         }
@@ -146,6 +169,36 @@ impl Owl {
         let token = p.token;
         let p = self.content_preview.as_ref().unwrap();
         let items = p.image_items(m);
+        if !self.prefer_plain
+            && (!p.inline.disk_checked || p.sources.is_some() && !p.inline.shared_checked)
+            && let Some(doc) = crate::store::pictures::Document::new(m)
+        {
+            let shared = p.sources.is_some();
+            let lookups = items
+                .iter()
+                .filter(|i| {
+                    self.content_decision(m, i) == Decision::Allow
+                        && !p.inline.attempted.contains(&i.host)
+                })
+                .filter_map(|i| {
+                    let keys = p
+                        .sources
+                        .as_ref()
+                        .filter(|s| !s.is_local() && s.web == m.web)
+                        .map(|s| s.static_keys(&i.host))
+                        .unwrap_or_default();
+                    (!shared || keys.iter().any(Option::is_some)).then(|| (i.clone(), keys))
+                })
+                .collect::<Vec<_>>();
+            let state = &mut self.content_preview.as_mut().unwrap().inline;
+            state.disk_checked = true;
+            state.shared_checked = shared;
+            if !lookups.is_empty() {
+                self.restore_pictures(token, doc, lookups, cx);
+                return;
+            }
+        }
+        let p = self.content_preview.as_ref().unwrap();
         if p.sources.is_none() {
             if p.inline.inspected {
                 return;
@@ -188,6 +241,22 @@ impl Owl {
             return;
         }
         let src = p.sources.as_ref().unwrap();
+        let trusted = items
+            .iter()
+            .filter(|i| {
+                self.content_decision(m, i) == Decision::Allow
+                    && p.wants_image(m, i, Decision::Allow)
+                    && src.domains(Kind::Image).any(|(h, _)| h == i.host)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if !trusted.is_empty() {
+            if trusted.iter().any(|i| p.requested(i)) {
+                self.content_preview.as_mut().unwrap().inline.requested = None;
+            }
+            self.load_trusted(token, trusted, cx);
+            return;
+        }
         for item in items {
             let decision = self.content_decision(m, &item);
             if !p.wants_image(m, &item, decision)
@@ -233,7 +302,8 @@ impl Owl {
             .iter()
             .find(|(r, _)| r == item)
             .map_or(0, |(_, v)| v.len());
-        let waiting = p.inline.inflight.as_ref() == Some(&host)
+        let waiting = p.inline.batch.contains(&host)
+            || p.inline.inflight.as_ref() == Some(&host)
             || (p.sources.is_none() && p.loading.is_some() && (p.requested(item) || authorized));
         let failed = p.inline.attempted.contains(&host)
             || (p.sources.is_none()
@@ -269,7 +339,7 @@ impl Owl {
             )
             .child(text(status, 12., TEXT))
             .child(text(host.clone(), 12., SUB).min_w_0().flex_1().truncate());
-        if !blocked && !unavailable && loaded == 0 && (!auto || (failed && !waiting)) {
+        if !blocked && !unavailable && loaded < item.count && (!auto || (failed && !waiting)) {
             let name = if waiting {
                 "加载中…"
             } else if failed {
@@ -289,6 +359,7 @@ impl Owl {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(p) = this.content_preview.as_mut().filter(|p| p.token == token)
                         {
+                            p.pictures.retain(|(i, _)| i.host != target);
                             p.inline.requested = Some(target.clone());
                             p.inline.attempted.retain(|h| h != &target);
                             p.inline.inspected = false;

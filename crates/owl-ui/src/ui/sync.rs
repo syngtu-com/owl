@@ -80,7 +80,12 @@ impl Owl {
                         _ => (),
                     }
                     let message = match result {
-                        Ok((incoming, info)) => {
+                        Ok((incoming, mut info)) => {
+                            for (id, src) in std::mem::take(&mut info.images).into_iter().rev() {
+                                if let Some(m) = incoming.iter().find(|m| m.id == id) {
+                                    this.picture_cache.synced(m, src);
+                                }
+                            }
                             let n = incoming.len();
                             this.enqueue_scan(
                                 incoming

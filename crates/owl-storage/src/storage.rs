@@ -78,6 +78,7 @@ pub enum Cleanup {
     Compact,
     Cache,
     Mailbox(String),
+
     All,
 }
 
@@ -89,6 +90,8 @@ pub struct MailboxUsage {
     pub cached: u64,
     pub attachments: u64,
     pub attachment_bytes: u64,
+    pub images: u64,
+    pub image_bytes: u64,
 }
 
 impl MailboxUsage {
@@ -138,6 +141,13 @@ fn mailbox_usage(db: &Connection) -> Result<Vec<MailboxUsage>> {
             item.attachment_bytes = r.get::<_, i64>(2)? as u64;
         }
     }
+    for (key, row) in &mut by_key {
+        (row.images, row.image_bytes) = db.query_row(
+            "SELECT count(*),coalesce(sum(length(data)),0) FROM image_blobs WHERE account=?",
+            [key],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?;
+    }
     // 显示已配置但尚无邮件的邮箱，也保留已移除账号及旧服务器的缓存入口。
     let json: String = db.query_row(
         "SELECT value FROM preferences WHERE key='profiles'",
@@ -164,6 +174,7 @@ pub struct ChangeResult {
 
 fn clean(db: &mut Connection, mode: Cleanup, profiles: &Profiles) -> Result<ChangeResult> {
     let tx = db.transaction()?;
+
     // 单邮箱清理只考虑该缓存中的附件，不能顺带删除其他邮箱的孤立附件。
     let scope = match &mode {
         Cleanup::Mailbox(key) => Some(key.as_str()),

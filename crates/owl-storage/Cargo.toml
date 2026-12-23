@@ -10,6 +10,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+sha2 = "0.11"
 owl-core.workspace = true
 owl-tasks.workspace = true
 owl-ai.workspace = true

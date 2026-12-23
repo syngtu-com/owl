@@ -11,6 +11,8 @@ pub struct Usage {
     pub disk: u64,
     pub messages: u64,
     pub message_bytes: u64,
+    pub image_bytes: u64,
+    pub images: u64,
     pub cached: u64,
     pub attachments: u64,
     pub attachment_bytes: u64,
@@ -54,6 +56,8 @@ pub(super) fn measure(db: &Connection, loc: &Location, journal: &mut Journal) ->
     let mailboxes = mailbox_usage(db)?;
     let messages = mailboxes.iter().map(|m| m.messages).sum();
     let message_bytes = mailboxes.iter().map(|m| m.message_bytes).sum::<u64>();
+    let images = mailboxes.iter().map(|m| m.images).sum();
+    let image_bytes = mailboxes.iter().map(|m| m.image_bytes).sum::<u64>();
     let cached = mailboxes.iter().map(|m| m.cached).sum();
     let files = |suffix: &str| {
         db.query_row(
@@ -112,6 +116,7 @@ pub(super) fn measure(db: &Connection, loc: &Location, journal: &mut Journal) ->
     let system_bytes = mail_disk
         .checked_sub(
             message_bytes
+                + image_bytes
                 + attachment_bytes
                 + chat_bytes
                 + call_bytes
@@ -128,6 +133,8 @@ pub(super) fn measure(db: &Connection, loc: &Location, journal: &mut Journal) ->
         disk: mail_disk + runtime_bytes,
         messages,
         message_bytes,
+        images,
+        image_bytes,
         cached,
         attachments,
         attachment_bytes,

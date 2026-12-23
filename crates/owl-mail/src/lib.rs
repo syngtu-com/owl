@@ -61,7 +61,11 @@ fn attachment_parts(msg: &mail_parser::Message<'_>) -> Vec<(usize, bool)> {
     entries
 }
 
+#[cfg(test)]
 fn decode(bytes: &[u8]) -> Result<Mail> {
+    decode_indexed(bytes).map(|pair| pair.0)
+}
+fn decode_indexed(bytes: &[u8]) -> Result<(Mail, remote::Sources)> {
     let msg = MessageParser::default()
         .parse(bytes)
         .context("无法解析邮件")?;
@@ -89,23 +93,26 @@ fn decode(bytes: &[u8]) -> Result<Mail> {
         files.push(File::new(name, f.contents().to_vec()));
     }
     let (html_signals, sources) = html::parse(&msg, &parts);
-    Ok(Mail {
-        from: from.and_then(|a| a.address()).unwrap_or("未知地址").into(),
-        name: from.and_then(|a| a.name()).unwrap_or("").into(),
-        to: recipients(msg.to()),
-        cc: recipients(msg.cc()),
-        reply_to: recipients(msg.reply_to()),
-        subject: msg.subject().unwrap_or_default().into(),
-        message_id: msg.message_id().unwrap_or_default().into(),
-        time: msg.date().map(|d| d.to_timestamp()).unwrap_or_default(),
-        body: msg.body_text(0).unwrap_or_default().replace("\r\n", "\n"),
-        files,
-        html_signals,
-        reading: Some(sources.reading.into()),
-        web: sources.web,
-        layout_version: owl_core::model::reading::LAYOUT_VERSION,
-        ..Mail::default()
-    })
+    Ok((
+        Mail {
+            from: from.and_then(|a| a.address()).unwrap_or("未知地址").into(),
+            name: from.and_then(|a| a.name()).unwrap_or("").into(),
+            to: recipients(msg.to()),
+            cc: recipients(msg.cc()),
+            reply_to: recipients(msg.reply_to()),
+            subject: msg.subject().unwrap_or_default().into(),
+            message_id: msg.message_id().unwrap_or_default().into(),
+            time: msg.date().map(|d| d.to_timestamp()).unwrap_or_default(),
+            body: msg.body_text(0).unwrap_or_default().replace("\r\n", "\n"),
+            files,
+            html_signals,
+            reading: Some(sources.reading.clone().into()),
+            web: sources.web.clone(),
+            layout_version: owl_core::model::reading::LAYOUT_VERSION,
+            ..Mail::default()
+        },
+        sources,
+    ))
 }
 
 struct Xoauth<'a>(&'a str, &'a str);
@@ -204,6 +211,8 @@ fn pull(
 
 #[derive(Default)]
 pub struct SyncInfo {
+    // 仅在收信到阅读区之间传递，绝不序列化到邮件、日志或模型。
+    pub images: Vec<(String, remote::Sources)>,
     pub skipped: usize,
     sent_hint: Option<&'static str>,
 }
@@ -338,7 +347,7 @@ fn pull_folder(
                 continue;
             };
             batch.budget = batch.budget.saturating_sub(raw.len());
-            let Ok(mut mail) = decode(raw) else {
+            let Ok((mut mail, sources)) = decode_indexed(raw) else {
                 batch.info.skipped += 1;
                 continue;
             };
@@ -346,6 +355,18 @@ fn pull_folder(
             mail.starred = item.flags().contains(&imap::types::Flag::Flagged);
             mail.folder = folder;
             mail.unread = !sent && !item.flags().contains(&imap::types::Flag::Seen);
+            if !sent
+                && batch.info.images.len() < 12
+                && mail.web.is_some()
+                && !mail.message_id.is_empty()
+                && !mail.restricted()
+                && sources
+                    .domains(owl_core::safety::content::Kind::Image)
+                    .next()
+                    .is_some()
+            {
+                batch.info.images.push((mail.id.clone(), sources));
+            }
             batch.mails.push(mail);
         }
     }

@@ -9,6 +9,7 @@ pub mod approvals;
 pub mod chats;
 pub mod content;
 pub mod diagnostics;
+pub mod pictures;
 use diagnostics::{Event as LogEvent, Journal};
 pub mod jobs;
 pub mod layout;
@@ -62,6 +63,7 @@ impl Store {
             include_str!("../../../migrations/009.sql"),
             include_str!("../../../migrations/010.sql"),
             include_str!("../../../migrations/011.sql"),
+            include_str!("../../../migrations/012.sql"),
         ];
         let version =
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? as usize;
@@ -90,6 +92,7 @@ impl Store {
         };
         profiles.restore_accounts()?;
         let tx = db.transaction()?;
+        pictures::trim(&tx, storage::Policy::load(&tx)?)?;
         tracking::recover(&tx)?;
         link::revoke(&tx, &link::policy(&tx)?)?;
         meter::retain(&tx, link::policy(&tx)?.access.controls.days)?;

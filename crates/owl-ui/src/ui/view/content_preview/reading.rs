@@ -235,6 +235,7 @@ fn dimensions(image: &Image) -> (f32, f32) {
 
 #[derive(Default)]
 struct Resources<'a> {
+    pending: bool,
     images: &'a [(&'a Item, &'a Pictures)],
     local: &'a [(usize, Arc<Image>)],
     reader: Option<kit::Reader>,
@@ -346,6 +347,10 @@ fn render_nodes(
                 let inset = (width * 0.04).clamp(12., 24.);
                 row = row.px(px(inset));
                 inner -= 2. * inset;
+            } else if flow::masthead(set) && flow == Flow::Columns && width < 900. {
+                let inset = (width * 0.022).clamp(12., 20.);
+                row = row.px(px(inset));
+                inner -= inset * 2.;
             }
             if flow::gallery(set) && flow == Flow::Columns {
                 row = row.justify_center().gap(px((width * 0.04).min(12.)));
@@ -492,6 +497,12 @@ fn render_nodes(
                             let [top, right, bottom, left] = l
                                 .padding_percent
                                 .map(|v| (available * v as f32 / 100.).min(64.));
+                            let cap = if left == right && mode != Flow::Columns {
+                                (available * 0.055).clamp(8., 64.)
+                            } else {
+                                64.
+                            };
+                            let (left, right) = (left.min(cap), right.min(cap));
                             container = container
                                 .when(top > 0., |v| v.pt(px(top)))
                                 .when(right > 0., |v| v.pr(px(right)))
@@ -642,6 +653,25 @@ fn render_nodes(
                         *width
                     };
                     picture(image, w, *height)
+                } else if resources.pending
+                    && matches!(source, ImageSource::Remote(_))
+                    && let (Some(Width::Px(w)), Some(h)) = (*width, *height)
+                    && w > 0
+                    && h > 0
+                {
+                    let ratio = w as f32 / h as f32;
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .max_w(px((w as f32).min(900. * ratio)))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .w_full()
+                                .aspect_ratio(ratio)
+                                .bg(rgb(0xf0f2f5))
+                                .rounded_md(),
+                        )
                 } else {
                     text(
                         if alt.is_empty() {
@@ -972,34 +1002,92 @@ impl Owl {
                 let mut images = Vec::new();
                 if let Some(p) = preview {
                     let items = p.image_items(m);
-                    // 只收起已完整加载的长期授权，临时授权、拦截和错误仍逐项可见。
-                    let trusted = !items.is_empty()
-                        && p.pending.is_none()
-                        && items.iter().all(|item| {
-                            self.content_decision(m, item) == Decision::Allow
-                                && p.pictures.iter().any(|(key, pics)| {
-                                    key == item && !pics.is_empty() && pics.len() >= item.count
-                                })
-                        });
-                    if trusted {
+                    if !items.is_empty() {
                         let token = p.token;
+                        let mut loaded = 0;
+                        let mut missing = 0;
+                        let mut trusted = 0;
+                        let mut blocked = 0;
+                        for item in &items {
+                            let decision = self.content_decision(m, item);
+                            if matches!(decision, Decision::Locked | Decision::Block) {
+                                blocked += 1;
+                                continue;
+                            }
+                            if decision == Decision::Allow {
+                                trusted += 1;
+                            }
+                            let n = p
+                                .pictures
+                                .iter()
+                                .find(|(i, _)| i.kind == item.kind && i.host == item.host)
+                                .map_or(0, |(_, v)| v.len());
+                            loaded += n;
+                            missing += item.count.saturating_sub(n);
+                        }
+                        let waiting = p.loading.is_some() || p.inline.queued;
+                        let failed = missing > 0
+                            && !waiting
+                            && items.iter().any(|i| {
+                                (p.inline.attempted.contains(&i.host)
+                                    || (p.inline.inspected
+                                        && p.sources.is_none()
+                                        && (p.requested(i)
+                                            || self.content_decision(m, i) == Decision::Allow)))
+                                    && !p
+                                        .pictures
+                                        .iter()
+                                        .any(|(k, v)| k.host == i.host && v.len() >= i.count)
+                            });
+                        let status = if waiting {
+                            format!("图片加载中 · 已加载 {loaded} 张")
+                        } else if failed {
+                            format!("已加载 {loaded} 张 · 部分图片未加载")
+                        } else if blocked > 0 {
+                            format!("已阻止 {blocked} 个来源 · 已加载 {loaded} 张")
+                        } else if trusted == items.len() {
+                            format!("已信任 {trusted} 个来源 · 已加载 {loaded} 张")
+                        } else if loaded > 0 && p.once.is_empty() {
+                            format!("已加载 {loaded} 张 · {missing} 张待授权")
+                        } else if loaded > 0 {
+                            format!(
+                                "已加载 {loaded} 张 · 仅本次授权 {} 个来源",
+                                p.once.iter().filter(|i| i.kind == Kind::Image).count()
+                            )
+                        } else {
+                            format!("远程图片 · {} 个来源", items.len())
+                        };
+                        let expanded = p.image_details || p.pending.is_some();
+                        let label = if expanded {
+                            "收起"
+                        } else if failed {
+                            "查看并重试"
+                        } else if !waiting && missing > 0 && trusted + blocked < items.len() {
+                            "加载图片"
+                        } else {
+                            "管理权限"
+                        };
                         area = area.child(
                             h_flex()
+                                .min_h(px(28.))
                                 .gap_2()
-                                .child(icon(G::ShieldCheck, 14.).text_color(rgb(0x69cca7)))
-                                .child(text(format!("已信任 {} 个图片来源", items.len()), 12., SUB))
-                                .child(spacer())
+                                .child(icon(G::ShieldCheck, 14.).text_color(rgb(
+                                    if trusted == items.len() {
+                                        0x69cca7
+                                    } else {
+                                        SUB
+                                    },
+                                )))
+                                .child(text(status.clone(), 12., SUB).truncate().flex_1().min_w_0())
                                 .child(
                                     Button::new("image-access")
                                         .small()
                                         .ghost()
-                                        .child(if p.image_details {
-                                            "收起"
-                                        } else {
-                                            "管理权限"
-                                        })
+                                        .h(px(28.))
+                                        .accessibility_label(format!("{status} · {label}"))
+                                        .child(label)
                                         .child(icon(
-                                            if p.image_details {
+                                            if expanded {
                                                 G::ChevronUp
                                             } else {
                                                 G::ChevronDown
@@ -1012,16 +1100,17 @@ impl Owl {
                                                 .as_mut()
                                                 .filter(|p| p.token == token)
                                             {
-                                                p.image_details = !p.image_details;
+                                                p.image_details = !expanded;
+                                                p.pending = None;
                                                 cx.notify();
                                             }
                                         })),
                                 ),
                         );
-                    }
-                    if !trusted || p.image_details {
-                        for (idx, item) in items.iter().enumerate() {
-                            area = area.child(self.image_strip(m, p, item, idx, width, cx));
+                        if expanded {
+                            for (idx, item) in items.iter().enumerate() {
+                                area = area.child(self.image_strip(m, p, item, idx, width, cx));
+                            }
                         }
                     }
                     for (item, pictures) in &p.pictures {
@@ -1056,6 +1145,7 @@ impl Owl {
                     nodes,
                     &LayoutStyle::default(),
                     &mut Resources {
+                        pending: preview.is_some_and(|p| p.loading.is_some() || p.inline.queued),
                         images: &images,
                         local,
                         reader: Some(kit::Reader::new(m, cx).with_window(w)),
@@ -1333,6 +1423,7 @@ pub fn visual_mail(
     let source = Item::new(Kind::Image, "example.invalid");
     let pictures = vec![(0, icon.clone()), (1, icon)];
     let mut resources = Resources {
+        pending: false,
         images: &[(&source, &pictures)],
         local: &[],
         reader: Some(kit::Reader::fixture(window, click)),

@@ -27,11 +27,13 @@ pub(super) enum StorageAction {
     Compact,
     Cache,
     Mailbox(usize),
+    Pictures(usize),
     ClearAll,
     Confirm,
 }
 pub(super) enum Pending {
     Move(PathBuf),
+    Pictures(String),
     Clean(Cleanup),
     Category(Category),
     Run,
@@ -70,7 +72,8 @@ impl Owl {
                         this.busy = false;
                         match result {
                             Ok(()) => {
-                                this.status = "自动清理设置已保存".into();
+                                this.invalidate_mail_images();
+                                this.status = "存储策略已保存".into();
                                 this.refresh_usage(false, cx);
                             }
                             Err(e) => {
@@ -91,6 +94,11 @@ impl Owl {
             StorageAction::Compact => *pending = Some(Pending::Clean(Cleanup::Compact)),
             StorageAction::Cache => *pending = Some(Pending::Clean(Cleanup::Cache)),
             StorageAction::ClearAll => *pending = Some(Pending::Clean(Cleanup::All)),
+            StorageAction::Pictures(index) => {
+                if let Some(row) = usage.mailboxes.get(index).filter(|row| row.images > 0) {
+                    *pending = Some(Pending::Pictures(row.key.clone()))
+                }
+            }
             StorageAction::Mailbox(index) => {
                 if let Some(row) = usage.mailboxes.get(index).filter(|m| m.cached > 0) {
                     *pending = Some(Pending::Clean(Cleanup::Mailbox(row.key.clone())));
@@ -130,6 +138,21 @@ impl Owl {
                     self.maintain_category(op, cx);
                     return;
                 }
+                if let Pending::Pictures(key) = op {
+                    self.busy = true;
+                    let task = self.db.clear_pictures(key);
+                    cx.spawn(async move |this, cx| {
+                        let result: Result<_> = async { task.await? }.await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.invalidate_mail_images();
+                            this.status = result.unwrap_or_else(|e| format!("清理失败 · {e}"));
+                            this.refresh_usage(false, cx);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    return;
+                }
                 self.cancel_scans(cx);
                 if let Pending::Clean(Cleanup::Mailbox(key)) = &op {
                     for (a, writer) in &self.writers {
@@ -156,7 +179,7 @@ impl Owl {
                     _ => (),
                 }
                 let task = match op {
-                    Pending::Category(_) | Pending::Run => unreachable!(),
+                    Pending::Category(_) | Pending::Run | Pending::Pictures(_) => unreachable!(),
                     Pending::Move(dir) => {
                         self.status = "正在迁移并验证邮件与日志库，请勿断开存储设备…".into();
                         self.db.relocate(dir, self.profiles.clone())
@@ -240,6 +263,7 @@ impl Owl {
                                 this.ai.grant = None;
                                 this.ai.chat_review = None;
                             }
+                            Some(Category::Pictures) => this.invalidate_mail_images(),
                             Some(Category::Calls) => this.ai.stats.logs.clear(),
                             Some(Category::Content(_)) => this.refresh_content(cx),
                             Some(Category::Tasks) => this.refresh_runs(cx),

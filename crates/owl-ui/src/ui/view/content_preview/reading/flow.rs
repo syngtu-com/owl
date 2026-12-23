@@ -169,7 +169,7 @@ pub(super) fn band(
     let set = &nodes[..count];
     let stacked = (available < 460. && (total > 0 || count <= 2) && !gallery(set))
         || (available < 570. && media_pair(set))
-        || (available < 640. && masthead(set))
+        || (available < 680. && masthead(set))
         || (fixed_width > 0.
             && fixed_width + gap + available * f32::from(total) / 100. > available);
     Some((
@@ -235,7 +235,7 @@ pub(super) fn navigation(
     let multiple = rows.len() > 1;
     let mut nav = v_flex().min_w_0().w_full().gap_2();
     for range in rows {
-        let spare = width - sizes[range.clone()].iter().sum::<f32>();
+        let spare = width - 10. - sizes[range.clone()].iter().sum::<f32>();
         let gap = (width * 0.065)
             .min(spare / range.len().saturating_sub(1).max(1) as f32)
             .clamp(0., 56.);

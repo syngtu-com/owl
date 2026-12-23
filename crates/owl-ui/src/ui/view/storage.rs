@@ -30,6 +30,8 @@ fn policy_menu(
     cx: &Context<Owl>,
 ) -> Div {
     let label = move |n| match (n, capacity) {
+        (0, true) if id == "picture-size" => "不写入磁盘".into(),
+        (_, true) if id == "picture-size" => format!("{n} MiB"),
         (0, true) => "不额外限制".to_string(),
         (0, false) => "不自动清理".into(),
         (_, true) => format!("{n} KiB"),
@@ -115,6 +117,7 @@ impl Owl {
             let (title,detail,confirm) = match op {
                 Pending::Run=>("立即执行清理策略？","按已保存的时间和容量限制清理选中项目。删除后无法恢复，不影响邮件、会话、凭据和待审批任务。".to_string(),"立即执行"),
                 Pending::Category(c)=>match c{
+                    Category::Pictures=>("清除全部图片缓存？","清除已信任的远程图片副本，保留邮件、附件与授权。下次打开时可能重新下载。".into(),"清除图片"),
                     Category::Orphans=>("清理未引用附件？",format!("将重新检查 {} 个未引用附件，仅删除没有任何邮件、草稿或本机发件副本引用的文件。",u.orphans),"清理附件"),
                     Category::Chats=>("清除全部 AI 会话？",format!("将永久删除全部 {} 个已保存会话及对话内容，包括置顶会话。保留原邮件、密钥和用量。",u.chats),"清除会话"),
                     Category::Calls=>("清除 AI 调用日志？","删除调用明细，保留累计用量、预算、模型配置和会话。".to_string(),"清除日志"),
@@ -127,6 +130,7 @@ impl Owl {
                     "邮件、附件、设置、AI 会话和运行日志将一同迁移。验证通过后切换并移除已迁移的原库，不覆盖已有数据库。授权码仍由本机系统保管。请在迁移完成前保持设备连接。".to_string(),"确认迁移"),
                 Pending::Clean(Cleanup::Compact) => ("整理存储空间？",
                     "移除未被任何邮件引用的附件并压缩数据库。保留所有邮件、有效附件和已保存的授权码。整理期间需要额外的临时磁盘空间。".into(),"开始整理"),
+                Pending::Pictures(key)=>("清除该邮箱的图片缓存？",format!("仅清除 {} 的远程图片副本，保留邮件、附件与授权。",key.split('|').next().unwrap_or_default()),"清除图片"),
                 Pending::Clean(Cleanup::Mailbox(key)) => {
                     let Some(row)=u.mailboxes.iter().find(|row|&row.key==key) else {
                         return page.child(text("邮箱信息已变化，请刷新统计。",13.,SUB));
@@ -330,6 +334,13 @@ impl Owl {
                 Some(("清理未引用", S::Category(Category::Orphans))),
             ),
             (
+                "远程图片",
+                0x45bec6,
+                u.image_bytes,
+                format!("{} 张 · 持续信任的普通图片", u.images),
+                Some(("清除图片", S::Category(Category::Pictures))),
+            ),
+            (
                 "AI 会话",
                 0xb09afa,
                 u.chat_bytes,
@@ -439,6 +450,7 @@ impl Owl {
             if let Some((title, op)) = action {
                 let enabled = match op {
                     S::Category(Category::Orphans) => u.orphans > 0,
+                    S::Category(Category::Pictures) => u.images > 0,
                     S::Category(Category::Chats) => u.chats > 0,
                     S::Category(Category::Calls) => u.calls > 0,
                     S::Category(Category::Tasks) => u.finished > 0,
@@ -470,7 +482,7 @@ impl Owl {
             .child(text(format!("预计可回收 {}",size_label(u.unused_bytes+u.orphan_bytes)),13.,TEXT).font_weight(FontWeight::MEDIUM))
             .child(text(format!("空闲页 {} · 未引用附件 {}，已包含在上方分类中。",size_label(u.unused_bytes),size_label(u.orphan_bytes)),12.,DIM)))
             .child(self.button("compact-db",G::RefreshCw,"整理空间",A::Storage(S::Compact),cx).outline()))
-            .child(text("按邮件库与日志库文件总大小统计。清理后的空闲页可复用，整理后才可能缩小文件。远程图片仅在预览时占用内存。",12.,DIM))
+            .child(text("按邮件库与日志库文件总大小统计。清理后的空闲页可复用，整理后才可能缩小文件。同一邮箱内相同的图片只计一次。",12.,DIM))
     }
 
     fn automatic_storage(&self, u: &Usage, cx: &Context<Self>) -> Div {
@@ -545,6 +557,10 @@ impl Owl {
                         )),
                 );
         }
+        form=form.child(line()).child(label("远程图片缓存"))
+            .child(text("独立于自动清理。只保存持续授权的普通图片，超限优先淘汰旧图片。关闭磁盘缓存会清除已保存的图片副本。",12.,DIM))
+            .child(policy_menu("picture-size","磁盘容量",p.image_mib,&[0,64,128,256,512],true,move|v|Policy{image_mib:v,..p},cx))
+            .when(p.image_mib>0,|f|f.child(policy_menu("picture-days","保留时间",p.image_days,&[1,7,14,30,90],false,move|v|Policy{image_days:v,..p},cx)));
         form=form.child(line()).child(text("不自动删除邮件、草稿、会话、待办、授权或待审批任务。运行日志始终最多保留 30 天、1,000 条。权限管理中的记录保留限制仍生效。",12.,SUB))
             .child(h_flex().gap_2().flex_wrap()
                 .child(self.button("save-maintenance",G::Save,"保存设置",A::Storage(S::Save),cx).primary().disabled(!dirty||self.busy))
@@ -558,7 +574,7 @@ impl Owl {
             h_flex()
                 .child(label("各邮箱占用"))
                 .child(spacer())
-                .child(text("按邮件和附件内容统计", 12., DIM)),
+                .child(text("按邮件、附件及图片统计", 12., DIM)),
         );
         for (i, row) in u.mailboxes.iter().enumerate() {
             let (email, host) = row.address();
@@ -570,12 +586,14 @@ impl Owl {
                 None => format!("历史缓存 · {host}"),
             };
             let counts = format!(
-                "邮件 {} 封 · {}    附件 {} 个 · {}    缓存 {} 封",
+                "邮件 {} 封（缓存 {} 封）· {}    附件 {} 个 · {}    图片 {} 张 · {}",
                 row.messages,
+                row.cached,
                 size_label(row.message_bytes),
                 row.attachments,
                 size_label(row.attachment_bytes),
-                row.cached
+                row.images,
+                size_label(row.image_bytes)
             );
             let line1 = h_flex()
                 .gap_2()
@@ -613,14 +631,30 @@ impl Owl {
                     )
                     .child(
                         text(
-                            size_label(row.message_bytes + row.attachment_bytes),
+                            size_label(row.message_bytes + row.attachment_bytes + row.image_bytes),
                             13.5,
                             TEXT,
                         )
                         .font_weight(FontWeight::MEDIUM)
                         .flex_shrink_0(),
                     )
-                    .child(action_cell(action, 88.)),
+                    .child(v_flex().gap_1().child(action_cell(action, 88.)).when(
+                        row.images > 0,
+                        |e| {
+                            e.child(action_cell(
+                                self.button(
+                                    ("clear-pictures", i),
+                                    G::Trash,
+                                    "清除图片",
+                                    A::Storage(S::Pictures(i)),
+                                    cx,
+                                )
+                                .accessibility_label(format!("清除 {email} 的图片缓存"))
+                                .disabled(self.busy),
+                                88.,
+                            ))
+                        },
+                    )),
             );
         }
         if u.mailboxes.is_empty() {

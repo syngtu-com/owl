@@ -48,9 +48,12 @@ impl Part {
 }
 pub(super) fn needs(runs: &[Run]) -> bool {
     runs.windows(2).any(|r| r[0].font != r[1].font)
-        || runs
-            .iter()
-            .any(|r| r.href.is_some() || r.text.chars().any(wrap::punctuation) || r.text.len() > 80)
+        || runs.iter().any(|r| {
+            r.href.is_some()
+                || r.text.chars().any(wrap::punctuation)
+                || r.text.len() > 80
+                || (r.text.len() >= 18 && r.text.chars().any(wrap::chinese))
+        })
 }
 
 struct BoxItem {
@@ -156,7 +159,7 @@ impl Shaping {
     fn arrange(&self, width: f32, collect: bool) -> (Pixels, Vec<BoxItem>) {
         let mut boxes = Vec::new();
         let mut y = 0.;
-        for row in wrap::rows(&self.units, width) {
+        for row in wrap::balanced(&self.units, width, self.align == Align::Center) {
             let units = &self.units[row];
             let mut above = 0f32;
             let mut below = 0f32;

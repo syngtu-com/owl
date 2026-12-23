@@ -15,6 +15,7 @@ use uuid::Uuid;
 mod cache;
 pub(in crate::ui) use cache::PictureCache;
 mod inline;
+mod pipeline;
 pub(in crate::ui) mod reading;
 
 type Pictures = Vec<(usize, Arc<Image>)>;

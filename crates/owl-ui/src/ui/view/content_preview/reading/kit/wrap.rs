@@ -58,10 +58,67 @@ pub(super) fn rows(units: &[Unit], width: f32) -> Vec<Range<usize>> {
     }
     rows
 }
+
+pub(super) fn chinese(ch: char) -> bool {
+    ('㐀'..='鿿').contains(&ch)
+}
+
+// 保留原字素范围。正文只修正末行孤字，居中的短标题才均衡整段。
+pub(super) fn balanced(units: &[Unit], width: f32, centered: bool) -> Vec<Range<usize>> {
+    let mut lines = rows(units, width);
+    let n = lines.len();
+    if n < 2 || !units.iter().any(|u| chinese(u.first)) {
+        return lines;
+    }
+    let title = centered && n <= 4 && units.len() <= 128;
+    let begin = if title { 1 } else { n - 1 };
+    for i in (begin..n).rev() {
+        let start = lines[i - 1].start;
+        let pivot = lines[i].start;
+        let end = lines[i].end;
+        let mut right = units[pivot..end].iter().map(|u| u.width).sum::<f32>();
+        let mut left = units[start..pivot].iter().map(|u| u.width).sum::<f32>();
+        if !title
+            && (end - pivot > 2
+                || right > width * 0.25
+                || !units[pivot..end].iter().any(|u| chinese(u.first)))
+        {
+            continue;
+        }
+        let mut best = (left - right).abs();
+        for k in (start + 2..pivot).rev() {
+            let (prev, next) = (&units[k - 1], &units[k]);
+            left -= next.width;
+            right += next.width;
+            if right > width || (left - right).abs() >= best {
+                break;
+            }
+            if after_open(prev.first)
+                || before_close(next.first)
+                || next.first.is_whitespace()
+                || (word(prev.first) && word(next.first))
+                || (next.link && next.part == prev.part)
+                || (!title && end - k < 3)
+            {
+                continue;
+            }
+            best = (left - right).abs();
+            lines[i - 1].end = k;
+            lines[i].start = k;
+            if !title {
+                break;
+            }
+        }
+    }
+    lines
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     fn lines(text: &str, capacity: usize) -> Vec<String> {
+        formatted(text, capacity, None)
+    }
+    fn formatted(text: &str, capacity: usize, center: Option<bool>) -> Vec<String> {
         let units = text
             .chars()
             .enumerate()
@@ -73,7 +130,11 @@ mod tests {
                 link: false,
             })
             .collect::<Vec<_>>();
-        rows(&units, capacity as f32)
+        center
+            .map_or_else(
+                || rows(&units, capacity as f32),
+                |c| balanced(&units, capacity as f32, c),
+            )
             .iter()
             .map(|r| units[r.clone()].iter().map(|u| u.first).collect())
             .collect()
@@ -84,6 +145,25 @@ mod tests {
         assert_eq!(lines("甲乙（丙）丁", 3), ["甲乙", "（丙）", "丁"]);
         assert_eq!(lines("A (go!)", 5), ["A ", "(go!)"]);
         assert_eq!(lines("A BC,DE", 4), ["A ", "BC,", "DE"]);
+    }
+    #[test]
+    fn balances_headings_and_avoids_chinese_orphans() {
+        assert_eq!(
+            formatted("欢迎使用邮件助手", 7, Some(true)),
+            ["欢迎使用", "邮件助手"]
+        );
+        assert_eq!(
+            formatted("欢迎使用邮件助手", 7, Some(false)),
+            ["欢迎使用邮", "件助手"]
+        );
+        assert_eq!(
+            formatted("说明（GPUI）正文", 8, Some(true)).concat(),
+            "说明（GPUI）正文"
+        );
+        assert_eq!(
+            formatted("hello world", 10, Some(true)),
+            lines("hello world", 10)
+        );
     }
     #[test]
     fn extreme_widths_always_progress() {
