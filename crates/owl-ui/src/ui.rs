@@ -16,6 +16,7 @@ mod storage;
 mod sync;
 mod todos;
 mod view;
+mod web;
 mod window;
 mod workflows;
 use crate::{
@@ -271,6 +272,7 @@ pub struct Owl {
     jobs: HashMap<Account, Arc<AtomicBool>>,
     content_preview: Option<view::Preview>,
     prefer_plain: bool,
+    web: web::Renderer,
     content_book: Option<crate::store::content::Book>,
     mails: Vec<Mail>,
     folder: Folder,
@@ -365,6 +367,7 @@ impl Owl {
             jobs: HashMap::new(),
             content_preview: None,
             prefer_plain: false,
+            web: Default::default(),
             content_book,
             reports: HashMap::new(),
             mails,

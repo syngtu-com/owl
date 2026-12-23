@@ -194,3 +194,41 @@ fn visible_addresses_use_utf8_ranges_and_skip_userinfo() {
     let links = visible_urls(text).map(|r| &text[r]).collect::<Vec<_>>();
     assert_eq!(links, ["www.example.com", "https://docs.example.org/a?x=1"]);
 }
+
+/// 已清洗的静态正文。图片槽只保存字节位置和资源编号，不持有授权或请求 URL。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebDocument {
+    pub version: u8,
+    pub markup: String,
+    pub images: Vec<(usize, ImageSource, usize)>,
+}
+impl WebDocument {
+    pub const VERSION: u8 = 1;
+    /// 仅由宿主插入当前会话可见的图片，邮件文本不能伪造占位符。
+    pub fn materialize(
+        &self,
+        mut lookup: impl FnMut(&ImageSource, usize) -> Option<usize>,
+    ) -> Option<String> {
+        if self.version != Self::VERSION
+            || self.markup.len() > 768 * 1024
+            || self.images.len() > 128
+        {
+            return None;
+        }
+        let mut html = String::new();
+        let mut start = 0;
+        for (pos, source, index) in &self.images {
+            let chunk = self.markup.get(start..*pos)?;
+            if !chunk.ends_with("<img") {
+                return None;
+            }
+            html.push_str(chunk);
+            if let Some(slot) = lookup(source, *index) {
+                html.push_str(&format!(" src=\"{slot}.png\""));
+            }
+            start = *pos;
+        }
+        html.push_str(self.markup.get(start..)?);
+        Some(html)
+    }
+}

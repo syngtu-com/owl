@@ -1,6 +1,7 @@
 //! 安全信号和原生排版使用同一次分词。同步时不保存原始 HTML 和资源地址。
 mod reading;
 mod style;
+mod web;
 use crate::remote::Sources;
 use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, EndTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
@@ -17,6 +18,7 @@ use owl_core::safety::{
 struct Collector {
     facts: Findings,
     builder: reading::Builder,
+    web: web::Builder,
     embedded: std::collections::HashMap<String, usize>,
     sources: Sources,
     anchor: Option<(String, String)>,
@@ -34,6 +36,7 @@ impl Collector {
             && let Some(cid) = s.strip_prefix("cid:")
             && let Some(&index) = self.embedded.get(cid.trim_matches(['<', '>']))
         {
+            self.web.image(tag, ImageSource::Embedded, index);
             self.builder.picture(ImageSource::Embedded, index, tag);
             return;
         }
@@ -57,6 +60,14 @@ impl Collector {
             let mark = self.sources.mark_count();
             self.sources.add(kind, s);
             if self.sources.mark_count() > mark {
+                if !hidden
+                    && tag.name.as_ref() == "img"
+                    && let Some(src) = style::attr(tag, "src")
+                    && src == s
+                {
+                    self.web
+                        .image(tag, ImageSource::Remote(String::new()), mark);
+                }
                 self.builder
                     .picture(ImageSource::Remote(String::new()), mark, tag);
             }
@@ -77,6 +88,7 @@ impl TokenSink for Collector {
                 if !self.builder.hidden() {
                     self.sources.visible_text(&text)
                 }
+                self.web.text(&text, self.builder.hidden());
                 self.builder.text(&text, false);
                 if let Some((_, label)) = &mut self.anchor
                     && label.len() < 2048
@@ -90,6 +102,7 @@ impl TokenSink for Collector {
                     self.close();
                 }
                 if tag.kind == EndTag {
+                    self.web.end(name, self.builder.hidden());
                     self.builder.end(name);
                     return TokenSinkResult::Continue;
                 }
@@ -113,6 +126,7 @@ impl TokenSink for Collector {
                             || style.contains("visibility:hidden")
                             || (style.contains("width:1px") && style.contains("height:1px"))
                     });
+                self.web.open(&tag, hidden);
                 for a in &tag.attrs {
                     let v = a.value.as_ref();
                     match (name, a.name.local.as_ref()) {
@@ -212,6 +226,12 @@ pub(super) fn parse(msg: &Message<'_>, parts: &[(usize, bool)]) -> (Option<Findi
     } else {
         sink.builder.finish(&sink.sources, html)
     };
+    if matches!(
+        sink.sources.reading,
+        owl_core::model::reading::Body::Html(_)
+    ) {
+        sink.sources.web = sink.web.finish(&sink.sources).map(Into::into);
+    }
     (
         (sink.facts != Findings::default()).then_some(sink.facts),
         sink.sources,
@@ -303,6 +323,44 @@ mod reading_tests {
     }
 
     #[test]
+    fn web_keeps_responsive_layout_but_gates_every_resource() {
+        let mail = html(
+            r##"<head><style>.top {display:flex;gap:12px;background:url(https://bad.example/x)} @media screen and (max-width:550px){.top{flex-direction:column}}</style></head><div class="top"><table cellspacing="0"><tr><td colspan="2">通知 🦉</td></tr></table><img src="https://cdn.example.org/logo.png" alt="图标" width="60" onerror="oops()"><img width="1" height="1" src="https://bad.example/x.png"><a href="https://bad.example/" style="color:#222;position:fixed">详情</a></div>"##,
+        );
+        let doc = mail.web.unwrap();
+        assert_eq!(doc.images.len(), 1);
+        let blocked = doc.materialize(|_, _| None).unwrap();
+        for expected in [
+            "display:flex;gap:12px",
+            "@media screen and (max-width:550px)",
+            "flex-direction:column",
+            "colspan=\"2\"",
+            "通知 🦉",
+            "color:#222",
+        ] {
+            assert!(blocked.contains(expected), "{blocked}");
+        }
+        for forbidden in ["src=", "href=", "onerror", "example", "position:", "url("] {
+            assert!(!blocked.contains(forbidden), "{blocked}");
+        }
+        let granted = doc
+            .materialize(|source, i| {
+                assert!(matches!(source, ImageSource::Remote(host) if host == "cdn.example.org"));
+                assert_eq!(i, 0);
+                Some(7)
+            })
+            .unwrap();
+        assert!(granted.contains("<img src=\"7.png\""));
+        assert_eq!(blocked, doc.materialize(|_, _| None).unwrap());
+        let mut bad = (*doc).clone();
+        bad.images[0].0 = 2;
+        assert!(bad.materialize(|_, _| Some(1)).is_none());
+        bad.images.clear();
+        bad.version = 0;
+        assert!(bad.materialize(|_, _| None).is_none());
+    }
+
+    #[test]
     fn static_layout_preserves_table_runs_and_excludes_active_content() {
         let mail = html(
             r##"<head><style>.lead {color:#258; font-family:Georgia; font-size:18px} .secret {display:none}</style></head><table bgcolor="#ffffff"><tr><th colspan="2">价目</th></tr><tr><td class="lead">数量 <b>12</b></td><td>合计</td></tr></table><span class="secret">hidden-value<img src="https://i.example/report.png?private"/></span><script>script-value</script><form><button>form-value</button></form><a href="https://a.example/?secret-value" onclick="event-value">链接</a>"##,
@@ -334,7 +392,7 @@ mod reading_tests {
         assert_eq!(runs[0].font.family, Some(Family::Georgia));
         assert_eq!(runs[0].font.size, 18);
         assert!(runs[1].font.bold);
-        let layout = format!("{nodes:?}");
+        let layout = format!("{nodes:?} {}", mail.web.as_ref().unwrap().markup);
         for absent in [
             "hidden-value",
             "script-value",

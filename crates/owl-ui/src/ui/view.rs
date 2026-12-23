@@ -1186,7 +1186,7 @@ impl Owl {
         });
         form_row(label, 58., input)
     }
-    fn compose(&self, editor: &Editor, cx: &Context<Self>) -> Div {
+    fn compose(&self, editor: &Editor, width: f32, cx: &Context<Self>) -> Div {
         v_flex()
             .size_full()
             .child(
@@ -1245,7 +1245,7 @@ impl Owl {
                                 .when(!editor.mail.files.is_empty(), |e| {
                                     e.child(self.attachments(&editor.mail.files, true, cx))
                                 })
-                                .child(self.writing(editor, cx)),
+                                .child(self.writing(editor, width, cx)),
                         ),
                     ),
             )
@@ -1282,7 +1282,7 @@ impl Render for Owl {
         let work_height = available_height - dock.map_or(0., Dock::occupied_height);
         let failures = self.reports.values().filter(|r| r.is_err()).count();
         let work = if let Some(e) = &self.editor {
-            self.compose(e, cx)
+            self.compose(e, work_width, cx)
         } else if let Some(page) = &self.page {
             self.settings(page, width, cx)
         } else if self.planner.visible || self.planner.mail_board {
@@ -1319,6 +1319,7 @@ impl Render for Owl {
             .when_some(dock.zip(chat), |e, (dock, chat)| {
                 e.child(self.dock_panel(dock, chat, cx))
             });
+        self.flush_web(w, cx);
         v_flex()
             .id("owl")
             .relative()

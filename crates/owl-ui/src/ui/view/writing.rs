@@ -485,11 +485,11 @@ impl Owl {
         }
         tools
     }
-    pub(super) fn writing(&self, e: &Editor, cx: &Context<Self>) -> Div {
+    pub(super) fn writing(&self, e: &Editor, width: f32, cx: &Context<Self>) -> Div {
         let r = &e.rich;
         let frozen = self.busy || r.panel.is_some();
         if let Some(nodes) = &r.preview {
-            return self.mail_preview(r, nodes, cx);
+            return self.mail_preview(r, nodes, width, cx);
         }
         let mut tools = if r.doc.markdown {
             self.markdown_tools(r, frozen, cx)
@@ -568,7 +568,7 @@ impl Owl {
         area.child(self.paper(r, frozen, cx))
     }
 
-    fn mail_preview(&self, r: &Rich, nodes: &[Node], cx: &Context<Self>) -> Div {
+    fn mail_preview(&self, r: &Rich, nodes: &[Node], width: f32, cx: &Context<Self>) -> Div {
         let mut bar = h_flex()
             .w_full()
             .gap_1()
@@ -616,6 +616,35 @@ impl Owl {
                     }
                 })),
         );
+        let width = (width - 40.).min(if r.narrow_preview { 390. } else { 1040. });
+        let key = web::Key {
+            id: format!("draft-{:p}", nodes.as_ptr()),
+            width: width as u32,
+            resources: r
+                .pictures
+                .iter()
+                .map(|(i, img)| (String::new(), *i, img.id))
+                .collect(),
+        };
+        if let Some(frame) = self
+            .web
+            .show(key, None, nodes, r.quote.as_ref(), |source, i| {
+                if !matches!(source, model::reading::ImageSource::Embedded) {
+                    return None;
+                }
+                r.pictures
+                    .iter()
+                    .find(|(index, _)| *index == i)
+                    .map(|(_, img)| img.clone())
+            })
+        {
+            return v_flex().w_full().gap_2().child(toolbar(bar)).child(
+                v_flex()
+                    .w_full()
+                    .items_center()
+                    .child(frame.max_w(px(width))),
+            );
+        }
         let mut content = v_flex()
             .w_full()
             .min_w_0()

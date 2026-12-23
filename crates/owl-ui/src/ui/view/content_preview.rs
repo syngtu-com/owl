@@ -327,6 +327,20 @@ impl Owl {
                 p.loading = None;
                 p.note = match result {
                     Ok(Ok(src)) => {
+                        if p.reader
+                            && let Some(web) = src.web.as_ref()
+                            && let Some(m) = this.mails.iter_mut().find(|m| p.matches(m))
+                            && !m.restricted()
+                            && !matches!(m.folder, Folder::Spam | Folder::Drafts)
+                            && m.web
+                                .as_ref()
+                                .is_none_or(|cached| cached.version < web.version)
+                        {
+                            m.reading = Some(Arc::new(src.reading.clone()));
+                            m.web = Some(web.clone());
+                            // 串行写入，失败仅影响下次是否还需读原信。
+                            drop(this.db.cache_reading(m));
+                        }
                         let omitted = src.omitted;
                         let local = src.is_local();
                         p.sources = Some(Arc::new(src));

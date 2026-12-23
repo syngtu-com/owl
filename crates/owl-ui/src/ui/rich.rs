@@ -659,6 +659,7 @@ impl Rich {
                 attachment_id,
             })
         });
+        m.web = None;
         m.reading = (!nodes.is_empty() || self.doc.markdown).then(|| Arc::new(Body::Html(nodes)));
     }
 }

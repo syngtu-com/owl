@@ -24,6 +24,7 @@ pub struct Sources {
     #[cfg(debug_assertions)]
     local: Option<LocalImage>,
     layout: layout::Layout,
+    pub web: Option<std::sync::Arc<owl_core::model::reading::WebDocument>>,
     pub reading: owl_core::model::reading::Body,
     urls: BTreeMap<(Kind, String), Vec<Url>>,
     pub links: Vec<Link>,

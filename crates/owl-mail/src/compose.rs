@@ -3,7 +3,7 @@ use super::*;
 use owl_core::model::reading::*;
 use std::{collections::BTreeMap, fmt::Write};
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -82,7 +82,50 @@ fn same_list(node: Option<&Node>, ordinal: u32) -> bool {
     matches!(node, Some(Node::Group(Block::ListItem(n), _, _)) if (*n == 0) == (ordinal == 0))
 }
 
-fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align) -> Result<()> {
+// 旧版引用缺失 display 信息。仅对含图且宽度互补的两个分区推断横排。
+fn paired_sections(nodes: &[Node]) -> bool {
+    fn has_image(node: &Node) -> bool {
+        match node {
+            Node::Image { .. } => true,
+            Node::Group(_, _, children) => children.iter().any(has_image),
+            _ => false,
+        }
+    }
+    let [
+        Node::Group(Block::Section, a, _),
+        Node::Group(Block::Section, b, _),
+    ] = nodes
+    else {
+        return false;
+    };
+    let (Some(Width::Percent(x)), Some(Width::Percent(y))) = (a.width, b.width) else {
+        return false;
+    };
+    x > 0
+        && y > 0
+        && (85..=100).contains(&(u16::from(x) + u16::from(y)))
+        && [a, b]
+            .iter()
+            .all(|s| s.layout.as_ref().is_none_or(|l| !l.block && !l.inline))
+        && nodes.iter().any(has_image)
+}
+
+fn render(
+    html: &mut String,
+    nodes: &[Node],
+    images: &mut Images,
+    parent: &Style,
+    quoted: bool,
+) -> Result<()> {
+    let columns = quoted
+        && parent
+            .layout
+            .as_ref()
+            .is_none_or(|l| !l.column && !l.horizontal)
+        && paired_sections(nodes);
+    let gallery = quoted
+        && matches!(parent.width, Some(Width::Percent(1..=40)))
+        && matches!(nodes, [Node::Image { .. }, Node::Image { .. }]);
     for (i, node) in nodes.iter().enumerate() {
         match node {
             Node::Line(runs) => {
@@ -129,6 +172,12 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align)
                     html,
                     " style=\"text-align:{align};padding:{t}px {r}px {b}px {l}px;max-width:100%;"
                 )?;
+                if columns {
+                    html.push_str("display:inline-block;vertical-align:top;box-sizing:border-box;");
+                }
+                if *block == Block::Quote && style.left_accent.is_none() {
+                    html.push_str("margin:12px 0;padding-left:12px;border-left:2px solid #dce3ee;");
+                }
                 if *block == Block::Table {
                     if style.radius > 0 {
                         html.push_str("border-collapse:separate;border-spacing:0;overflow:hidden;table-layout:fixed;");
@@ -152,11 +201,18 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align)
                     write!(html, "border-radius:{}px;", style.radius)?;
                 }
                 width(html, style.width)?;
+                layout_css(html, style)?;
                 html.push_str("\">");
                 if children.is_empty() && matches!(block, Block::Paragraph | Block::ListItem(_)) {
                     html.push_str("<br>");
                 }
-                render(html, children, images, style.align)?;
+                render(
+                    html,
+                    children,
+                    images,
+                    style,
+                    quoted || *block == Block::Quote,
+                )?;
                 write!(html, "</{tag}>")?;
                 if let Block::ListItem(n) = block
                     && !same_list(nodes.get(i + 1), *n)
@@ -174,19 +230,22 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align)
                 let id = images
                     .entry(*index)
                     .or_insert_with(|| format!("{}@owl.invalid", uuid::Uuid::new_v4()));
-                write!(
-                    html,
-                    r#"<img src="cid:{id}" alt="{}" style="display:block;max-width:100%;"#,
-                    escape(alt)
-                )?;
-                match parent {
-                    Align::Center => html.push_str("margin:0 auto;"),
-                    Align::Right => html.push_str("margin-left:auto;"),
-                    Align::Left => (),
-                }
-                width(html, *w)?;
-                if let Some(h) = height {
-                    write!(html, "height:{h}px;")?;
+                write!(html, r#"<img src="cid:{id}" alt="{}" style=""#, escape(alt))?;
+                if gallery {
+                    html.push_str(
+                        "display:inline-block;vertical-align:top;max-width:49%;height:auto;",
+                    );
+                } else {
+                    html.push_str("display:block;max-width:100%;");
+                    match parent.align {
+                        Align::Center => html.push_str("margin:0 auto;"),
+                        Align::Right => html.push_str("margin-left:auto;"),
+                        Align::Left => (),
+                    }
+                    width(html, *w)?;
+                    if let Some(h) = height {
+                        write!(html, "height:{h}px;")?;
+                    }
                 }
                 html.push_str("\">");
             }
@@ -197,17 +256,118 @@ fn render(html: &mut String, nodes: &[Node], images: &mut Images, parent: Align)
     Ok(())
 }
 
+fn document(nodes: &[Node], images: &mut Images) -> Result<String> {
+    let mut html = String::from(
+        "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"background-color:#ffffff;color:#202124;white-space:pre-wrap;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere;\">",
+    );
+    html.push_str(r#"<div style="max-width:780px;margin:0 auto;padding:16px 4%;">"#);
+    render(&mut html, nodes, images, &Style::default(), false)?;
+    html.push_str("</div></body></html>");
+    Ok(html)
+}
+
+/// 预览与 SMTP 共用编码。只有本机已准许的 PNG 能获得本次渲染的相对路径。
+pub fn preview_html(
+    nodes: &[Node],
+    quote: Option<&Node>,
+    mut resolve: impl FnMut(&ImageSource, usize) -> Option<usize>,
+) -> Result<String> {
+    fn prepare(nodes: &mut [Node], resolve: &mut impl FnMut(&ImageSource, usize) -> Option<usize>) {
+        for node in nodes {
+            match node {
+                Node::Group(_, _, children) => prepare(children, resolve),
+                Node::Line(runs) => {
+                    for r in runs {
+                        r.href = None
+                    }
+                }
+                Node::Image {
+                    source, index, alt, ..
+                } => {
+                    if let Some(id) = resolve(source, *index) {
+                        *source = ImageSource::Embedded;
+                        *index = id;
+                    } else {
+                        *node = Node::Line(vec![Run {
+                            font: Font {
+                                size: 12,
+                                color: 0x687381,
+                                ..Default::default()
+                            },
+                            href: None,
+                            text: format!("[图片未加载 {alt}]"),
+                        }]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut nodes = nodes.to_vec();
+    nodes.extend(quote.cloned());
+    prepare(&mut nodes, &mut resolve);
+    let mut images = Images::new();
+    let mut html = document(&nodes, &mut images)?;
+    for (slot, cid) in images {
+        html = html.replace(
+            &format!("src=\"cid:{cid}\""),
+            &format!("src=\"{slot}.png\""),
+        );
+    }
+    Ok(html)
+}
+
+fn layout_css(html: &mut String, style: &Style) -> Result<()> {
+    let Some(l) = style.layout.as_deref() else {
+        return Ok(());
+    };
+    if l.horizontal {
+        html.push_str("display:flex;");
+    } else if l.inline {
+        html.push_str("display:inline-block;vertical-align:top;");
+    }
+    if l.column {
+        html.push_str("flex-direction:column;");
+    }
+    if l.middle {
+        html.push_str("vertical-align:middle;align-items:center;");
+    }
+    if l.float_right {
+        html.push_str("float:right;");
+    }
+    if l.gap > 0 {
+        write!(html, "gap:{}px;", l.gap)?;
+    }
+    if l.min_height > 0 {
+        write!(html, "min-height:{}px;", l.min_height)?;
+    }
+    if let Some(Width::Px(n)) = l.max_width {
+        write!(html, "max-width:{n}px;")?;
+    }
+    if l.margin != [0; 4] {
+        let [t, r, b, left] = l.margin;
+        write!(html, "margin:{t}px {r}px {b}px {left}px;")?;
+    }
+    if l.centered {
+        html.push_str("margin-left:auto;margin-right:auto;");
+    }
+    for (i, side) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
+        if let Some(c) = l.edges[i] {
+            write!(html, "border-{side}:1px solid #{c:06x};")?;
+        }
+        if l.padding_percent[i] != 0 {
+            write!(html, "padding-{side}:{}%;", l.padding_percent[i])?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn parts(m: &Mail) -> Result<MultiPart> {
     let mut images = Images::new();
     let plain = SinglePart::plain(m.body.clone());
     let mut parts;
     if let Some(Body::Html(nodes)) = m.reading.as_deref() {
-        let mut html = String::from(
-            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"background-color:#ffffff;color:#202124;white-space:pre-wrap;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere;\">",
-        );
-        html.push_str(r#"<div style="max-width:780px;margin:0 auto;padding:16px 4%;">"#);
-        render(&mut html, nodes, &mut images, Align::Left)?;
-        html.push_str("</div></body></html>");
+        let html = document(nodes, &mut images)?;
         let alternatives = MultiPart::alternative().singlepart(plain);
         let rich = SinglePart::html(html);
         parts = MultiPart::mixed().multipart(if images.is_empty() {
@@ -383,7 +543,14 @@ mod tests {
             ),
         ];
         let mut html = String::new();
-        render(&mut html, &nodes, &mut Images::new(), Align::Left).unwrap();
+        render(
+            &mut html,
+            &nodes,
+            &mut Images::new(),
+            &Style::default(),
+            false,
+        )
+        .unwrap();
         assert_eq!(html.matches("<ol ").count(), 1);
         assert_eq!(html.matches("<li ").count(), 3);
         for value in [
@@ -395,6 +562,67 @@ mod tests {
             "text-align:right",
         ] {
             assert!(html.contains(value), "{html}");
+        }
+    }
+
+    #[test]
+    fn legacy_quote_keeps_paired_columns_and_inline_pictures() {
+        let section = |n, children| {
+            Node::Group(
+                Block::Section,
+                Style {
+                    width: Some(Width::Percent(n)),
+                    ..Default::default()
+                },
+                children,
+            )
+        };
+        let nodes = vec![
+            section(80, vec![Node::Divider]),
+            section(
+                20,
+                vec![
+                    picture(ImageSource::Embedded),
+                    picture(ImageSource::Embedded),
+                ],
+            ),
+        ];
+        assert!(
+            !preview_html(&nodes, None, |_, _| Some(0))
+                .unwrap()
+                .contains("inline-block")
+        );
+        let quote = Node::Group(Block::Quote, Style::default(), nodes);
+        let html = preview_html(&[], Some(&quote), |_, _| Some(0)).unwrap();
+        assert_eq!(html.matches("display:inline-block").count(), 4);
+        assert_eq!(html.matches("max-width:49%").count(), 2);
+    }
+
+    #[test]
+    fn web_preview_resolves_only_local_slots_and_never_preserves_targets() {
+        let nodes = [
+            link("https://example.org/private"),
+            picture(ImageSource::Embedded),
+        ];
+        let quote = Node::Group(
+            Block::Quote,
+            Style::default(),
+            vec![picture(ImageSource::Remote("example.org".into()))],
+        );
+        let preview = preview_html(&nodes, Some(&quote), |source, i| {
+            (matches!(source, ImageSource::Embedded) && i == 1).then_some(3)
+        })
+        .unwrap();
+        for expected in [
+            "&lt;script&gt;",
+            "src=\"3.png\"",
+            "<blockquote",
+            "图片未加载",
+        ] {
+            assert!(preview.contains(expected), "{preview}");
+        }
+        for forbidden in ["example.org", "href=", "cid:", "<script>"] {
+            assert!(!preview.contains(forbidden), "{preview}");
         }
     }
 
@@ -422,6 +650,10 @@ mod tests {
         let bytes = build(&m).unwrap().formatted();
         let parsed = MessageParser::default().parse(&bytes).unwrap();
         let html = parsed.body_html(0).unwrap();
+        let Some(Body::Html(nodes)) = m.reading.as_deref() else {
+            panic!()
+        };
+        assert_eq!(preview_html(nodes, None, |_, _| None).unwrap(), html.trim());
         for rule in [
             "max-width:780px",
             "border-left:3px solid #3667b3",

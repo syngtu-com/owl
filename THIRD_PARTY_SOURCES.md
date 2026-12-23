@@ -8,6 +8,10 @@ Owl 随包提供未经修改的 [option-ext 0.2.0 源码](third-party/option-ext
 
 解压后请打开 `third-party/option-ext-0.2.0/`，macOS 也可在 Owl.app 上选择「显示包内容」，进入 `Contents/Resources/third-party/option-ext-0.2.0/`。原始发布包见 [crates.io](https://crates.io/crates/option-ext/0.2.0)。[cbindgen 0.28.0](https://crates.io/crates/cbindgen/0.28.0) 是 macOS 构建工具，没有随 Owl 分发该工具的可执行程序。
 
+## 系统排版组件
+
+[Wry](https://github.com/tauri-apps/wry) 用于调用 macOS 的 WKWebView 和 Windows 的 WebView2。安装包不附带浏览器引擎。Windows 使用 [webview2-rs](https://github.com/wravery/webview2-rs) 绑定和相应的 WebView2 Loader，目标系统需要可用的 WebView2 Runtime 才能启用该路径。Windows 发布时需核对 [Microsoft WebView2 分发说明](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) 及所用 SDK 的条款。Rust 依赖和对应许可见 THIRD_PARTY_LICENSES.txt。
+
 ## 其他上游材料
 
 - [第三方许可合集](THIRD_PARTY_LICENSES.txt) 按包名和版本列出两个发布目标使用的 Rust 依赖，含构建期工具。方括号编号对应文末去重后的原文。各版本链接可用于查阅源代码。列表包含备选许可，不代表同时选用全部备选条款。

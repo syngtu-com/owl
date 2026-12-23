@@ -589,7 +589,44 @@ impl Owl {
         .detach();
     }
 
-    fn reading_switch(&self, cx: &Context<Self>) -> Div {
+    fn read_original_button(
+        &self,
+        m: &Mail,
+        waiting: bool,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> Button {
+        let key = (m.owner.clone(), m.id.clone());
+        Button::new("read-html")
+            .small()
+            .outline()
+            .disabled(self.busy || waiting)
+            .accessibility_label("读取 HTML 原信")
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let Some(mail) = this
+                    .selected
+                    .and_then(|i| this.mails.get(i))
+                    .filter(|m| m.owner == key.0 && m.id == key.1 && !m.restricted())
+                else {
+                    return;
+                };
+                let p = this
+                    .content_preview
+                    .get_or_insert_with(|| Preview::new(mail));
+                if !p.matches(mail) {
+                    return;
+                }
+                p.reader = true;
+                p.requested_html = true;
+                let token = p.token;
+                this.prefer_plain = false;
+                this.inspect_sources(token, cx)
+            }))
+            .tooltip("从邮箱只读获取原信，补齐本地排版。图片仍按原有授权加载。")
+    }
+
+    fn reading_switch(&self, m: &Mail, preview: Option<&Preview>, cx: &Context<Self>) -> Div {
         let mut switch = h_flex().gap_1().p(px(2.)).bg(rgb(LIST)).rounded_md();
         for (plain, label) in [(false, "HTML"), (true, "纯文本")] {
             let selected = self.prefer_plain == plain;
@@ -612,15 +649,36 @@ impl Owl {
                     })),
             );
         }
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .child(switch)
-            .child(spacer())
-            .when(!self.prefer_plain, |d| {
-                d.child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
-                    .child(text("安全渲染", 12., SUB))
-            })
+        let upgrade = !self.prefer_plain
+            && !matches!(m.folder, Folder::Drafts | Folder::Spam)
+            && m.web
+                .as_ref()
+                .is_none_or(|doc| doc.version != model::reading::WebDocument::VERSION)
+            && preview.is_none_or(|p| p.sources.is_none())
+            && (owl_app::link::Location::original(&m.id).is_some()
+                || self.profiles.owner(m).is_some_and(protocol::simulated));
+        let mut bar = h_flex().flex_wrap().gap_2().child(switch);
+        if upgrade {
+            let waiting = preview.is_some_and(|p| p.loading.is_some());
+            bar = bar.child(self.read_original_button(
+                m,
+                waiting,
+                if waiting {
+                    "读取中…"
+                } else {
+                    "读取原信排版"
+                },
+                cx,
+            ));
+            if let Some(p) = preview.filter(|p| p.requested_html && !p.note.is_empty() && !waiting)
+            {
+                bar = bar.child(text(p.note.clone(), 12., SUB).min_w_0());
+            }
+        }
+        bar.child(spacer()).when(!self.prefer_plain, |d| {
+            d.child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
+                .child(text("安全渲染", 12., SUB))
+        })
     }
 
     pub(in crate::ui::view) fn reader_body(&self, m: &Mail, width: f32, cx: &Context<Self>) -> Div {
@@ -638,7 +696,7 @@ impl Owl {
         let mut area = v_flex().w_full().min_w_0().gap_2();
         match body {
             Some(Body::Html(nodes)) => {
-                area = area.child(self.reading_switch(cx));
+                area = area.child(self.reading_switch(m, preview, cx));
                 if self.prefer_plain {
                     return area.child(self.plain_body(m, cx));
                 }
@@ -653,6 +711,49 @@ impl Owl {
                         {
                             images.push((item, pictures));
                         }
+                    }
+                }
+                let local = preview
+                    .filter(|_| self.local_images_allowed(m))
+                    .and_then(|p| p.embedded.as_deref())
+                    .unwrap_or_default();
+                let web = preview
+                    .and_then(|p| p.sources.as_ref())
+                    .map(|s| s.web.as_deref())
+                    .unwrap_or(m.web.as_deref());
+                // 缺少原始 CSS 的旧信沿用原生分栏。仅本机生成的发信可由结构树重建。
+                if m.folder != Folder::Spam
+                    && (web.is_some()
+                        || (matches!(m.folder, Folder::Sent | Folder::Drafts)
+                            && owl_app::link::Location::original(&m.id).is_none()))
+                {
+                    let key = web::Key {
+                        id: format!("{}|{}|{:p}", m.owner, m.id, nodes.as_ptr()),
+                        width: width as u32,
+                        resources: images
+                            .iter()
+                            .flat_map(|(item, pics)| {
+                                pics.iter()
+                                    .map(move |(i, img)| (item.host.clone(), *i, img.id))
+                            })
+                            .chain(local.iter().map(|(i, img)| (String::new(), *i, img.id)))
+                            .collect(),
+                    };
+                    if let Some(frame) = self.web.show(key, web, nodes, None, |source, i| {
+                        let pictures = match source {
+                            ImageSource::Embedded => local,
+                            ImageSource::Remote(host) => images
+                                .iter()
+                                .find(|(item, _)| &item.host == host)?
+                                .1
+                                .as_slice(),
+                        };
+                        pictures
+                            .iter()
+                            .find(|(index, _)| *index == i)
+                            .map(|(_, img)| img.clone())
+                    }) {
+                        return area.child(frame);
                     }
                 }
                 let template = flow::template(nodes);
@@ -673,10 +774,7 @@ impl Owl {
                     nodes,
                     &LayoutStyle::default(),
                     &images,
-                    preview
-                        .filter(|_| self.local_images_allowed(m))
-                        .and_then(|p| p.embedded.as_deref())
-                        .unwrap_or_default(),
+                    local,
                     page,
                     Surface::Mail(width),
                     Flow::Normal,
@@ -686,7 +784,6 @@ impl Owl {
                 .child(text("无法安全还原排版，已显示纯文本。", 12., SUB))
                 .child(self.plain_body(m, cx)),
             None if owl_app::link::Location::original(&m.id).is_some() => {
-                let key = (m.owner.clone(), m.id.clone());
                 let waiting = preview.is_some_and(|p| p.loading.is_some());
                 let note = preview
                     .filter(|p| p.requested_html)
@@ -697,38 +794,16 @@ impl Owl {
                         .gap_2()
                         .flex_wrap()
                         .child(text(note.to_owned(), 12., SUB).flex_1().min_w(px(140.)))
-                        .child(
-                            Button::new("read-html")
-                                .small()
-                                .outline()
-                                .disabled(self.busy || waiting)
-                                .accessibility_label("读取 HTML 原信")
-                                .child(if waiting {
-                                    "读取中…"
-                                } else {
-                                    "读取 HTML"
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let Some(mail) =
-                                        this.selected.and_then(|i| this.mails.get(i)).filter(|m| {
-                                            m.owner == key.0 && m.id == key.1 && !m.restricted()
-                                        })
-                                    else {
-                                        return;
-                                    };
-                                    let p = this
-                                        .content_preview
-                                        .get_or_insert_with(|| Preview::new(mail));
-                                    if !p.matches(mail) {
-                                        return;
-                                    }
-                                    p.reader = true;
-                                    p.requested_html = true;
-                                    let token = p.token;
-                                    this.prefer_plain = false;
-                                    this.inspect_sources(token, cx)
-                                })),
-                        ),
+                        .child(self.read_original_button(
+                            m,
+                            waiting,
+                            if waiting {
+                                "读取中…"
+                            } else {
+                                "读取 HTML"
+                            },
+                            cx,
+                        )),
                 )
                 .child(self.plain_body(m, cx))
             }

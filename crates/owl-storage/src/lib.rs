@@ -150,6 +150,31 @@ impl Store {
         }));
         rx
     }
+    /// 旧信按需补齐排版。只补两个缓存字段，不覆盖同步期间的已读、星标或文件夹变更。
+    pub fn cache_reading(&self, m: &Mail) -> oneshot::Receiver<Result<bool>> {
+        let (owner, id, mid) = (m.owner.clone(), m.id.clone(), m.message_id.clone());
+        let reading = m.reading.clone();
+        let web = m.web.clone();
+        self.run(move |db| {
+            use owl_core::model::reading::{Body, WebDocument};
+            let (Some(reading), Some(web)) = (reading, web) else {
+                return Ok(false);
+            };
+            if !matches!(&*reading, Body::Html(_)) || web.version != WebDocument::VERSION {
+                return Ok(false);
+            }
+            let reading = serde_json::to_string(&reading)?;
+            let markup = serde_json::to_string(&web)?;
+            Ok(db.execute(
+                "UPDATE messages SET payload=json_set(payload,'$.reading',json(?4),'$.web',json(?5))
+                 WHERE account=?1 AND id=?2 AND json_extract(payload,'$.message_id')=?3
+                 AND coalesce(json_extract(payload,'$.web.version'),0) < ?6
+                 AND json_extract(payload,'$.folder') NOT IN ('Drafts','Spam')",
+                 params![owner, id, mid, reading, markup, web.version],
+            )? == 1)
+        })
+    }
+
     pub fn put(&self, a: &Account, m: &Mail) -> oneshot::Receiver<Result<()>> {
         let (a, m) = (a.clone(), m.clone());
         self.run(move |db| {
@@ -637,7 +662,7 @@ mod tests {
             ..Default::default()
         };
         let legacy = serde_json::to_value(&m)?;
-        assert!(legacy.get("reading").is_none());
+        assert!(legacy.get("reading").is_none() && legacy.get("web").is_none());
         assert!(serde_json::from_value::<Mail>(legacy)?.reading.is_none());
         m.reading = Some(
             Body::Html(vec![Node::Line(vec![Run {
@@ -648,10 +673,25 @@ mod tests {
             .into(),
         );
         store.put(a.current().unwrap(), &m).blocking_recv()??;
+        m.owner = a.current().unwrap().key();
+        m.web = Some(
+            owl_core::model::reading::WebDocument {
+                version: owl_core::model::reading::WebDocument::VERSION,
+                markup: "<p>Formatted</p>".into(),
+                images: vec![],
+            }
+            .into(),
+        );
+        let mut other = m.clone();
+        other.message_id = "mismatch".into();
+        assert!(!store.cache_reading(&other).blocking_recv()??);
+        assert!(store.cache_reading(&m).blocking_recv()??);
+        assert!(!store.cache_reading(&m).blocking_recv()??);
         drop(store);
         let (_, _, rows) = Store::open(&path)?;
         let stored = rows.iter().find(|r| r.id == m.id).unwrap();
         assert_eq!(stored.display_body(), "Plain alternative");
+        assert_eq!(stored.web.as_ref().unwrap().markup, "<p>Formatted</p>");
         assert!(
             matches!(stored.reading.as_deref(),Some(Body::Html(nodes)) if matches!(&nodes[0],Node::Line(runs) if runs[0].text=="Formatted"))
         );

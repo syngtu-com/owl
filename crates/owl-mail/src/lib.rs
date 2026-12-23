@@ -1,5 +1,6 @@
 //! 在 Tokio 阻塞线程上执行 IMAP 增量拉取、用户选择的联动操作和 SMTP 投递。
 mod compose;
+pub use compose::preview_html;
 mod html;
 pub mod link;
 pub mod remote;
@@ -100,6 +101,7 @@ fn decode(bytes: &[u8]) -> Result<Mail> {
         files,
         html_signals,
         reading: Some(sources.reading.into()),
+        web: sources.web,
         ..Mail::default()
     })
 }

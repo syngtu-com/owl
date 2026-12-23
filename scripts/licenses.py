@@ -15,7 +15,7 @@ SOURCE_FILES = ('Cargo.toml', 'Cargo.toml.orig', 'LICENSE.txt', 'README.md', 'sr
 LUCIDE = 'third-party/LICENSE-LUCIDE'
 INPUTS = ('Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', 'third-party/LICENSE-APACHE-2.0',
           'third-party/upstream/objc2-MIT.txt', 'third-party/upstream/objc2-LICENSE.md',
-          'third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
+          'third-party/upstream/webview2-rs-MIT.txt','third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
 GENERATED = (OUTPUT, LUCIDE, *(SOURCE + path for path in SOURCE_FILES))
 # 只接受已复核的表达式。AND 的附加条款必须有原文，MPL 包需要单独决定源码提供方式。
 REVIEWED = {
@@ -32,6 +32,8 @@ MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.28.0')}
 
 def validate_license(key, expression):
     normalized = re.sub(r'\s*/\s*', ' OR ', expression or '')
+    if key == ('dpi', '0.1.2') and normalized == 'Apache-2.0 AND MIT':
+        return
     if normalized not in REVIEWED and not (normalized == 'MPL-2.0' and key in MPL):
         raise ValueError(f'待审核许可 {key} {expression}')
 
@@ -43,6 +45,9 @@ def cargo(*args):
 
 def packages():
     selected = {}
+    # Wry 的构建脚本按宿主平台选择依赖，交叉构建时必须同时解析宿主元数据。
+    host = subprocess.check_output(['rustc', '-vV'], text=True).split('host: ')[1].splitlines()[0]
+    host_metadata = json.loads(cargo('metadata', '--format-version', '1', '--filter-platform', host))
     for platform, target in TARGETS.items():
         tree = cargo('tree', '--workspace', '--target', target, '-e', 'normal,build', '--prefix', 'none',
                      '--format', '{p}')
@@ -53,6 +58,8 @@ def packages():
             if key in by_version:
                 raise ValueError(f'依赖来源重复，需要人工审核 {key}')
             by_version[key] = item
+        for item in host_metadata['packages']:
+            by_version.setdefault((item['name'], item['version']), item)
         for row in filter(str.strip, tree.splitlines()):
             name, version = row.split()[:2]
             key = (name, version.removeprefix('v'))
@@ -86,6 +93,9 @@ def documents(key, item, selected):
         return [ROOT / 'third-party/LICENSE-APACHE-2.0']
     if item['repository'] == 'https://github.com/madsmtm/objc2':
         return [ROOT / 'third-party/upstream/objc2-MIT.txt', ROOT / 'third-party/upstream/objc2-LICENSE.md']
+    if item['repository'] == 'https://github.com/wravery/webview2-rs' and key in {
+            ('webview2-com','0.39.1'), ('webview2-com-sys','0.39.1'), ('webview2-com-macros','0.8.1')}:
+        return [ROOT / 'third-party/upstream/webview2-rs-MIT.txt']
     if key == ('taffy', '0.15.1'):
         return [ROOT / 'third-party/upstream/taffy-MIT.txt']
     if key == ('seahash', '4.1.0'):
@@ -104,7 +114,7 @@ def generate():
     for key, (item, platforms) in sorted(selected.items()):
         files = documents(key, item, selected)
         if ' AND ' in item['license'] and not any(
-                f.name in ('LICENSE-UNICODE', 'LICENSE-WHATWG') for f in files):
+                f.name in ('LICENSE-UNICODE', 'LICENSE-WHATWG', 'LICENSE-LIBM-MIT') for f in files):
             raise ValueError(f'缺少附加条款 {key}')
         ids = []
         for path in files:
