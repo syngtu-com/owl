@@ -446,6 +446,15 @@ impl Owl {
         })
         .detach();
     }
+    pub(super) fn can_change_read_mode(&self) -> bool {
+        !self.busy
+            && !self.ai.testing
+            && self.ai.chat.as_ref().is_some_and(|c| c.picker.is_some())
+            && self.ai.chat_review.is_none()
+            && !self.ai.sessions.iter().any(|s| s.pending)
+            && !matches!(self.page, Some(Page::Ai(_)))
+    }
+
     pub(super) fn ai_action(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.ai_handle(op, w, cx) {
             self.ai_message(e.to_string());
@@ -477,10 +486,7 @@ impl Owl {
             MailChat => self.attach_selected(w, cx)?,
             OnDemand => {
                 ensure!(
-                    self.ai.chat.as_ref().is_some_and(|c| c.picker.is_some())
-                        && self.ai.chat_review.is_none()
-                        && !self.ai.sessions.iter().any(|s| s.pending)
-                        && !matches!(self.page, Some(Page::Ai(_))),
+                    self.can_change_read_mode(),
                     "请先完成当前请求或关闭 AI 设置"
                 );
                 let mut next = self.ai.settings.clone();

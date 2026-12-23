@@ -935,6 +935,7 @@ impl Owl {
                         | Op::Hide
                         | Op::Panel(_)
                         | Op::History(_)
+                        | Op::OnDemand
                         | Op::Copy(_)
                         | Op::Ask(_)
                         | Op::AnswerChat(_, _, _)

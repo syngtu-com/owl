@@ -745,8 +745,9 @@ impl Owl {
                             .chain(local.iter().map(|(i, img)| (String::new(), *i, img.id)))
                             .collect(),
                     };
-                    let settling =
-                        preview.is_some_and(|p| p.loading.is_some() || p.decoding.is_some());
+                    let settling = preview.is_some_and(|p| {
+                        p.inline.queued || p.loading.is_some() || p.decoding.is_some()
+                    });
                     if let Some(frame) = self.web.show(key, settling, nodes, None, |source, i| {
                         let pictures = match source {
                             ImageSource::Embedded => local,

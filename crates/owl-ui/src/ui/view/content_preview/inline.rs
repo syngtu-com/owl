@@ -4,6 +4,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Inline {
     inspected: bool,
+    pub(super) queued: bool,
     requested: Option<String>,
     pub(super) attempted: Vec<String>,
     pub(super) inflight: Option<String>,
@@ -133,6 +134,7 @@ impl Owl {
             self.content_preview = Some(p);
         }
         let p = self.content_preview.as_mut().unwrap();
+        p.inline.queued = false;
         if let Some(src) = &p.sources
             && p.inline.slots.is_none()
         {
@@ -161,6 +163,8 @@ impl Owl {
                 })
             });
             if wanted || legacy {
+                // 首次布局早于 defer 启动的原信请求，合并首批图片时也要覆盖这一帧。
+                self.content_preview.as_mut().unwrap().inline.queued = true;
                 // 读原信可能立即返回（例如邮箱离线）。等渲染结束后再启动，
                 // 避免同一帧内的通知被合并而丢失下一步加载。
                 let owner = cx.weak_entity();

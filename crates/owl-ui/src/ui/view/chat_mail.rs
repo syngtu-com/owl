@@ -159,13 +159,7 @@ impl Owl {
                     .child(
                         Switch::new("on-demand")
                             .checked(self.ai.settings.access.on_demand)
-                            .disabled(
-                                self.busy
-                                    || self.ai.testing
-                                    || self.ai.chat_review.is_some()
-                                    || self.ai.sessions.iter().any(|s| s.pending)
-                                    || matches!(self.page, Some(Page::Ai(_))),
-                            )
+                            .disabled(!self.can_change_read_mode())
                             .accessibility_label("对话按需读取")
                             .on_change(
                                 cx.listener(|this, _, w, cx| this.act(A::Ai(Op::OnDemand), w, cx)),
