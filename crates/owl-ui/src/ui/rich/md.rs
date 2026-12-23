@@ -196,7 +196,7 @@ impl Renderer<'_> {
     }
 }
 
-fn parse(text: &str) -> Vec<Node> {
+pub(in crate::ui) fn parse(text: &str) -> Vec<Node> {
     if text.trim().is_empty() {
         return vec![];
     }

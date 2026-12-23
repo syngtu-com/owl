@@ -133,9 +133,13 @@ impl Builder {
             && let Some(table) = self.stack.iter().rev().find(|f| f.name == "table")
         {
             if format.style.padding == [0; 4]
+                && !format.style.layout.as_ref().is_some_and(|l| l.flush)
                 && let Some(pad) = table.cell_padding
             {
                 format.style.padding = [pad; 4];
+                if pad == 0 {
+                    format.style.layout_mut().flush = true;
+                }
             }
             if format.style.border.is_none() {
                 format.style.border = table.format.style.border
@@ -170,10 +174,19 @@ impl Builder {
                 | "image"
         );
         if !void {
+            let kind = block(tag).or_else(|| {
+                (matches!(name, "span" | "a" | "nav")
+                    && format
+                        .style
+                        .layout
+                        .as_ref()
+                        .is_some_and(|l| l.inline || l.horizontal || l.block))
+                .then_some(Block::Section)
+            });
             self.stack.push(Frame {
                 name: name.to_owned(),
                 format,
-                block: block(tag),
+                block: kind,
                 cell_padding: attr(tag, "cellpadding")
                     .and_then(|p| p.parse::<u8>().ok())
                     .map(|n| n.min(40)),
@@ -262,7 +275,14 @@ impl Builder {
         self.children().push(Node::Image {
             source,
             index: mark,
-            width: fmt.style.width,
+            width: match (
+                fmt.style.width,
+                fmt.style.layout.as_deref().and_then(|l| l.max_width),
+            ) {
+                (Some(Width::Px(a)), Some(Width::Px(b))) => Some(Width::Px(a.min(b))),
+                (Some(Width::Percent(100)) | None, Some(Width::Px(max))) => Some(Width::Px(max)),
+                (w, _) => w,
+            },
             height: fmt.height,
             alt,
         });

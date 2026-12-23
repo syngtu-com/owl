@@ -1150,7 +1150,7 @@ impl Owl {
             })
             .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
             .child(line())
-            .child(self.reader_body(m,cx));
+            .child(self.reader_body(m, width - if short {24.} else if compact {36.} else {60.}, cx));
         if !m.files.is_empty() {
             content = content.child(line()).child(
                 v_flex()

@@ -1,5 +1,7 @@
 //! HTML 阅读只消费受限的排版树。控件和图片授权始终由 Owl 绘制。
 use super::*;
+mod flow;
+use flow::{Flow, Surface};
 use model::reading::ImageSource;
 use model::reading::{Align, Block, Body, Family, Node, Run, Style as LayoutStyle, Width};
 
@@ -34,19 +36,19 @@ pub(in crate::ui) fn family(f: Family) -> &'static str {
     }
 }
 
-fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
+fn paragraph(runs: &[Run], style: &LayoutStyle, incoming: bool) -> Div {
     // GPUI 的单个 StyledText 共用字号。按显式换行拆分，让标题字号只影响所在行。
     if runs.windows(2).all(|w| w[0].font.size == w[1].font.size)
         || !runs.iter().any(|r| r.text.contains('\n'))
     {
-        return styled_line(runs, style);
+        return styled_line(runs, style, incoming);
     }
     let mut area = v_flex().w_full().min_w_0();
     let mut parts = vec![];
     for r in runs {
         for (i, s) in r.text.split('\n').enumerate() {
             if i > 0 {
-                area = area.child(styled_line(&parts, style));
+                area = area.child(styled_line(&parts, style, incoming));
                 parts.clear();
             }
             if !s.is_empty() || parts.is_empty() {
@@ -65,10 +67,10 @@ fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
             }
         }
     }
-    area.child(styled_line(&parts, style))
+    area.child(styled_line(&parts, style, incoming))
 }
 
-fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
+fn styled_line(runs: &[Run], style: &LayoutStyle, incoming: bool) -> Div {
     let mut content = String::new();
     let mut highlights = vec![];
     let mut families = vec![];
@@ -82,28 +84,45 @@ fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
         if let Some(name) = f.family {
             families.push((range.clone(), family(name).into()));
         }
-        highlights.push((
-            range,
-            HighlightStyle {
-                color: Some(rgb(f.color).into()),
-                background_color: f.background.map(|c| rgb(c).into()),
-                font_weight: f.bold.then_some(FontWeight::BOLD),
-                font_style: f.italic.then_some(FontStyle::Italic),
-                underline: f.underline.then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    ..Default::default()
-                }),
-                strikethrough: f.strike.then(|| StrikethroughStyle {
-                    thickness: px(1.),
-                    ..Default::default()
-                }),
+        let highlight = HighlightStyle {
+            color: Some(rgb(f.color).into()),
+            background_color: f.background.map(|c| rgb(c).into()),
+            font_weight: f.bold.then_some(FontWeight::BOLD),
+            font_style: f.italic.then_some(FontStyle::Italic),
+            underline: f.underline.then(|| UnderlineStyle {
+                thickness: px(1.),
                 ..Default::default()
-            },
-        ));
+            }),
+            strikethrough: f.strike.then(|| StrikethroughStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut pos = start;
+        if incoming && f.color == 0x202124 && run.text.contains('.') {
+            for part in model::reading::visible_urls(&run.text) {
+                let link = start + part.start..start + part.end;
+                if link.start > pos {
+                    highlights.push((pos..link.start, highlight));
+                }
+                pos = link.end;
+                highlights.push((
+                    link,
+                    HighlightStyle {
+                        color: Some(rgb(0x1266d6).into()),
+                        ..highlight
+                    },
+                ));
+            }
+        }
+        if pos < range.end {
+            highlights.push((pos..range.end, highlight));
+        }
     }
     let size = size.clamp(10, 42) as f32;
     let height = if style.line_height == 0 {
-        size * 1.55
+        size * if incoming { 1.5 } else { 1.55 }
     } else {
         (style.line_height as f32).clamp(size * 1.12, 80.)
     };
@@ -121,7 +140,7 @@ fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
         )
 }
 
-fn group(kind: Block, s: &LayoutStyle) -> Div {
+fn group(kind: Block, s: &LayoutStyle, stretch: bool) -> Div {
     let mut view = if kind == Block::Row {
         h_flex().items_stretch()
     } else {
@@ -129,24 +148,52 @@ fn group(kind: Block, s: &LayoutStyle) -> Div {
     };
     view = view.min_w_0().flex_shrink_0();
     if !matches!(kind, Block::Cell(_)) {
-        view = match s.width {
+        view = match if stretch { None } else { s.width } {
             Some(Width::Px(w)) => view.w_full().max_w(px(w as f32)),
             Some(Width::Percent(w)) => view.w(relative(w as f32 / 100.)),
             None => view.w_full(),
         };
     }
+    let flush = s.layout.as_deref().is_some_and(|l| l.flush);
     match kind {
-        Block::Paragraph if s.line_height == 0 => view = view.py_1(),
+        Block::Paragraph if s.line_height == 0 && !flush => view = view.py_1(),
         Block::Quote if s.left_accent.is_none() => {
             view = view.border_l_2().border_color(rgb(0xb1b8c4)).pl_3().my_1()
         }
         Block::List => view = view.pl_4(),
-        Block::Cell(_) if s.padding == [0; 4] => view = view.p_1(),
+        Block::Cell(_) if s.padding == [0; 4] && !flush => view = view.p_1(),
         _ => {}
     }
     if s.padding != [0; 4] {
         let [t, r, b, l] = s.padding.map(|n| px(n.min(40) as f32));
         view = view.pt(t).pr(r).pb(b).pl(l);
+    }
+    if let Some(l) = s.layout.as_deref() {
+        let [t, r, b, left] = l.margin.map(|v| px(v as f32));
+        view = view
+            .mt(t)
+            .mb(b)
+            .when(l.centered, |v| v.mx_auto())
+            .when(!l.centered && (left > px(0.) || r > px(0.)), |v| {
+                v.ml(left).mr(r).w_auto().items_start()
+            })
+            .when(l.middle && matches!(kind, Block::Cell(_)), |v| {
+                v.justify_center()
+            })
+            .when(l.min_height > 0, |v| v.min_h(px(l.min_height as f32)))
+            .when(l.column, |v| v.gap(px(l.gap as f32)));
+        if let Some(limit) = l.max_width {
+            view = match limit {
+                Width::Px(n) => view.max_w(px(n as f32)),
+                Width::Percent(n) => view.max_w(relative(n as f32 / 100.)),
+            };
+        }
+        let [t, r, b, left] = l.edges;
+        view = view
+            .when_some(t, |v, c| v.border_t_1().border_color(rgb(c)))
+            .when_some(r, |v, c| v.border_r_1().border_color(rgb(c)))
+            .when_some(b, |v, c| v.border_b_1().border_color(rgb(c)))
+            .when_some(left, |v, c| v.border_l_1().border_color(rgb(c)));
     }
     view.when_some(s.background, |v, c| v.bg(rgb(c)))
         .when_some(s.border, |v, c| v.border_1().border_color(rgb(c)))
@@ -209,15 +256,106 @@ fn render_nodes(
     images: &[(&Item, &Pictures)],
     local: &[(usize, Arc<Image>)],
     mut parent: Div,
-    row: bool,
+    surface: Surface,
+    mode: Flow,
 ) -> Div {
     let columns = nodes.iter().map(span).sum::<usize>().max(1);
-    for node in nodes {
+    let incoming = matches!(surface, Surface::Mail(_));
+    let answer = surface == Surface::Answer;
+    let mut rest = nodes;
+    while let Some((first, tail)) = rest.split_first() {
+        if mode == Flow::Normal
+            && let Surface::Mail(width) = surface
+            && let Some((len, flow)) = flow::band(rest, style, width)
+        {
+            let (set, next) = rest.split_at(len);
+            let mut row = flow::band_view(flow, style);
+            if flow::masthead(set)
+                && style.padding[1] == 0
+                && style.padding[3] == 0
+                && style
+                    .layout
+                    .as_deref()
+                    .is_none_or(|l| l.padding_percent == [0; 4])
+            {
+                row = row.px(px((width * 0.03).clamp(12., 36.)));
+            }
+            parent = parent.child(render_nodes(set, style, images, local, row, surface, flow));
+            rest = next;
+            continue;
+        }
+        let node = if mode == Flow::Columns
+            && nodes.len() == 2
+            && matches!(&nodes[0],Node::Group(_,s,_) if s.layout.as_deref().is_some_and(|l| l.float_right))
+        {
+            &nodes[tail.len()]
+        } else {
+            first
+        };
+        rest = tail;
         let child = match node {
-            Node::Line(runs) => paragraph(runs, style),
-            Node::Divider => div().w_full().my_2().h(px(1.)).bg(rgb(0xd4d8de)),
+            Node::Line(runs) => {
+                if incoming && let Some(row) = flow::navigation(runs, style) {
+                    row
+                } else {
+                    paragraph(runs, style, incoming)
+                }
+            }
+            Node::Divider => {
+                div()
+                    .w_full()
+                    .my_2()
+                    .h(px(1.))
+                    .bg(rgb(if answer { EDGE } else { 0xd4d8de }))
+            }
             Node::Group(kind, format, children) => {
-                let mut container = group(*kind, format);
+                let mut container =
+                    group(*kind, format, matches!(mode, Flow::Stacked | Flow::Columns));
+                let mut nested = surface;
+                if let Surface::Mail(available) = surface {
+                    let mut width = if mode == Flow::Stacked {
+                        available
+                    } else {
+                        flow::extent(format.width, available)
+                    };
+                    let layout = format.layout.as_deref();
+                    if let Some(l) = layout {
+                        width = width.min(flow::extent(l.max_width, available));
+                        if l.padding_percent != [0; 4] {
+                            let [top, right, bottom, left] = l
+                                .padding_percent
+                                .map(|v| (available * v as f32 / 100.).min(64.));
+                            container = container
+                                .when(top > 0., |v| v.pt(px(top)))
+                                .when(right > 0., |v| v.pr(px(right)))
+                                .when(bottom > 0., |v| v.pb(px(bottom)))
+                                .when(left > 0., |v| v.pl(px(left)));
+                            width -= left + right;
+                        }
+                    }
+                    if mode == Flow::Stacked
+                        && matches!(format.width, Some(Width::Percent(1..=40)))
+                        && matches!(children.as_slice(), [Node::Image { .. }])
+                    {
+                        container = container.max_w(px(180.));
+                    }
+                    if *kind == Block::Section && layout.is_none() && flow::masthead(children) {
+                        container = container.border_b_1().border_color(rgb(0xe6e7ea));
+                    }
+                    let [_, r, _, l] = format.padding;
+                    width -= f32::from(r) + f32::from(l);
+                    if *kind == Block::Section
+                        && format.background.is_some()
+                        && format.padding == [0; 4]
+                        && layout.is_none_or(|l| !l.flush)
+                        && flow::band(children, format, width).is_some()
+                    {
+                        let pad = (width * 0.02).clamp(8., 24.);
+                        container = container.p(px(pad)).gap_3();
+                        width -= 2. * pad;
+                    }
+                    nested = Surface::Mail(width.max(1.));
+                }
                 if matches!(kind, Block::Paragraph | Block::ListItem(_)) && children.is_empty() {
                     container = container.min_h(px(22.));
                 }
@@ -233,25 +371,32 @@ fn render_nodes(
                         images,
                         local,
                         v_flex().min_w_0().flex_1(),
-                        false,
+                        nested,
+                        Flow::Normal,
                     );
                     parent = parent.child(
                         h_flex()
                             .items_start()
                             .w_full()
                             .py(px(2.))
+                            .when(answer, |v| v.min_w_0())
                             .child(
-                                text(mark, 15., 0x536887)
-                                    .line_height(px(26.))
-                                    .w(px(32.))
-                                    .text_right()
-                                    .pr_2(),
+                                text(
+                                    mark,
+                                    if answer { 14. } else { 15. },
+                                    if answer { DIM } else { 0x536887 },
+                                )
+                                .line_height(px(if answer { 22. } else { 26. }))
+                                .flex_shrink_0()
+                                .min_w(px(if answer { 20. } else { 32. }))
+                                .text_right()
+                                .pr_2(),
                             )
                             .child(line),
                     );
                     continue;
                 }
-                if row {
+                if mode == Flow::Table {
                     let basis = match format.width {
                         Some(Width::Percent(n)) => relative(n as f32 / 100.),
                         Some(Width::Px(n)) => px(n as f32).into(),
@@ -265,7 +410,12 @@ fn render_nodes(
                     images,
                     local,
                     container,
-                    *kind == Block::Row,
+                    nested,
+                    if *kind == Block::Row {
+                        Flow::Table
+                    } else {
+                        Flow::Normal
+                    },
                 )
             }
             Node::Image {
@@ -283,7 +433,12 @@ fn render_nodes(
                     ImageSource::Embedded => local.iter().find(|(n, _)| n == index),
                 };
                 if let Some((_, image)) = image {
-                    picture(image, *width, *height)
+                    let w = if mode == Flow::Pictures && matches!(width, Some(Width::Percent(_))) {
+                        Some(Width::Percent(100))
+                    } else {
+                        *width
+                    };
+                    picture(image, w, *height)
                 } else {
                     text(
                         if alt.is_empty() {
@@ -302,6 +457,19 @@ fn render_nodes(
                     .py_2()
                 }
             }
+        };
+        let child = match (mode, node) {
+            (Flow::Columns, Node::Group(_, s, _)) => {
+                let wrapper = div().min_w_0();
+                match s.width {
+                    Some(Width::Percent(n)) => wrapper.w(relative(n as f32 / 100.)),
+                    Some(Width::Px(n)) => wrapper.w(px(n as f32)),
+                    None => wrapper.flex_1(),
+                }
+                .child(child)
+            }
+            (Flow::Pictures, _) => div().min_w_0().flex_1().child(child),
+            _ => child,
         };
         parent = parent.child(child);
     }
@@ -455,7 +623,7 @@ impl Owl {
             })
     }
 
-    pub(in crate::ui::view) fn reader_body(&self, m: &Mail, cx: &Context<Self>) -> Div {
+    pub(in crate::ui::view) fn reader_body(&self, m: &Mail, width: f32, cx: &Context<Self>) -> Div {
         let preview = self
             .content_preview
             .as_ref()
@@ -487,6 +655,7 @@ impl Owl {
                         }
                     }
                 }
+                let template = flow::template(nodes);
                 let page = v_flex()
                     .w_full()
                     .min_w_0()
@@ -494,8 +663,12 @@ impl Owl {
                     .bg(rgb(0xffffff))
                     .text_color(rgb(0x202124))
                     .rounded(px(10.))
-                    .px(relative(0.05))
-                    .py(px(22.));
+                    .when(!template, |v| v.px(relative(0.05)).py(px(22.)));
+                let (page, width) = if template {
+                    (page.max_w(px(1200.)), width.min(1200.))
+                } else {
+                    (page, width * 0.9)
+                };
                 area.child(render_nodes(
                     nodes,
                     &LayoutStyle::default(),
@@ -505,7 +678,8 @@ impl Owl {
                         .and_then(|p| p.embedded.as_deref())
                         .unwrap_or_default(),
                     page,
-                    false,
+                    Surface::Mail(width),
+                    Flow::Normal,
                 ))
             }
             Some(Body::Fallback) => area
@@ -570,7 +744,24 @@ pub(in crate::ui) fn static_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)]) 
         &[],
         pics,
         v_flex().w_full().min_w_0(),
-        false,
+        Surface::Preview,
+        Flow::Normal,
+    )
+}
+
+pub(in crate::ui) fn answer_nodes(nodes: &[Node]) -> Div {
+    render_nodes(
+        nodes,
+        &LayoutStyle::default(),
+        &[],
+        &[],
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .font_weight(FontWeight::NORMAL),
+        Surface::Answer,
+        Flow::Normal,
     )
 }
 

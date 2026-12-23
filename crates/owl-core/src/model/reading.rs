@@ -67,6 +67,33 @@ pub struct Style {
     pub radius: u8,
     pub width: Option<Width>,
     pub line_height: u8,
+    /// 仅含有界的盒模型信息，旧缓存缺失时按结构推断分栏。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Box<Layout>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub max_width: Option<Width>,
+    pub margin: [u8; 4],
+    pub padding_percent: [u8; 4],
+    pub centered: bool,
+    pub inline: bool,
+    pub float_right: bool,
+    pub block: bool,
+    pub horizontal: bool,
+    pub column: bool,
+    pub gap: u8,
+    pub edges: [Option<u32>; 4],
+    pub min_height: u16,
+    pub middle: bool,
+    pub flush: bool,
+}
+impl Style {
+    pub fn layout_mut(&mut self) -> &mut Layout {
+        self.layout.get_or_insert_with(Default::default)
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum Width {
@@ -137,4 +164,33 @@ pub fn web_link(input: &str) -> Option<String> {
         && url.username().is_empty()
         && url.password().is_none())
     .then(|| url.to_string())
+}
+
+/// 阅读时只标色可见的地址文字，不从正文生成链接动作，也不把目标写入缓存。
+pub fn visible_urls(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:https?://|www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?(?:[/?#][a-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?").unwrap()
+    });
+    ADDRESS
+        .find_iter(text)
+        .take(128)
+        .filter(|m| {
+            !text[m.end()..].starts_with('@')
+                && !text[..m.start()]
+                    .ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '@' | '_' | '.'))
+        })
+        .map(|m| {
+            let n = m
+                .as_str()
+                .trim_end_matches(['.', ',', ';', ':', '!', ')', ']'])
+                .len();
+            m.start()..m.start() + n
+        })
+}
+
+#[test]
+fn visible_addresses_use_utf8_ranges_and_skip_userinfo() {
+    let text = "网站www.example.com已开通。参考 https://docs.example.org/a?x=1，勿信 https://a.example@other.example";
+    let links = visible_urls(text).map(|r| &text[r]).collect::<Vec<_>>();
+    assert_eq!(links, ["www.example.com", "https://docs.example.org/a?x=1"]);
 }

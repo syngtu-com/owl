@@ -60,7 +60,9 @@ fn length(s: &str, em: u8) -> Option<u16> {
 }
 fn width(s: &str, em: u8) -> Option<Width> {
     if let Some(n) = s.strip_suffix('%') {
-        Some(Width::Percent(n.parse::<u8>().ok()?.clamp(1, 100)))
+        let n = n.parse::<f32>().ok()?;
+        n.is_finite()
+            .then(|| Width::Percent(n.round().clamp(1., 100.) as u8))
     } else {
         Some(Width::Px(length(s, em)?.clamp(1, 1600)))
     }
@@ -166,10 +168,15 @@ impl Format {
             ("width", "width"),
             ("height", "height"),
             ("border", "border"),
+            ("valign", "vertical-align"),
         ] {
             if let Some(v) = attr(tag, attr_name) {
                 f.apply(key, &v.to_ascii_lowercase())
             }
+        }
+        if name == "table" && attr(tag, "align").is_some_and(|v| v.eq_ignore_ascii_case("center")) {
+            f.style.layout_mut().centered = true;
+            f.style.align = parent.style.align;
         }
         let classes = attr(tag, "class").unwrap_or("");
         for (selector, css) in rules {
@@ -210,9 +217,52 @@ impl Format {
     fn apply(&mut self, key: &str, v: &str) {
         let len = |v: &str| length(v, self.font.size);
         let spacing = |v: &str| len(v).map(|n| n.min(40) as u8);
+        let inset = |v: &str| {
+            if let Some(p) = v.strip_suffix('%') {
+                let n = p.parse::<f32>().ok()?;
+                (n.is_finite() && n >= 0.).then_some((0, n.round().min(12.) as u8))
+            } else {
+                spacing(v).map(|px| (px, 0))
+            }
+        };
         let style = &mut self.style;
         match key {
             "display" if v == "none" => self.hidden = true,
+            "display"
+                if matches!(
+                    v,
+                    "inline-block" | "inline-flex" | "inline-table" | "flex" | "block"
+                ) =>
+            {
+                let l = style.layout_mut();
+                l.inline = v.starts_with("inline-") || l.float_right;
+                l.horizontal = matches!(v, "flex" | "inline-flex");
+                l.block = !l.inline;
+            }
+            "float" if matches!(v, "left" | "right") => {
+                let l = style.layout_mut();
+                l.inline = true;
+                l.float_right = v == "right";
+            }
+            "flex-direction" => style.layout_mut().column = v.starts_with("column"),
+            "align-items" | "vertical-align" => {
+                style.layout_mut().middle = matches!(v, "center" | "middle")
+            }
+            "gap" | "column-gap" => {
+                if let Some(n) = spacing(v.split_whitespace().next_back().unwrap_or("")) {
+                    style.layout_mut().gap = n
+                }
+            }
+            "max-width" => {
+                if let Some(n) = width(v, self.font.size) {
+                    style.layout_mut().max_width = Some(n)
+                }
+            }
+            "min-height" => {
+                if let Some(n) = len(v) {
+                    style.layout_mut().min_height = n.min(320)
+                }
+            }
             "visibility" if matches!(v, "hidden" | "collapse") => self.hidden = true,
             "opacity" if v.parse::<f32>().is_ok_and(|x| x <= 0.) => self.hidden = true,
             "mso-hide" if v == "all" => self.hidden = true,
@@ -253,12 +303,23 @@ impl Format {
                 }
             }
             "width" => style.width = width(v, self.font.size),
-            "height" => self.height = len(v),
+            "height" => {
+                self.height = len(v);
+                if let Some(h) = self.height {
+                    style.layout_mut().min_height = h.min(320);
+                }
+            }
             "line-height" => {
                 if let Some(n) = v
                     .parse::<f32>()
                     .ok()
                     .map(|n| (n * self.font.size as f32) as u16)
+                    .or_else(|| {
+                        v.strip_suffix('%')?
+                            .parse::<f32>()
+                            .ok()
+                            .map(|n| (n * self.font.size as f32 / 100.).round() as u16)
+                    })
                     .or_else(|| len(v))
                 {
                     style.line_height = n.clamp(12, 80) as u8
@@ -268,18 +329,76 @@ impl Format {
             "border" | "border-color" if !matches!(v, "0" | "none" | "0px") => {
                 style.border = Some(v.split_whitespace().find_map(color).unwrap_or(0xd3d8df))
             }
-            "padding" => {
+            "border-top" | "border-bottom" | "border-left" | "border-right" => {
+                let index = match key {
+                    "border-top" => 0,
+                    "border-right" => 1,
+                    "border-bottom" => 2,
+                    _ => 3,
+                };
+                style.layout_mut().edges[index] = if v
+                    .split_whitespace()
+                    .any(|s| matches!(s, "0" | "0px" | "none" | "transparent"))
+                {
+                    None
+                } else {
+                    Some(v.split_whitespace().find_map(color).unwrap_or(0xd3d8df))
+                };
+            }
+            "margin" | "padding" => {
+                let margin = key == "margin";
+                let auto = margin
+                    && (v == "auto" || v.split_ascii_whitespace().nth(1) == Some("auto"))
+                    && v.split_ascii_whitespace()
+                        .nth(3)
+                        .is_none_or(|n| n == "auto");
                 let p = v
                     .split_whitespace()
                     .take(4)
-                    .filter_map(spacing)
-                    .collect::<Vec<_>>();
-                style.padding = match p.as_slice() {
+                    .map(|v| {
+                        if !margin {
+                            inset(v)
+                        } else if v == "auto" {
+                            Some((0, 0))
+                        } else {
+                            spacing(v).map(|px| (px, 0))
+                        }
+                    })
+                    .collect::<Option<Vec<_>>>();
+                let Some(p) = p else {
+                    return;
+                };
+                let sides = match p.as_slice() {
                     [a] => [*a; 4],
                     [a, b] => [*a, *b, *a, *b],
                     [a, b, c] => [*a, *b, *c, *b],
                     [a, b, c, d] => [*a, *b, *c, *d],
-                    _ => style.padding,
+                    _ => return,
+                };
+                if margin {
+                    let l = style.layout_mut();
+                    l.margin = sides.map(|v| v.0);
+                    l.centered = auto;
+                    l.flush = true;
+                } else {
+                    style.padding = sides.map(|v| v.0);
+                    let percent = sides.map(|v| v.1);
+                    if percent != [0; 4] || style.layout.is_some() || style.padding == [0; 4] {
+                        let l = style.layout_mut();
+                        l.padding_percent = percent;
+                        l.flush = true;
+                    }
+                }
+            }
+            "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
+                let index = match key {
+                    "margin-top" => 0,
+                    "margin-right" => 1,
+                    "margin-bottom" => 2,
+                    _ => 3,
+                };
+                if let Some(n) = spacing(v) {
+                    style.layout_mut().margin[index] = n;
                 }
             }
             _ => {
@@ -291,9 +410,12 @@ impl Format {
                 ]
                 .iter()
                 .position(|k| *k == key)
-                    && let Some(n) = spacing(v)
+                    && let Some((n, percent)) = inset(v)
                 {
-                    style.padding[i] = n
+                    style.padding[i] = n;
+                    if percent > 0 || style.layout.is_some() {
+                        style.layout_mut().padding_percent[i] = percent;
+                    }
                 }
             }
         }

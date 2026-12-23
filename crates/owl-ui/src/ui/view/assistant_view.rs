@@ -1,4 +1,5 @@
 use super::*;
+mod answer;
 use crate::{
     ai::{Kind, PRESETS, Totals},
     ui::assistant::{Form, KeyForm, Tab},
@@ -1116,8 +1117,18 @@ impl Owl {
                     }),
             );
         }
+        // 仅在当前会话内复用排版。输入和窗口调整时无需反复解析整个历史。
+        let mut answers = chat.answers.borrow_mut();
+        answers.resize_with(turns.len(), Default::default);
         for (i, t) in turns.iter().enumerate() {
+            let (source, nodes) = &mut answers[i];
+            if source != &t.answer {
+                *nodes = answer::format_answer(&t.answer);
+                source.clone_from(&t.answer);
+            }
             let mut row = v_flex()
+                .min_w_0()
+                .w_full()
                 .flex_shrink_0()
                 .gap_2()
                 .child(
@@ -1143,13 +1154,13 @@ impl Owl {
                         .child(text(date(t.time, true), 11., DIM)),
                 );
             if let Some(items) = &t.proposals {
-                row = row.child(text(t.answer.clone(), 14., TEXT));
+                row = row.child(content_preview::reading::answer_nodes(nodes));
                 if !items.is_empty() {
                     row = row.child(self.suggestions(i, items, cx));
                 }
             } else if !t.answer.is_empty() {
                 row = row
-                    .child(text(t.answer.clone(), 14., TEXT).line_height(px(23.)))
+                    .child(content_preview::reading::answer_nodes(nodes))
                     .child(
                         h_flex()
                             .gap_2()

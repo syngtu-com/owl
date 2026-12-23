@@ -30,6 +30,7 @@ pub(super) enum AssistantTab {
 }
 pub(super) struct Chat {
     pub id: Uuid,
+    pub answers: std::cell::RefCell<Vec<(String, Vec<model::reading::Node>)>>,
     pub input: Field,
     pub search: Field,
     pub picker: Option<Field>,
@@ -267,6 +268,7 @@ impl Owl {
         scroll.scroll_to_bottom();
         input.update(cx, |s, cx| s.focus(w, cx));
         self.ai.chat = Some(Chat {
+            answers: Default::default(),
             id,
             input,
             search,

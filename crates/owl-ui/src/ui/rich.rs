@@ -4,7 +4,7 @@ use super::*;
 use model::reading::{Align, Block, Body, Font, ImageSource, Node, Run, Style, Width};
 use std::{collections::BTreeMap, ops::Range};
 mod input;
-mod md;
+pub(super) mod md;
 mod paper;
 pub(super) mod typeset;
 pub(super) use paper::TextBlock;

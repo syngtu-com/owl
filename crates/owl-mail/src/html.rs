@@ -400,6 +400,42 @@ mod reading_tests {
     }
 
     #[test]
+    fn bounded_template_geometry_survives_without_active_html() {
+        use owl_core::model::reading::Width;
+        let mail = html(
+            r##"<div style="display:flex;gap:8px;max-width:1200px;padding:2% 12px;margin:0 auto;border-bottom:1px solid #eee"><div style="float:left;width:20%">品牌</div><a style="display:inline-block;width:70%;line-height:150%;font-size:12px" href="https://example.org/private">产品</a></div><table cellpadding="0"><tr><td>正文</td></tr></table>"##,
+        );
+        let Some(Body::Html(nodes)) = mail.reading.as_deref() else {
+            panic!()
+        };
+        let Node::Group(Block::Section, style, columns) = &nodes[0] else {
+            panic!()
+        };
+        let l = style.layout.as_deref().unwrap();
+        assert!(l.horizontal && l.centered);
+        assert!(matches!(l.max_width, Some(Width::Px(1200))));
+        assert_eq!(l.gap, 8);
+        assert_eq!(l.padding_percent, [2, 0, 2, 0]);
+        assert_eq!(style.padding, [0, 12, 0, 12]);
+        assert_eq!(l.edges[2], Some(0xeeeeee));
+        assert_eq!(columns.len(), 2);
+        for n in columns {
+            assert!(
+                matches!(n,Node::Group(Block::Section,s,_) if s.layout.as_deref().unwrap().inline)
+            );
+        }
+        assert!(!format!("{nodes:?}").contains("private"));
+        let Node::Group(Block::Table, _, rows) = &nodes[1] else {
+            panic!()
+        };
+        let Node::Group(Block::Row, _, cells) = &rows[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(&cells[0],Node::Group(Block::Cell(_),s,_) if s.layout.as_deref().unwrap().flush)
+        );
+    }
+    #[test]
     fn excessive_nesting_and_empty_markup_fall_back_to_text() {
         for s in [
             "<div>".repeat(50) + "safe",
