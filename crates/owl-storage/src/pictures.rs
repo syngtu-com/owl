@@ -124,33 +124,47 @@ impl Store {
         doc: Document,
         items: Vec<(Item, Vec<Asset>)>,
     ) -> oneshot::Receiver<Result<Vec<(Item, Pixels)>>> {
-        self.run(move|db|{
-            let policy=Policy::load(db)?;
+        self.run(move |db| {
+            const FIND: &str="SELECT s.total,b.data,b.digest,s.created,
+                    (s.mail=?4 AND s.document=?5 AND s.slot=?6) AS exact
+                FROM image_slots s JOIN image_blobs b ON b.account=s.account AND b.digest=s.digest
+                WHERE s.account=?1 AND s.host=?2 AND s.created>unixepoch()-?3 AND s.created<=unixepoch()
+                AND ((s.mail=?4 AND s.document=?5 AND s.slot=?6) OR (?7 IS NOT NULL AND s.asset=?7))
+                AND length(b.data) BETWEEN 24 AND ?8 ORDER BY exact DESC,s.created DESC LIMIT 1";
+            let tx=db.transaction()?;
+            let policy=Policy::load(&tx)?;
             let mut out=Vec::new();
             if policy.image_mib==0{return Ok(out)}
-            let (mail,rules,hash)=doc.verify(db)?;
+            let (mail,rules,hash)=doc.verify(&tx)?;
             let mut remaining = 32 * 1024 * 1024usize;
             for (mut item,keys) in items {
                 if !allowed(&mail,&rules,&item){continue}
                 let mut pics=Vec::new();
+                let mut refs=Vec::new();
                 let mut expected=item.count;
                 for pos in 0..12 {
                     let asset=scope(&mail,&rules,&item,keys.get(pos).copied().flatten())?;
-                    let hit=db.query_row("SELECT s.total,b.data,b.digest FROM image_slots s JOIN image_blobs b ON b.account=s.account AND b.digest=s.digest
-                        WHERE s.account=?1 AND s.host=?2 AND s.created>unixepoch()-?3 AND s.created<=unixepoch()
-                        AND ((s.mail=?4 AND s.document=?5 AND s.slot=?6) OR (?7 IS NOT NULL AND s.asset=?7))
-                        AND length(b.data) BETWEEN 24 AND ?8 ORDER BY (s.mail=?4 AND s.slot=?6) DESC,s.created DESC LIMIT 1",
+                    let hit=tx.query_row(FIND,
                         params![doc.owner,item.host,i64::from(policy.image_days)*86400,doc.id,hash,pos as i64,asset,remaining.min(4*1024*1024) as i64],
-                        |r| Ok((r.get::<_,u32>(0)? as usize,r.get::<_,Vec<u8>>(1)?,r.get::<_,Vec<u8>>(2)?))).optional()?;
-                    let Some((n,data,digest))=hit else{break};
+                        |r| Ok((r.get::<_,u32>(0)? as usize,r.get::<_,Vec<u8>>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,i64>(3)?,r.get::<_,bool>(4)?))).optional()?;
+                    let Some((n,data,digest,created,exact))=hit else{break};
                     if pos==0 && keys.is_empty(){expected=n;}
                     if !(1..=12).contains(&expected)||Sha256::digest(&data).as_slice()!=digest||!data.starts_with(b"\x89PNG\r\n\x1a\n"){break;}
+                    if !exact {refs.push((pos,asset,digest,created));}
                     remaining-=data.len();
                     pics.push((pos,data));
                     if pics.len()==expected {break;}
                 }
-                if pics.len()==expected {item.count=expected;out.push((item,pics));}
+                if pics.len()!=expected{continue}
+                // \u4ec5\u5728\u6838\u5bf9\u8fc7\u539f\u4fe1\u4e14\u6574\u7ec4\u5339\u914d\u540e\u8865\u9f50\u672c\u90ae\u4ef6\u7d22\u5f15\uff0c\u6cbf\u7528\u539f\u4e0b\u8f7d\u65f6\u95f4\uff0c\u4e0d\u5ef6\u957f\u6709\u6548\u671f\u3002
+                for (pos,asset,digest,created) in refs {
+                    tx.execute("INSERT OR IGNORE INTO image_slots VALUES(?,?,?,?,?,?,?,?,?)",
+                        params![doc.owner,doc.id,hash,item.host,pos as i64,expected as i64,asset,digest,created])?;
+                }
+                item.count=expected;
+                out.push((item,pics));
             }
+            tx.commit()?;
             Ok(out)
         })
     }
@@ -269,6 +283,10 @@ mod tests {
         db.put(&a, &other).blocking_recv()??;
         assert!(read(&other, vec![])?.is_empty());
         assert_eq!(read(&other, vec![Some([1; 32])])?.len(), 1);
+        // 下次打开没有地址索引也可直接加载，同一份 PNG 不重复计数。
+        assert_eq!(read(&other, vec![])?[0].1, pixels());
+        let counts=db.run(|db| Ok(db.query_row("SELECT count(*),count(DISTINCT created),(SELECT count(*) FROM image_blobs) FROM image_slots", [],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?)))?)).blocking_recv()??;
+        assert_eq!(counts, (2, 1, 1));
         other.folder = Folder::Spam;
         assert!(Document::new(&other).is_none());
         db.run(|db| {
