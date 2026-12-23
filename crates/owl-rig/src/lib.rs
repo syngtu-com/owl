@@ -24,6 +24,12 @@ struct Api {
     client: reqwest::Client,
 }
 
+impl Drop for Api {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.key.zeroize();
+    }
+}
 impl Api {
     async fn new(config: &Config, override_key: Option<String>) -> Result<Self> {
         let url = config.validate(override_key.is_some() || config.secret.is_some())?;

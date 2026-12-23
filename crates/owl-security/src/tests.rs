@@ -1,0 +1,343 @@
+use super::*;
+#[test]
+fn original_service_names_are_stable_and_cannot_be_rebound() {
+    assert_eq!(service("mail"), "com.owl.desktop.mail");
+    assert_eq!(service("oauth"), "com.owl.desktop.oauth");
+    assert_eq!(service("ai"), "com.owl.desktop.ai");
+    assert!(initialize("another.product").is_err());
+}
+
+#[test]
+fn never_reuse_after_server_change() {
+    let mut a = Account {
+        email: "one@example.com".into(),
+        imap: "imap.example.com".into(),
+        smtp: "smtp.example.com".into(),
+    };
+    let value = serde_json::to_string(&Secret {
+        account: a.clone(),
+        password: "mock".into(),
+    })
+    .unwrap();
+    assert_eq!(decode(&a, value.as_bytes()).unwrap(), "mock");
+    a.smtp = "other.example.com".into();
+    assert!(decode(&a, value.as_bytes()).is_err());
+}
+#[test]
+#[ignore = "使用独立随机条目验证本机系统凭据库"]
+fn platform_roundtrip() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    // Isolated random test services. Never use any real product domain.
+    let domain = Box::leak(format!("test.owl.vault.{}", Uuid::new_v4()).into_boxed_str());
+    configure(domain, dir.path())?;
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Ok(db) = store::open(&self.0)
+                && let Ok(id) =
+                    db.query_row("SELECT key_id FROM vault", [], |r| r.get::<_, String>(0))
+            {
+                System
+                    .remove("vault", &id)
+                    .expect("temporary master cleanup");
+            }
+        }
+    }
+    let _cleanup = Cleanup(dir.path().join("credentials.sqlite"));
+    let a = Account {
+        email: "test@example.invalid".into(),
+        imap: "imap.example.invalid".into(),
+        smtp: "smtp.example.invalid".into(),
+    };
+    let fake = uuid::Uuid::new_v4().to_string();
+    for kind in ["mail", "oauth", "ai"] {
+        let id = Uuid::new_v4().to_string();
+        let item = keyring::Entry::new(&service(kind), &id)?;
+        let raw = if kind == "ai" {
+            value()
+        } else {
+            serde_json::to_vec(&Secret {
+                account: a.clone(),
+                password: fake.clone(),
+            })?
+        };
+        if cfg!(windows) && kind == "oauth" {
+            item.set_secret(&raw)?;
+        } else {
+            item.set_password(std::str::from_utf8(&raw)?)?;
+        }
+        let reference = if kind == "oauth" {
+            format!("oauth:{id}")
+        } else {
+            id.clone()
+        };
+        if kind == "ai" {
+            assert_eq!(ai_load(&id, URL)?, "mock-credential-456");
+            ai_remove(&id)?;
+        } else {
+            assert_eq!(load(&a, &reference)?, fake);
+            remove(&reference)?;
+        }
+        assert!(matches!(item.get_secret(), Err(keyring::Error::NoEntry)));
+    }
+    let id = save(&a, fake.clone())?;
+    suspend();
+    resume();
+    let loaded = load(&a, &id);
+    remove(&id)?;
+    ensure!(loaded? == fake, "凭据回读不一致");
+    ensure!(load(&a, &id).is_err(), "凭据未清除");
+    let grant = "g".repeat(1600);
+    let index = format!("oauth:{}", uuid::Uuid::new_v4());
+    write_oauth(&a, &index, grant.clone())?;
+    let loaded = load(&a, &index);
+    remove(&index)?;
+    ensure!(
+        loaded? == grant && load(&a, &index).is_err(),
+        "OAuth 凭据回读或清理失败"
+    );
+    let endpoint = "https://provider.example.invalid/v1/chat/completions";
+    let index = ai_save(endpoint.into(), fake.clone())?;
+    let key = ai_load(&index, endpoint);
+    let wrong = ai_load(&index, "https://other.example.invalid/v1/chat/completions");
+    ai_remove(&index)?;
+    ensure!(key? == fake && wrong.is_err(), "API 密钥地址校验失败");
+    ensure!(ai_load(&index, endpoint).is_err(), "API 密钥未清除");
+    Ok(())
+}
+
+use crate::platform::Provider;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+#[derive(Default)]
+struct Mock {
+    legacy: HashMap<String, Vec<u8>>,
+    master: Option<Vec<u8>>,
+    reads: usize,
+    legacy_reads: usize,
+    deletes: usize,
+    deny: bool,
+    deny_delete: bool,
+}
+type ProviderMock = Arc<Mutex<Mock>>;
+impl Provider for ProviderMock {
+    fn create(&self, _: &str, key: &[u8]) -> Result<()> {
+        let mut os = self.lock().unwrap();
+        assert!(os.master.is_none());
+        os.master = Some(key.to_vec());
+        Ok(())
+    }
+    fn master(&self, _: &str) -> Result<Zeroizing<Vec<u8>>> {
+        let mut os = self.lock().unwrap();
+        os.reads += 1;
+        ensure!(!os.deny, "拒绝访问");
+        Ok(Zeroizing::new(
+            os.master.clone().ok_or_else(|| anyhow!("主密钥丢失"))?,
+        ))
+    }
+    fn legacy(&self, kind: &str, id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        let mut os = self.lock().unwrap();
+        os.legacy_reads += 1;
+        ensure!(!os.deny, "拒绝访问");
+        Ok(Zeroizing::new(
+            os.legacy
+                .get(&format!("{kind}/{id}"))
+                .cloned()
+                .ok_or_else(|| anyhow!("不存在"))?,
+        ))
+    }
+    fn remove(&self, kind: &str, id: &str) -> Result<()> {
+        let mut os = self.lock().unwrap();
+        os.deletes += 1;
+        ensure!(!os.deny_delete, "拒绝删除");
+        os.legacy.remove(&format!("{kind}/{id}"));
+        Ok(())
+    }
+}
+
+const URL: &str = "https://example.invalid/v1";
+fn value() -> Vec<u8> {
+    serde_json::to_vec(&(URL, "mock-credential-456")).unwrap()
+}
+fn ai(m: &CredentialManager<ProviderMock>) -> Result<String> {
+    m.load("ai", "1", |b| decode_ai(URL, b))
+}
+
+#[test]
+fn legacy_migration_and_rotation_across_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    let a = Account {
+        email: "demo@example.invalid".into(),
+        imap: "imap.invalid".into(),
+        smtp: "smtp.invalid".into(),
+    };
+    let seed = |password: &str| {
+        serde_json::to_vec(&Secret {
+            account: a.clone(),
+            password: password.into(),
+        })
+        .unwrap()
+    };
+    let large = "r".repeat(8192);
+    os.lock().unwrap().legacy = HashMap::from([
+        ("ai/1".into(), value()),
+        ("mail/1".into(), seed("中文授权码")),
+        ("oauth/1".into(), seed(&large)),
+    ]);
+    let new = || CredentialManager::new(path.clone(), "test", os.clone());
+    let m = new();
+    assert!(!path.exists());
+    assert!(
+        m.load("ai", "1", |b| decode_ai("https://other.invalid", b))
+            .is_err()
+    );
+    assert_eq!(os.lock().unwrap().legacy.len(), 3);
+    assert_eq!(ai(&m)?, "mock-credential-456");
+    assert_eq!(m.load("mail", "1", |b| decode(&a, b))?, "中文授权码");
+    assert_eq!(m.load("oauth", "1", |b| decode(&a, b))?, large);
+    assert!(os.lock().unwrap().legacy.is_empty());
+    m.save("oauth", "1", Zeroizing::new(seed("rotated")))?;
+    drop(m);
+    let m = new();
+    assert_eq!(m.load("oauth", "1", |b| decode(&a, b))?, "rotated");
+    let mut changed = a.clone();
+    changed.smtp = "other.invalid".into();
+    assert!(m.load("mail", "1", |b| decode(&changed, b)).is_err());
+    assert_eq!(ai(&m)?, "mock-credential-456");
+    assert_eq!(os.lock().unwrap().reads, 2);
+    let raw = std::fs::read(&path)?;
+    for text in [
+        "mock-credential-456",
+        "中文授权码",
+        "rotated",
+        URL,
+        "demo@example.invalid",
+    ] {
+        assert!(!raw.windows(text.len()).any(|part| part == text.as_bytes()));
+    }
+    m.remove("ai", "1")?;
+    assert!(ai(&m).is_err());
+    assert_eq!(m.load("mail", "1", |b| decode(&a, b))?, "中文授权码");
+    Ok(())
+}
+#[test]
+fn parallel_unlock_and_repeated_denial() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let os = ProviderMock::default();
+    let m = CredentialManager::new(dir.path().join("db"), "test", os.clone());
+    os.lock().unwrap().legacy.insert("ai/1".into(), value());
+    std::thread::scope(|s| {
+        for _ in 0..20 {
+            s.spawn(|| assert_eq!(ai(&m).unwrap(), "mock-credential-456"));
+        }
+    });
+    assert_eq!(os.lock().unwrap().reads, 1);
+    assert_eq!(os.lock().unwrap().legacy_reads, 1);
+    m.suspend();
+    assert!(ai(&m).is_err());
+    m.resume();
+    os.lock().unwrap().deny = true;
+    for _ in 0..12 {
+        assert!(ai(&m).is_err());
+    }
+    assert_eq!(os.lock().unwrap().reads, 2);
+    os.lock().unwrap().deny = false;
+    m.retry(true);
+    ai(&m)?;
+    assert_eq!(os.lock().unwrap().reads, 3);
+    Ok(())
+}
+#[test]
+fn interrupted_migration_retries_cleanup_only_after_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    os.lock().unwrap().legacy.insert("ai/1".into(), value());
+    os.lock().unwrap().deny_delete = true;
+    let new = || CredentialManager::new(path.clone(), "test", os.clone());
+    let m = new();
+    ai(&m)?;
+    ai(&m)?;
+    assert_eq!(os.lock().unwrap().deletes, 1);
+    assert_eq!(os.lock().unwrap().legacy.len(), 1);
+    drop(m);
+    os.lock().unwrap().deny_delete = false;
+    ai(&new())?;
+    assert!(os.lock().unwrap().legacy.is_empty());
+    assert_eq!(os.lock().unwrap().legacy_reads, 1);
+    Ok(())
+}
+#[test]
+fn corruption_missing_key_and_wrong_namespace_never_fall_back() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    let new = |domain| CredentialManager::new(path.clone(), domain, os.clone());
+    new("test").save("ai", "1", Zeroizing::new(value()))?;
+    assert!(ai(&new("different")).is_err());
+    let saved = os.lock().unwrap().master.take();
+    assert!(ai(&new("test")).is_err());
+    assert!(os.lock().unwrap().master.is_none());
+    os.lock().unwrap().master = Some(vec![9; 32]);
+    assert!(ai(&new("test")).is_err());
+    os.lock().unwrap().master = saved;
+    ai(&new("test"))?;
+    let db = store::open(&path)?;
+    db.execute("UPDATE secrets SET id='2'", [])?;
+    assert!(new("test").load("ai", "2", |b| decode_ai(URL, b)).is_err());
+    db.execute(
+        "UPDATE secrets SET id='1',payload=zeroblob(length(payload))",
+        [],
+    )?;
+    assert!(ai(&new("test")).is_err());
+    assert_eq!(os.lock().unwrap().legacy_reads, 0);
+    Ok(())
+}
+#[test]
+fn failed_commit_keeps_original_and_denied_legacy_is_throttled() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    os.lock().unwrap().legacy.insert("ai/1".into(), value());
+    let m = CredentialManager::new(path.clone(), "test", os.clone());
+    m.save("ai", "2", Zeroizing::new(value()))?;
+    os.lock().unwrap().deny = true;
+    assert!(ai(&m).is_err());
+    assert!(ai(&m).is_err());
+    assert_eq!(os.lock().unwrap().legacy_reads, 1);
+    os.lock().unwrap().deny = false;
+    m.retry(true);
+    let db = store::open(&path)?;
+    db.execute_batch(
+        "CREATE TRIGGER fail BEFORE INSERT ON secrets BEGIN SELECT RAISE(ABORT,'test'); END;",
+    )?;
+    assert!(ai(&m).is_err());
+    assert_eq!(os.lock().unwrap().legacy.len(), 1);
+    db.execute_batch("DROP TRIGGER fail")?;
+    ai(&m)?;
+    assert!(os.lock().unwrap().legacy.is_empty());
+    Ok(())
+}
+
+#[test]
+fn rotated_token_can_finish_during_lock_but_cannot_restore_a_deleted_record() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let os = ProviderMock::default();
+    let m = CredentialManager::new(dir.path().join("db"), "test", os.clone());
+    m.save("oauth", "token", Zeroizing::new(vec![1]))?;
+    let rotate = m.rotation("token")?;
+    m.suspend();
+    rotate(Zeroizing::new(vec![2]))?;
+    assert!(m.rotation("token").is_err());
+    assert_eq!(os.lock().unwrap().reads, 1);
+    m.resume();
+    assert_eq!(m.load("oauth", "token", |v| Ok(v[0]))?, 2);
+    let rotate = m.rotation("token")?;
+    m.remove("oauth", "token")?;
+    assert!(rotate(Zeroizing::new(vec![3])).is_err());
+    Ok(())
+}

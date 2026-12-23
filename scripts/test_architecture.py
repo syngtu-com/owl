@@ -18,7 +18,7 @@ class ArchitectureTests(unittest.TestCase):
     def test_adapters_are_isolated(self):
         allowed = {
             'rig': {'owl-rig'}, 'reqwest': {'owl-rig', 'owl-oauth', 'owl-mail'}, 'owl-oauth': {'owl-app'}, 'keyring': {'owl-security'},
-            'gpui-kit': {'owl-desktop', 'owl-platform', 'owl-ui'}, 'rusqlite': {'owl-storage'},
+            'gpui-kit': {'owl-desktop', 'owl-platform', 'owl-ui'}, 'rusqlite': {'owl-storage', 'owl-security'}, 'chacha20poly1305': {'owl-security'},
             'owl-rig': {'owl'}, 'owl-license': {'owl', 'owl-app', 'owl-desktop'}, 'owl-desktop': {'owl'},
             'imap': {'owl-mail'}, 'lettre': {'owl-mail'},
         }

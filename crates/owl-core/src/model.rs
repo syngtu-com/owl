@@ -4,6 +4,14 @@ pub enum MailAuth {
     Password(String),
     Bearer(String),
 }
+impl Drop for MailAuth {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        match self {
+            Self::Password(s) | Self::Bearer(s) => s.zeroize(),
+        }
+    }
+}
 pub mod reading;
 pub use crate::providers::{
     CUSTOM, MailGlyph, MailIcon, MailProvider, MailTone, OUTLOOK, PROVIDERS,

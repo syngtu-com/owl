@@ -1,4 +1,4 @@
-//! 账号配置、单邮箱筛选和统一视图。凭据与 SQLite 分开保存。
+//! 账号配置、单邮箱筛选和统一视图。凭据与邮件库分开保存。
 use super::Action as A;
 use super::*;
 use owl_app::accounts::{Change, Progress, Updated};

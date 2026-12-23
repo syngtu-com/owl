@@ -124,3 +124,30 @@ fn access_and_rotated_grants_are_separate() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn token_requires_matching_account_epoch_and_expiration() -> Result<()> {
+    let mut cached = Cached {
+        account: account(Provider::Google),
+        epoch: 10,
+        access: Access {
+            token: "fixture".into(),
+            until: Instant::now() + Duration::from_secs(300),
+        },
+    };
+    assert!(cached.valid(&cached.account, 10)?.is_some());
+    assert!(cached.valid(&cached.account, 11)?.is_none());
+    let mut other = cached.account.clone();
+    other.email = "else@example.invalid".into();
+    assert!(cached.valid(&other, 10).is_err());
+    other = cached.account.clone();
+    other.smtp = "else.invalid".into();
+    assert!(cached.valid(&other, 10).is_err());
+    cached.access.until = Instant::now();
+    assert!(cached.valid(&cached.account, 10)?.is_none());
+    let s = slot("test-session");
+    *s.cached.lock().unwrap() = Some(cached);
+    invalidate("test-session");
+    assert!(s.cached.lock().unwrap().is_none());
+    Ok(())
+}

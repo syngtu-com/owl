@@ -279,7 +279,7 @@ impl Owl {
                         .child(self.button("choose-dir",G::HardDrive,"更改位置",A::Storage(S::Choose),cx).primary())
                         .child(self.button("open-dir",G::ExternalLink,"打开文件夹",A::Storage(S::Open),cx))
                         .when(u.root!=u.home,|e|e.child(self.button("default-dir",G::RefreshCw,"恢复默认位置",A::Storage(S::DefaultDir),cx))))
-                    .child(text("更改位置会一同迁移邮件库和运行日志。目录指针、启动锁、手动备份和已另存的文件保留原处。系统凭据不随数据库迁移。",12.,DIM));
+                    .child(text("更改位置会一同迁移邮件库和运行日志。目录指针、启动锁、手动备份和已另存的文件保留原处。加密凭据库保留在初始目录。",12.,DIM));
                 return page.child(location).child(self.credential_help());
             }
             Tab::Mailboxes => (),

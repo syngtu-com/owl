@@ -4,7 +4,7 @@ use super::*;
 pub(super) async fn list(config: Config, key: Option<String>) -> Result<Vec<String>> {
     let url = config.validate_endpoint(key.is_some() || config.secret.is_some())?;
     let api = Api::connect(&config, key, url).await?;
-    let mut models = api.url;
+    let mut models = api.url.clone();
     let path = models
         .path()
         .strip_suffix("/chat/completions")

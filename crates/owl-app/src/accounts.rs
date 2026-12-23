@@ -46,6 +46,9 @@ pub async fn update(
     stop: Arc<AtomicBool>,
     mut notify: impl FnMut(Progress<'_>) -> Result<()>,
 ) -> (Result<Updated>, bool) {
+    if matches!(change, Change::Save { .. }) {
+        vault::retry_mail();
+    }
     let connect = matches!(change, Change::Save { connect: true, .. });
     let mut created = None;
     let result: Result<_> = async {
@@ -126,6 +129,15 @@ pub async fn update(
     } else {
         created.into_iter().collect()
     };
+    if result.is_ok() {
+        for a in &next.accounts {
+            if !next.enabled().any(|(_, enabled)| enabled == a)
+                && let Some(id) = next.vault.get(&a.key())
+            {
+                crate::oauth::invalidate(id);
+            }
+        }
+    }
     let mut cleanup_failed = false;
     for id in cleanup {
         if !matches!(

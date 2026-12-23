@@ -572,6 +572,9 @@ impl Owl {
             return;
         }
         let account = sender.clone();
+        if send {
+            owl_app::retry_mail();
+        }
         let credential = self.profiles.vault.get(&account.key()).cloned();
         let store = self.db.clone();
         let rt = self.runtime.clone();

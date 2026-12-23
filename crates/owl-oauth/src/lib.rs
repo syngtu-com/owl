@@ -14,12 +14,13 @@ use std::{
     net::TcpListener,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 use url::Url;
 use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Provider {
@@ -99,6 +100,18 @@ struct Access {
     token: String,
     until: Instant,
 }
+impl Drop for Access {
+    fn drop(&mut self) {
+        self.token.zeroize();
+    }
+}
+impl Drop for Grant {
+    fn drop(&mut self) {
+        self.refresh.zeroize();
+        self.client.secret.zeroize();
+    }
+}
+
 pub struct Authorized {
     account: Account,
     grant: Grant,
@@ -114,10 +127,17 @@ impl Authorized {
         self.grant.client.provider.check(account)?;
         let id = format!("oauth:{}", Uuid::new_v4());
         vault::write_oauth(account, &id, serde_json::to_string(&self.grant)?)?;
-        *slot(&id).lock().unwrap() = Some(Access {
-            token: self.access.token.clone(),
-            until: self.access.until,
-        });
+        let slot = slot(&id);
+        if vault::available() {
+            *slot.cached.lock().unwrap() = Some(Cached {
+                epoch: slot.epoch.load(Ordering::SeqCst),
+                account: account.clone(),
+                access: Access {
+                    token: self.access.token.clone(),
+                    until: self.access.until,
+                },
+            });
+        }
         Ok(id)
     }
 }
@@ -304,7 +324,32 @@ async fn exchange(endpoint: &str, form: String) -> Result<(Access, Option<String
 }
 
 // Serialize rotation and removal per credential, never across different mailboxes.
-type Slot = Arc<Mutex<Option<Access>>>;
+struct Cached {
+    account: Account,
+    access: Access,
+    epoch: u64,
+}
+impl Cached {
+    fn valid(&self, a: &Account, epoch: u64) -> Result<Option<MailAuth>> {
+        ensure!(self.account == *a, "OAuth 邮箱或服务器已变更，请重新登录");
+        Ok((epoch == self.epoch && self.access.until > Instant::now())
+            .then(|| MailAuth::Bearer(self.access.token.clone())))
+    }
+}
+#[derive(Default)]
+struct TokenSlot {
+    epoch: AtomicU64,
+    cached: Mutex<Option<Cached>>,
+}
+impl TokenSlot {
+    fn invalidate(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut cached) = self.cached.try_lock() {
+            *cached = None;
+        }
+    }
+}
+type Slot = Arc<TokenSlot>;
 static CACHE: LazyLock<Mutex<HashMap<String, Slot>>> = LazyLock::new(Default::default);
 fn slot(id: &str) -> Slot {
     CACHE
@@ -314,12 +359,23 @@ fn slot(id: &str) -> Slot {
         .or_default()
         .clone()
 }
+pub fn clear_access() {
+    // Never block the UI on a provider refresh.
+    for s in CACHE.lock().unwrap().values() {
+        s.invalidate();
+    }
+}
+pub fn invalidate(id: &str) {
+    if let Some(s) = CACHE.lock().unwrap().get(id) {
+        s.invalidate();
+    }
+}
 pub fn remove(id: &str) -> Result<()> {
     if !id.starts_with("oauth:") {
         return vault::remove(id);
     }
     let slot = slot(id);
-    let mut cached = slot.lock().unwrap();
+    let mut cached = slot.cached.lock().unwrap();
     *cached = None;
     vault::remove(id)?;
     CACHE.lock().unwrap().remove(id);
@@ -330,25 +386,38 @@ pub fn load(a: &Account, id: &str) -> Result<MailAuth> {
         return vault::load(a, id).map(MailAuth::Password);
     }
     let slot = slot(id);
-    let mut cached = slot.lock().unwrap();
-    let mut grant: Grant = serde_json::from_str(&vault::load(a, id)?)
+    let mut cached = slot.cached.lock().unwrap();
+    ensure!(vault::available(), "凭据库已锁定");
+    let epoch = slot.epoch.load(Ordering::SeqCst);
+    if let Some(entry) = cached.as_ref()
+        && let Some(auth) = entry.valid(a, epoch)?
+    {
+        return Ok(auth);
+    }
+    *cached = None;
+    let mut grant: Grant = serde_json::from_str(&Zeroizing::new(vault::load(a, id)?))
         .map_err(|_| anyhow!("授权记录不可用，请重新登录"))?;
     grant.client.provider.check(a)?;
-    if let Some(access) = cached
-        .as_ref()
-        .filter(|access| access.until > Instant::now())
-    {
-        return Ok(MailAuth::Bearer(access.token.clone()));
-    }
+    let rotate = vault::rotation(a, id)?;
     let (access, new) = grant.client.exchange(&[
         ("grant_type", "refresh_token"),
         ("refresh_token", &grant.refresh),
     ])?;
     if let Some(refresh) = new {
+        grant.refresh.zeroize();
         grant.refresh = refresh;
-        vault::write_oauth(a, id, serde_json::to_string(&grant)?)?;
+        rotate(serde_json::to_string(&grant)?)?;
     }
     let auth = MailAuth::Bearer(access.token.clone());
-    *cached = Some(access);
+    ensure!(vault::available(), "凭据库已锁定");
+    ensure!(
+        epoch == slot.epoch.load(Ordering::SeqCst),
+        "登录会话已变更，请重试"
+    );
+    *cached = Some(Cached {
+        account: a.clone(),
+        access,
+        epoch,
+    });
     Ok(auth)
 }

@@ -1,19 +1,19 @@
 {
   "files": {
-    "Cargo.lock": "b3ed2511be7fe30e689f77690c3c501b6409f2ad43af696b3999f79b6d1211ae",
+    "Cargo.lock": "579bd98b50e5c1f8548060ccb31bfc9d7d92acd6928b4b216b5a3b3ab0fafa07",
     "Cargo.toml": "c984d31472410d3e75b1ce932b1690b1f89f8a5cc5110e31bc1e3a6709f91b20",
-    "THIRD_PARTY_LICENSES.txt": "41255b655a2a8640d721105f70338cd44c8087b96701d794fd7647bbd29804c9",
+    "THIRD_PARTY_LICENSES.txt": "9d5590c236221ba74063b083ad7a664965ca8b0f652eda32b9c29592c7a9a500",
     "crates/owl-ai/Cargo.toml": "026787fe99c1f8b3933001069fa61629b98e11c379441fa97e7830d60b100c0b",
     "crates/owl-app/Cargo.toml": "f2afe7d027cd10add34b3c4395abb5e372c836c71a90a49dcb7b99049560973c",
-    "crates/owl-core/Cargo.toml": "6f927dc26f8fb827a94893cc92ebd996bd76ca7ad57f8a7e78f80f56b307b93d",
+    "crates/owl-core/Cargo.toml": "761f6dbee1c18ad0189db5348186fa8a67bee9e8f13259769c5c999811e06803",
     "crates/owl-desktop/Cargo.toml": "aecd79064bc22d072e756f2bb5596f0c75b28d260d059354fd6145e8c961c3c3",
     "crates/owl-license/Cargo.toml": "db0a926309be4c9471bdf5a20ff6b2755103fd968bc1729ee88c3572e0cc6845",
     "crates/owl-mail/Cargo.toml": "f44e206735eaa2dc5a93ed2c8a04d761d0b6e91b380b3753a926db177f6b635e",
-    "crates/owl-oauth/Cargo.toml": "23f2ad54ad3d2e07eeb08d33fc652360276776f8460149254c3393f3e90c841b",
-    "crates/owl-platform/Cargo.toml": "2c74977c8aa979e0c643598d945de2fca12958bbe7391cf978251937a2f59d0f",
-    "crates/owl-rig/Cargo.toml": "f8731370f930ef16cb4c335fc73a061f79ed67922ee97eb9d184bc985343ab27",
+    "crates/owl-oauth/Cargo.toml": "aa7d73bd90848182070668e67108709196bc8f6c7806df6d0dbf0cd2a172ef4c",
+    "crates/owl-platform/Cargo.toml": "00387c6679ed19f875747e0e8ca777980bbb69677508c16e22d7f8115139bb4b",
+    "crates/owl-rig/Cargo.toml": "3c1c7af3e53408a4ea02a4747e5493efdb6bf03fe4162ba32f72b30e9c21a096",
     "crates/owl-runtime/Cargo.toml": "75b3f5bfa60a762b40e8c3d29a71a412f02d43b7babf4eeb23ec6ae9c57002b1",
-    "crates/owl-security/Cargo.toml": "8cc63cb79b908560ee55d8c18a5438c696930b779f45eb2e0efc0c6b81e43460",
+    "crates/owl-security/Cargo.toml": "3cb57c024d19bfe57ef6211b8f1321fa6650a05394018d4c9fd323a5a4fb4240",
     "crates/owl-skills/Cargo.toml": "9c32ab97b4c6233c1a5c1cec77895f4d03a9d6d6b0400d2fb813fb79a4c04d0c",
     "crates/owl-storage/Cargo.toml": "d9bb1b17e4623f6beb3f57b9beb67b739a2f86140d835482a9ccfc62f1a03be5",
     "crates/owl-tasks/Cargo.toml": "72fddd093317e47ce3b8dd95850186f0c4011e6251e56eb4c75a8f2eef4ff729",
@@ -34,5 +34,5 @@
     "third-party/upstream/seahash-MIT.txt": "86f4e78f690f86576f622fb8fc70a86189bb9b46c03d8a7c2f04608fc93ce744",
     "third-party/upstream/taffy-MIT.txt": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
   },
-  "packages": 507
+  "packages": 517
 }

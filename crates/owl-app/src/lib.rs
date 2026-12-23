@@ -75,13 +75,13 @@ impl Application {
         backend: Arc<dyn ai::Backend>,
         policy: Arc<dyn owl_license::AiPolicy>,
     ) -> Result<Self> {
-        vault::initialize(product.identifier)?;
         let home = match std::env::var_os(product.data_env) {
             Some(path) => path.into(),
             None => dirs::data_local_dir()
                 .context("无法获取用户数据目录")?
                 .join(product.data_directory),
         };
+        vault::initialize(product.identifier)?;
         let previous = std::panic::take_hook();
         let root = home.clone();
         std::panic::set_hook(Box::new(move |info| {
@@ -90,6 +90,7 @@ impl Application {
             previous(info);
         }));
         let mut app = Self::open_at(&home, AssistantService::new(backend, policy))?;
+        vault::configure(product.identifier, &home)?;
         app.product = product;
         Ok(app)
     }
@@ -107,5 +108,15 @@ impl Application {
             assistant,
             runtime: Arc::new(Runtime::new()?),
         })
+    }
+}
+
+pub use owl_security::{available as credentials_available, retry_ai, retry_mail};
+pub fn session_locked(locked: bool) {
+    if locked {
+        vault::suspend();
+        oauth::clear_access();
+    } else {
+        vault::resume();
     }
 }

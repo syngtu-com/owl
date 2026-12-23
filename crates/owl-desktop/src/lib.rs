@@ -53,7 +53,10 @@ fn launch(desktop: Desktop) -> Result<()> {
     let (pages, running) = desktop.activate(&app.db, &mut app.assistant)?;
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         let mut active = Some(running);
+        #[cfg(target_os = "macos")]
+        desktop::observe_screen_lock(owl_app::session_locked);
         cx.on_app_quit(move |_| {
+            owl_app::session_locked(true);
             drop(active.take());
             async {}
         })

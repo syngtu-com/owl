@@ -9,7 +9,7 @@ impl Owl {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(delay) = this.update(cx, |this, cx| {
-                    if this.busy {
+                    if this.busy || !owl_app::credentials_available() {
                         return Duration::from_secs(5);
                     }
                     this.sync_enabled(false, cx);
@@ -35,6 +35,9 @@ impl Owl {
     pub(super) fn sync_enabled(&mut self, manual: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
+        }
+        if manual {
+            owl_app::retry_mail();
         }
         let targets = self
             .profiles

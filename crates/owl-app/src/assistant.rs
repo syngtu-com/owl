@@ -127,6 +127,7 @@ pub async fn save_keys(
                 .iter_mut()
                 .find(|c| c.id == id)
                 .ok_or_else(|| anyhow!("未找到 API Key"))?;
+            vault::retry_ai();
             let url = config.url()?.to_string();
             let new_id = rt
                 .spawn_blocking(move || vault::ai_save(url, key))

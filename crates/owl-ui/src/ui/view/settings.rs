@@ -623,7 +623,7 @@ impl Owl {
             .border_1().border_color(rgb(EDGE))
             .child(h_flex().gap_2().child(icon(G::Info,15.))
                 .child(text("授权码存储说明",14.,TEXT).font_weight(FontWeight::MEDIUM)))
-            .child(text(format!("授权码由本机的 {vault} 保管。Owl 在收发邮件时读取原码，邮件数据库只保存凭据编号。仅复制数据库到新设备后需要重新填写。"),12.5,SUB))
+            .child(text(format!("授权码、OAuth 凭据和 AI 密钥在本机单独加密，主密钥由 {vault} 保管。旧凭据首次使用时迁移，系统可能请求确认。换机需重新授权。"),12.5,SUB))
             .child(line());
         for (title, detail) in [
             (
@@ -762,7 +762,7 @@ impl Owl {
             ));
         }
         v_flex().gap_3().child(form)
-            .child(hint_box(if google{"Owl 将在浏览器中请求 Gmail 邮箱访问权限，用于收发和管理邮件。刷新令牌由系统凭据库保管。"}else{"Owl 将在浏览器中请求 IMAP 读写、SMTP 发信和离线访问权限。刷新令牌由系统凭据库保管。"}))
+            .child(hint_box(if google{"Owl 将在浏览器中请求 Gmail 邮箱访问权限，用于收发和管理邮件。刷新令牌在本机加密保存。"}else{"Owl 将在浏览器中请求 IMAP 读写、SMTP 发信和离线访问权限。刷新令牌在本机加密保存。"}))
             .child(h_flex().gap_2()
                 .child(self.button("cancel",G::X,"取消",A::Settings,cx))
                 .when(saved.is_some(),|r|r.child(self.button("clear-secret",G::Trash,"清除本机登录凭据",A::ClearSecret(f.index.unwrap()),cx))))

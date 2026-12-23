@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""构建并临时签名原生 macOS 应用包，输出到 target 对应构建模式的目录。
+"""构建并签名原生 macOS 应用包，输出到 target 对应构建模式的目录。
 
 默认先执行锁定依赖的 Cargo 构建；--skip-build 复用已有二进制，
 --preview 使用独立应用名称和标识。临时签名不代表分发签名或公证。
@@ -10,9 +10,31 @@ import hashlib
 import os
 import pathlib
 import plistlib
+import re
 import shutil
 import subprocess
 from release import OFFICIAL, ROOT, MACOS_MIN_VERSION, copy_license_documents, project_version, verify_binary
+
+
+def signing_args(root, identifier):
+    # Apple identity is explicit. A local self-signed pin is machine-only,
+    # never inherited from a release branch, archive, or global git config.
+    identity = os.getenv('OWL_MACOS_SIGN_IDENTITY', '').strip()
+    if identity:
+        if not re.fullmatch(r'[A-Fa-f0-9]{40}', identity):
+            raise ValueError('请提供 Apple 签名身份的 40 位证书指纹')
+        return ['--sign', identity, '--options', 'runtime', '--timestamp']
+    if not os.environ.get('CI') and (root / '.git').exists():
+        result = subprocess.run(['git', 'config', '--local', '--get', 'owl.macosSigningCertificate'],
+                                cwd=root, text=True, capture_output=True)
+        if result.returncode != 1:
+            result.check_returncode()
+            pin = result.stdout.strip()
+            if not re.fullmatch(r'[A-Fa-f0-9]{40}', pin) or not re.fullmatch(r'[a-zA-Z0-9.-]+', identifier):
+                raise ValueError('本机签名配置无效')
+            rule = f'=designated => identifier "{identifier}" and certificate leaf = H"{pin}"'
+            return ['--sign', pin, '--requirements', rule, '--timestamp=none']
+    return ['--sign', '-']
 
 
 def main(product=OFFICIAL):
@@ -70,8 +92,11 @@ def main(product=OFFICIAL):
         info['LSEnvironment']=previous_info.get('LSEnvironment', {})
         info['LSEnvironment'].setdefault(product.data_env, str(binary_dir / 'preview-data'))
     with (contents/'Info.plist').open('wb') as f:plistlib.dump(info,f)
-    # 使用本机临时签名供本地运行，不配置 Developer ID 或执行公证。
-    subprocess.run(['codesign','--force','--deep','--sign','-',str(bundle)],check=True)
+    signing = signing_args(root, info['CFBundleIdentifier'])
+    subprocess.run(['/usr/bin/codesign', '--force', *signing, str(bundle)], check=True)
+    if '--requirements' in signing:
+        rule = signing[signing.index('--requirements') + 1].split('=> ', 1)[1]
+        subprocess.run(['/usr/bin/codesign', '--verify', '-R', '=' + rule, str(bundle)], check=True)
     subprocess.run(['codesign','--verify','--deep','--strict',str(bundle)],check=True)
     # 更新 Contents 内文件不会改变 .app 目录时间，因此显式更新时间使系统感知包已更新。
     os.utime(bundle, None)

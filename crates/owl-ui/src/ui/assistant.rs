@@ -897,6 +897,7 @@ impl Owl {
                             return Ok(());
                         };
                         let (config, key) = form.catalog(cx)?;
+                        owl_app::retry_ai();
                         let id = Uuid::new_v4();
                         form.loading = Some(id);
                         form.browsing = false;
@@ -1047,6 +1048,7 @@ impl Owl {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let request = c.test_request()?;
+        owl_app::retry_ai();
         let mut settings = self.ai.settings.clone();
         settings.upsert(c.clone())?;
         self.ai.testing = true;
@@ -1390,6 +1392,7 @@ impl Owl {
         chat.input.update(cx, |s, cx| s.set_value("", w, cx));
         chat.scroll.scroll_to_bottom();
         self.write_session(id, true, cx);
+        owl_app::retry_ai();
         let task = self.runtime.spawn(self.assistant.call(request, None));
         cx.spawn(async move |this, cx| {
             let response = task.await;

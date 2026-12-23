@@ -53,6 +53,33 @@ pub fn startup_notice(message: &str, error: bool) {
     let _ = error;
 }
 
+/// Observe for the desktop application's lifetime. The callback only invalidates
+/// local state. Unlock never initiates a keychain read or grants permission.
+#[cfg(target_os = "macos")]
+pub fn observe_screen_lock(changed: fn(bool)) {
+    use objc2_foundation::{
+        NSDistributedNotificationCenter, NSNotification, NSOperationQueue, NSString,
+    };
+    let center = NSDistributedNotificationCenter::defaultCenter();
+    for (name, locked) in [
+        ("com.apple.screenIsLocked", true),
+        ("com.apple.screenIsUnlocked", false),
+    ] {
+        let block =
+            block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| changed(locked));
+        // SAFETY: the block only captures a function pointer and bool, and
+        // never dereferences the notification. The center retains the observer.
+        let _observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(&NSString::from_str(name)),
+                None,
+                Some(&NSOperationQueue::mainQueue()),
+                &block,
+            )
+        };
+    }
+}
+
 /// 验证小屏与非零屏幕原点，不启动 GUI。
 #[cfg(test)]
 mod tests {
