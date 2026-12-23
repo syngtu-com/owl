@@ -119,6 +119,8 @@ impl Owl {
                 Pending::Category(c)=>match c{
                     Category::Pictures=>("清除全部图片缓存？","清除已信任的远程图片副本，保留邮件、附件与授权。下次打开时可能重新下载。".into(),"清除图片"),
                     Category::Orphans=>("清理未引用附件？",format!("将重新检查 {} 个未引用附件，仅删除没有任何邮件、草稿或本机发件副本引用的文件。",u.orphans),"清理附件"),
+                    Category::Analyses(_)=>("清除邮件分析？",format!("永久删除所有邮箱本次统计的 {} 条译文和摘要，包括旧归档迁移的结果。保留原信、报告和会话，不会自动重新生成。",u.analyses),"清除分析"),
+                    Category::Reports(_)=>("清除智能报告？",format!("永久删除所有邮箱本次统计的 {} 份报告，包括旧归档迁移的报告。保留原信、分析和会话。",u.reports),"清除报告"),
                     Category::Chats=>("清除全部 AI 会话？",format!("将永久删除全部 {} 个已保存会话及对话内容，包括置顶会话。保留原邮件、密钥和用量。",u.chats),"清除会话"),
                     Category::Calls=>("清除 AI 调用日志？","删除调用明细，保留累计用量、预算、模型配置和会话。".to_string(),"清除日志"),
                     Category::Content(_)=>("清除内容操作记录？","删除本次统计时已有的内容加载与授权操作记录。保留信任规则、风险标记和邮件。".to_string(),"清除记录"),
@@ -127,7 +129,7 @@ impl Owl {
                 },
                 Pending::Move(dir) if dir==&u.home=>("迁移旧版运行日志？","仅迁移运行日志，邮件库保持原位。校验通过并切换后移除旧日志库，不覆盖目标位置已有日志。".to_string(),"迁移日志"),
                 Pending::Move(_) => ("迁移本地数据？",
-                    "邮件、附件、设置、AI 会话和运行日志将一同迁移。验证通过后切换并移除已迁移的原库，不覆盖已有数据库。授权码仍由本机系统保管。请在迁移完成前保持设备连接。".to_string(),"确认迁移"),
+                    "邮件、附件、设置、AI 会话、分析、报告和运行日志将一同迁移。验证通过后切换并移除已迁移的原库，不覆盖已有数据库。授权码仍由本机系统保管。请在迁移完成前保持设备连接。".to_string(),"确认迁移"),
                 Pending::Clean(Cleanup::Compact) => ("整理存储空间？",
                     "移除未被任何邮件引用的附件并压缩数据库。保留所有邮件、有效附件和已保存的授权码。整理期间需要额外的临时磁盘空间。".into(),"开始整理"),
                 Pending::Pictures(key)=>("清除该邮箱的图片缓存？",format!("仅清除 {} 的远程图片副本，保留邮件、附件与授权。",key.split('|').next().unwrap_or_default()),"清除图片"),
@@ -161,7 +163,7 @@ impl Owl {
                 op,
                 Pending::Clean(Cleanup::Cache | Cleanup::All | Cleanup::Mailbox(_))
             ) {
-                details=details.child(line()).child(text("保留邮箱设置、授权码、待办、四象限分类和 AI 会话。待办和会话可能含邮件内容，可在相应页面单独删除。不删除服务器邮件或已另存的文件。下次同步只会重新检查收件箱和已发送各最近 50 封，较早邮件可能无法恢复。",13.,SUB));
+                details=details.child(line()).child(text("保留邮箱设置、授权码、待办、四象限分类、AI 结果和会话。待办和会话可能含邮件内容，可在相应页面单独删除。不删除服务器邮件或已另存的文件。下次同步只会重新检查收件箱和已发送各最近 50 封，较早邮件可能无法恢复。",13.,SUB));
             }
             let destructive = matches!(
                 op,
@@ -305,7 +307,7 @@ impl Owl {
             (
                 "clear-local",
                 "清空本地邮件",
-                "包含本机草稿和附件。保留邮箱设置、授权码及服务器邮件。".into(),
+                "包含本机草稿和附件。保留 AI 结果、邮箱设置、授权码及服务器邮件。".into(),
                 S::ClearAll,
                 u.messages == 0 && u.attachments == 0,
             ),
@@ -345,6 +347,20 @@ impl Owl {
                 u.image_bytes,
                 format!("{} 张 · 持续信任的普通图片", u.images),
                 Some(("清除图片", S::Category(Category::Pictures))),
+            ),
+            (
+                "邮件分析",
+                0x6eb5f6,
+                u.analysis_bytes,
+                format!("{} 条 · 译文与摘要", u.analyses),
+                Some(("清除分析", S::Category(Category::Analyses(u.result_seq)))),
+            ),
+            (
+                "智能报告",
+                0x89cdbb,
+                u.report_bytes,
+                format!("{} 份 · 日报与周报", u.reports),
+                Some(("清除报告", S::Category(Category::Reports(u.result_seq)))),
             ),
             (
                 "AI 会话",
@@ -457,6 +473,8 @@ impl Owl {
                 let enabled = match op {
                     S::Category(Category::Orphans) => u.orphans > 0,
                     S::Category(Category::Pictures) => u.images > 0,
+                    S::Category(Category::Analyses(_)) => u.analyses > 0,
+                    S::Category(Category::Reports(_)) => u.reports > 0,
                     S::Category(Category::Chats) => u.chats > 0,
                     S::Category(Category::Calls) => u.calls > 0,
                     S::Category(Category::Tasks) => u.finished > 0,
@@ -521,6 +539,37 @@ impl Owl {
                 ))
                 .child(text(
                     "清理时先按时间删除，再从最早的日志开始回收，直到满足容量限制。",
+                    12.,
+                    DIM,
+                ))
+                .child(line())
+                .child(label("AI 结果保留时间"))
+                .child(policy_menu(
+                    "analysis-days",
+                    "邮件译文与摘要",
+                    p.analysis_days,
+                    &[0, 7, 30, 90],
+                    false,
+                    move |v| Policy {
+                        analysis_days: v,
+                        ..p
+                    },
+                    cx,
+                ))
+                .child(policy_menu(
+                    "report-days",
+                    "智能报告",
+                    p.report_days,
+                    &[0, 30, 90, 180, 365],
+                    false,
+                    move |v| Policy {
+                        report_days: v,
+                        ..p
+                    },
+                    cx,
+                ))
+                .child(text(
+                    "按生成日期清理，包含旧归档迁移的结果。删除后无法恢复，保留原邮件。",
                     12.,
                     DIM,
                 ))
@@ -592,14 +641,16 @@ impl Owl {
                 None => format!("历史缓存 · {host}"),
             };
             let counts = format!(
-                "邮件 {} 封（缓存 {} 封）· {}    附件 {} 个 · {}    图片 {} 张 · {}",
+                "邮件 {} 封（缓存 {} 封）· {}    附件 {} 个 · {}    图片 {} 张 · {}    AI 结果 {} 项 · {}",
                 row.messages,
                 row.cached,
                 size_label(row.message_bytes),
                 row.attachments,
                 size_label(row.attachment_bytes),
                 row.images,
-                size_label(row.image_bytes)
+                size_label(row.image_bytes),
+                row.results,
+                size_label(row.result_bytes)
             );
             let line1 = h_flex()
                 .gap_2()
@@ -637,7 +688,12 @@ impl Owl {
                     )
                     .child(
                         text(
-                            size_label(row.message_bytes + row.attachment_bytes + row.image_bytes),
+                            size_label(
+                                row.message_bytes
+                                    + row.attachment_bytes
+                                    + row.image_bytes
+                                    + row.result_bytes,
+                            ),
                             13.5,
                             TEXT,
                         )

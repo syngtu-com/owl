@@ -192,6 +192,7 @@ impl Owl {
             }
             None if p.reader
                 && self.editor.is_none()
+                && !self.outputs.library
                 && !self.planner.visible
                 && !self.planner.mail_board =>
             {

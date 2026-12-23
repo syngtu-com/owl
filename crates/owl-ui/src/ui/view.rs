@@ -12,7 +12,9 @@ mod execution;
 mod history;
 mod link_settings;
 mod mail_icons;
+mod outputs;
 mod permissions;
+pub(super) use outputs::{OutputOp, Outputs};
 mod protection;
 mod runtime_logs;
 mod security_center;
@@ -396,7 +398,7 @@ impl Owl {
                 .iter()
                 .filter(|m| f.matches(m) && (f != Folder::Inbox || m.unread))
                 .count();
-            let active = f == self.folder && !self.planner.visible;
+            let active = f == self.folder && !self.planner.visible && !self.outputs.library;
             let item = h_flex()
                 .id(("folder", i))
                 .h(px(32.))
@@ -472,25 +474,28 @@ impl Owl {
                     el.tooltip(|w, cx| tooltip::Tooltip::new("安全中心").build(w, cx))
                 }),
         );
-        nav = nav.child(self.todo_nav(compact, cx)).child(
-            h_flex()
-                .id("assistant-nav")
-                .h(px(32.))
-                .flex_shrink_0()
-                .px_3()
-                .gap_3()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .text_color(rgb(if self.ai.chat.is_some() { TEXT } else { SUB }))
-                .when(self.ai.chat.is_some(), |e| e.bg(rgb(ACTIVE)))
-                .hover(|el| el.bg(rgb(HOVER)))
-                .on_click(cx.listener(|this, _, w, cx| this.act(A::Ai(Op::Open), w, cx)))
-                .child(icon(G::Sparkles, 16.))
-                .when(!compact, |el| el.child("AI 助手"))
-                .when(compact, |el| {
-                    el.tooltip(|w, cx| tooltip::Tooltip::new("AI 助手").build(w, cx))
-                }),
-        );
+        nav = nav
+            .child(self.todo_nav(compact, cx))
+            .child(self.report_nav(compact, cx))
+            .child(
+                h_flex()
+                    .id("assistant-nav")
+                    .h(px(32.))
+                    .flex_shrink_0()
+                    .px_3()
+                    .gap_3()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(rgb(if self.ai.chat.is_some() { TEXT } else { SUB }))
+                    .when(self.ai.chat.is_some(), |e| e.bg(rgb(ACTIVE)))
+                    .hover(|el| el.bg(rgb(HOVER)))
+                    .on_click(cx.listener(|this, _, w, cx| this.act(A::Ai(Op::Open), w, cx)))
+                    .child(icon(G::Sparkles, 16.))
+                    .when(!compact, |el| el.child("AI 助手"))
+                    .when(compact, |el| {
+                        el.tooltip(|w, cx| tooltip::Tooltip::new("AI 助手").build(w, cx))
+                    }),
+            );
         let compose = if compact {
             self.tool("compose", G::SquarePen, "写邮件", A::New, cx)
         } else {
@@ -1134,6 +1139,7 @@ impl Owl {
                                 .outline()
                                 .when(narrow, |b| b.px_1()),
                             )
+                            .child(self.button("quick-translate", G::Languages, "翻译邮件", A::Ai(Op::Quick(Kind::TranslateMail)),cx).outline().when(narrow,|b|b.px_1()))
                             .child(
                                 self.button(
                                     "quick-tasks",
@@ -1197,9 +1203,11 @@ impl Owl {
                         .child(self.button("manage-risk",G::ShieldAlert,"安全中心",A::Guard(GuardAction::Open),cx))
                         .child(self.acknowledge_button("reader-ack",m,cx))))
             })
-            .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
-            .child(line())
-            .child(self.reader_body(m, body_width, w,cx).contain_text_selection(("reading-body",i)));
+            .when_some(self.analysis_panel(cx),|e,p|e.child(p))
+            .when(!self.outputs.translation_only(),|e|e
+                .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
+                .child(line())
+                .child(self.reader_body(m, body_width, w,cx).contain_text_selection(("reading-body",i))));
         if !m.files.is_empty() {
             content = content.child(line()).child(
                 v_flex()
@@ -1315,9 +1323,12 @@ impl Owl {
 impl Render for Owl {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.retain_content_preview();
-        self.prepare_layout();
-        self.prepare_inline(cx);
-        self.prepare_embedded(cx);
+        self.load_outputs(cx);
+        if !self.outputs.library && !self.outputs.translation_only() {
+            self.prepare_layout();
+            self.prepare_inline(cx);
+            self.prepare_embedded(cx);
+        }
         let width = f32::from(w.viewport_size().width);
         let chat = self
             .ai
@@ -1347,6 +1358,11 @@ impl Render for Owl {
             self.compose(e, work_width, cx)
         } else if let Some(page) = &self.page {
             self.settings(page, width, cx)
+        } else if self.outputs.library {
+            h_flex()
+                .size_full()
+                .child(self.sidebar(compact, cx))
+                .child(self.report_library(cx))
         } else if self.planner.visible || self.planner.mail_board {
             h_flex()
                 .size_full()

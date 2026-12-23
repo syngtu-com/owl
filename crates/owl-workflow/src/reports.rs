@@ -172,7 +172,7 @@ impl ReportWindow {
             db.start_report(&step.ticket).await??;
         }
         let outcome: Result<()> = async {
-            let target = format!("{} · 最多 50 封 · 写入归档", self.date);
+            let target = format!("{} · 最多 50 封 · 保存到智能报告", self.date);
             let granted = match step
                 .authorize(service, settings, Some(rule), false, &target, &mut emit)
                 .await?
@@ -245,17 +245,23 @@ impl ReportWindow {
             } else {
                 format!("共 {n} 封")
             };
-            let m = owl_tools::archive(
-                &owner,
-                title,
+            use owl_storage::results::{Artifact, Kind as Output};
+            let mut m = Artifact::new(
+                if daily { Output::Daily } else { Output::Weekly },
+                &source,
                 format!("{note} · {}\n\n{answer}", account.address()),
-                vec![],
+                step.ticket.origin(),
+                settings
+                    .current()
+                    .ok_or_else(|| anyhow::anyhow!("模型配置已失效"))?,
             );
+            m.run = Some(step.ticket.run.clone());
+            m.sources = rows.iter().take(n).map(|r| r.id.clone()).collect();
             if let Some(product) = settings
                 .execute(owl_ai::Capability::Archive, || {
                     db.publish_tracked(
                         origin,
-                        Product::Mail(Box::new(m)),
+                        Product::Result(Box::new(m)),
                         Some((step.ticket.run.clone(), rule.label())),
                     )
                 })?

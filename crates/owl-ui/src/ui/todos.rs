@@ -179,11 +179,12 @@ impl Owl {
             .and_then(|t| t.proposals.as_deref())
             .ok_or_else(|| anyhow!("未找到待办建议"))
     }
-    fn view_original(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn view_original(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.planner.visible = false;
         self.planner.mail_board = false;
         self.query.clear();
         self.search.update(cx, |s, cx| s.set_value("", w, cx));
+        self.outputs.library = false;
         self.folder = self.mails[index].folder;
         self.select(index, cx);
         if let Some(i) = self.visible().iter().position(|x| *x == index) {
@@ -205,6 +206,7 @@ impl Owl {
             }
             Unassigned => self.planner.unassigned ^= true,
             Open | Alerts => {
+                self.outputs.library = false;
                 self.planner.mail_board = false;
                 self.planner.visible = true;
                 if matches!(op, Alerts) {

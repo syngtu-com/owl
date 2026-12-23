@@ -222,7 +222,7 @@ mod tests {
         let check = Connection::open(&path)?;
         assert_eq!(
             check.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
-            12
+            13
         );
         assert_eq!(
             check.query_row("SELECT hex(content) FROM files WHERE id='blob'", [], |r| {

@@ -1,0 +1,516 @@
+//! Local AI output. Mail identity always includes the mailbox. Never infer a source from a title.
+use super::*;
+use anyhow::ensure;
+use owl_core::model::Folder;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Translation,
+    Summary,
+    Daily,
+    Weekly,
+}
+impl Kind {
+    pub fn report(self) -> bool {
+        matches!(self, Self::Daily | Self::Weekly)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Translation => "译文与摘要",
+            Self::Summary => "AI 摘要",
+            Self::Daily => "日报",
+            Self::Weekly => "周报",
+        }
+    }
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::Translation => "translate",
+            Self::Summary => "summary",
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Artifact {
+    pub id: Uuid,
+    pub owner: String,
+    pub kind: Kind,
+    pub created: i64,
+    pub title: String,
+    pub body: String,
+    pub sources: Vec<String>,
+    pub origin: Option<owl_ai::Source>,
+    pub model: String,
+    pub provider: String,
+    pub version: u16,
+    pub run: Option<String>,
+    fingerprint: Option<[u8; 32]>,
+    // Preserve additional fields from old local archives, including flags and unknown fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy: Option<serde_json::Value>,
+}
+fn fingerprint(mail: &Mail) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    for part in [
+        &mail.from,
+        &mail.to,
+        &mail.subject,
+        &mail.body,
+        &mail.message_id,
+    ] {
+        digest.update((part.len() as u64).to_le_bytes());
+        digest.update(part.as_bytes());
+    }
+    digest.finalize().into()
+}
+impl Artifact {
+    pub fn new(
+        kind: Kind,
+        mail: &Mail,
+        body: String,
+        origin: owl_ai::Source,
+        config: &owl_ai::Config,
+    ) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            owner: mail.owner.clone(),
+            kind,
+            created: chrono::Utc::now().timestamp(),
+            title: mail.title().to_string(),
+            body,
+            sources: if kind.report() {
+                vec![]
+            } else {
+                vec![mail.id.clone()]
+            },
+            origin: Some(origin),
+            model: config.model.clone(),
+            provider: config.provider.clone(),
+            version: 1,
+            run: None,
+            legacy: None,
+            fingerprint: (!kind.report()).then(|| fingerprint(mail)),
+        }
+    }
+    pub fn matches(&self, m: &Mail) -> bool {
+        !self.kind.report()
+            && self.owner == m.owner
+            && self.sources.first() == Some(&m.id)
+            && self
+                .fingerprint
+                .as_ref()
+                .is_none_or(|v| *v == fingerprint(m))
+    }
+    pub(super) fn insert(&self, db: &Connection) -> Result<()> {
+        ensure!(
+            !self.body.trim().is_empty() && !self.owner.is_empty(),
+            "AI 结果为空"
+        );
+        let source = if self.kind.report() {
+            None
+        } else {
+            ensure!(self.sources.len() == 1, "单封邮件结果需要唯一来源");
+            self.sources.first()
+        };
+        db.execute(
+            "INSERT INTO ai_results(account,id,mail_id,kind,created,payload) VALUES(?,?,?,?,?,?)",
+            params![
+                self.owner,
+                self.id.to_string(),
+                source,
+                self.kind.code(),
+                self.created,
+                serde_json::to_string(self)?
+            ],
+        )?;
+        Ok(())
+    }
+}
+pub(super) fn migrate(db: &Connection) -> Result<()> {
+    // Skip edited/moved messages, ambiguous runs and referenced local mail. Deleting those
+    // rows would orphan existing links or cascade through message deletion triggers.
+    let mut q=db.prepare("SELECT w.account,w.source,w.action,w.result_id,m.payload
+        FROM workflow_runs w JOIN messages m ON m.account=w.account AND m.id=w.result_id
+        WHERE w.action IN ('translate','daily','weekly') AND w.source<>w.result_id
+        AND (w.action<>'translate' OR EXISTS(SELECT 1 FROM messages s WHERE s.account=w.account AND s.id=w.source))
+        AND (w.account,w.result_id) IN (SELECT account,result_id FROM workflow_runs WHERE result_id IS NOT NULL GROUP BY account,result_id HAVING count(*)=1)
+        AND NOT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.account=w.account AND r.source=w.result_id)
+        AND NOT EXISTS(SELECT 1 FROM ai_chats WHERE instr(metadata,w.result_id)>0)
+        AND NOT EXISTS(SELECT 1 FROM todos WHERE instr(payload,w.result_id)>0)
+        AND NOT EXISTS(SELECT 1 FROM approvals WHERE account=w.account AND (source=w.result_id OR instr(payload,w.result_id)>0))
+        AND NOT EXISTS(SELECT 1 FROM provider_queue WHERE account=w.account AND mail_id=w.result_id)
+        AND NOT EXISTS(SELECT 1 FROM provider_locations WHERE account=w.account AND mail_id=w.result_id)
+        AND NOT EXISTS(SELECT 1 FROM content_rules WHERE account=w.account AND mail_id=w.result_id)
+        AND NOT EXISTS(SELECT 1 FROM content_events WHERE account=w.account AND mail_id=w.result_id)
+        AND NOT EXISTS(SELECT 1 FROM image_slots WHERE account=w.account AND mail=w.result_id)
+        AND NOT EXISTS(SELECT 1 FROM skill_queue WHERE account=w.account AND mail_id=w.result_id)
+        AND NOT EXISTS(SELECT 1 FROM mail_analysis WHERE account=w.account AND mail_id=w.result_id)")?;
+    let rows = q
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (owner, source, action, id, raw) in rows {
+        let (Ok(m), Ok(uuid)) = (serde_json::from_str::<Mail>(&raw), Uuid::parse_str(&id)) else {
+            continue;
+        };
+        if m.id != id
+            || owner.is_empty()
+            || source.is_empty()
+            || m.folder != Folder::Archive
+            || m.previous.is_some()
+            || m.name != "Owl 工作流"
+            || m.from != "workflow@owl.invalid"
+            || !m.files.is_empty()
+            || m.body.trim().is_empty()
+            || !m.message_id.is_empty()
+            || m.starred
+            || m.unread
+            || m.restricted()
+            || m.web.is_some()
+            || m.reading.is_some()
+        {
+            continue;
+        }
+        let kind = match action.as_str() {
+            "translate" => Kind::Translation,
+            "daily" => Kind::Daily,
+            "weekly" => Kind::Weekly,
+            _ => continue,
+        };
+        let mut metadata: serde_json::Value = serde_json::from_str(&raw)?;
+        metadata.as_object_mut().unwrap().remove("body");
+        let result = Artifact {
+            id: uuid,
+            owner: owner.clone(),
+            kind,
+            created: m.time,
+            title: m.subject,
+            body: m.body,
+            sources: if kind.report() { vec![] } else { vec![source] },
+            origin: None,
+            model: String::new(),
+            provider: String::new(),
+            version: 0,
+            run: None,
+            legacy: Some(metadata),
+            fingerprint: None,
+        };
+        result.insert(db)?;
+        let saved: String = db.query_row(
+            "SELECT payload FROM ai_results WHERE account=? AND id=?",
+            params![owner, uuid.to_string()],
+            |r| r.get(0),
+        )?;
+        let restored: Artifact = serde_json::from_str(&saved)?;
+        let mut original = restored.legacy.context("缺少旧归档元数据")?;
+        original["body"] = restored.body.into();
+        ensure!(
+            original == serde_json::from_str::<serde_json::Value>(&raw)?,
+            "旧归档校验失败"
+        );
+        ensure!(
+            db.execute(
+                "DELETE FROM messages WHERE account=? AND id=? AND payload=?",
+                params![owner, id, raw]
+            )? == 1,
+            "旧归档已变更"
+        );
+    }
+    Ok(())
+}
+
+impl Store {
+    // None selects the report library. A mail query is scoped by both account and local id.
+    pub fn results(
+        &self,
+        mail: Option<chats::MailRef>,
+    ) -> oneshot::Receiver<Result<Vec<Artifact>>> {
+        self.run(move |db| {
+            let mut q=db.prepare(if mail.is_some(){
+                "SELECT payload FROM ai_results WHERE account=?1 AND mail_id=?2 ORDER BY seq DESC"
+            }else{
+                "SELECT payload FROM ai_results WHERE mail_id IS NULL AND kind IN ('daily','weekly') ORDER BY created DESC,seq DESC"
+            })?;
+            let mut rows=match mail {Some((owner,id))=>q.query(params![owner,id])?,None=>q.query([])?};
+            let mut results=vec![];
+            while let Some(row)=rows.next()? { results.push(serde_json::from_str(&row.get::<_,String>(0)?)?); }
+            Ok(results)
+        })
+    }
+    pub fn save_mail_result(&self, item: Artifact) -> oneshot::Receiver<Result<()>> {
+        self.run(move |db| {
+            let tx = db.transaction()?;
+            ensure!(
+                !item.kind.report() && item.origin == Some(owl_ai::Source::Assistant),
+                "无效的邮件分析"
+            );
+            let raw: String = tx.query_row(
+                "SELECT payload FROM messages WHERE account=? AND id=?",
+                params![item.owner, item.sources.first()],
+                |r| r.get(0),
+            )?;
+            let mut mail: Mail = serde_json::from_str(&raw)?;
+            mail.owner = item.owner.clone();
+            ensure!(
+                item.matches(&mail)
+                    && !mail.restricted()
+                    && !matches!(mail.folder, Folder::Trash | Folder::Spam | Folder::Drafts),
+                "原邮件已变化"
+            );
+            item.insert(&tx)?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+    pub fn delete_result(&self, owner: String, id: Uuid) -> oneshot::Receiver<Result<()>> {
+        self.run(move |db| {
+            ensure!(
+                db.execute(
+                    "DELETE FROM ai_results WHERE account=? AND id=?",
+                    params![owner, id.to_string()]
+                )? == 1,
+                "结果已不存在"
+            );
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{Category, Policy};
+    fn legacy() -> Mail {
+        Mail {
+            id: Uuid::new_v4().to_string(),
+            folder: Folder::Archive,
+            name: "Owl 工作流".into(),
+            from: "workflow@owl.invalid".into(),
+            subject: "重复标题".into(),
+            body: "测试摘要\n\n完整译文  📩".into(),
+            time: 12345,
+            ..Default::default()
+        }
+    }
+    fn v12(path: &Path) -> Result<Connection> {
+        let (store, _, _) = Store::open(path)?;
+        drop(store);
+        let db = Connection::open(path)?;
+        db.execute_batch("DROP TABLE ai_results;PRAGMA user_version=12;")?;
+        Ok(db)
+    }
+    fn put(db: &Connection, m: &Mail, owner: &str, source: &str, action: &str) -> Result<()> {
+        let mut json = serde_json::to_value(m)?;
+        json["unknown_v12_field"] = "不丢失".into();
+        db.execute(
+            "INSERT INTO messages VALUES(?,?,?)",
+            params![owner, m.id, json.to_string()],
+        )?;
+        if !action.is_empty() {
+            db.execute(
+                "INSERT INTO workflow_runs VALUES(?,?,?,?)",
+                params![owner, source, action, m.id],
+            )?;
+        }
+        Ok(())
+    }
+    #[test]
+    fn upgrade_matches_only_unique_local_workflow_results_and_preserves_legacy_fields() -> Result<()>
+    {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("db");
+        let db = v12(&path)?;
+        let owner = "a@example.invalid|server";
+        let original = Mail {
+            id: "imap-1".into(),
+            ..Default::default()
+        };
+        put(&db, &original, owner, "", "")?;
+        let translation = legacy();
+        put(&db, &translation, owner, "imap-1", "translate")?;
+        put(&db, &legacy(), owner, "2026-01-02", "daily")?;
+        put(&db, &legacy(), owner, "manual/1", "weekly")?;
+        put(&db, &legacy(), owner, "missing", "translate")?;
+        put(&db, &legacy(), "b|server", "imap-1", "translate")?;
+        put(&db, &legacy(), owner, "", "")?;
+        put(&db, &legacy(), owner, "imap-1", "invoice")?;
+        put(
+            &db,
+            &Mail {
+                starred: true,
+                ..legacy()
+            },
+            owner,
+            "star",
+            "weekly",
+        )?;
+        put(
+            &db,
+            &Mail {
+                from: "real@example.invalid".into(),
+                ..legacy()
+            },
+            owner,
+            "spoof",
+            "daily",
+        )?;
+        let duplicate = legacy();
+        put(&db, &duplicate, owner, "dup", "daily")?;
+        db.execute(
+            "INSERT INTO workflow_runs VALUES(?,'dup','weekly',?)",
+            (owner, &duplicate.id),
+        )?;
+        let linked = legacy();
+        put(&db, &linked, owner, "linked", "daily")?;
+        db.execute(
+            "INSERT INTO ai_chats VALUES('test',?)",
+            [format!(r#"{{"mails":[["{owner}","{}"]]}}"#, linked.id)],
+        )?;
+        drop(db);
+        for _ in 0..2 {
+            let (store, _, _) = Store::open(&path)?;
+            let rows = store
+                .results(Some((owner.into(), "imap-1".into())))
+                .blocking_recv()??;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id.to_string(), translation.id);
+            assert_eq!(rows[0].body, translation.body);
+            assert_eq!(
+                rows[0].legacy.as_ref().unwrap()["unknown_v12_field"],
+                "不丢失"
+            );
+            let reports = store.results(None).blocking_recv()??;
+            assert_eq!(reports.len(), 2);
+            assert!(
+                reports
+                    .iter()
+                    .all(|r| r.sources.is_empty() && r.body == translation.body)
+            );
+            let db = Connection::open(&path)?;
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))?,
+                9
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM workflow_runs", [], |r| r
+                    .get::<_, i64>(0))?,
+                11
+            );
+            assert_eq!(
+                db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?,
+                "ok"
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn migration_failure_rolls_back_source_rows_and_database_version() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("db");
+        let db = v12(&path)?;
+        put(&db, &legacy(), "x|y", "day", "daily")?;
+        db.execute_batch("CREATE TRIGGER reject_delete BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT,'abort'); END;")?;
+        drop(db);
+        assert!(Store::open(&path).is_err());
+        let db = Connection::open(&path)?;
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+            12
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        Ok(())
+    }
+    #[test]
+    fn results_are_scoped_to_source_and_cleanup_respects_snapshot_and_retention() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let (db, _, _) = Store::open_managed(tmp.path())?;
+        let a = Account {
+            email: "test@example.invalid".into(),
+            ..Default::default()
+        };
+        let m = Mail {
+            id: "imap-1".into(),
+            owner: a.key(),
+            folder: Folder::Inbox,
+            body: "original".into(),
+            ..Default::default()
+        };
+        db.put(&a, &m).blocking_recv()??;
+        let key = owl_ai::Config::preset(0);
+        let create =
+            |kind| Artifact::new(kind, &m, "result".into(), owl_ai::Source::Assistant, &key);
+        let mut first = create(Kind::Summary);
+        first.created = 1;
+        assert!(!first.matches(&Mail {
+            body: "modified".into(),
+            ..m.clone()
+        }));
+        assert!(!first.matches(&Mail {
+            owner: "other".into(),
+            ..m.clone()
+        }));
+        db.save_mail_result(first).blocking_recv()??;
+        let mut report = create(Kind::Daily);
+        report.created = 1;
+        db.run(move |db| report.insert(db)).blocking_recv()??;
+        let usage = db.usage().blocking_recv()??;
+        assert_eq!((usage.analyses, usage.reports), (1, 1));
+        assert!(usage.report_bytes > 0 && usage.analysis_bytes > 0);
+        assert_eq!(
+            usage
+                .mailboxes
+                .iter()
+                .find(|row| row.key == a.key())
+                .unwrap()
+                .results,
+            2
+        );
+        db.save_mail_result(create(Kind::Translation))
+            .blocking_recv()??;
+        db.clear_category(Category::Analyses(usage.result_seq))
+            .blocking_recv()??;
+        assert_eq!(db.usage().blocking_recv()??.analyses, 1);
+        db.set_maintenance(Policy {
+            enabled: true,
+            ..Default::default()
+        })
+        .blocking_recv()??;
+        db.maintain_storage(true).blocking_recv()??;
+        assert_eq!(db.results(None).blocking_recv()??.len(), 1);
+        db.set_maintenance(Policy {
+            enabled: true,
+            report_days: 30,
+            ..Default::default()
+        })
+        .blocking_recv()??;
+        db.maintain_storage(true).blocking_recv()??;
+        assert!(db.results(None).blocking_recv()??.is_empty());
+        let rows = db.results(Some(chats::mail_ref(&m))).blocking_recv()??;
+        assert_eq!(rows.len(), 1);
+        assert!(
+            db.delete_result("wrong".into(), rows[0].id)
+                .blocking_recv()?
+                .is_err()
+        );
+        db.delete_result(a.key(), rows[0].id).blocking_recv()??;
+        let usage = db.usage().blocking_recv()??;
+        assert_eq!((usage.analyses, usage.reports, usage.messages), (0, 0, 1));
+        Ok(())
+    }
+}

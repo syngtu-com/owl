@@ -202,7 +202,7 @@ impl Store {
                     .query_map(params![t.owner,w.start,w.end,daily,serde_json::to_string(&customers)?,Option::<String>::None],|r|r.get(0))?
                     .take(50).collect::<rusqlite::Result<_>>()?;
                 if t.targets.is_empty(){return Ok(None);}
-                t.target=format!("{} · {} 封 · 写入归档",w.date,t.targets.len());
+                t.target=format!("{} · {} 封 · 保存到智能报告",w.date,t.targets.len());
             }else{
                 tx.execute("DELETE FROM skill_queue WHERE account=? AND mail_id=?",params![t.owner,t.source])?;
             }

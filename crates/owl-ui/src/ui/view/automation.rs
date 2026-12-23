@@ -363,7 +363,7 @@ impl Owl {
                 id: RuleId::Translate,
                 glyph: G::Languages,
                 title: "英文邮件翻译与总结",
-                detail: "生成中文摘要和译文，保存到原邮箱的归档。",
+                detail: "生成中文摘要和译文，在原邮件中查看。",
                 mode: "AI",
             },
         ];
@@ -447,7 +447,7 @@ impl Owl {
                 cx,
             ))
             .child(self.timing(f, 1, cx));
-        v_flex().gap_3().child(group_title("按邮箱分别生成报告并存入归档","本地时间 · 24 小时制")).child(card)
+        v_flex().gap_3().child(group_title("按邮箱分别生成并保存到智能报告","本地时间 · 24 小时制")).child(card)
             .child(hint_box("重复周期只影响执行日期。Owl 运行时可补做当天任务。每份向模型提供最近 50 封以内的时间、联系人、主题及正文片段，合计不超过 3,000 字。无匹配项时不生成。"))
     }
 

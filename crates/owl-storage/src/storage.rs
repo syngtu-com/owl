@@ -92,6 +92,8 @@ pub struct MailboxUsage {
     pub attachment_bytes: u64,
     pub images: u64,
     pub image_bytes: u64,
+    pub result_bytes: u64,
+    pub results: u64,
 }
 
 impl MailboxUsage {
@@ -140,6 +142,17 @@ fn mailbox_usage(db: &Connection) -> Result<Vec<MailboxUsage>> {
             item.attachments = r.get::<_, i64>(1)? as u64;
             item.attachment_bytes = r.get::<_, i64>(2)? as u64;
         }
+    }
+    let mut outputs=db.prepare("SELECT account,count(*),sum(length(CAST(payload AS BLOB))) FROM ai_results GROUP BY account")?;
+    let mut results = outputs.query([])?;
+    while let Some(r) = results.next()? {
+        let key: String = r.get(0)?;
+        let row = by_key.entry(key.clone()).or_insert_with(|| MailboxUsage {
+            key,
+            ..Default::default()
+        });
+        row.results = r.get::<_, i64>(1)? as u64;
+        row.result_bytes = r.get::<_, i64>(2)? as u64;
     }
     for (key, row) in &mut by_key {
         (row.images, row.image_bytes) = db.query_row(

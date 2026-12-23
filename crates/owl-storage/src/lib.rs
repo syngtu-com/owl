@@ -10,6 +10,7 @@ pub mod chats;
 pub mod content;
 pub mod diagnostics;
 pub mod pictures;
+pub mod results;
 use diagnostics::{Event as LogEvent, Journal};
 pub mod jobs;
 pub mod layout;
@@ -64,6 +65,7 @@ impl Store {
             include_str!("../../../migrations/010.sql"),
             include_str!("../../../migrations/011.sql"),
             include_str!("../../../migrations/012.sql"),
+            include_str!("../../../migrations/013.sql"),
         ];
         let version =
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? as usize;
@@ -72,6 +74,9 @@ impl Store {
             let tx = db.transaction()?;
             for sql in &migrations[version..] {
                 tx.execute_batch(sql)?;
+            }
+            if version < 13 {
+                results::migrate(&tx)?;
             }
             tx.commit()?;
         }

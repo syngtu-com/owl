@@ -364,6 +364,7 @@ impl Owl {
                     self.query.clear();
                     self.search.update(cx, |s, cx| s.set_value("", w, cx));
                     self.checked = None;
+                    self.outputs.library = false;
                     self.planner.visible = false;
                     self.planner.mail_board = false;
                     self.page = None;

@@ -45,7 +45,7 @@ impl AssistantService {
             return false;
         }
         self.policy.allows(match kind {
-            Kind::Translate => AiFeature::Translate,
+            Kind::Translate | Kind::TranslateMail => AiFeature::Translate,
             Kind::Meeting => AiFeature::Meeting,
             Kind::ClientReply => AiFeature::ClientReply,
             Kind::Daily => AiFeature::Daily,

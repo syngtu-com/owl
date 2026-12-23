@@ -18,6 +18,8 @@ fn verify_usage(u: &Usage) -> Result<()> {
         u.message_bytes
             + u.image_bytes
             + u.attachment_bytes
+            + u.analysis_bytes
+            + u.report_bytes
             + u.chat_bytes
             + u.call_bytes
             + u.task_bytes

@@ -34,6 +34,7 @@ pub struct Origin {
     pub action: Action,
 }
 pub enum Product {
+    Result(Box<results::Artifact>),
     Mail(Box<Mail>),
     Reminder(Box<Todo>),
     Empty,
@@ -136,6 +137,7 @@ impl Store {
             let tx=db.transaction()?;
             let Origin{owner,source,action}=origin;
             let result_id=match &product{
+                Product::Result(item)=>Some(item.id.to_string()),
                 Product::Mail(m)=>Some(m.id.clone()),
                 Product::Reminder(t)=>Some(t.id.to_string()),
                 Product::Empty=>None
@@ -154,7 +156,18 @@ impl Store {
             let raw:String=tx.query_row("SELECT value FROM preferences WHERE key='profiles'",[],|r|r.get(0))?;
             if !serde_json::from_str::<Profiles>(&raw)?.can_process(&owner){return Ok(None);}
             match &product{
+                Product::Result(item)=>{
+                    anyhow::ensure!(item.owner==owner && item.kind.code()==action.id(),"AI 结果来源不匹配");
+                    if !action.timed() {
+                        let json:String=tx.query_row("SELECT payload FROM messages WHERE account=? AND id=?",params![owner,source],|r|r.get(0))?;
+                        let mut mail:Mail=serde_json::from_str(&json)?;
+                        mail.owner=owner.clone();
+                        anyhow::ensure!(!mail.restricted() && item.matches(&mail),"原邮件已变化");
+                    }
+                    item.insert(&tx)?;
+                }
                 Product::Mail(m)=>{
+                    anyhow::ensure!(matches!(action,Action::Invoice|Action::Client),"仅发票和草稿可写入邮件");
                     let draft=action==Action::Client;
                     anyhow::ensure!(m.owner==owner && m.folder==if draft{Folder::Drafts}else{Folder::Archive},"工作流产物邮箱或文件夹不匹配");
                     for file in &m.files {

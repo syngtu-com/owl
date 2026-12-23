@@ -15,6 +15,8 @@ pub enum Category {
     Orphans,
     Pictures,
     Chats,
+    Analyses(i64),
+    Reports(i64),
     Calls,
     Tasks,
     Content(i64),
@@ -27,6 +29,8 @@ pub struct Policy {
     pub enabled: bool,
     pub log_days: u16,
     pub log_kib: u16,
+    pub analysis_days: u16,
+    pub report_days: u16,
     pub task_days: u16,
     pub content_days: u16,
     pub orphans: bool,
@@ -40,6 +44,8 @@ impl Default for Policy {
             log_days: 30,
             log_kib: 0,
             task_days: 0,
+            analysis_days: 0,
+            report_days: 0,
             content_days: 0,
             orphans: false,
             image_days: 30,
@@ -54,6 +60,8 @@ impl Policy {
                 && matches!(self.image_mib, 0 | 64 | 128 | 256 | 512)
                 && matches!(self.log_days, 1 | 7 | 14 | 30)
                 && matches!(self.log_kib, 0 | 64 | 128 | 256)
+                && matches!(self.analysis_days, 0 | 7 | 30 | 90)
+                && matches!(self.report_days, 0 | 30 | 90 | 180 | 365)
                 && matches!(self.task_days, 0 | 7 | 30 | 90)
                 && matches!(self.content_days, 0 | 7 | 30 | 90),
             "请选择有效的保留范围"
@@ -109,6 +117,14 @@ fn clear(db: &mut Connection, journal: &mut Journal, kind: Category) -> Result<S
         Category::Content(through) => {
             tx.execute("DELETE FROM content_events WHERE id<=?", [through])?
         }
+        Category::Analyses(seq) => tx.execute(
+            "DELETE FROM ai_results WHERE mail_id IS NOT NULL AND seq<=?",
+            [seq],
+        )?,
+        Category::Reports(seq) => tx.execute(
+            "DELETE FROM ai_results WHERE mail_id IS NULL AND seq<=?",
+            [seq],
+        )?,
         Category::Chats => {
             tx.execute("DELETE FROM ai_turns", [])?;
             tx.execute("DELETE FROM ai_chats", [])?
@@ -166,6 +182,14 @@ fn maintain(db: &mut Connection, journal: &mut Journal, now: i64, force: bool) -
     }
     trim_runtime(journal.connection()?, policy, now)?;
     let tx = db.transaction()?;
+    for (report, days) in [(false, policy.analysis_days), (true, policy.report_days)] {
+        if days > 0 {
+            tx.execute(
+                "DELETE FROM ai_results WHERE (mail_id IS NULL)=? AND created<?",
+                (report, now - i64::from(days) * DAY),
+            )?;
+        }
+    }
     if policy.task_days > 0 {
         meter::prune_tasks(&tx, now - i64::from(policy.task_days) * DAY)?;
     }

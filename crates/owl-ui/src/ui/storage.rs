@@ -255,6 +255,7 @@ impl Owl {
                 match result {
                     Ok(msg) => {
                         this.status = msg;
+                        this.outputs.invalidate();
                         match category {
                             Some(Category::Chats) => {
                                 this.ai.sessions.retain(|s| s.updated == 0);
@@ -313,6 +314,7 @@ impl Owl {
                 if this
                     .update(cx, |this, cx| match result {
                         Ok(true) => {
+                            this.outputs.invalidate();
                             this.refresh_runs(cx);
                             this.refresh_meter(cx);
                             if this.content_book.is_some() {

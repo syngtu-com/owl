@@ -473,6 +473,15 @@ impl Owl {
     }
     pub(super) fn chat_confirmation(&self, r: &ChatReview, cx: &Context<Self>) -> impl IntoElement {
         let draft = r.draft.is_some();
+        let access = self.ai.settings.access.scoped(
+            r.mails.iter().map(|m| m.0.as_str()),
+            crate::ai::Source::Assistant,
+        );
+        let needs = if draft {
+            &[Capability::MailRead, Capability::Reply][..]
+        } else {
+            r.kind.assistant_needs(r.mails.len(), &access)
+        };
         let provider = self
             .ai
             .settings
@@ -508,20 +517,11 @@ impl Owl {
         content = content.child(text(
             format!(
                 "请求{}。{}",
-                self.ai
-                    .settings
-                    .access
-                    .scoped(
-                        r.mails.iter().map(|m| m.0.as_str()),
-                        crate::ai::Source::Assistant
-                    )
-                    .requested(if draft {
-                        &[Capability::MailRead, Capability::Reply]
-                    } else {
-                        r.kind.conversation_needs()
-                    }),
+                access.requested(needs),
                 if draft {
                     "只打开编辑器，不会发送。"
+                } else if needs.contains(&Capability::Archive) {
+                    "本次可能向模型提供邮件内容和对话历史，生成的结果会保存在原邮件下。"
                 } else {
                     "本次可能向模型提供邮件内容和对话历史。"
                 }

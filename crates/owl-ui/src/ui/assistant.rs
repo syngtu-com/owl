@@ -67,7 +67,8 @@ pub(super) enum Op {
     Panel(AssistantTab),
     Hide,
     Report(owl_app::automation::ReportType),
-    Archives,
+    Reports,
+    Toolbox,
     ReportSettings,
     Save,
     Test,
@@ -459,8 +460,10 @@ impl Owl {
         if let Err(e) = self.ai_handle(op, w, cx) {
             self.ai_message(e.to_string());
         }
-        if matches!(op, Op::Open | Op::MailChat | Op::Batch | Op::Quick(_))
-            && self.ai.layout.detached
+        if matches!(
+            op,
+            Op::Open | Op::Toolbox | Op::MailChat | Op::Batch | Op::Quick(_)
+        ) && self.ai.layout.detached
             && self.ai.chat.is_some()
             && self.ai.window.is_none()
         {
@@ -483,6 +486,12 @@ impl Owl {
             Detach | Dock => (),
             Batch => self.checked_session(w, cx)?,
             Open => self.open_chat(false, w, cx),
+            Toolbox => {
+                if self.ai.chat.is_none() {
+                    self.open_chat(false, w, cx);
+                }
+                self.ai_handle(Panel(AssistantTab::Toolbox), w, cx)?;
+            }
             MailChat => self.attach_selected(w, cx)?,
             OnDemand => {
                 ensure!(
@@ -640,8 +649,10 @@ impl Owl {
             Ask(_) => (),
             Quick(k) => {
                 ensure!(
-                    matches!(k, Kind::Summary | Kind::Tasks | Kind::Reply)
-                        && self.selected.is_some(),
+                    matches!(
+                        k,
+                        Kind::Summary | Kind::TranslateMail | Kind::Tasks | Kind::Reply
+                    ) && self.selected.is_some(),
                     "请先选择邮件"
                 );
                 self.new_session(true, w, cx);
@@ -675,9 +686,9 @@ impl Owl {
                     self.ai.report_message = err.to_string();
                 }
             }
-            Archives => {
+            Reports => {
                 self.dismiss_assistant(cx);
-                self.act(Action::Folder(Folder::Archive), w, cx);
+                self.act(Action::Output(view::OutputOp::Library), w, cx);
             }
             Copy(i) => {
                 if let Some(turn) = self
@@ -1280,15 +1291,11 @@ impl Owl {
         ensure!(prompt.chars().count() <= 4000, "每次最多输入 4000 字");
         let mails = self.conversation_mails(session)?;
         let mail = mails.first().copied();
-        let needs = if mail.is_some() {
-            k.conversation_needs()
-        } else {
-            &[]
-        };
         let scoped = self.ai.settings.scoped(
             mails.iter().map(|m| m.owner.as_str()),
             crate::ai::Source::Assistant,
         );
+        let needs = k.assistant_needs(mails.len(), &scoped.access);
         let check = scoped.evaluate(needs);
         let decision = check.decision;
         ensure!(decision != Decision::Deny, "{}", check.reasons.join("，"));
@@ -1334,6 +1341,28 @@ impl Owl {
             ask.clone()
         };
         let source = mail.map(crate::todo::Source::of);
+        let epoch = self.ai.epoch;
+        let session_only = mails.len() == 1
+            && matches!(k, Kind::Summary | Kind::TranslateMail)
+            && !needs.contains(&Capability::Archive);
+        let saved = if needs.contains(&Capability::Archive) {
+            use crate::store::results::{Artifact, Kind as Output};
+            mail.map(|m| {
+                Artifact::new(
+                    if k == Kind::Summary {
+                        Output::Summary
+                    } else {
+                        Output::Translation
+                    },
+                    m,
+                    String::new(),
+                    crate::ai::Source::Assistant,
+                    key,
+                )
+            })
+        } else {
+            None
+        };
         // 模型发起工具调用时，重新检查会话、所选邮箱、关联邮件、密钥和授权。
         if let Some(check) = request.mail_check() {
             let epoch = self.ai.epoch;
@@ -1389,6 +1418,10 @@ impl Owl {
         session.draft.clear();
         let chat = self.ai.chat.as_mut().unwrap();
         chat.error.clear();
+        if session_only {
+            chat.error =
+                "仅保存到会话。如需关联原邮件，请在权限管理中允许「保存 AI 结果」。".into();
+        }
         chat.input.update(cx, |s, cx| s.set_value("", w, cx));
         chat.scroll.scroll_to_bottom();
         self.write_session(id, true, cx);
@@ -1407,6 +1440,34 @@ impl Owl {
                     }
                     Err(_) => Err(anyhow!("请求中断")),
                 };
+                if let (Ok(body), Some(mut item)) = (&result, saved)
+                    && this.ai.epoch == epoch
+                    && this.ai.session(id).is_some()
+                    && this.profiles.can_process(&item.owner)
+                {
+                    item.body = body.clone();
+                    item.run = Some(id.to_string());
+                    let source = item
+                        .sources
+                        .first()
+                        .map(|key| (item.owner.clone(), key.clone()));
+                    if let Ok(write) =
+                        scoped.execute(Capability::Archive, || this.db.save_mail_result(item))
+                    {
+                        cx.spawn(async move |this, cx| {
+                            let ok = matches!(write.await, Ok(Ok(())));
+                            let _ = this.update(cx, |this, cx| {
+                                if ok {
+                                    this.outputs.changed(source);
+                                } else {
+                                    this.status = "结果只保留在会话中，未能关联原邮件".into();
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    }
+                }
                 if let Some(session) = this.ai.sessions.iter_mut().find(|s| s.id == id) {
                     let result = if k == Kind::Tasks {
                         result.and_then(|raw| {

@@ -1,0 +1,699 @@
+//! Read local results only when their original message or the report library is on screen.
+use super::*;
+use crate::store::{
+    chats::{MailRef, mail_ref},
+    results::{Artifact, Kind},
+};
+use assistant_view::answer;
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::ui) enum Mode {
+    #[default]
+    Original,
+    Translation,
+    Both,
+}
+#[derive(Clone, Copy)]
+pub(in crate::ui) enum OutputOp {
+    Library,
+    Filter(Option<Kind>),
+    Days(i64),
+    Open(Uuid),
+    Back,
+    Mode(Mode),
+    Collapse,
+    Copy(Uuid),
+    Confirm(Option<Uuid>),
+    Delete(Uuid),
+    Source(Uuid, usize),
+    Refresh,
+}
+#[derive(Default)]
+pub(in crate::ui) struct Outputs {
+    pub(in crate::ui) library: bool,
+    query: Option<Option<MailRef>>,
+    revision: u64,
+    dirty: bool,
+    previews: std::collections::HashMap<Uuid, String>,
+    loading: bool,
+    error: bool,
+    rows: Vec<Artifact>,
+    selected: Option<Uuid>,
+    confirm: Option<Uuid>,
+    mode: Mode,
+    collapsed: bool,
+    kind: Option<Kind>,
+    days: i64,
+}
+fn report_preview(body: &str) -> String {
+    let line: String = body
+        .lines()
+        .find(|l| !l.trim().is_empty() && !l.contains(" 封 · "))
+        .unwrap_or("")
+        .chars()
+        .take(240)
+        .collect();
+    rich::md::checked(&line, |nodes, _| {
+        nodes.iter().map(ToString::to_string).collect::<String>()
+    })
+    .filter(|s| !s.trim().is_empty())
+    .unwrap_or(line)
+    .chars()
+    .take(120)
+    .collect()
+}
+impl Outputs {
+    pub(in crate::ui) fn search_changed(&mut self) {
+        self.selected = None;
+        self.confirm = None;
+    }
+    pub(in crate::ui) fn changed(&mut self, source: Option<MailRef>) {
+        if self.query.as_ref() == Some(&source) {
+            self.dirty = true;
+        }
+    }
+    pub(in crate::ui) fn invalidate(&mut self) {
+        self.query = None;
+        self.previews.clear();
+        self.dirty = false;
+        self.revision = self.revision.wrapping_add(1);
+        self.rows.clear();
+        self.confirm = None;
+        self.selected = None;
+        self.error = false;
+    }
+    pub(super) fn translation_only(&self) -> bool {
+        !self.library && self.mode == Mode::Translation && self.current(Kind::Translation).is_some()
+    }
+    fn current(&self, kind: Kind) -> Option<&Artifact> {
+        self.rows
+            .iter()
+            .find(|r| r.kind == kind && Some(r.id) == self.selected)
+            .or_else(|| self.rows.iter().find(|r| r.kind == kind))
+    }
+}
+fn act(op: OutputOp) -> A {
+    A::Output(op)
+}
+impl Owl {
+    pub(super) fn load_outputs(&mut self, cx: &mut Context<Self>) {
+        if self.page.is_some() || self.editor.is_some() {
+            return;
+        }
+        let key = if self.outputs.library {
+            None
+        } else if let Some(m) = self.selected_mail().filter(|m| {
+            !m.restricted() && !matches!(m.folder, Folder::Spam | Folder::Drafts | Folder::Trash)
+        }) {
+            Some(mail_ref(m))
+        } else {
+            if self.outputs.query.is_some() {
+                self.outputs.invalidate();
+            }
+            return;
+        };
+        if self.outputs.query.as_ref() == Some(&key) {
+            if !self.outputs.dirty {
+                return;
+            }
+            // A background completion must not reset the current reading mode or report.
+            self.outputs.dirty = false;
+            self.outputs.revision = self.outputs.revision.wrapping_add(1);
+        } else {
+            self.outputs.invalidate();
+            self.outputs.query = Some(key.clone());
+            self.outputs.mode = Mode::Original;
+            self.outputs.collapsed = false;
+            self.outputs.loading = true;
+        }
+        let version = self.outputs.revision;
+        let task = self.db.results(key.clone());
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.outputs.revision != version {
+                    return;
+                }
+                this.outputs.loading = false;
+                if let Ok(Ok(mut rows)) = result {
+                    if let Some(key) = key {
+                        if let Some(m) = this.resolve_mail(&key) {
+                            rows.retain(|r| r.matches(m))
+                        } else {
+                            rows.clear()
+                        }
+                    }
+                    this.outputs.error = false;
+                    if this.outputs.library {
+                        this.outputs.previews = rows
+                            .iter()
+                            .map(|r| (r.id, report_preview(&r.body)))
+                            .collect();
+                    }
+                    this.outputs.rows = rows;
+                } else {
+                    this.outputs.error = true
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn accessible(&self, item: &Artifact) -> bool {
+        self.profiles
+            .accounts
+            .iter()
+            .any(|a| self.profiles.includes(a) && a.key() == item.owner)
+    }
+    pub(in crate::ui) fn output_action(
+        &mut self,
+        op: OutputOp,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use OutputOp::*;
+        let item = |id| {
+            self.outputs
+                .rows
+                .iter()
+                .find(|r| r.id == id && self.accessible(r))
+        };
+        match op {
+            Library => {
+                self.outputs.library = true;
+                self.outputs.selected = None;
+                self.planner.visible = false;
+                self.planner.mail_board = false;
+                self.checked = None;
+                self.query.clear();
+                self.search.update(cx, |s, cx| s.set_value("", w, cx));
+                self.focus.focus(w, cx);
+                self.status = "智能报告 · 当前邮箱视图".into();
+            }
+            Filter(kind) => {
+                self.outputs.kind = kind;
+                self.outputs.selected = None;
+            }
+            Days(days) => {
+                self.outputs.days = days;
+                self.outputs.selected = None;
+            }
+            Refresh => self.outputs.invalidate(),
+            Open(id) => {
+                if item(id).is_some() {
+                    self.outputs.selected = Some(id);
+                }
+            }
+            Back => self.outputs.selected = None,
+            Mode(mode) => self.outputs.mode = mode,
+            Collapse => self.outputs.collapsed ^= true,
+            Copy(id) => {
+                if let Some(r) = item(id) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(r.body.clone()));
+                    self.status = "已复制 AI 结果".into();
+                }
+            }
+            Confirm(id) => {
+                self.outputs.confirm = id;
+                return;
+            }
+            Delete(id) => {
+                if self.outputs.confirm == Some(id)
+                    && let Some(r) = item(id)
+                {
+                    let req = self.db.delete_result(r.owner.clone(), id);
+                    cx.spawn(async move |this, cx| {
+                        let result = req.await;
+                        let _ = this.update(cx, |this, cx| {
+                            if matches!(result, Ok(Ok(()))) {
+                                this.outputs.invalidate();
+                                this.status = "已删除本机结果，保留原邮件和对话".into();
+                            } else {
+                                this.status = "删除失败，请刷新重试".into();
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+            }
+            Source(id, i) => {
+                if let Some(r) = item(id)
+                    && let Some(key) = r.sources.get(i)
+                    && let Some(index) = self
+                        .mails
+                        .iter()
+                        .position(|m| m.owner == r.owner && m.id == *key)
+                {
+                    self.view_original(index, w, cx);
+                }
+            }
+        }
+        self.outputs.confirm = None;
+    }
+    pub(super) fn report_nav(&self, compact: bool, cx: &Context<Self>) -> impl IntoElement {
+        h_flex()
+            .id("reports-nav")
+            .h(px(32.))
+            .flex_shrink_0()
+            .px_3()
+            .gap_3()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .accessibility_id("智能报告")
+            .text_color(rgb(if self.outputs.library { TEXT } else { SUB }))
+            .when(self.outputs.library, |e| e.bg(rgb(SELECTED)))
+            .when(!self.outputs.library, |e| e.hover(|e| e.bg(rgb(HOVER))))
+            .on_click(cx.listener(|this, _, w, cx| this.act(act(OutputOp::Library), w, cx)))
+            .child(icon(G::FileText, 16.))
+            .when(!compact, |e| e.child("智能报告"))
+            .when(compact, |e| {
+                e.tooltip(|w, cx| tooltip::Tooltip::new("智能报告").build(w, cx))
+            })
+    }
+    fn output_chip(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        op: OutputOp,
+        active: bool,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .small()
+            .ghost()
+            .label(label)
+            .accessibility_label(label)
+            .when(active, |b| b.primary())
+            .on_click(cx.listener(move |this, _, w, cx| this.act(act(op), w, cx)))
+    }
+    fn result_body(&self, item: &Artifact, cx: &Context<Self>) -> Div {
+        let id = item.id;
+        let info = format!(
+            "{} · {}{}",
+            date(item.created, true),
+            item.origin.map(|v| v.label()).unwrap_or("历史归档"),
+            if item.model.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", item.model)
+            }
+        );
+        let mut box_ = v_flex().w_full().min_w_0().gap_2().flex_shrink_0().child(
+            h_flex()
+                .gap_1()
+                .child(text(info, 12., DIM).min_w_0().flex_1().truncate())
+                .child(self.tool(
+                    ("copy-result", id.as_u128() as usize),
+                    G::Copy,
+                    "复制结果",
+                    act(OutputOp::Copy(id)),
+                    cx,
+                ))
+                .child(self.tool(
+                    ("remove-result", id.as_u128() as usize),
+                    G::Trash,
+                    "删除结果",
+                    act(OutputOp::Confirm(Some(id))),
+                    cx,
+                )),
+        );
+        if self.outputs.confirm == Some(id) {
+            box_ = box_.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(text("永久删除此结果？保留原信和对话。", 12., SUB))
+                    .child(self.button(
+                        "cancel-remove-output",
+                        G::X,
+                        "取消",
+                        act(OutputOp::Confirm(None)),
+                        cx,
+                    ))
+                    .child(
+                        self.button(
+                            "confirm-remove-output",
+                            G::Trash,
+                            "确认删除",
+                            act(OutputOp::Delete(id)),
+                            cx,
+                        )
+                        .outline(),
+                    ),
+            );
+        }
+        box_.child(answer::view(
+            id,
+            0,
+            &item.body,
+            answer::prepare(&item.body).as_ref(),
+        ))
+    }
+    pub(super) fn analysis_panel(&self, cx: &Context<Self>) -> Option<Div> {
+        let state = &self.outputs;
+        if state.library || self.selected_mail().is_none() {
+            return None;
+        }
+        if state.error {
+            return Some(hint_box("暂时无法读取邮件分析，请重新打开邮件。"));
+        }
+        let summary = state.current(Kind::Summary);
+        let translation = state.current(Kind::Translation);
+        if summary.is_none() && translation.is_none() {
+            return None;
+        }
+        let mut panel = surface().px_3().py_2().gap_2().flex_shrink_0().min_w_0();
+        if let Some(r) = summary {
+            panel = panel.child(
+                h_flex()
+                    .gap_2()
+                    .child(icon(G::Sparkles, 15.).text_color(rgb(ACCENT)))
+                    .child(text("AI 摘要", 13., TEXT).font_weight(FontWeight::SEMIBOLD))
+                    .child(spacer())
+                    .child(self.tool(
+                        "summary-expand",
+                        if state.collapsed {
+                            G::ChevronDown
+                        } else {
+                            G::ChevronUp
+                        },
+                        "展开或收起摘要",
+                        act(OutputOp::Collapse),
+                        cx,
+                    )),
+            );
+            if !state.collapsed {
+                panel = panel
+                    .child(self.result_body(r, cx))
+                    .child(self.versions(r, cx));
+            }
+        }
+        if let Some(r) = translation {
+            let mut tabs = h_flex()
+                .gap_1()
+                .flex_wrap()
+                .child(icon(G::Languages, 16.).text_color(rgb(ACCENT)));
+            for (id, label, mode) in [
+                ("original", "原文", Mode::Original),
+                ("translation", "译文与摘要", Mode::Translation),
+                ("both", "双语对照", Mode::Both),
+            ] {
+                tabs = tabs.child(self.output_chip(
+                    id,
+                    label,
+                    OutputOp::Mode(mode),
+                    state.mode == mode,
+                    cx,
+                ));
+            }
+            panel = panel.child(tabs);
+            if state.mode != Mode::Original {
+                panel = panel
+                    .child(self.result_body(r, cx))
+                    .child(self.versions(r, cx));
+            }
+        }
+        Some(panel)
+    }
+    fn versions(&self, r: &Artifact, cx: &Context<Self>) -> Div {
+        let same = self
+            .outputs
+            .rows
+            .iter()
+            .filter(|m| m.kind == r.kind)
+            .collect::<Vec<_>>();
+        let mut row = h_flex().gap_1();
+        if same.len() > 1 {
+            let pos = same.iter().position(|m| m.id == r.id).unwrap_or(0);
+            let id = (r.kind as usize) * 2;
+            row = row
+                .child(
+                    self.tool(
+                        ("version", id),
+                        G::ChevronLeft,
+                        "更新版本",
+                        act(OutputOp::Open(same[pos.saturating_sub(1)].id)),
+                        cx,
+                    )
+                    .disabled(pos == 0),
+                )
+                .child(text(
+                    format!("第 {} / {} 版", same.len() - pos, same.len()),
+                    12.,
+                    DIM,
+                ))
+                .child(
+                    self.tool(
+                        ("version", id + 1),
+                        G::ChevronRight,
+                        "更早版本",
+                        act(OutputOp::Open(same[(pos + 1).min(same.len() - 1)].id)),
+                        cx,
+                    )
+                    .disabled(pos + 1 == same.len()),
+                );
+        }
+        row
+    }
+    pub(super) fn report_library(&self, cx: &Context<Self>) -> Div {
+        let s = &self.outputs;
+        let mut top = h_flex()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .flex_wrap()
+            .border_b_1()
+            .border_color(rgb(EDGE))
+            .flex_shrink_0();
+        let selected = s
+            .rows
+            .iter()
+            .find(|r| Some(r.id) == s.selected && self.accessible(r));
+        if selected.is_some() {
+            top = top.child(self.tool(
+                "report-back",
+                G::ChevronLeft,
+                "返回报告列表",
+                act(OutputOp::Back),
+                cx,
+            ));
+        }
+        top = top
+            .child(heading("智能报告"))
+            .child(spacer())
+            .child(
+                self.button(
+                    "reports-generate",
+                    G::Sparkles,
+                    "生成报告",
+                    A::Ai(Op::Toolbox),
+                    cx,
+                )
+                .outline(),
+            )
+            .child(self.button(
+                "reports-timing",
+                G::Clock,
+                "定时设置",
+                A::Ai(Op::ReportSettings),
+                cx,
+            ))
+            .child(self.tool(
+                "refresh-reports",
+                G::RefreshCw,
+                "刷新报告",
+                act(OutputOp::Refresh),
+                cx,
+            ));
+        let mut content = v_flex()
+            .w_full()
+            .max_w(px(920.))
+            .min_w_0()
+            .gap_3()
+            .p_4()
+            .flex_shrink_0();
+        if let Some(r) = selected {
+            content = content
+                .child(heading(&r.title))
+                .child(text(mailbox(r), 13., SUB))
+                .child(line())
+                .child(self.result_body(r, cx))
+                .child(line())
+                .child(heading("来源邮件"));
+            if r.sources.is_empty() {
+                content = content.child(text("历史报告未记录来源邮件明细。", 13., DIM));
+            }
+            for (i, key) in r.sources.iter().enumerate() {
+                let source = self
+                    .mails
+                    .iter()
+                    .find(|m| m.owner == r.owner && m.id == *key);
+                content = content.child(
+                    h_flex()
+                        .gap_2()
+                        .child(icon(G::Mail, 14.))
+                        .child(
+                            text(
+                                source
+                                    .map(|m| m.title())
+                                    .unwrap_or("本机暂无此邮件")
+                                    .to_owned(),
+                                13.,
+                                SUB,
+                            )
+                            .truncate()
+                            .flex_1()
+                            .min_w_0(),
+                        )
+                        .child(
+                            self.button(
+                                ("report-mail", i),
+                                G::ChevronRight,
+                                "查看原信",
+                                act(OutputOp::Source(r.id, i)),
+                                cx,
+                            )
+                            .disabled(source.is_none() || self.busy),
+                        ),
+                );
+            }
+        } else {
+            let mut tabs = h_flex().gap_1().flex_wrap();
+            for (id, label, kind) in [
+                ("all", "全部", None),
+                ("day", "日报", Some(Kind::Daily)),
+                ("week", "周报", Some(Kind::Weekly)),
+            ] {
+                tabs = tabs.child(self.output_chip(
+                    id,
+                    label,
+                    OutputOp::Filter(kind),
+                    s.kind == kind,
+                    cx,
+                ));
+            }
+            tabs = tabs.child(spacer());
+            for (id, label, days) in [
+                ("ever", "全部时间", 0),
+                ("7d", "近 7 天", 7),
+                ("30d", "近 30 天", 30),
+            ] {
+                tabs = tabs.child(self.output_chip(
+                    id,
+                    label,
+                    OutputOp::Days(days),
+                    s.days == days,
+                    cx,
+                ));
+            }
+            content = content.child(tabs);
+            let mut count = 0usize;
+            let since = Local::now().timestamp() - s.days * 86400;
+            for r in &s.rows {
+                if !self.accessible(r)
+                    || s.kind.is_some_and(|k| r.kind != k)
+                    || (s.days != 0 && r.created < since)
+                    || (!self.query.is_empty()
+                        && ![r.title.as_str(), r.body.as_str(), mailbox(r).as_str()]
+                            .iter()
+                            .any(|t| t.to_lowercase().contains(&self.query)))
+                {
+                    continue;
+                }
+                count += 1;
+                let id = r.id;
+                content = content.child(
+                    surface()
+                        .p_3()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(icon(G::FileText, 16.).text_color(rgb(ACCENT)))
+                                .child(
+                                    text(r.title.clone(), 14., TEXT)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .min_w_0()
+                                        .flex_1()
+                                        .truncate(),
+                                )
+                                .child(
+                                    self.button(
+                                        ("read-report", count),
+                                        G::ChevronRight,
+                                        "查看报告",
+                                        act(OutputOp::Open(id)),
+                                        cx,
+                                    )
+                                    .outline(),
+                                ),
+                        )
+                        .child(text(
+                            format!(
+                                "{} · {} · {}",
+                                mailbox(r),
+                                date(r.created, true),
+                                r.origin.map(|o| o.label()).unwrap_or("历史归档")
+                            ),
+                            12.,
+                            DIM,
+                        ))
+                        .child(
+                            text(s.previews.get(&r.id).cloned().unwrap_or_default(), 13., SUB)
+                                .truncate(),
+                        ),
+                );
+            }
+            if count == 0 {
+                content=content.child(hint_box(if s.loading{"正在加载报告…"}else if s.error{"报告读取失败，请刷新重试。"}else{"当前筛选范围内暂无报告。可在 「生成报告」中选择日报或周报，或在「定时设置」中启用自动生成。"}));
+            }
+        }
+        v_flex().flex_1().min_w_0().h_full().child(top).child(
+            v_flex()
+                .id(if selected.is_some() {
+                    "report-detail"
+                } else {
+                    "report-list"
+                })
+                .items_center()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content),
+        )
+    }
+}
+fn mailbox(item: &Artifact) -> String {
+    item.owner
+        .rsplit_once('|')
+        .map_or(item.owner.as_str(), |(email, _)| email)
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Outputs, report_preview};
+    #[test]
+    fn previews_do_not_show_markup_or_link_targets() {
+        assert_eq!(
+            report_preview("\n## **项目** [进展](https://example.invalid)"),
+            "项目 进展"
+        );
+    }
+    #[test]
+    fn background_work_is_scoped_to_the_current_result_view() {
+        let key = ("a".into(), "1".into());
+        let mut state = Outputs {
+            query: Some(Some(key.clone())),
+            ..Default::default()
+        };
+        state.changed(None);
+        state.changed(Some(("b".into(), "1".into())));
+        assert!(!state.dirty);
+        state.changed(Some(key));
+        assert!(state.dirty);
+    }
+}

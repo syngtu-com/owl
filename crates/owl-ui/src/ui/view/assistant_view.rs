@@ -1,5 +1,5 @@
 use super::*;
-mod answer;
+pub(super) mod answer;
 use crate::{
     ai::{Kind, PRESETS, Totals},
     ui::assistant::{Form, KeyForm, Tab},
@@ -682,7 +682,7 @@ impl Owl {
         use owl_app::automation::ReportType;
         let mut body=v_flex().id("toolbox").overflow_y_scroll().flex_1().min_h_0().p_4().gap_3()
             .child(h_flex().gap_2().child(heading("即时报告")).child(spacer())
-                .child(self.button("tool-archive",G::Archive,"查看归档",A::Ai(Op::Archives),cx).outline().disabled(self.busy || self.editor.is_some())))
+                .child(self.button("tool-reports",G::FileText,"智能报告",A::Ai(Op::Reports),cx).outline().disabled(self.busy || self.editor.is_some())))
             .child(text("按当前视图和报告规则共同选中的邮箱分别生成。每份最多向当前模型发送 50 封邮件的时间、联系人、主题和正文片段，共 3,000 字以内，可能产生费用。仅运行本次，不改变定时设置。",12.,SUB));
         if self.ai.settings.current().is_none() {
             body = body.child(
@@ -1257,6 +1257,17 @@ impl Owl {
                     )
                     .when(!multiple, |e| {
                         e.child(
+                            self.button(
+                                "translate-mail",
+                                G::Languages,
+                                "翻译邮件",
+                                A::Ai(Op::Ask(Kind::TranslateMail)),
+                                cx,
+                            )
+                            .outline()
+                            .disabled(waiting),
+                        )
+                        .child(
                             self.button(
                                 "tasks",
                                 G::Check,

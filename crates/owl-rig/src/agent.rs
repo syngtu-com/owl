@@ -429,6 +429,7 @@ mod tests {
 
         for (kind, content) in [
             (Kind::Summary, "摘要"),
+            (Kind::TranslateMail, "译文"),
             (Kind::Reply, "回复"),
             (Kind::Chat, "对话"),
             (Kind::Tasks, r#"{"tasks":[]}"#),

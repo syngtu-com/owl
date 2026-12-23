@@ -159,11 +159,13 @@ fn defaults_off_then_translation_invoice_meeting_star_and_draft_survive_restart(
     assert_eq!(archived.folder, Folder::Archive);
     assert_eq!(archived.files.len(), 1);
     assert_eq!(archived.files[0].id, m.files[0].id);
-    assert!(
-        mails
-            .iter()
-            .any(|x| x.body == "摘要和译文" && x.folder == Folder::Archive)
-    );
+    assert!(!mails.iter().any(|x| x.body == "摘要和译文"));
+    let output = db
+        .results(Some((m.owner.clone(), m.id.clone())))
+        .blocking_recv()??;
+    assert_eq!(output.len(), 1);
+    assert_eq!(output[0].body, "摘要和译文");
+    assert!(output[0].matches(&m));
     assert!(
         mails
             .iter()
@@ -317,13 +319,18 @@ fn reports_respect_local_windows_received_sent_replies_and_account_scope() -> Re
     );
     assert!(!calls[0].1.contains("answered") && !calls[0].1.contains("outgoing"));
     assert!(calls[1].1.contains("answered") && calls[1].1.contains("outgoing"));
-    assert_eq!(
-        db.activate(profiles, vec![])
+    assert!(
+        !db.activate(profiles, vec![])
             .blocking_recv()??
             .iter()
-            .filter(|x| x.folder == Folder::Archive)
-            .count(),
-        2
+            .any(|x| x.folder == Folder::Archive)
+    );
+    let reports = db.results(None).blocking_recv()??;
+    assert_eq!(reports.len(), 2);
+    assert!(
+        reports
+            .iter()
+            .all(|r| r.owner == a.key() && !r.sources.is_empty() && r.kind.report())
     );
     Ok(())
 }

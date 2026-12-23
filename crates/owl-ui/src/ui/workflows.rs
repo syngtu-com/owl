@@ -7,6 +7,9 @@ impl Owl {
     pub(super) fn workflow_product(&mut self, source: &Mail, action: Step, product: Product) {
         match product {
             Product::Empty => {}
+            Product::Result(item) => self
+                .outputs
+                .changed((!item.kind.report()).then(|| crate::store::chats::mail_ref(source))),
             Product::Reminder(task) => self.planner.data.apply(crate::todo::Change {
                 put: vec![*task],
                 ..Default::default()
@@ -169,7 +172,7 @@ impl Owl {
                                     Event::Produced(m, action, product) if valid => {
                                         generated += 1;
                                         this.workflow_product(m, action, product);
-                                        this.status = "邮件报告已保存到归档".into();
+                                        this.status = "已保存到智能报告".into();
                                     }
                                     _ => {}
                                 }
@@ -195,15 +198,15 @@ impl Owl {
                 if manual {
                     let skipped = accounts.len().saturating_sub(generated + failures);
                     this.ai.report_message = if this.ai.epoch != epoch {
-                        format!("设置已变更，已停止。已归档 {generated} 份。")
+                        format!("设置已变更，已停止。已保存 {generated} 份。")
                     } else if failures > 0 {
-                        format!("已归档 {generated} 份，{failures} 个邮箱失败 · {last_error}")
+                        format!("已保存 {generated} 份，{failures} 个邮箱失败 · {last_error}")
                     } else if pending > 0 {
-                        format!("已归档 {generated} 份，{pending} 份等待审批。")
+                        format!("已保存 {generated} 份，{pending} 份等待审批。")
                     } else if generated == 0 {
                         "当前时段没有匹配的邮件，未生成报告。".into()
                     } else {
-                        format!("已归档 {generated} 份报告，跳过 {skipped} 个邮箱。")
+                        format!("已保存 {generated} 份报告，跳过 {skipped} 个邮箱。")
                     };
                     this.status = this.ai.report_message.clone();
                 }

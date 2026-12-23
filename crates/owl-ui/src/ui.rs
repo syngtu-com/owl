@@ -206,6 +206,7 @@ struct Login {
 #[derive(Clone, Copy)]
 enum Action {
     Sidebar,
+    Output(view::OutputOp),
     Ai(Op),
     Task(T),
     Spam,
@@ -267,6 +268,7 @@ pub struct Owl {
     assistant: owl_app::assistant::AssistantService,
     ai: Assistant,
     planner: Planner,
+    outputs: view::Outputs,
     db: Store,
     runtime: Arc<Runtime>,
     profiles: Profiles,
@@ -326,11 +328,15 @@ impl Owl {
             runtime,
             assistant,
         } = app;
-        let search = field("搜索邮件或待办…", "", w, cx);
+        let search = field("搜索邮件、报告或待办…", "", w, cx);
         cx.subscribe(&search, |this, state, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
                 this.query = state.read(cx).value().trim().to_lowercase();
-                this.first();
+                if this.outputs.library {
+                    this.outputs.search_changed();
+                } else {
+                    this.first();
+                }
                 cx.notify()
             }
         })
@@ -361,6 +367,7 @@ impl Owl {
             product,
             assistant,
             ai: ai.unwrap_or_default(),
+            outputs: Default::default(),
             planner: Planner {
                 data: planner.unwrap_or_default(),
                 ..Default::default()
@@ -1038,7 +1045,13 @@ impl Owl {
             }
             Ai(op) => self.ai_action(op, w, cx),
             Sidebar => self.toggle_sidebar(w, cx),
+            Output(op) => self.output_action(op, w, cx),
             Folder(f) => {
+                if self.outputs.library {
+                    self.query.clear();
+                    self.search.update(cx, |s, cx| s.set_value("", w, cx));
+                }
+                self.outputs.library = false;
                 self.planner.visible = false;
                 self.planner.mail_board = false;
                 self.folder = f;

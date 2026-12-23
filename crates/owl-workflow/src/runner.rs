@@ -325,12 +325,17 @@ impl<D: Dispatcher> Runner<'_, D> {
                 let Some(answer) = self.model(m, Kind::Translate, None, emit).await? else {
                     return Ok(None);
                 };
-                tools::archive(
-                    &m.owner,
-                    format!("译文与摘要 · {}", m.title()),
+                let mut item = owl_storage::results::Artifact::new(
+                    owl_storage::results::Kind::Translation,
+                    m,
                     answer,
-                    vec![],
-                )
+                    self.source,
+                    self.settings
+                        .current()
+                        .ok_or_else(|| anyhow::anyhow!("模型配置已失效"))?,
+                );
+                item.run = Some(self.run.to_owned());
+                return Ok(Some(Product::Result(Box::new(item))));
             }
             Action::Client => {
                 let Some(answer) = self.model(m, Kind::ClientReply, None, emit).await? else {

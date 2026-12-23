@@ -1,11 +1,25 @@
 //! 全局能力、规则开关和邮箱范围分别存储。进入任务队列和模型前解析出有效权限。
 use super::{Access, Automation, Capability, Decision, Kind, Permissions, RuleId, Settings};
 impl Kind {
+    // A conversation may still summarize when local persistence is forbidden.
+    pub fn assistant_needs(self, count: usize, access: &Access) -> &'static [Capability] {
+        use Capability::*;
+        if count == 0 {
+            &[]
+        } else if count == 1
+            && matches!(self, Self::Summary | Self::TranslateMail)
+            && access.check(&[Archive]) != Decision::Deny
+        {
+            &[MailRead, Read, Archive]
+        } else {
+            self.conversation_needs()
+        }
+    }
     pub fn conversation_needs(self) -> &'static [Capability] {
         use Capability::*;
         match self {
             Self::Reply => &[MailRead, Read, Reply],
-            Self::Chat | Self::Tasks | Self::Summary => &[MailRead, Read],
+            Self::Chat | Self::Tasks | Self::Summary | Self::TranslateMail => &[MailRead, Read],
             _ => &[],
         }
     }
@@ -209,6 +223,23 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn single_message_saving_respects_the_separate_write_decision() {
+        use Capability::*;
+        let mut access = Access::default();
+        for decision in [Decision::Deny, Decision::Ask, Decision::Allow] {
+            access.set(Archive, decision);
+            for k in [Kind::Summary, Kind::TranslateMail] {
+                assert_eq!(
+                    k.assistant_needs(1, &access).contains(&Archive),
+                    decision != Decision::Deny
+                );
+                assert_eq!(k.assistant_needs(2, &access), &[MailRead, Read]);
+            }
+            assert_eq!(Kind::Chat.assistant_needs(1, &access), &[MailRead, Read]);
+            assert!(Kind::Chat.assistant_needs(0, &access).is_empty());
+        }
+    }
     #[test]
     fn legacy_rules_migrate_without_turning_on_conversation_access() {
         let mut s = Settings::decode(

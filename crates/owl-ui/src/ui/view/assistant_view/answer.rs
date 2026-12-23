@@ -16,7 +16,7 @@ fn placeholder(alt: &str) -> String {
     text
 }
 
-pub(super) fn prepare(source: &str) -> Option<SharedString> {
+pub(in crate::ui) fn prepare(source: &str) -> Option<SharedString> {
     let mut normalized = String::new();
     let input =
         if !source.contains("```") && !source.contains("~~~") && source.contains(['•', '–', '—'])
@@ -67,7 +67,7 @@ pub(super) fn prepare(source: &str) -> Option<SharedString> {
     })?
 }
 
-pub(super) fn view(
+pub(in crate::ui) fn view(
     id: uuid::Uuid,
     index: usize,
     source: &str,

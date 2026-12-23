@@ -21,6 +21,11 @@ pub struct Usage {
     pub orphans: u64,
     pub chat_bytes: u64,
     pub chats: u64,
+    pub analyses: u64,
+    pub analysis_bytes: u64,
+    pub reports: u64,
+    pub report_bytes: u64,
+    pub result_seq: i64,
     pub call_bytes: u64,
     pub calls: u64,
     pub task_bytes: u64,
@@ -76,6 +81,14 @@ pub(super) fn measure(db: &Connection, loc: &Location, journal: &mut Journal) ->
     // dbstat 只读取指定表的记录负载，不把索引页、空页或共享结构分摊给各类内容。
     let mut query = db.prepare("SELECT coalesce(sum(payload),0) FROM dbstat WHERE name=?")?;
     let mut payload = |table: &str| query.query_row([table], |r| number(r, 0));
+    let result_size = |report: bool| {
+        db.query_row("SELECT count(*),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM ai_results WHERE (mail_id IS NULL)=?",[report],|r|Ok((number(r,0)?,number(r,1)?)))
+    };
+    let (analyses, analysis_bytes) = result_size(false)?;
+    let (reports, report_bytes) = result_size(true)?;
+    let result_seq = db.query_row("SELECT coalesce(max(seq),0) FROM ai_results", [], |r| {
+        r.get(0)
+    })?;
     let chat_bytes = payload("ai_chats")? + payload("ai_turns")?;
     let chats = db.query_row("SELECT count(*) FROM ai_chats", [], |r| number(r, 0))?;
     let (calls, call_bytes) = db.query_row(
@@ -118,6 +131,8 @@ pub(super) fn measure(db: &Connection, loc: &Location, journal: &mut Journal) ->
             message_bytes
                 + image_bytes
                 + attachment_bytes
+                + analysis_bytes
+                + report_bytes
                 + chat_bytes
                 + call_bytes
                 + task_bytes
@@ -143,6 +158,11 @@ pub(super) fn measure(db: &Connection, loc: &Location, journal: &mut Journal) ->
         orphan_bytes,
         chat_bytes,
         chats,
+        analyses,
+        analysis_bytes,
+        reports,
+        report_bytes,
+        result_seq,
         call_bytes,
         calls,
         task_bytes,

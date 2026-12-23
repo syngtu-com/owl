@@ -151,7 +151,10 @@ async fn call(mut request: Input, override_key: Option<String>) -> Outcome {
         let mut api = Api::new(&request.config, override_key).await?;
         api.meter = request.meter.take();
         let k = request.kind;
-        let answer = if matches!(k, Kind::Chat | Kind::Reply | Kind::Summary | Kind::Tasks) {
+        let answer = if matches!(
+            k,
+            Kind::Chat | Kind::Reply | Kind::Summary | Kind::TranslateMail | Kind::Tasks
+        ) {
             agent::run(api, &mut request, &mut logs).await?
         } else {
             logs.push(request.log.clone());

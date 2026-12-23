@@ -197,6 +197,7 @@ impl Owl {
     pub(super) fn selected_mail(&self) -> Option<&Mail> {
         // 写信和看板没有可见的阅读区，不把上次选中的邮件附给新会话。
         if self.editor.is_some()
+            || self.outputs.library
             || self.planner.visible
             || self.planner.mail_board
             || self.page.is_some()
