@@ -2,6 +2,7 @@
 use super::*;
 mod flow;
 pub(super) mod kit;
+mod prose;
 use flow::{Flow, Surface};
 use model::reading::ImageSource;
 use model::reading::{Align, Block, Body, Family, Node, Run, Style as LayoutStyle, Width};
@@ -281,6 +282,16 @@ fn render_nodes(
     let mut rest = nodes;
     while let Some((first, tail)) = rest.split_first() {
         if mode == Flow::Normal
+            && resources.reader.is_some()
+            && let Some((skip, gap)) = prose::spacing(rest, rest.len() == nodes.len())
+        {
+            if gap > 0. {
+                parent = parent.child(div().flex_shrink_0().h(px(gap)));
+            }
+            rest = &rest[skip..];
+            continue;
+        }
+        if mode == Flow::Normal
             && let Surface::Mail(width) = surface
             && let Some((len, flow)) = flow::band(rest, style, width)
         {
@@ -407,8 +418,15 @@ fn render_nodes(
                     if *kind == Block::Section && layout.is_none() && flow::masthead(children) {
                         container = container.border_b_1().border_color(rgb(0xe6e7ea));
                     }
-                    let [_, r, _, l] = format.padding;
-                    width -= f32::from(r) + f32::from(l);
+                    if resources.reader.is_some()
+                        && let Some(pad) = prose::inset(*kind, format, width)
+                    {
+                        container = container.px(px(pad));
+                        width -= 2. * pad;
+                    } else {
+                        let [_, r, _, l] = format.padding;
+                        width -= f32::from(r) + f32::from(l);
+                    }
                     if *kind == Block::Section
                         && format.background.is_some()
                         && format.padding == [0; 4]
@@ -423,6 +441,40 @@ fn render_nodes(
                 }
                 if matches!(kind, Block::Paragraph | Block::ListItem(_)) && children.is_empty() {
                     container = container.min_h(px(22.));
+                }
+                if *kind == Block::List
+                    && resources.reader.is_some()
+                    && format.padding == [0; 4]
+                    && format
+                        .layout
+                        .as_deref()
+                        .is_none_or(|l| l.padding_percent[3] == 0)
+                {
+                    container = container.pl(px(0.));
+                }
+                if mode == Flow::List
+                    && *kind == Block::Paragraph
+                    && let Some(reader) = resources.reader.as_mut()
+                    && let Some((mark, body, remaining, indent)) =
+                        prose::item(children, format, nodes.len(), reader)
+                {
+                    let inner = match nested {
+                        Surface::Mail(w) => Surface::Mail((w - indent).max(1.)),
+                        other => other,
+                    };
+                    let content =
+                        render_nodes(remaining, format, resources, body, inner, Flow::Normal);
+                    parent = parent.child(
+                        container.child(
+                            h_flex()
+                                .items_start()
+                                .w_full()
+                                .min_w_0()
+                                .child(mark)
+                                .child(content),
+                        ),
+                    );
+                    continue;
                 }
                 if let Block::ListItem(n) = kind {
                     let mark = if *n == 0 {
@@ -474,10 +526,10 @@ fn render_nodes(
                     resources,
                     container,
                     nested,
-                    if *kind == Block::Row {
-                        Flow::Table
-                    } else {
-                        Flow::Normal
+                    match kind {
+                        Block::Row => Flow::Table,
+                        Block::List if resources.reader.is_some() => Flow::List,
+                        _ => Flow::Normal,
                     },
                 )
             }

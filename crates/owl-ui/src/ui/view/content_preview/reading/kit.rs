@@ -41,7 +41,8 @@ impl Paragraph {
         let tags = [
             (font.bold, "b"),
             (font.italic, "i"),
-            (font.underline, "u"),
+            // TextView 已为链接绘制细下划线，避免叠加普通文字的下划线。
+            (font.underline && anchor.is_none() && href.is_none(), "u"),
             (font.strike, "s"),
         ];
         for (_, tag) in tags.iter().filter(|t| t.0) {
@@ -141,9 +142,16 @@ impl Reader {
     }
 
     pub(super) fn line(&mut self, runs: &[Run], style: &LayoutStyle) -> Div {
+        self.line_after(runs, style, 0)
+    }
+
+    pub(super) fn line_after(&mut self, runs: &[Run], style: &LayoutStyle, prefix: usize) -> Div {
         let mut p = Paragraph::default();
-        for r in runs {
-            p.append(&r.text, r.font, r.anchor, r.href.as_deref());
+        for (i, r) in runs.iter().enumerate() {
+            let value = if i == 0 { &r.text[prefix..] } else { &r.text };
+            if !value.is_empty() {
+                p.append(value, r.font, r.anchor, r.href.as_deref());
+            }
         }
         let font = runs
             .iter()
@@ -166,11 +174,7 @@ impl Reader {
         let key = self.key.clone();
         let owner = self.owner.clone();
         let size = font.size.clamp(10, 42) as f32;
-        let height = if style.line_height == 0 {
-            size * 1.5
-        } else {
-            (style.line_height as f32).clamp(size * 1.12, 80.)
-        };
+        let height = prose::line_height(size, style);
         let color = link_color.unwrap_or(if dark { 0x78bdff } else { 0x1266d6 });
         let id = SharedString::from(format!(
             "mail-{:?}",
@@ -365,6 +369,19 @@ impl Owl {
 #[cfg(test)]
 mod tests {
     use super::{Body, Font, Link, Node, Paragraph, Run, Sources, Target, original};
+    #[test]
+    fn links_use_kit_decoration_without_changing_the_verification_label() {
+        let mut p = Paragraph::default();
+        let font = Font {
+            underline: true,
+            ..Default::default()
+        };
+        p.append("正文", font, None, None);
+        p.append("查看详情", font, Some(3), None);
+        assert_eq!(p.html, r#"<u>正文</u><a href="0">查看详情</a>"#);
+        assert!(matches!(&p.targets[0], Target::Original(3, label) if label == "查看详情"));
+    }
+
     #[test]
     fn hidden_links_require_matching_label_and_slot() {
         let mut src = Sources::default();

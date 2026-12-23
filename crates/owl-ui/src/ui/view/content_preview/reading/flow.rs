@@ -11,6 +11,7 @@ pub(super) enum Surface {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Flow {
     Normal,
+    List,
     Table,
     Columns,
     Stacked,
