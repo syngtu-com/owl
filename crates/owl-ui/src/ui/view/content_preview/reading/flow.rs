@@ -50,6 +50,7 @@ pub(super) fn band(nodes: &[Node], style: &LayoutStyle, available: f32) -> Optio
         }
     }
     let mut total = 0;
+    let mut fixed_width = 0.;
     let mut count = 0;
     let mut inline = true;
     let mut legacy = true;
@@ -70,6 +71,9 @@ pub(super) fn band(nodes: &[Node], style: &LayoutStyle, available: f32) -> Optio
         if total + percent > 100 {
             break;
         }
+        if let Some(Width::Px(w)) = s.width {
+            fixed_width += f32::from(w).min(extent(l.and_then(|l| l.max_width), available));
+        }
         inline &= explicit;
         legacy &= percent > 0;
         total += percent;
@@ -78,7 +82,11 @@ pub(super) fn band(nodes: &[Node], style: &LayoutStyle, available: f32) -> Optio
     if count < 2 || !(inline || legacy && total >= 85 && nodes[..count].iter().any(has_image)) {
         return None;
     }
-    let stacked = available < 460. && (total > 0 || count <= 2);
+    // 混合百分比、固定宽度和间距时，保留容器可容纳的并排布局。
+    let gap = f32::from(layout.map_or(0, |l| l.gap)) * (count - 1) as f32;
+    let stacked = (available < 460. && (total > 0 || count <= 2))
+        || (fixed_width > 0.
+            && fixed_width + gap + available * f32::from(total) / 100. > available);
     Some((
         count,
         if stacked {
@@ -139,43 +147,44 @@ pub(super) fn navigation(runs: &[Run], s: &LayoutStyle, reader: &mut kit::Reader
     Some(row)
 }
 
-/// 原信模式保留模板的声明宽度，横向滚动仅发生在正文内。
-pub(super) fn page_width(nodes: &[Node], available: f32, original: bool) -> f32 {
-    fn declared(nodes: &[Node]) -> u16 {
-        nodes
-            .iter()
-            .filter_map(|node| {
-                let Node::Group(_, s, children) = node else {
-                    return None;
-                };
-                let fixed = match (s.width, s.layout.as_deref().and_then(|l| l.max_width)) {
-                    (Some(Width::Px(n)), Some(Width::Px(max))) => n.min(max),
-                    (Some(Width::Px(n)), _) | (_, Some(Width::Px(n))) => n,
-                    _ => 0,
-                };
-                Some(fixed.max(declared(children)))
+/// 只沿单一外层容器寻找模板宽度。内嵌表格、签名和并排栏的尺寸不能决定整封邮件的宽度。
+fn outer_width(mut nodes: &[Node]) -> Option<u16> {
+    while let [Node::Group(Block::Section | Block::Table, style, children)] = nodes {
+        let layout = style.layout.as_deref();
+        let fixed = [style.width, layout.and_then(|l| l.max_width)]
+            .into_iter()
+            .filter_map(|w| match w {
+                Some(Width::Px(n)) => Some(n),
+                _ => None,
             })
-            .max()
-            .unwrap_or(0)
+            .min();
+        if fixed.is_some() {
+            return fixed;
+        }
+        if matches!(style.width, Some(Width::Percent(0..=99)))
+            || style.padding != [0; 4]
+            || layout.is_some_and(|l| l.padding_percent != [0; 4] || l.margin != [0; 4])
+        {
+            break;
+        }
+        nodes = children;
     }
-    let fit = available.clamp(1., 1200.);
-    if !original {
-        return fit;
-    }
-    let n = declared(nodes);
-    let desired = if n >= 460 {
-        f32::from(n)
-    } else if template(nodes) {
-        1000.
-    } else {
-        700.
-    };
-    desired.clamp(fit.min(700.), 1600.)
+    None
+}
+
+/// 返回实际纸面宽度和是否沿用模板自身留白。窄栏重排正文，字号不随宽度缩小。
+pub(super) fn page_layout(nodes: &[Node], available: f32) -> (f32, bool) {
+    let declared = outer_width(nodes).filter(|n| *n >= 320);
+    let limit = declared.map_or(1200., |n| f32::from(n.min(1600)));
+    (
+        available.clamp(1., limit),
+        declared.is_some() || template(nodes),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Block, Flow, ImageSource, LayoutStyle, Node, Width, band, page_width};
+    use super::{Block, Flow, ImageSource, LayoutStyle, Node, Width, band, page_layout};
 
     fn image() -> Node {
         Node::Image {
@@ -225,18 +234,55 @@ mod tests {
             None
         );
     }
-    #[test]
-    fn native_layout_respects_template_width_and_bounds() {
-        let doc = vec![Node::Group(
+    fn fixed(w: u16, children: Vec<Node>) -> Node {
+        Node::Group(
             Block::Section,
             LayoutStyle {
-                width: Some(Width::Px(1200)),
+                width: Some(Width::Px(w)),
                 ..Default::default()
             },
-            vec![],
-        )];
-        assert_eq!(page_width(&doc, 390., false), 390.);
-        assert_eq!(page_width(&doc, 390., true), 1200.);
-        assert_eq!(page_width(&doc, 1440., false), 1200.);
+            children,
+        )
+    }
+
+    #[test]
+    fn fixed_columns_reflow_when_gap_no_longer_fits() {
+        let mut style = LayoutStyle::default();
+        style.layout_mut().horizontal = true;
+        style.layout_mut().gap = 16;
+        let nodes = [fixed(300, vec![]), fixed(300, vec![])];
+        assert_eq!(band(&nodes, &style, 616.), Some((2, Flow::Columns)));
+        assert_eq!(band(&nodes, &style, 610.), Some((2, Flow::Stacked)));
+        assert_eq!(band(&nodes, &style, 390.), Some((2, Flow::Stacked)));
+    }
+
+    #[test]
+    fn html_fits_the_pane_and_restores_nominal_width_when_expanded() {
+        let doc = [fixed(1200, vec![fixed(1600, vec![])])];
+        for width in [1440., 700., 390., 322., 1200., 1800.] {
+            assert_eq!(page_layout(&doc, width), (width.min(1200.), true));
+        }
+        assert_eq!(page_layout(&[fixed(600, vec![])], 950.), (600., true));
+        assert_eq!(page_layout(&[fixed(1440, vec![])], 1800.), (1440., true));
+    }
+
+    #[test]
+    fn full_width_wrapper_honors_template_cap_but_not_signature_or_cell_widths() {
+        let mut style = LayoutStyle {
+            width: Some(Width::Px(960)),
+            ..Default::default()
+        };
+        style.layout_mut().max_width = Some(Width::Px(640));
+        let table = Node::Group(Block::Table, style, vec![]);
+        let doc = [column(100, vec![table])];
+        assert_eq!(page_layout(&doc, 900.), (640., true));
+        assert_eq!(page_layout(&doc, 350.), (350., true));
+        let mixed = [Node::Divider, fixed(360, vec![])];
+        assert_eq!(page_layout(&mixed, 900.), (900., false));
+        assert_eq!(page_layout(&[fixed(80, vec![])], 900.), (900., false));
+        assert_eq!(
+            page_layout(&[column(50, vec![fixed(400, vec![])])], 850.),
+            (850., false)
+        );
     }
 }

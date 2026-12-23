@@ -169,7 +169,13 @@ fn group(kind: Block, s: &LayoutStyle, stretch: bool) -> Div {
             .when(l.column, |v| v.gap(px(l.gap as f32)));
         if let Some(limit) = l.max_width {
             view = match limit {
-                Width::Px(n) => view.max_w(px(n as f32)),
+                Width::Px(n) => {
+                    let limit = match s.width {
+                        Some(Width::Px(w)) if !stretch => n.min(w),
+                        _ => n,
+                    };
+                    view.max_w(px(f32::from(limit)))
+                }
                 Width::Percent(n) => view.max_w(relative(n as f32 / 100.)),
             };
         }
@@ -624,20 +630,9 @@ impl Owl {
         cx: &Context<Self>,
     ) -> Div {
         let mut switch = h_flex().gap_1().p(px(2.)).bg(rgb(LIST)).rounded_md();
-        let has_original = m.folder != Folder::Spam
-            && preview
-                .and_then(|p| p.sources.as_ref())
-                .map_or(m.web.is_some(), |s| s.web.is_some());
-        for (index, label) in ["HTML", "原信排版", "纯文本"].into_iter().enumerate() {
-            if index == 1 && !has_original {
-                continue;
-            }
-            let plain = index == 2;
-            let selected = if self.prefer_plain {
-                plain
-            } else {
-                index == usize::from(has_original && self.prefer_original)
-            };
+        for (index, label) in ["HTML", "纯文本"].into_iter().enumerate() {
+            let plain = index == 1;
+            let selected = self.prefer_plain == plain;
             switch = switch.child(
                 Button::new(("reading-mode", index))
                     .small()
@@ -653,7 +648,6 @@ impl Owl {
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.prefer_plain = plain;
-                        this.prefer_original = index == 1;
                         cx.notify()
                     })),
             );
@@ -677,7 +671,7 @@ impl Owl {
                 } else if m.web.is_some() {
                     "补齐原信链接"
                 } else {
-                    "读取原信排版"
+                    "补齐排版"
                 },
                 cx,
             ));
@@ -687,21 +681,18 @@ impl Owl {
             }
         }
         bar.child(spacer()).when(!self.prefer_plain, |d| {
-            let label = if has_original && self.prefer_original {
-                "原始宽度"
-            } else {
-                "原生阅读"
-            };
             d.child(
                 h_flex()
                     .id("reader-status")
                     .gap_1()
                     .flex_shrink_0()
                     .child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
-                    .when(!upgrade || width >= 380., |e| {
-                        e.child(text(label, 12., SUB))
+                    .when(!upgrade || width >= 320., |e| {
+                        e.child(text("原生阅读", 12., SUB))
                     })
-                    .tooltip(move |w, cx| tooltip::Tooltip::new(label).build(w, cx)),
+                    .tooltip(|w, cx| {
+                        tooltip::Tooltip::new("按原信样式排版，自动适应阅读区宽度").build(w, cx)
+                    }),
             )
         })
     }
@@ -792,13 +783,7 @@ impl Owl {
                     .filter(|_| self.local_images_allowed(m))
                     .and_then(|p| p.embedded.as_deref())
                     .unwrap_or_default();
-                let original = self.prefer_original
-                    && m.folder != Folder::Spam
-                    && preview
-                        .and_then(|p| p.sources.as_ref())
-                        .map_or(m.web.is_some(), |s| s.web.is_some());
-                let template = flow::template(nodes);
-                let page_width = flow::page_width(nodes, width, original);
+                let (page_width, template) = flow::page_layout(nodes, width);
                 let pad = if template {
                     0.
                 } else {
@@ -826,18 +811,7 @@ impl Owl {
                     Surface::Mail((page_width - pad * 2.).max(1.)),
                     Flow::Normal,
                 );
-                if page_width > width {
-                    area.child(
-                        div()
-                            .id(SharedString::from(format!("original-{}-{}", m.owner, m.id)))
-                            .w_full()
-                            .min_w_0()
-                            .overflow_x_scroll()
-                            .child(content),
-                    )
-                } else {
-                    area.child(v_flex().w_full().items_center().child(content))
-                }
+                area.child(v_flex().w_full().min_w_0().items_center().child(content))
             }
             Some(Body::Fallback) => area
                 .child(text("无法安全还原排版，已显示纯文本。", 12., SUB))
