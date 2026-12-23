@@ -59,32 +59,76 @@ fn badge(value: impl Into<SharedString>, color: u32, background: u32) -> Div {
         )
 }
 
-fn help(identifier: &str) -> Div {
-    let mut help = surface().p_4().gap_3().child(
-        h_flex()
-            .gap_3()
-            .child(
-                h_flex()
-                    .w(px(SYMBOL))
-                    .justify_center()
-                    .child(icon(G::Info, 16.).text_color(rgb(DIM))),
-            )
-            .child(title("凭据使用说明")),
-    );
-    for (name,detail) in [
-        ("系统授权",format!("首次使用或升级后，系统可能请求访问 {identifier}.vault。阅读本地邮件无需登录凭据。")),
-        ("保留凭据","停用邮箱、切换密钥、迁移邮件目录或清空本地邮件都会保留凭据。换机后需重新授权。".into()),
-        ("清除凭据","新凭据会替换旧凭据。移除邮箱、清除登录信息、更改邮箱地址或服务器后保存、删除 API Key，都会清除对应的本机凭据。".into()),
-        ("撤销授权","如需彻底撤销授权，请前往服务商的安全设置。请勿手动删除主密钥，以免凭据无法恢复。".into()),
-    ] {
-        help=help.child(h_flex().items_start().gap_3().pl(px(SYMBOL+10.5))
-            .child(text(name,12.5,SUB).line_height(px(20.)).w(px(74.)).flex_shrink_0())
-            .child(text(detail,12.5,DIM).line_height(px(20.)).min_w_0().flex_1()));
-    }
-    help
-}
-
 impl Owl {
+    fn credential_tips(&self, panel: &Panel, cx: &Context<Self>) -> Div {
+        let topics = [
+            ("系统授权", G::LockKeyhole, ACCENT, SELECTED,
+             format!("首次使用或升级后，系统可能请求访问 {}.vault。阅读本地邮件无需登录凭据。",self.product.identifier)),
+            ("凭据保留", G::ShieldCheck, 0x85d8be, 0x1c3833,
+             "停用邮箱、切换密钥、迁移邮件目录和清空本地邮件都会保留凭据。换机后需重新授权。".into()),
+            ("替换与清除", G::ArrowRightLeft, 0xeac178, 0x3a3023,
+             "新凭据会替换旧凭据。移除邮箱、清除登录信息、更改邮箱地址或服务器后保存、删除 API Key，都会清除对应的本机凭据。".into()),
+            ("撤销授权", G::Unplug, 0xd2b9fb, 0x302941,
+             "如需彻底撤销授权，请前往服务商的安全设置。请勿手动删除主密钥，以免凭据无法恢复。".into()),
+        ];
+        let mut strip = h_flex().w_full().gap_2();
+        for (i, (name, g, fg, bg, _)) in topics.iter().enumerate() {
+            let active = panel.tip == Some(i);
+            let tile = Button::new(("credential-tip", i))
+                .ghost()
+                .w_full()
+                .h(px(58.))
+                .px_2()
+                .accessibility_label(*name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(Page::Credentials(p)) = &mut this.page {
+                        p.toggle_tip(i);
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .child(symbol(*g, *fg, *bg))
+                        .child(
+                            text(*name, 13., if active { *fg } else { TEXT }).line_height(px(20.)),
+                        )
+                        .child(spacer())
+                        .child(
+                            icon(if active { G::ChevronUp } else { G::ChevronDown }, 14.)
+                                .text_color(rgb(DIM)),
+                        ),
+                );
+            strip = strip.child(
+                surface()
+                    .flex_1()
+                    .min_w_0()
+                    .when(active, |v| v.border_color(rgb(*fg)))
+                    .child(tile),
+            );
+        }
+        let mut block = v_flex().gap_2().child(title("凭据使用说明")).child(strip);
+        if let Some((_, _, fg, _, detail)) = panel.tip.and_then(|i| topics.get(i)) {
+            block = block.child(
+                surface().px_4().py_3().child(
+                    h_flex()
+                        .items_start()
+                        .gap_3()
+                        .child(icon(G::Info, 15.).mt(px(2.)).text_color(rgb(*fg)))
+                        .child(
+                            text(detail.clone(), 13., SUB)
+                                .line_height(px(20.))
+                                .min_w_0()
+                                .flex_1(),
+                        ),
+                ),
+            );
+        }
+        block
+    }
+
     // Keep button content centered independently of glyph widths. A trailing
     // chevron occupies a separate fixed slot on navigation controls.
     fn credential_button(
@@ -119,11 +163,34 @@ impl Owl {
             .filter(|s| matches!(s, Status::Encrypted | Status::Cleanup))
             .count();
         let state = if total == 0 {
-            badge("未保存凭据", SUB, HOVER)
+            badge("暂无凭据", SUB, HOVER)
         } else if encrypted == total {
             badge(format!("已加密 {total} 项"), 0x86daba, 0x18342f)
         } else {
-            badge(format!("已加密 {encrypted} / {total}"), ACCENT, SELECTED)
+            v_flex()
+                .w(px(ACTION_WIDTH))
+                .gap_2()
+                .child(
+                    text(format!("已加密 {encrypted} / {total}"), 12., ACCENT)
+                        .text_center()
+                        .line_height(px(18.)),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(rgb(0x384858))
+                        .when(encrypted > 0, |bar| {
+                            bar.child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(rgb(ACCENT))
+                                    .w(relative(encrypted as f32 / total as f32)),
+                            )
+                        }),
+                )
         };
         let mut card = surface().overflow_hidden().child(
             row()
@@ -137,7 +204,7 @@ impl Owl {
                         .gap_1()
                         .child(title("本机加密凭据库"))
                         .child(caption(format!(
-                            "主密钥由 {system} 保管。刷新仅核对保存状态，不访问密钥。"
+                            "主密钥由 {system} 保管，刷新不会读取密钥。"
                         ))),
                 )
                 .child(state),
@@ -218,7 +285,7 @@ impl Owl {
                         .child(caption(if cleanup_only {
                             "凭据已加密保存，可以继续清理系统中的旧项。"
                         } else {
-                            "系统可能逐项请求授权。加密保存并校验成功后，Owl 才会清理旧项。"
+                            "逐项授权，加密校验通过后清理旧凭据。"
                         })),
                 )
                 .when(remaining > 1, |r| {
@@ -304,13 +371,11 @@ impl Owl {
         card.child(line()).child(
             row()
                 .py_3()
-                .child(icon(G::Info, 14.).text_color(rgb(DIM)))
+                .child(icon(G::CloudOff, 14.).text_color(rgb(DIM)))
                 .child(
-                    caption(
-                        "仅在本机处理，不同步邮件或调用 AI。失败或离开页面后，剩余项暂停处理。",
-                    )
-                    .flex_1()
-                    .min_w_0(),
+                    caption("迁移仅在本机进行。遇到错误或离开页面时暂停。")
+                        .flex_1()
+                        .min_w_0(),
                 ),
         )
     }
@@ -352,6 +417,6 @@ impl Owl {
                 ));
             }
         }
-        page.child(help(self.product.identifier))
+        page.child(self.credential_tips(p, cx))
     }
 }
