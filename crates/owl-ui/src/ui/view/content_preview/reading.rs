@@ -3,6 +3,7 @@ use super::*;
 mod flow;
 pub(super) mod kit;
 mod prose;
+mod table;
 use flow::{Flow, Surface};
 use model::reading::ImageSource;
 use model::reading::{Align, Block, Body, Family, Node, Run, Style as LayoutStyle, Width};
@@ -266,6 +267,13 @@ fn render_nodes(
 ) -> Div {
     let columns = nodes.iter().map(span).sum::<usize>().max(1);
     let answer = surface == Surface::Answer;
+    let tracks = match surface {
+        Surface::Mail(w) if resources.reader.is_some() && mode == Flow::Normal => {
+            table::tracks(nodes, w)
+        }
+        _ => Vec::new(),
+    };
+    let mut column_index = 0;
     if mode == Flow::Normal
         && let Surface::Mail(w) = surface
         && let Some(reader) = resources.reader.as_mut()
@@ -339,6 +347,15 @@ fn render_nodes(
         };
         let first_column = rest.len() == nodes.len();
         rest = tail;
+        let cell = if let Flow::Table(widths) = mode {
+            let start = column_index;
+            column_index += span(node);
+            widths
+                .get(start..column_index)
+                .map(|cols| cols.iter().sum::<f32>())
+        } else {
+            None
+        };
         let column = band_width.and_then(|w| {
             if header && first_column && mode == Flow::Stacked {
                 Some(w.min(148.))
@@ -382,13 +399,15 @@ fn render_nodes(
                     group(*kind, format, matches!(mode, Flow::Stacked | Flow::Columns));
                 let mut nested = surface;
                 if let Surface::Mail(available) = surface {
-                    let mut width = column.unwrap_or_else(|| {
-                        if mode == Flow::Stacked {
-                            available
-                        } else {
-                            flow::extent(format.width, available)
-                        }
-                    });
+                    let mut width = column
+                        .or_else(|| cell.map(|ratio| ratio * available))
+                        .unwrap_or_else(|| {
+                            if mode == Flow::Stacked {
+                                available
+                            } else {
+                                flow::extent(format.width, available)
+                            }
+                        });
                     if header && first_column && mode == Flow::Columns {
                         let inset = width * 0.15;
                         container = container.px(px(inset));
@@ -512,7 +531,12 @@ fn render_nodes(
                     );
                     continue;
                 }
-                if mode == Flow::Table {
+                if let Some(ratio) = cell {
+                    container = container
+                        .w(relative(ratio))
+                        .flex_shrink_0()
+                        .overflow_hidden();
+                } else if matches!(mode, Flow::Table(_)) {
                     let basis = match format.width {
                         Some(Width::Percent(n)) => relative(n as f32 / 100.),
                         Some(Width::Px(n)) => px(n as f32).into(),
@@ -527,7 +551,7 @@ fn render_nodes(
                     container,
                     nested,
                     match kind {
-                        Block::Row => Flow::Table,
+                        Block::Row => Flow::Table(&tracks),
                         Block::List if resources.reader.is_some() => Flow::List,
                         _ => Flow::Normal,
                     },

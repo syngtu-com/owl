@@ -9,10 +9,10 @@ pub(super) enum Surface {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Flow {
+pub(super) enum Flow<'a> {
     Normal,
     List,
-    Table,
+    Table(&'a [f32]),
     Columns,
     Stacked,
     Pictures,
@@ -88,7 +88,11 @@ pub(super) fn image_column_width(nodes: &[Node], available: f32, mode: Flow) -> 
     }
 }
 
-pub(super) fn band(nodes: &[Node], style: &LayoutStyle, available: f32) -> Option<(usize, Flow)> {
+pub(super) fn band(
+    nodes: &[Node],
+    style: &LayoutStyle,
+    available: f32,
+) -> Option<(usize, Flow<'static>)> {
     let layout = style.layout.as_deref();
     if nodes.len() < 2 || layout.is_some_and(|l| l.column) {
         return None;
