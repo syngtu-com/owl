@@ -84,7 +84,8 @@ impl Owl {
             if ai.chat.is_none() || ai.window.is_some() {
                 return;
             }
-            let result = gpui_kit::open_window(options, cx, |w, cx| {
+            let fallback = owner.clone();
+            let result = gpui_kit::open_window(options, cx, move |w, cx| {
                 let name = entity.read(cx).product.name;
                 w.set_window_title(&format!("{name} · AI 助手"));
                 entity.update(cx, |this, cx| {
@@ -123,14 +124,17 @@ impl Owl {
                     }
                 })
             });
-            if result.is_err() {
-                entity.update(cx, |this, cx| {
-                    this.ai.window = None;
-                    this.ai.layout.detached = false;
-                    this.status = "无法打开独立窗口，助手已停靠到工作区".into();
-                    cx.notify();
-                });
-            }
+            cx.spawn(async move |cx| {
+                if result.await.is_err() {
+                    let _ = fallback.update(cx, |this, cx| {
+                        this.ai.window = None;
+                        this.ai.layout.detached = false;
+                        this.status = "无法打开独立窗口，助手已停靠到工作区".into();
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
         });
     }
 

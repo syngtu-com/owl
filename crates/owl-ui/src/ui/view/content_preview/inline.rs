@@ -416,11 +416,8 @@ impl Owl {
 
     pub(super) fn plain_body(&self, m: &Mail, cx: &Context<Self>) -> Div {
         let body = m.display_body();
-        let paragraph = |s: &str| {
-            text(s.to_owned(), 14.5, 0xe8e8ea)
-                .line_height(px(25.))
-                .w_full()
-        };
+        let mut reader = reading::kit::Reader::new(m, cx);
+        let mut paragraph = |s: &str| reader.plain(s);
         let Some(p) = self
             .content_preview
             .as_ref()

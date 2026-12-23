@@ -17,7 +17,7 @@ fn main() {
         format!("APP_VERSION=\"{version}\""),
         format!("APP_VERSION_NUM={major},{minor},{patch},0"),
     ];
-    // 当前 gpui-pre 后端已嵌入含 PerMonitorV2 的清单，应用资源不得重复声明 RT_MANIFEST。
+    // 当前 GPUI Fast 后端已嵌入含 PerMonitorV2 的清单，应用资源不得重复声明 RT_MANIFEST。
     embed_resource::compile("assets/windows/app.rc", definitions)
         .manifest_required()
         .expect("Windows 应用资源编译失败");

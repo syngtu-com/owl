@@ -153,9 +153,17 @@ impl Owl {
         let Some(p) = &self.content_preview else {
             return;
         };
-        let task = self
-            .db
-            .content_event(p.key.0.clone(), p.key.1.clone(), kind, action);
+        self.record_content(p.key.clone(), kind, action, cx);
+    }
+
+    fn record_content(
+        &mut self,
+        key: MailKey,
+        kind: Kind,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let task = self.db.content_event(key.0, key.1, kind, action);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

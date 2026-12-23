@@ -12,6 +12,7 @@ fn code(mut font: Font) -> Font {
 
 fn run(text: impl Into<String>, font: Font, href: Option<String>) -> Run {
     Run {
+        anchor: None,
         text: text.into(),
         font,
         href,

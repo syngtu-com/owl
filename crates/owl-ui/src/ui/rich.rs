@@ -65,6 +65,7 @@ pub(super) struct Rich {
 
 pub(super) fn line(text: String) -> Node {
     Node::Line(vec![Run {
+        anchor: None,
         text,
         font: Font::default(),
         href: None,
@@ -346,6 +347,7 @@ impl Document {
     fn runs(&self, r: Range<usize>, out: &mut Vec<Run>) {
         for (range, font) in self.styles(r) {
             out.push(Run {
+                anchor: None,
                 text: self.text[range].into(),
                 font,
                 href: None,
@@ -766,6 +768,7 @@ mod tests {
     fn text_alternative_keeps_links_fields_and_image_description() {
         let s = plain(&[
             Node::Line(vec![Run {
+                anchor: None,
                 text: "详情".into(),
                 href: Some("https://example.com/".into()),
                 font: Font::default(),

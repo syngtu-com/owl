@@ -181,6 +181,7 @@ impl Owl {
                     text.clone_from(&url);
                 }
                 Node::Line(vec![Run {
+                    anchor: None,
                     text,
                     href: Some(url),
                     font: Font {

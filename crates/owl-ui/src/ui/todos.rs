@@ -99,7 +99,8 @@ impl Owl {
             .iter()
             .any(|t| t.id == task.id && t.notified)
         {
-            cx.dismiss_system_notification(&format!("todo-{}", task.id));
+            cx.dismiss_system_notification(&format!("todo-{}", task.id))
+                .detach();
         }
         self.save_tasks(
             Change {
@@ -335,7 +336,8 @@ impl Owl {
                         let id = f.task.id;
                         self.planner.alerts.retain(|x| *x != id);
                         if f.task.notified {
-                            cx.dismiss_system_notification(&format!("todo-{id}"));
+                            cx.dismiss_system_notification(&format!("todo-{id}"))
+                                .detach();
                         }
                         self.save_tasks(
                             Change {

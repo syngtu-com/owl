@@ -19,7 +19,7 @@ INPUTS = ('Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', 'third-party/LICENS
 GENERATED = (OUTPUT, LUCIDE, *(SOURCE + path for path in SOURCE_FILES))
 # 只接受已复核的表达式。AND 的附加条款必须有原文，MPL 包需要单独决定源码提供方式。
 REVIEWED = {
-    'MIT', 'Apache-2.0', 'Zlib', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'CC0-1.0',
+    'MIT', 'Apache-2.0', 'BSL-1.0', 'Zlib', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'CC0-1.0',
     'Unicode-3.0', 'MIT OR Apache-2.0', 'Apache-2.0 OR MIT', 'Unlicense OR MIT',
     'MIT OR Apache-2.0 OR Zlib', 'Zlib OR Apache-2.0 OR MIT', 'MIT OR Zlib OR Apache-2.0',
     '0BSD OR MIT OR Apache-2.0', 'Apache-2.0 OR BSL-1.0', 'BSD-3-Clause OR Apache-2.0',
@@ -27,7 +27,7 @@ REVIEWED = {
     'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT', 'CC0-1.0 OR MIT-0 OR Apache-2.0',
     '(Apache-2.0 OR MIT) AND BSD-3-Clause', '(MIT OR Apache-2.0) AND Unicode-3.0',
 }
-MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.28.0')}
+MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.29.4')}
 
 
 def validate_license(key, expression):
@@ -96,7 +96,7 @@ def documents(key, item, selected):
     if item['repository'] == 'https://github.com/wravery/webview2-rs' and key in {
             ('webview2-com','0.39.1'), ('webview2-com-sys','0.39.1'), ('webview2-com-macros','0.8.1')}:
         return [ROOT / 'third-party/upstream/webview2-rs-MIT.txt']
-    if key == ('taffy', '0.15.1'):
+    if key == ('taffy', '0.16.1'):
         return [ROOT / 'third-party/upstream/taffy-MIT.txt']
     if key == ('seahash', '4.1.0'):
         # 该发布包仅提供 MIT 声明和作者名，附标准 MIT 正文并保留 Cargo 中的作者。
@@ -132,7 +132,7 @@ def generate():
     outputs = {OUTPUT: ('\n'.join(lines) + '\n').encode()}
     def directory(key):
         return Path(selected[key][0]['manifest_path']).parent
-    outputs[LUCIDE] = (directory(('gpui-kit-assets', '0.9.0')) / 'LICENSE-LUCIDE').read_bytes()
+    outputs[LUCIDE] = (directory(('gpui-kit-assets', '1.1.0')) / 'LICENSE-LUCIDE').read_bytes()
     for path in SOURCE_FILES:
         outputs[SOURCE + path] = (directory(('option-ext', '0.2.0')) / path).read_bytes()
     for name, data in outputs.items():

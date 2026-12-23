@@ -119,6 +119,9 @@ pub struct Run {
     /// 仅由写信界面创建。收信解析不保留可点击的外部地址。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
+    /// 收信只存原信中链接的序号。实际目标须在当前邮件的临时来源表中核对。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<u8>,
     pub font: Font,
     pub text: String,
 }
@@ -186,7 +189,7 @@ pub fn web_link(input: &str) -> Option<String> {
     .then(|| url.to_string())
 }
 
-/// 阅读时只标色可见的地址文字，不从正文生成链接动作，也不把目标写入缓存。
+/// 识别正文可见地址范围，是否允许打开由阅读区单独核验。
 pub fn visible_urls(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
     static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)(?:https?://|www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?(?:[/?#][a-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?").unwrap()

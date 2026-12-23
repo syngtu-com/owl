@@ -1,0 +1,349 @@
+//! 只向 GPUI Kit 提交由排版树生成的文本标记。地址不进入组件，图片由宿主单独绘制。
+use super::*;
+use gpui_kit::base::text::{TextView, TextViewStyle};
+use model::reading::Font;
+use std::fmt::Write;
+
+#[derive(Clone, Debug)]
+enum Target {
+    Visible(String),
+    Original(u8, String),
+}
+
+#[derive(Default)]
+struct Paragraph {
+    html: String,
+    targets: Vec<Target>,
+}
+
+impl Paragraph {
+    fn escape(&mut self, value: &str) {
+        for ch in value.chars() {
+            match ch {
+                '<' => self.html.push_str("&lt;"),
+                '>' => self.html.push_str("&gt;"),
+                '&' => self.html.push_str("&amp;"),
+                '\n' => self.html.push_str("<br>"),
+                '\r' => (),
+                _ => self.html.push(ch),
+            }
+        }
+    }
+
+    fn link(&mut self, label: &str, target: Target) {
+        let _ = write!(self.html, "<a href=\"{}\">", self.targets.len());
+        self.targets.push(target);
+        self.escape(label);
+        self.html.push_str("</a>");
+    }
+
+    fn append(&mut self, text: &str, font: Font, anchor: Option<u8>, href: Option<&str>) {
+        let tags = [
+            (font.bold, "b"),
+            (font.italic, "i"),
+            (font.underline, "u"),
+            (font.strike, "s"),
+        ];
+        for (_, tag) in tags.iter().filter(|t| t.0) {
+            let _ = write!(self.html, "<{tag}>");
+        }
+        if let Some(bg) = font.background {
+            let _ = write!(self.html, "<mark color=\"#{bg:06x}\">");
+        }
+        if let Some(slot) = anchor {
+            self.link(text, Target::Original(slot, text.to_owned()));
+        } else if let Some(address) = href {
+            self.link(text, Target::Visible(address.to_owned()));
+        } else {
+            let mut pos = 0;
+            for range in model::reading::visible_urls(text) {
+                self.escape(&text[pos..range.start]);
+                pos = range.end;
+                let value = &text[range];
+                let address = if value.to_ascii_lowercase().starts_with("www.") {
+                    format!("https://{value}")
+                } else {
+                    value.to_owned()
+                };
+                self.link(value, Target::Visible(address));
+            }
+            self.escape(&text[pos..]);
+        }
+        if font.background.is_some() {
+            self.html.push_str("</mark>");
+        }
+        for (_, tag) in tags.iter().rev().filter(|t| t.0) {
+            let _ = write!(self.html, "</{tag}>");
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Message(String, String, String);
+impl Message {
+    fn current<'a>(&self, owl: &'a Owl) -> Option<&'a Mail> {
+        owl.selected_mail().filter(|m| {
+            m.owner == self.0
+                && m.id == self.1
+                && m.message_id == self.2
+                && !m.restricted()
+                && m.folder != Folder::Spam
+        })
+    }
+    fn allowed(&self, owl: &Owl, l: &Link) -> bool {
+        l.visit
+            && self.current(owl).is_some_and(|m| {
+                !matches!(
+                    owl.content_decision(m, &Item::new(Kind::Link, &l.host)),
+                    Decision::Locked | Decision::Block
+                )
+            })
+    }
+}
+
+pub(in super::super) struct Reader {
+    owner: WeakEntity<Owl>,
+    key: Arc<Message>,
+    seq: usize,
+}
+
+impl Reader {
+    pub(in super::super) fn new(m: &Mail, cx: &Context<Owl>) -> Self {
+        Self {
+            owner: cx.weak_entity(),
+            key: Arc::new(Message(m.owner.clone(), m.id.clone(), m.message_id.clone())),
+            seq: 0,
+        }
+    }
+
+    pub(in super::super) fn plain(&mut self, s: &str) -> Div {
+        let mut p = Paragraph::default();
+        let font = Font {
+            color: 0xe8e8ea,
+            ..Default::default()
+        };
+        p.append(s, font, None, None);
+        self.view(
+            p,
+            font,
+            &LayoutStyle {
+                line_height: 25,
+                ..Default::default()
+            },
+            true,
+        )
+    }
+    pub(super) fn line(&mut self, runs: &[Run], style: &LayoutStyle) -> Div {
+        let mut p = Paragraph::default();
+        for r in runs {
+            p.append(&r.text, r.font, r.anchor, r.href.as_deref());
+        }
+        let font = runs
+            .iter()
+            .filter(|r| r.anchor.is_none())
+            .max_by_key(|r| r.text.len())
+            .or(runs.first())
+            .map(|r| r.font)
+            .unwrap_or_default();
+        self.view(p, font, style, false)
+    }
+    fn view(&mut self, p: Paragraph, font: Font, style: &LayoutStyle, dark: bool) -> Div {
+        self.seq += 1;
+        let key = self.key.clone();
+        let owner = self.owner.clone();
+        let size = font.size.clamp(10, 42) as f32;
+        let height = if style.line_height == 0 {
+            size * 1.5
+        } else {
+            (style.line_height as f32).clamp(size * 1.12, 80.)
+        };
+        let color = if dark { 0x78bdff } else { 0x1266d6 };
+        let id = SharedString::from(format!(
+            "mail-{:?}",
+            (&key.0, &key.1, &key.2, self.seq, dark)
+        ));
+        let view = TextView::html(id, p.html)
+            .selectable(true)
+            .style(
+                TextViewStyle::default()
+                    .with_dark(dark)
+                    .with_foreground(rgb(font.color).into())
+                    .with_paragraph_gap(rems(0.))
+                    .with_link(rgb(color).into())
+                    .with_link_hover(rgb(if dark { 0xa5d6ff } else { 0x084ca6 }).into()),
+            )
+            .on_link_click(move |slot, event, w, cx| {
+                if event.is_secondary() {
+                    return;
+                }
+                let Some(target) = slot.parse::<usize>().ok().and_then(|n| p.targets.get(n)) else {
+                    return;
+                };
+                let _ = owner.update(cx, |this, cx| {
+                    this.follow_mail_link(key.clone(), target, w, cx)
+                });
+            });
+        div()
+            .min_w_0()
+            .w_full()
+            .text_size(px(size))
+            .line_height(px(height))
+            .text_color(rgb(font.color))
+            .when_some(font.family, |d, f| d.font_family(family(f)))
+            .when(style.align == Align::Right, |d| d.text_right())
+            .when(style.align == Align::Center, |d| d.text_center())
+            .child(view)
+    }
+}
+
+fn original(src: &Sources, index: u8, label: &str) -> Option<Link> {
+    fn contains(nodes: &[Node], index: u8, label: &str) -> bool {
+        nodes.iter().any(|n| match n {
+            Node::Line(runs) => runs
+                .iter()
+                .any(|r| r.anchor == Some(index) && r.text == label),
+            Node::Group(_, _, children) => contains(children, index, label),
+            _ => false,
+        })
+    }
+    let Body::Html(nodes) = &src.reading else {
+        return None;
+    };
+    if !contains(nodes, index, label) {
+        return None;
+    }
+    src.links.get(index as usize).cloned()
+}
+impl Owl {
+    fn follow_mail_link(
+        &mut self,
+        key: Arc<Message>,
+        target: &Target,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(m) = key.current(self) else { return };
+        let Target::Original(slot, label) = target else {
+            let Target::Visible(url) = target else { return };
+            self.confirm_mail_link(key, Link::inspect(url), w, cx);
+            return;
+        };
+        if let Some(src) = self
+            .content_preview
+            .as_ref()
+            .filter(|p| p.reader && p.matches(m))
+            .and_then(|p| p.sources.as_ref())
+        {
+            self.confirm_mail_link(key, original(src, *slot, label), w, cx);
+            return;
+        }
+        let Some(account) = self
+            .profiles
+            .owner(m)
+            .filter(|a| {
+                protocol::simulated(a)
+                    || (self.profiles.vault.contains_key(&m.owner)
+                        && owl_app::link::Location::original(&m.id).is_some())
+            })
+            .cloned()
+        else {
+            self.status = "无法核对原信中的链接，请检查邮箱授权".into();
+            cx.notify();
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let job = self.runtime.spawn(image_sources(
+            self.db.clone(),
+            self.runtime.clone(),
+            account,
+            m.id.clone(),
+            m.message_id.clone(),
+        ));
+        let (index, label) = (*slot, label.clone());
+        self.status = "正在核对原信链接…".into();
+        cx.notify();
+        cx.spawn_in(w, async move |this, cx| {
+            let link = job
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|src| original(&src, index, &label));
+            let _ = this.update_in(cx, |this, w, cx| {
+                if key.current(this).is_some() {
+                    this.confirm_mail_link(key, link, w, cx)
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_mail_link(
+        &mut self,
+        key: Arc<Message>,
+        link: Option<Link>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = link.filter(|l| key.allowed(self, l)) else {
+            self.status = "链接受限或无法核对，请在安全中心查看".into();
+            cx.notify();
+            return;
+        };
+        self.status = "请核对实际链接地址".into();
+        cx.notify();
+        let result = w.prompt(
+            PromptLevel::Info,
+            &format!("在浏览器中打开 {}？", link.host),
+            Some(&link.address),
+            &["取消", "打开链接"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let confirmed = matches!(result.await, Ok(1));
+            let _ = this.update(cx, |this, cx| {
+                if key.current(this).is_none() {
+                    return;
+                }
+                this.status = if confirmed && key.allowed(this, &link) {
+                    this.record_content(
+                        (key.0.clone(), key.1.clone()),
+                        Kind::Link,
+                        "确认打开外部链接",
+                        cx,
+                    );
+                    cx.open_url(&link.address);
+                    "已请求浏览器打开链接"
+                } else {
+                    "未打开链接"
+                }
+                .into();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Font, Paragraph, Target};
+    #[test]
+    fn kit_never_receives_untrusted_tags_or_urls_as_destinations() {
+        let mut p = Paragraph::default();
+        p.append(
+            "<img src='x'> &\nwww.example.org",
+            Font::default(),
+            None,
+            None,
+        );
+        p.append("详情", Font::default(), Some(3), None);
+        assert_eq!(
+            p.html,
+            "&lt;img src='x'&gt; &amp;<br><a href=\"0\">www.example.org</a><a href=\"1\">详情</a>"
+        );
+        assert!(matches!(&p.targets[0],Target::Visible(u) if u=="https://www.example.org"));
+        assert!(matches!(&p.targets[1], Target::Original(3, _)));
+    }
+}

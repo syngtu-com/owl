@@ -1,10 +1,8 @@
 # 本地兼容补丁
 
-上游版本：`gpui-pre-macos` 0.3.11，来自 Zed 的 `gpui_macos` crate，快照提交为 `f816e1f9263e3a8ef63c4baaa02e1441ce1c6038`。
+上游版本为 [gpui-fast-macos 0.1.24](https://crates.io/crates/gpui-fast-macos/0.1.24)，源自 [Longbridge GPUI Fast](https://github.com/longbridge/gpui-fast)。本目录保存上游源码副本及以下本地补丁，通过根目录 `Cargo.toml` 的 `[patch.crates-io]` 引用。
 
-上游来源：[Zed](https://github.com/zed-industries/zed)。本目录保存上游源码副本及以下本地补丁，通过根目录 `Cargo.toml` 的 `[patch.crates-io]` 引用。
-
-许可证：Apache-2.0，保留原始 `LICENSE-APACHE` 及上游署名。本地修改维护者为 Andersen，不将整个上游依赖标记为项目原创。
+许可证：Apache-2.0，保留原始 `LICENSE` 及上游署名。本地修改维护者为 Andersen，不将整个上游依赖标记为项目原创。
 
 ## 1. stable Rust 兼容
 

@@ -120,7 +120,7 @@ pub(super) fn masthead(nodes: &[Node]) -> bool {
         if matches!(left.as_slice(),[Node::Image{..}]) && matches!(right.as_slice(),[Node::Line(r)] if labels(r,s).is_some()))
 }
 
-pub(super) fn navigation(runs: &[Run], s: &LayoutStyle) -> Option<Div> {
+pub(super) fn navigation(runs: &[Run], s: &LayoutStyle, reader: &mut kit::Reader) -> Option<Div> {
     let labels = labels(runs, s)?;
     let mut row = h_flex()
         .justify_between()
@@ -130,7 +130,8 @@ pub(super) fn navigation(runs: &[Run], s: &LayoutStyle) -> Option<Div> {
         .min_w_0();
     for label in labels {
         row = row.child(
-            styled_line(std::slice::from_ref(label), s, false)
+            reader
+                .line(std::slice::from_ref(label), s)
                 .w_auto()
                 .flex_shrink_0(),
         );

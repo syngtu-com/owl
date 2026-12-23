@@ -666,6 +666,7 @@ mod tests {
         assert!(serde_json::from_value::<Mail>(legacy)?.reading.is_none());
         m.reading = Some(
             Body::Html(vec![Node::Line(vec![Run {
+                anchor: None,
                 font: Default::default(),
                 text: "Formatted".into(),
                 href: None,
@@ -715,6 +716,7 @@ mod tests {
         m.reading = Some(
             Body::Html(vec![
                 Node::Line(vec![Run {
+                    anchor: None,
                     href: Some("https://example.com/".into()),
                     font: Font {
                         bold: true,

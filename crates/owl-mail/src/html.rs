@@ -132,11 +132,18 @@ impl TokenSink for Collector {
                     match (name, a.name.local.as_ref()) {
                         ("a", "href") => {
                             let src = &mut self.sources;
-                            if src.links.len() < 64
-                                && let Some(l) = Link::inspect(v)
-                                && !src.links.contains(&l)
-                            {
-                                src.links.push(l);
+                            if let Some(link) = Link::inspect(v) {
+                                let slot = src
+                                    .links
+                                    .iter()
+                                    .position(|l| l == &link)
+                                    .unwrap_or(src.links.len());
+                                if slot < 64 {
+                                    if slot == src.links.len() {
+                                        src.links.push(link);
+                                    }
+                                    self.builder.set_anchor(slot as u8);
+                                }
                             }
                             self.anchor = self.facts.link(v).map(|h| (h, String::new()))
                         }
@@ -505,4 +512,24 @@ mod reading_tests {
         assert!(matches!(plain.reading.as_deref(), Some(Body::Plain)));
         assert_eq!(plain.body, "<b>plain</b>");
     }
+}
+
+#[test]
+fn received_links_keep_only_stable_slots() {
+    use owl_core::model::reading::{Body, Node};
+    let raw=b"Content-Type: text/html\r\n\r\n<a href='https://example.org/secret'>one</a><a href='https://example.org/b'><b>two</b></a><a href='https://example.org/secret'>three</a> tail";
+    let msg = mail_parser::MessageParser::default().parse(raw).unwrap();
+    let src = sources(&msg);
+    assert_eq!(src.links.len(), 2);
+    assert!(!format!("{:?}", src.reading).contains("secret"));
+    let Body::Html(nodes) = src.reading else {
+        panic!()
+    };
+    let Node::Line(runs) = &nodes[0] else {
+        panic!()
+    };
+    assert_eq!(
+        runs.iter().map(|r| r.anchor).collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(0), None]
+    );
 }

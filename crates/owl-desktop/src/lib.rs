@@ -85,7 +85,7 @@ fn launch(desktop: Desktop) -> Result<()> {
             WindowBounds::Windowed(bounds)
         };
         let log = app.db.clone();
-        if let Err(e) = gpui_kit::open_window(
+        let task = gpui_kit::open_window(
             WindowOptions {
                 display_id: display.map(|d| d.id()),
                 window_bounds: Some(bounds),
@@ -97,21 +97,28 @@ fn launch(desktop: Desktop) -> Result<()> {
                 window.set_window_title(&format!("{} · 邮件", product.name));
                 cx.new(|cx| ui::Owl::new(app, pages, layout, window, cx))
             },
-        ) {
-            log.note(owl_app::store::diagnostics::Event::Window);
-            let _ = log.flush();
-            desktop::startup_notice(&format!("无法打开窗口：{e}"), true);
-            cx.quit();
-            return;
-        }
-        log.note(owl_app::store::diagnostics::Event::Started);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit()
-            }
+        );
+        cx.spawn(async move |cx| {
+            let result = task.await;
+            cx.update(|cx| {
+                if let Err(e) = result {
+                    log.note(owl_app::store::diagnostics::Event::Window);
+                    let _ = log.flush();
+                    desktop::startup_notice(&format!("无法打开窗口：{e}"), true);
+                    cx.quit();
+                    return;
+                }
+                log.note(owl_app::store::diagnostics::Event::Started);
+                cx.on_window_closed(|cx, _| {
+                    if cx.windows().is_empty() {
+                        cx.quit()
+                    }
+                })
+                .detach();
+                cx.activate(true);
+            })
         })
         .detach();
-        cx.activate(true);
     });
     Ok(())
 }

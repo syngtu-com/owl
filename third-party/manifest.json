@@ -1,12 +1,12 @@
 {
   "files": {
-    "Cargo.lock": "a53bc107002c841d48640868b80245d62629a4ed1874c404234e262e4c302e1d",
-    "Cargo.toml": "4bc9254900dcf05e40ef43cb73b2acef0ef717ee4625aef2bd67d302b0e9a828",
-    "THIRD_PARTY_LICENSES.txt": "5b8d232f0ed16128e42e9ceeb7c9146493916534e8ed158531f6639b041fefa0",
+    "Cargo.lock": "1616dd3b83177f73efcde10139426cf249036cc2f93381412184637aeafb4c60",
+    "Cargo.toml": "71b41e32d852b34d6282572260eb91ef7adf67da7097a2b1f960af3ff975a22c",
+    "THIRD_PARTY_LICENSES.txt": "2cc654e2ef144eada244549e9d85dd4d662516d3eea8d2c141c9bcdf208489a4",
     "crates/owl-ai/Cargo.toml": "026787fe99c1f8b3933001069fa61629b98e11c379441fa97e7830d60b100c0b",
     "crates/owl-app/Cargo.toml": "19be30b2437841aed663f3729ecf17fd8040c6301d926c6cbaa969015e7fcb50",
     "crates/owl-core/Cargo.toml": "6f927dc26f8fb827a94893cc92ebd996bd76ca7ad57f8a7e78f80f56b307b93d",
-    "crates/owl-desktop/Cargo.toml": "47ef4c76c078de3d8fade8f63eb0f73d85a4f0a555b2bdf84c0a44d8e25e67a5",
+    "crates/owl-desktop/Cargo.toml": "841d858b344b4a47c99c1c457870cbf2e2a0128f2e86b9fa2ba5ae9381273145",
     "crates/owl-license/Cargo.toml": "db0a926309be4c9471bdf5a20ff6b2755103fd968bc1729ee88c3572e0cc6845",
     "crates/owl-mail/Cargo.toml": "ed55b1f3783dd64ee62b5f570e9560bcabf50911f7c514cfb491049464863b1f",
     "crates/owl-oauth/Cargo.toml": "23f2ad54ad3d2e07eeb08d33fc652360276776f8460149254c3393f3e90c841b",
@@ -20,7 +20,7 @@
     "crates/owl-tools/Cargo.toml": "1fb2791a8f2e9efddfb7ed9923bffbefe2c7c7622b0688635a4b6024bfae7547",
     "crates/owl-ui/Cargo.toml": "5806dc17bd99fd129ed3f5c46f00b6d4dc243dd1b20701b3837cccf163870de8",
     "crates/owl-workflow/Cargo.toml": "b0e0137519a10f3aef01d31c5b14c1095cd27a9f908c666dd1e8480055141a59",
-    "scripts/licenses.py": "7e85049b36743477ea44a4ba57497b73377cfdd41ec2326a46da35b4fb91b305",
+    "scripts/licenses.py": "2e69cd714f367c6724df8b0c7c4e2c9ec25a29a3334f7220bb4c0a3d45fa9d28",
     "third-party/LICENSE-APACHE-2.0": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "third-party/LICENSE-LUCIDE": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
     "third-party/option-ext-0.2.0/Cargo.toml": "ecd67cb17a0586f1406b7d494ef93191ed8ebf149db46667a7778052d94e1e6c",
@@ -35,5 +35,5 @@
     "third-party/upstream/taffy-MIT.txt": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a",
     "third-party/upstream/webview2-rs-MIT.txt": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
   },
-  "packages": 538
+  "packages": 520
 }

@@ -7,6 +7,7 @@ use owl_core::model::reading::{Block, Body, Node, Run, Width};
 
 #[derive(Default)]
 struct Frame {
+    anchor: Option<u8>,
     name: String,
     format: Format,
     block: Option<Block>,
@@ -211,6 +212,12 @@ impl Builder {
         hidden
     }
 
+    pub fn set_anchor(&mut self, index: u8) {
+        if let Some(frame) = self.stack.last_mut().filter(|f| f.name == "a") {
+            frame.anchor = Some(index);
+        }
+    }
+
     pub fn text(&mut self, s: &str, force: bool) {
         let top = self.stack.last();
         if top.is_some_and(|f| f.name == "style") && self.css.len() + s.len() <= 32768 {
@@ -245,14 +252,22 @@ impl Builder {
             return;
         }
         self.has_content |= !value.trim().is_empty();
+        let anchor = self
+            .stack
+            .iter()
+            .rev()
+            .find(|f| f.name == "a")
+            .and_then(|f| f.anchor);
         let children = self.children();
         if let Some(Node::Line(runs)) = children.last_mut() {
             if let Some(last) = runs.last_mut()
                 && last.font == font
+                && last.anchor == anchor
             {
                 last.text.push_str(&value)
             } else {
                 runs.push(Run {
+                    anchor,
                     font,
                     text: value,
                     href: None,
@@ -260,6 +275,7 @@ impl Builder {
             }
         } else {
             children.push(Node::Line(vec![Run {
+                anchor,
                 font,
                 text: value,
                 href: None,

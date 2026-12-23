@@ -292,6 +292,7 @@ pub fn preview_html(
                 Node::Group(_, _, children) => prepare(children, resolve),
                 Node::Line(runs) => {
                     for r in runs {
+                        r.anchor = None;
                         r.href = None
                     }
                 }
@@ -303,6 +304,7 @@ pub fn preview_html(
                         *index = id;
                     } else {
                         *node = Node::Line(vec![Run {
+                            anchor: None,
                             font: Font {
                                 size: 12,
                                 color: 0x687381,
@@ -430,6 +432,7 @@ mod tests {
     }
     fn link(url: &str) -> Node {
         Node::Line(vec![Run {
+            anchor: None,
             text: "看 <script> & \"附件\"\n第二行".into(),
             href: Some(url.to_owned()),
             font: Font {
@@ -618,6 +621,7 @@ mod tests {
         let runs = ["主页", " ", "帮助", " ", "关于"]
             .into_iter()
             .map(|label| Run {
+                anchor: None,
                 href: None,
                 text: label.into(),
                 font: Font {
@@ -714,6 +718,7 @@ mod tests {
         use std::sync::Arc;
         let raw = "# 原文 🦉\n\n**正文**\n";
         let mut m = draft(vec![Node::Line(vec![Run {
+            anchor: None,
             text: "正文".into(),
             font: Font {
                 bold: true,
@@ -723,6 +728,7 @@ mod tests {
         }])]);
         m.markdown = Some(Arc::new(MarkdownDraft {
             source: vec![Node::Line(vec![Run {
+                anchor: None,
                 text: raw.into(),
                 font: Font::default(),
                 href: None,

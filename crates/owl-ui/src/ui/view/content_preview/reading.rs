@@ -1,6 +1,7 @@
 //! HTML 阅读只消费受限的排版树。控件和图片授权始终由 Owl 绘制。
 use super::*;
 mod flow;
+pub(super) mod kit;
 use flow::{Flow, Surface};
 use model::reading::ImageSource;
 use model::reading::{Align, Block, Body, Family, Node, Run, Style as LayoutStyle, Width};
@@ -36,19 +37,19 @@ pub(in crate::ui) fn family(f: Family) -> &'static str {
     }
 }
 
-fn paragraph(runs: &[Run], style: &LayoutStyle, incoming: bool) -> Div {
+fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
     // GPUI 的单个 StyledText 共用字号。按显式换行拆分，让标题字号只影响所在行。
     if runs.windows(2).all(|w| w[0].font.size == w[1].font.size)
         || !runs.iter().any(|r| r.text.contains('\n'))
     {
-        return styled_line(runs, style, incoming);
+        return styled_line(runs, style);
     }
     let mut area = v_flex().w_full().min_w_0();
     let mut parts = vec![];
     for r in runs {
         for (i, s) in r.text.split('\n').enumerate() {
             if i > 0 {
-                area = area.child(styled_line(&parts, style, incoming));
+                area = area.child(styled_line(&parts, style));
                 parts.clear();
             }
             if !s.is_empty() || parts.is_empty() {
@@ -56,6 +57,7 @@ fn paragraph(runs: &[Run], style: &LayoutStyle, incoming: bool) -> Div {
                     parts.clear();
                 }
                 parts.push(Run {
+                    anchor: None,
                     font: r.font,
                     href: None,
                     text: if s.is_empty() {
@@ -67,10 +69,10 @@ fn paragraph(runs: &[Run], style: &LayoutStyle, incoming: bool) -> Div {
             }
         }
     }
-    area.child(styled_line(&parts, style, incoming))
+    area.child(styled_line(&parts, style))
 }
 
-fn styled_line(runs: &[Run], style: &LayoutStyle, incoming: bool) -> Div {
+fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
     let mut content = String::new();
     let mut highlights = vec![];
     let mut families = vec![];
@@ -99,30 +101,13 @@ fn styled_line(runs: &[Run], style: &LayoutStyle, incoming: bool) -> Div {
             }),
             ..Default::default()
         };
-        let mut pos = start;
-        if incoming && f.color == 0x202124 && run.text.contains('.') {
-            for part in model::reading::visible_urls(&run.text) {
-                let link = start + part.start..start + part.end;
-                if link.start > pos {
-                    highlights.push((pos..link.start, highlight));
-                }
-                pos = link.end;
-                highlights.push((
-                    link,
-                    HighlightStyle {
-                        color: Some(rgb(0x1266d6).into()),
-                        ..highlight
-                    },
-                ));
-            }
-        }
-        if pos < range.end {
-            highlights.push((pos..range.end, highlight));
+        if !range.is_empty() {
+            highlights.push((range, highlight));
         }
     }
     let size = size.clamp(10, 42) as f32;
     let height = if style.line_height == 0 {
-        size * if incoming { 1.5 } else { 1.55 }
+        size * 1.55
     } else {
         (style.line_height as f32).clamp(size * 1.12, 80.)
     };
@@ -250,17 +235,22 @@ pub(in crate::ui) fn picture(image: &Arc<Image>, width: Option<Width>, height: O
         .child(img(image.clone()).size_full())
 }
 
+#[derive(Default)]
+struct Resources<'a> {
+    images: &'a [(&'a Item, &'a Pictures)],
+    local: &'a [(usize, Arc<Image>)],
+    reader: Option<kit::Reader>,
+}
+
 fn render_nodes(
     nodes: &[Node],
     style: &LayoutStyle,
-    images: &[(&Item, &Pictures)],
-    local: &[(usize, Arc<Image>)],
+    resources: &mut Resources,
     mut parent: Div,
     surface: Surface,
     mode: Flow,
 ) -> Div {
     let columns = nodes.iter().map(span).sum::<usize>().max(1);
-    let incoming = matches!(surface, Surface::Mail(_));
     let answer = surface == Surface::Answer;
     let mut rest = nodes;
     while let Some((first, tail)) = rest.split_first() {
@@ -280,7 +270,7 @@ fn render_nodes(
             {
                 row = row.px(px((width * 0.03).clamp(12., 36.)));
             }
-            parent = parent.child(render_nodes(set, style, images, local, row, surface, flow));
+            parent = parent.child(render_nodes(set, style, resources, row, surface, flow));
             rest = next;
             continue;
         }
@@ -295,10 +285,11 @@ fn render_nodes(
         rest = tail;
         let child = match node {
             Node::Line(runs) => {
-                if incoming && let Some(row) = flow::navigation(runs, style) {
-                    row
+                if let Some(reader) = resources.reader.as_mut() {
+                    flow::navigation(runs, style, reader)
+                        .unwrap_or_else(|| reader.line(runs, style))
                 } else {
-                    paragraph(runs, style, incoming)
+                    paragraph(runs, style)
                 }
             }
             Node::Divider => {
@@ -368,8 +359,7 @@ fn render_nodes(
                     let line = render_nodes(
                         children,
                         format,
-                        images,
-                        local,
+                        resources,
                         v_flex().min_w_0().flex_1(),
                         nested,
                         Flow::Normal,
@@ -407,8 +397,7 @@ fn render_nodes(
                 render_nodes(
                     children,
                     format,
-                    images,
-                    local,
+                    resources,
                     container,
                     nested,
                     if *kind == Block::Row {
@@ -426,11 +415,12 @@ fn render_nodes(
                 alt,
             } => {
                 let image = match source {
-                    ImageSource::Remote(host) => images
+                    ImageSource::Remote(host) => resources
+                        .images
                         .iter()
                         .find(|(item, _)| item.host == *host)
                         .and_then(|(_, pics)| pics.iter().find(|(n, _)| n == index)),
-                    ImageSource::Embedded => local.iter().find(|(n, _)| n == index),
+                    ImageSource::Embedded => resources.local.iter().find(|(n, _)| n == index),
                 };
                 if let Some((_, image)) = image {
                     let w = if mode == Flow::Pictures && matches!(width, Some(Width::Percent(_))) {
@@ -628,10 +618,22 @@ impl Owl {
 
     fn reading_switch(&self, m: &Mail, preview: Option<&Preview>, cx: &Context<Self>) -> Div {
         let mut switch = h_flex().gap_1().p(px(2.)).bg(rgb(LIST)).rounded_md();
-        for (plain, label) in [(false, "HTML"), (true, "纯文本")] {
-            let selected = self.prefer_plain == plain;
+        let has_original = m.folder != Folder::Spam
+            && preview
+                .and_then(|p| p.sources.as_ref())
+                .map_or(m.web.is_some(), |s| s.web.is_some());
+        for (index, label) in ["HTML", "原信排版", "纯文本"].into_iter().enumerate() {
+            if index == 1 && !has_original {
+                continue;
+            }
+            let plain = index == 2;
+            let selected = if self.prefer_plain {
+                plain
+            } else {
+                index == usize::from(has_original && self.prefer_original)
+            };
             switch = switch.child(
-                Button::new(("reading-mode", usize::from(plain)))
+                Button::new(("reading-mode", index))
                     .small()
                     .ghost()
                     .h(px(26.))
@@ -645,6 +647,7 @@ impl Owl {
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.prefer_plain = plain;
+                        this.prefer_original = index == 1;
                         cx.notify()
                     })),
             );
@@ -677,7 +680,15 @@ impl Owl {
         }
         bar.child(spacer()).when(!self.prefer_plain, |d| {
             d.child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
-                .child(text("安全渲染", 12., SUB))
+                .child(text(
+                    if has_original && self.prefer_original {
+                        "静态预览"
+                    } else {
+                        "原生阅读"
+                    },
+                    12.,
+                    SUB,
+                ))
         })
     }
 
@@ -721,18 +732,10 @@ impl Owl {
                     .and_then(|p| p.sources.as_ref())
                     .map(|s| s.web.clone())
                     .unwrap_or_else(|| m.web.clone());
-                // 缺少原始 CSS 的旧信沿用原生分栏。仅本机生成的发信可由结构树重建。
-                if m.folder != Folder::Spam
-                    && (web.is_some()
-                        || (matches!(m.folder, Folder::Sent | Folder::Drafts)
-                            && owl_app::link::Location::original(&m.id).is_none()))
-                {
+                // 仅主动选择原信排版时才请求静态快照。
+                if self.prefer_original && m.folder != Folder::Spam && web.is_some() {
                     let key = web::Key {
-                        id: if web.is_some() {
-                            format!("{:?}", (&m.owner, &m.id, &m.message_id))
-                        } else {
-                            format!("local-{:p}", nodes.as_ptr())
-                        },
+                        id: format!("{:?}", (&m.owner, &m.id, &m.message_id)),
                         document: web,
                         temporary: preview.is_some_and(|p| !p.once.is_empty()),
                         width: width as u32,
@@ -782,8 +785,11 @@ impl Owl {
                 area.child(render_nodes(
                     nodes,
                     &LayoutStyle::default(),
-                    &images,
-                    local,
+                    &mut Resources {
+                        images: &images,
+                        local,
+                        reader: Some(kit::Reader::new(m, cx)),
+                    },
                     page,
                     Surface::Mail(width),
                     Flow::Normal,
@@ -825,8 +831,10 @@ pub(in crate::ui) fn static_nodes(nodes: &[Node], pics: &[(usize, Arc<Image>)]) 
     render_nodes(
         nodes,
         &LayoutStyle::default(),
-        &[],
-        pics,
+        &mut Resources {
+            local: pics,
+            ..Default::default()
+        },
         v_flex().w_full().min_w_0(),
         Surface::Preview,
         Flow::Normal,
@@ -837,8 +845,7 @@ pub(in crate::ui) fn answer_nodes(nodes: &[Node]) -> Div {
     render_nodes(
         nodes,
         &LayoutStyle::default(),
-        &[],
-        &[],
+        &mut Resources::default(),
         v_flex()
             .w_full()
             .min_w_0()

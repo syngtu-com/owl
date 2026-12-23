@@ -284,12 +284,6 @@ impl TextBlock {
         (y + h, lines)
     }
 }
-impl IntoElement for TextBlock {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for TextBlock {
     type RequestLayoutState = ();
     type PrepaintState = Vec<Fragment>;
