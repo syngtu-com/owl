@@ -703,7 +703,7 @@ impl Owl {
                 let mut images = Vec::new();
                 if let Some(p) = preview {
                     for (idx, item) in p.image_items(m).iter().enumerate() {
-                        area = area.child(self.image_strip(m, p, item, idx, cx));
+                        area = area.child(self.image_strip(m, p, item, idx, width, cx));
                     }
                     for (item, pictures) in &p.pictures {
                         if item.kind == Kind::Image
@@ -719,8 +719,8 @@ impl Owl {
                     .unwrap_or_default();
                 let web = preview
                     .and_then(|p| p.sources.as_ref())
-                    .map(|s| s.web.as_deref())
-                    .unwrap_or(m.web.as_deref());
+                    .map(|s| s.web.clone())
+                    .unwrap_or_else(|| m.web.clone());
                 // 缺少原始 CSS 的旧信沿用原生分栏。仅本机生成的发信可由结构树重建。
                 if m.folder != Folder::Spam
                     && (web.is_some()
@@ -728,7 +728,13 @@ impl Owl {
                             && owl_app::link::Location::original(&m.id).is_none()))
                 {
                     let key = web::Key {
-                        id: format!("{}|{}|{:p}", m.owner, m.id, nodes.as_ptr()),
+                        id: if web.is_some() {
+                            format!("{:?}", (&m.owner, &m.id, &m.message_id))
+                        } else {
+                            format!("local-{:p}", nodes.as_ptr())
+                        },
+                        document: web,
+                        temporary: preview.is_some_and(|p| !p.once.is_empty()),
                         width: width as u32,
                         resources: images
                             .iter()
@@ -739,7 +745,9 @@ impl Owl {
                             .chain(local.iter().map(|(i, img)| (String::new(), *i, img.id)))
                             .collect(),
                     };
-                    if let Some(frame) = self.web.show(key, web, nodes, None, |source, i| {
+                    let settling =
+                        preview.is_some_and(|p| p.loading.is_some() || p.decoding.is_some());
+                    if let Some(frame) = self.web.show(key, settling, nodes, None, |source, i| {
                         let pictures = match source {
                             ImageSource::Embedded => local,
                             ImageSource::Remote(host) => images

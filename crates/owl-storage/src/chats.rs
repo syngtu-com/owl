@@ -69,6 +69,20 @@ impl Session {
             .iter()
             .any(|(owner, id)| owner == &m.owner && id == &m.id)
     }
+    /// 一次校验整个选择，超出上限时保留原关联和上下文。
+    pub fn append_mails(&mut self, keys: &[MailRef]) -> Result<bool> {
+        let mut merged = self.mails.clone();
+        for key in keys {
+            if !merged.contains(key) {
+                merged.push(key.clone());
+            }
+        }
+        if merged == self.mails {
+            return Ok(false);
+        }
+        self.set_mails(merged)?;
+        Ok(true)
+    }
     pub fn set_mails(&mut self, mails: Vec<MailRef>) -> Result<()> {
         anyhow::ensure!(!self.pending && self.turns.is_some(), "请等待本次请求结束");
         anyhow::ensure!(
@@ -215,6 +229,29 @@ mod tests {
     }
 
     #[test]
+    fn append_is_atomic_and_preserves_the_open_draft() -> Result<()> {
+        let keys: Vec<_> = (0..owl_ai::MAX_CHAT_MAILS)
+            .map(|n| (n.to_string(), "same-id".to_string()))
+            .collect();
+        let mut s = Session::with_mails(keys[..1].to_vec());
+        let id = s.id;
+        s.draft = "未发出的问题".into();
+        s.pending = true;
+        assert!(s.append_mails(&keys).is_err());
+        s.pending = false;
+        assert!(
+            s.append_mails(&[keys.clone(), vec![("extra".into(), "id".into())]].concat())
+                .is_err()
+        );
+        assert_eq!(s.mails, keys[..1]);
+        assert!(s.append_mails(&keys)?);
+        assert_eq!(s.mails, keys);
+        assert_eq!(s.id, id);
+        assert_eq!(s.draft, "未发出的问题");
+        Ok(())
+    }
+
+    #[test]
     fn old_links_and_changed_context_survive_reload() -> Result<()> {
         let (db, _, mails) = crate::fixture_store(Path::new(":memory:"))?;
         let a = &mails[0];
@@ -245,7 +282,10 @@ mod tests {
         sess.finish(Ok("旧回复".into()));
         db.save_session(&sess, true).blocking_recv()??;
         assert!(sess.can_reply_to(0));
-        sess.set_mails(vec![mail_ref(a), mail_ref(b)])?;
+        assert!(!sess.append_mails(&[mail_ref(a)])?);
+        assert!(sess.can_reply_to(0));
+        assert!(sess.append_mails(&[mail_ref(b), mail_ref(a), mail_ref(b)])?);
+        assert_eq!(sess.mails, [mail_ref(a), mail_ref(b)]);
         db.save_session(&sess, false).blocking_recv()??;
         let mut loaded = db.sessions().blocking_recv()??.remove(0);
         loaded.turns = Some(db.turns(loaded.id).blocking_recv()??);

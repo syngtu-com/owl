@@ -619,6 +619,8 @@ impl Owl {
         let width = (width - 40.).min(if r.narrow_preview { 390. } else { 1040. });
         let key = web::Key {
             id: format!("draft-{:p}", nodes.as_ptr()),
+            document: None,
+            temporary: true,
             width: width as u32,
             resources: r
                 .pictures
@@ -628,7 +630,7 @@ impl Owl {
         };
         if let Some(frame) = self
             .web
-            .show(key, None, nodes, r.quote.as_ref(), |source, i| {
+            .show(key, false, nodes, r.quote.as_ref(), |source, i| {
                 if !matches!(source, model::reading::ImageSource::Embedded) {
                     return None;
                 }

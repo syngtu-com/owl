@@ -707,7 +707,7 @@ impl Owl {
             .when_some(self.checked.as_ref(),|e,keys|e.child(bar().px_2().gap_1()
                 .child(self.tool("end-multi",G::X,"取消多选",A::Multi,cx))
                 .child(text(format!("已选 {} 封",keys.len()),13.,TEXT)).child(spacer())
-                .child(self.button("batch-ai",G::Sparkles,"AI 分析",A::Ai(Op::Batch),cx).primary().disabled(self.busy||keys.is_empty()).tooltip("在新会话中附带所选邮件"))))
+                .child(self.button("batch-ai",G::Sparkles,"AI 分析",A::Ai(Op::Batch),cx).primary().disabled(self.busy||keys.is_empty()).tooltip(if self.ai.chat.is_some() {"将所选邮件添加到当前会话"} else {"在新会话中附带所选邮件"}))))
             .when(self.checked.is_none(),|el|el.child(
                 bar()
                     .when(width < 328., |e| e.px_2().gap_1())
@@ -1007,7 +1007,7 @@ impl Owl {
                             self.tool(
                                 "ai-mail",
                                 G::Sparkles,
-                                "用 AI 助手处理邮件",
+                                if self.ai.chat.is_some() { "添加到当前会话" } else { "用 AI 助手处理邮件" },
                                 A::Ai(Op::MailChat),
                                 cx,
                             )

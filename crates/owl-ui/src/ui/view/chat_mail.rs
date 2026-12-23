@@ -5,6 +5,7 @@ use crate::{
     store::chats::Session,
     ui::sessions::{Chat, HistoryAction as H},
 };
+use gpui_kit::component::switch::Switch;
 
 fn act(action: H) -> A {
     A::Ai(Op::History(action))
@@ -131,6 +132,46 @@ impl Owl {
             .when(!chat.error.is_empty(), |e| {
                 e.child(text(chat.error.clone(), 12., SUB).px_3())
             })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(rgb(EDGE))
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .flex_1()
+                            .min_w_0()
+                            .child(text("按需读取 · 所有会话", 13., TEXT))
+                            .child(text(
+                                if self.ai.settings.access.on_demand {
+                                    "普通提问由模型按需请求邮件，仍需读取授权。"
+                                } else {
+                                    "普通提问直接附带已获授权的邮件内容。"
+                                },
+                                12.,
+                                DIM,
+                            )),
+                    )
+                    .child(
+                        Switch::new("on-demand")
+                            .checked(self.ai.settings.access.on_demand)
+                            .disabled(
+                                self.busy
+                                    || self.ai.testing
+                                    || self.ai.chat_review.is_some()
+                                    || self.ai.sessions.iter().any(|s| s.pending)
+                                    || matches!(self.page, Some(Page::Ai(_))),
+                            )
+                            .accessibility_label("对话按需读取")
+                            .on_change(
+                                cx.listener(|this, _, w, cx| this.act(A::Ai(Op::OnDemand), w, cx)),
+                            ),
+                    ),
+            )
             .child(list)
     }
 

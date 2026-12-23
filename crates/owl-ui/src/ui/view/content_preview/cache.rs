@@ -1,0 +1,184 @@
+//! 仅保留已核对、仍获持续授权的普通图片和排版位置。没有原始 URL、访问令牌或一次授权。
+use super::*;
+use model::reading::WebDocument;
+use std::{
+    sync::Weak,
+    time::{Duration, Instant},
+};
+
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+const TTL: Duration = Duration::from_secs(5 * 60);
+
+struct Entry {
+    key: MailKey,
+    mid: String,
+    document: Weak<WebDocument>,
+    images: Vec<(Item, Pictures)>,
+    slots: Option<Vec<(usize, String, usize)>>,
+    bytes: usize,
+    created: Instant,
+}
+
+impl Entry {
+    fn matches(&self, m: &Mail) -> bool {
+        self.key.0 == m.owner
+            && self.key.1 == m.id
+            && self.mid == m.message_id
+            && m.web
+                .as_ref()
+                .is_some_and(|doc| self.document.ptr_eq(&Arc::downgrade(doc)))
+    }
+}
+
+#[derive(Default)]
+pub(in crate::ui) struct PictureCache(Vec<Entry>);
+
+impl PictureCache {
+    pub(super) fn remember(&mut self, m: &Mail, p: &Preview, decide: impl Fn(&Item) -> Decision) {
+        let Some(doc) = &m.web else { return };
+        if !p.reader
+            || !p.matches(m)
+            || m.restricted()
+            || m.folder == Folder::Spam
+            || p.sources
+                .as_ref()
+                .is_none_or(|s| s.web.as_ref() != Some(doc))
+        {
+            return;
+        }
+        let mut bytes = 0;
+        let mut images = Vec::new();
+        for (item, pics) in &p.pictures {
+            if item.kind != Kind::Image
+                || item.host.is_empty()
+                || p.once.contains(item)
+                || decide(item) != Decision::Allow
+                || pics.is_empty()
+                || pics.len() != item.count
+            {
+                continue;
+            }
+            let size: usize = pics.iter().map(|(_, pic)| pic.bytes().len()).sum();
+            if size > MAX_BYTES - bytes {
+                continue;
+            }
+            bytes += size;
+            images.push((item.clone(), pics.clone()));
+        }
+        if images.is_empty() {
+            return;
+        }
+        self.0.retain(|e| {
+            !e.matches(m) && e.created.elapsed() < TTL && e.document.strong_count() > 0
+        });
+        while self.0.len() >= 4 || self.0.iter().map(|e| e.bytes).sum::<usize>() + bytes > MAX_BYTES
+        {
+            self.0.remove(0);
+        }
+        self.0.push(Entry {
+            key: p.key.clone(),
+            mid: m.message_id.clone(),
+            document: Arc::downgrade(doc),
+            images,
+            slots: p.inline.slots.clone(),
+            bytes,
+            created: Instant::now(),
+        });
+    }
+
+    pub(super) fn restore(&mut self, m: &Mail, allowed: &[Item], p: &mut Preview) {
+        self.0
+            .retain(|e| e.created.elapsed() < TTL && e.document.strong_count() > 0);
+        if !p.reader || !p.matches(m) || m.restricted() || m.folder == Folder::Spam {
+            return;
+        }
+        let Some(entry) = self.0.iter().find(|e| e.matches(m)) else {
+            return;
+        };
+        for (item, pictures) in &entry.images {
+            if let Some(current) = allowed
+                .iter()
+                .find(|i| i.kind == item.kind && i.host == item.host)
+            {
+                p.inline.attempted.push(item.host.clone());
+                p.pictures.push((current.clone(), pictures.clone()));
+            }
+        }
+        if !p.pictures.is_empty() {
+            p.inline.slots = entry.slots.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Arc, Decision, Folder, Image, ImageFormat, Item, Kind, Mail, PictureCache, Preview,
+        Sources, TTL, WebDocument,
+    };
+
+    fn example() -> (Mail, Preview, Item) {
+        let m = Mail {
+            owner: "test".into(),
+            id: "one".into(),
+            web: Some(Arc::new(WebDocument::default())),
+            ..Mail::default()
+        };
+        let mut src = Sources::default();
+        src.web = m.web.clone();
+        let mut p = Preview::new(&m);
+        p.reader = true;
+        p.sources = Some(Arc::new(src));
+        let item = Item::new(Kind::Image, "images.example");
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, vec![1, 2]));
+        p.pictures.push((item.clone(), vec![(0, image)]));
+        p.inline.slots = Some(vec![(0, item.host.clone(), 0)]);
+        (m, p, item)
+    }
+
+    #[test]
+    fn only_restores_the_verified_document_under_current_authorization() {
+        let (mut m, original, item) = example();
+        let mut cache = PictureCache::default();
+        cache.remember(&m, &original, |_| Decision::Allow);
+        let restore = |cache: &mut PictureCache, m: &Mail, allowed: &[Item]| {
+            let mut p = Preview::new(m);
+            p.reader = true;
+            cache.restore(m, allowed, &mut p);
+            p
+        };
+        let items = &[item];
+        assert!(restore(&mut cache, &m, &[]).pictures.is_empty());
+        let loaded = restore(&mut cache, &m, items);
+        assert_eq!(loaded.inline.attempted, ["images.example"]);
+        assert_eq!(loaded.inline.slots, original.inline.slots);
+        assert!(Arc::ptr_eq(
+            &loaded.pictures[0].1[0].1,
+            &original.pictures[0].1[0].1
+        ));
+        let mut other = m.clone();
+        other.owner = "second".into();
+        assert!(restore(&mut cache, &other, items).pictures.is_empty());
+        other = m.clone();
+        other.web = Some(Arc::new(WebDocument::default()));
+        assert!(restore(&mut cache, &other, items).pictures.is_empty());
+        m.folder = Folder::Spam;
+        assert!(restore(&mut cache, &m, items).pictures.is_empty());
+        cache.0[0].created -= TTL;
+        assert!(restore(&mut cache, &m, items).pictures.is_empty());
+        assert!(cache.0.is_empty());
+    }
+
+    #[test]
+    fn never_keeps_temporary_unapproved_or_tracking_images() {
+        let (m, mut p, item) = example();
+        let mut cache = PictureCache::default();
+        cache.remember(&m, &p, |_| Decision::Ask);
+        p.once.push(item);
+        cache.remember(&m, &p, |_| Decision::Allow);
+        p.once.clear();
+        p.pictures[0].0.kind = Kind::Tracker;
+        cache.remember(&m, &p, |_| Decision::Allow);
+        assert!(cache.0.is_empty());
+    }
+}

@@ -5,10 +5,7 @@ use crate::{
     ui::assistant::{Form, KeyForm, Tab},
     ui::sessions::{AssistantTab, Chat, HistoryAction as H},
 };
-use gpui_kit::component::{
-    menu::{DropdownMenu, PopupMenuItem},
-    switch::Switch,
-};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 
 fn panel() -> Div {
     surface().p_4().gap_3()
@@ -481,20 +478,6 @@ impl Owl {
                     ),
             )
     }
-    fn preferences_panel(&self, f: &Form, cx: &Context<Self>) -> Div {
-        let changed = f.access != self.ai.settings.access;
-        v_flex().gap_3().child(panel().child(subtitle("对话偏好")).child(line())
-            .child(h_flex().gap_3().child(v_flex().gap_1().flex_1().min_w_0()
-                .child(text("对话按需读取",13.5,TEXT))
-                .child(text("普通提问时由模型请求读取已关联的邮件。总结和起草会直接提供已授权的内容。已有对话仍可能包含邮件信息。",12.,DIM)))
-                .child(Switch::new("on-demand").checked(f.access.on_demand).disabled(self.busy).accessibility_label("对话按需读取")
-                    .on_change(cx.listener(|this,_,w,cx|this.act(A::Ai(Op::OnDemand),w,cx))))))
-        .child(hint_box("此选项不授予读取权限。请在「权限管理」中分别设置本机操作和模型数据访问。"))
-        .child(h_flex().gap_2().child(self.button("prefs-policy",G::ShieldCheck,"权限管理",A::Ai(Op::PermissionsPage),cx).disabled(self.busy||changed))
-            .child(spacer()).when(changed,|e|e.child(self.button("reset-pref",G::RotateCcw,"撤销更改",A::Ai(Op::ResetAccess),cx)))
-            .child(self.button("save-pref",G::Save,"保存设置",A::Ai(Op::Save),cx).primary().disabled(self.busy||!changed)))
-    }
-
     fn usage_panel(&self) -> Div {
         let settings = &self.ai.settings;
         let stats = &self.ai.stats;
@@ -564,7 +547,6 @@ impl Owl {
         let mut tabs = h_flex().gap_1().flex_wrap();
         for (index, (tab, label)) in [
             (Tab::Model, "API Key 管理"),
-            (Tab::Preferences, "偏好设置"),
             (Tab::Usage, "消耗统计"),
             (Tab::Logs, "调用日志"),
         ]
@@ -605,7 +587,6 @@ impl Owl {
                     self.key_list(f, cx)
                 });
             }
-            Tab::Preferences => page = page.child(self.preferences_panel(f, cx)),
             Tab::Permissions => unreachable!(),
             Tab::Usage => page = page.child(self.usage_panel()),
             Tab::Logs => {

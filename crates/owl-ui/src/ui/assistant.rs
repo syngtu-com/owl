@@ -14,7 +14,6 @@ use uuid::Uuid;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
     Model,
-    Preferences,
     Permissions,
     Usage,
     Logs,
@@ -474,7 +473,37 @@ impl Owl {
         match op {
             Detach | Dock => (),
             Batch => self.checked_session(w, cx)?,
-            Open | MailChat => self.open_chat(matches!(op, MailChat), w, cx),
+            Open => self.open_chat(false, w, cx),
+            MailChat => self.attach_selected(w, cx)?,
+            OnDemand => {
+                ensure!(
+                    self.ai.chat.as_ref().is_some_and(|c| c.picker.is_some())
+                        && self.ai.chat_review.is_none()
+                        && !self.ai.sessions.iter().any(|s| s.pending)
+                        && !matches!(self.page, Some(Page::Ai(_))),
+                    "请先完成当前请求或关闭 AI 设置"
+                );
+                let mut next = self.ai.settings.clone();
+                next.access.on_demand ^= true;
+                let enabled = next.access.on_demand;
+                let rx = self.db.save_preference("ai_config", next);
+                self.busy = true;
+                cx.spawn(async move |this, cx| {
+                    let saved = matches!(rx.await, Ok(Ok(())));
+                    let _ = this.update(cx, |this, cx| {
+                        this.busy = false;
+                        if saved {
+                            this.ai.settings.access.on_demand = enabled;
+                            this.ai.grant = None;
+                            this.status = "已保存对话读取方式".into();
+                        } else {
+                            this.ai_message("未能保存对话读取方式，已保留原设置".into());
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             History(action) => self.history_action(action, w, cx)?,
 
             AnswerStep(id, allow) => self.answer_steps(vec![id], allow, cx),
@@ -951,7 +980,6 @@ impl Owl {
                             f.expanded.push(r)
                         }
                     }
-                    OnDemand => f.access.on_demand ^= true,
                     ResetAccess => {
                         f.access = next.access.clone();
                         f.load_inputs(&next, w, cx);
@@ -974,7 +1002,7 @@ impl Owl {
                         next.active = None;
                         self.commit_keys(next, None, "已停用 AI，密钥仍保存在本机".into(), w, cx);
                     }
-                    Save if matches!(f.tab, self::Tab::Permissions | self::Tab::Preferences) => {
+                    Save if matches!(f.tab, self::Tab::Permissions) => {
                         f.sync_budget(&next, cx)?;
                         next.access = f.access.clone();
                         self.commit_keys(next, None, "设置已保存".into(), w, cx);
@@ -1135,7 +1163,7 @@ impl Owl {
                             return;
                         }
                         if let Some(Page::Ai(f)) = &mut this.page
-                            && !matches!(f.tab, Tab::Permissions | Tab::Preferences)
+                            && !matches!(f.tab, Tab::Permissions)
                         {
                             **f = Form::new(&this.ai.settings);
                         }

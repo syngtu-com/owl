@@ -143,10 +143,56 @@ impl Owl {
                     .any(|&i| self.mails[i].owner == key.0 && self.mails[i].id == key.1)),
             "列表已变化，请重新选择邮件"
         );
-        let session = Session::with_mails(keys.clone());
+        let keys = keys.clone();
+        if !self.append_to_open(&keys, w, cx)? {
+            self.start_session(Session::with_mails(keys), w, cx);
+        }
         self.checked = None;
-        self.start_session(session, w, cx);
         Ok(())
+    }
+    pub(super) fn attach_selected(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let key = mail_ref(
+            self.selected_mail()
+                .ok_or_else(|| anyhow!("请先选择邮件"))?,
+        );
+        if !self.append_to_open(&[key], w, cx)? {
+            self.open_chat(true, w, cx);
+        }
+        Ok(())
+    }
+    fn append_to_open(
+        &mut self,
+        keys: &[MailRef],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        let Some(chat) = &mut self.ai.chat else {
+            return Ok(false);
+        };
+        ensure!(
+            self.ai.chat_review.is_none() && chat.manage.is_none(),
+            "请先完成当前会话的确认操作"
+        );
+        let id = chat.id;
+        let session = self
+            .ai
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| anyhow!("当前会话已不可用"))?;
+        let changed = session.append_mails(keys)?;
+        if changed {
+            self.ai.grant = None;
+        }
+        chat.tab = AssistantTab::Chat;
+        chat.picker = None;
+        chat.error.clear();
+        chat.input.update(cx, |s, cx| s.focus(w, cx));
+        if changed && session.updated != 0 {
+            self.write_session(id, false, cx);
+        }
+        cx.notify();
+        Ok(true)
     }
     pub(super) fn selected_mail(&self) -> Option<&Mail> {
         // 写信和看板没有可见的阅读区，不把上次选中的邮件附给新会话。

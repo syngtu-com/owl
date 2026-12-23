@@ -157,7 +157,7 @@ pub enum Node {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Clone, Debug, Serialize, Deserialize)]
 pub enum ImageSource {
     Remote(String),
     Embedded,
@@ -216,7 +216,7 @@ fn visible_addresses_use_utf8_ranges_and_skip_userinfo() {
 }
 
 /// 已清洗的静态正文。图片槽只保存字节位置和资源编号，不持有授权或请求 URL。
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WebDocument {
     pub version: u8,
     pub markup: String,

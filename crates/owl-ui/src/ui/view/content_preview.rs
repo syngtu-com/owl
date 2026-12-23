@@ -1,4 +1,4 @@
-//! 阅读区和安全中心共用一个临时会话。仅当前预览持有地址、二维码原文与解码图片。
+//! 阅读区和安全中心共用一个临时会话。仅当前预览持有地址、二维码原文与临时授权图片。
 use super::*;
 use crate::ui::guard::{MailKey, Tab};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -12,6 +12,8 @@ use owl_app::{
 };
 use uuid::Uuid;
 
+mod cache;
+pub(in crate::ui) use cache::PictureCache;
 mod inline;
 pub(in crate::ui) mod reading;
 
@@ -76,7 +78,13 @@ impl Preview {
 }
 
 impl Owl {
+    pub(in crate::ui) fn invalidate_mail_images(&mut self) {
+        self.picture_cache = PictureCache::default();
+        self.web.invalidate();
+    }
+
     pub(in crate::ui) fn refresh_content(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_mail_images();
         self.content_preview = None;
         self.content_book = None;
         let task = self.db.content_book();
@@ -99,6 +107,7 @@ impl Owl {
         if self.busy || self.content_book.is_none() {
             return;
         }
+        self.invalidate_mail_images();
         let changed = next.as_ref().or(old.as_ref()).cloned();
         let task = self.db.set_content_rule(old, next);
         self.busy = true;
@@ -182,8 +191,15 @@ impl Owl {
             }
             _ => false,
         };
-        if !visible {
-            self.content_preview = None
+        if !visible
+            && let Some(p) = self.content_preview.take()
+            && p.reader
+            && !p.pictures.is_empty()
+            && let Some(m) = self.mails.iter().find(|m| p.matches(m))
+        {
+            let mut cache = std::mem::take(&mut self.picture_cache);
+            cache.remember(m, &p, |item| self.content_decision(m, item));
+            self.picture_cache = cache;
         }
     }
 
@@ -327,6 +343,13 @@ impl Owl {
                 p.loading = None;
                 p.note = match result {
                     Ok(Ok(src)) => {
+                        // 再次核对原信时，禁止把旧缓存图片套在另一份排版上。
+                        if !p.pictures.is_empty()
+                            && !this.mails.iter().any(|m| p.matches(m) && m.web == src.web)
+                        {
+                            p.pictures.clear();
+                            p.inline.attempted.clear();
+                        }
                         if p.reader
                             && let Some(web) = src.web.as_ref()
                             && let Some(m) = this.mails.iter_mut().find(|m| p.matches(m))

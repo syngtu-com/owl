@@ -297,6 +297,13 @@ impl Owl {
                                 cx.spawn(async move |this, cx| {
                                     if let Ok(Ok(new)) = task.await {
                                         let _ = this.update(cx, |this, cx| {
+                                            if this
+                                                .content_book
+                                                .as_ref()
+                                                .is_none_or(|b| b.rules != new.rules)
+                                            {
+                                                this.invalidate_mail_images();
+                                            }
                                             this.content_book = Some(new);
                                             cx.notify()
                                         });

@@ -5,9 +5,9 @@ use super::*;
 pub(super) struct Inline {
     inspected: bool,
     requested: Option<String>,
-    attempted: Vec<String>,
+    pub(super) attempted: Vec<String>,
     pub(super) inflight: Option<String>,
-    slots: Option<Vec<(usize, String, usize)>>,
+    pub(super) slots: Option<Vec<(usize, String, usize)>>,
 }
 
 fn ordinary(m: &Mail) -> Vec<Item> {
@@ -119,11 +119,20 @@ impl Owl {
         {
             return;
         }
-        let p = self.content_preview.get_or_insert_with(|| {
+        if self.content_preview.is_none() {
             let mut p = Preview::new(m);
             p.reader = true;
-            p
-        });
+            // 只在 HTML 阅读模式尝试用已核对的缓存，逐域复查当前授权。
+            if !self.prefer_plain && m.web.is_some() {
+                let allowed = ordinary(m)
+                    .into_iter()
+                    .filter(|i| self.content_decision(m, i) == Decision::Allow)
+                    .collect::<Vec<_>>();
+                self.picture_cache.restore(m, &allowed, &mut p);
+            }
+            self.content_preview = Some(p);
+        }
+        let p = self.content_preview.as_mut().unwrap();
         if let Some(src) = &p.sources
             && p.inline.slots.is_none()
         {
@@ -203,6 +212,7 @@ impl Owl {
         p: &Preview,
         item: &Item,
         idx: usize,
+        width: f32,
         cx: &Context<Self>,
     ) -> Div {
         let token = p.token;
@@ -226,9 +236,10 @@ impl Owl {
                 && p.inline.inspected
                 && !waiting
                 && (p.requested(item) || authorized));
+        let auto = authorized && !m.restricted() && m.folder != Folder::Spam && !unavailable;
         let status = if blocked {
             d.label()
-        } else if waiting {
+        } else if waiting || (auto && !failed && loaded == 0) {
             "加载中…"
         } else if unavailable {
             "无可用图片"
@@ -254,7 +265,7 @@ impl Owl {
             )
             .child(text(status, 12., TEXT))
             .child(text(host.clone(), 12., SUB).min_w_0().flex_1().truncate());
-        if !blocked && !unavailable && loaded == 0 {
+        if !blocked && !unavailable && loaded == 0 && (!auto || (failed && !waiting)) {
             let name = if waiting {
                 "加载中…"
             } else if failed {
@@ -306,8 +317,22 @@ impl Owl {
         if d != Decision::Locked && !host.is_empty() {
             row = row.child(self.grant_menu(m, item, 1000 + idx, token, cx));
         }
-        let mut strip = surface().p_2().gap_1().child(row);
-        if !blocked && !unavailable && !waiting && loaded == 0 {
+        let compact = auto
+            && width >= 510.
+            && self.content_book.as_ref().is_some_and(|b| {
+                b.rules
+                    .iter()
+                    .filter(|r| !r.block && r.matches(m, item))
+                    .count()
+                    == 1
+            });
+        let mut line = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(row.flex_1().min_w_0().min_h(px(28.)));
+        let mut details = Vec::new();
+        if !blocked && !unavailable && loaded == 0 && (!auto || (failed && !waiting)) {
             let note = if failed && p.sources.is_none() {
                 p.note.as_str()
             } else if failed {
@@ -315,7 +340,7 @@ impl Owl {
             } else if authorized && (m.restricted() || m.folder == Folder::Spam) {
                 "此邮件已被拦截或位于垃圾箱，需手动加载。"
             } else if authorized {
-                "等待加载已授权的图片…"
+                "正在加载…"
             } else {
                 if self.profiles.owner(m).is_some_and(protocol::simulated) {
                     "仅本次加载本地样图，不会访问外部网站。"
@@ -323,7 +348,7 @@ impl Owl {
                     "仅本次加载，可能向图片来源透露 IP 和阅读时间。"
                 }
             };
-            strip = strip.child(text(note.to_owned(), 11.5, SUB));
+            details.push(text(note.to_owned(), 11.5, SUB));
         }
         if let Some(book) = &self.content_book {
             for (n, r) in book
@@ -343,29 +368,38 @@ impl Owl {
                 } else {
                     format!("{scope} · 当前邮箱")
                 };
-                strip = strip.child(
-                    h_flex()
-                        .gap_1()
-                        .flex_wrap()
-                        .child(text(scope, 12., SUB))
-                        .child(spacer())
-                        .child(
-                            Button::new(("inline-revoke", idx * book.rules.len() + n))
-                                .small()
-                                .ghost()
-                                .h(px(26.))
-                                .child("撤销授权")
-                                .accessibility_label(format!("撤销授权 {host}"))
-                                .disabled(self.busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.current_content(token).is_some() {
-                                        this.change_content_rule(Some(rule.clone()), None, cx)
-                                    }
-                                })),
-                        ),
-                );
+                let controls = h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(text(scope, 12., SUB))
+                    .when(!compact, |e| e.child(spacer()))
+                    .child(
+                        Button::new(("inline-revoke", idx * book.rules.len() + n))
+                            .small()
+                            .ghost()
+                            .h(px(26.))
+                            .child("撤销授权")
+                            .accessibility_label(format!("撤销授权 {host}"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.current_content(token).is_some() {
+                                    this.change_content_rule(Some(rule.clone()), None, cx)
+                                }
+                            })),
+                    );
+                if compact {
+                    line = line.child(controls)
+                } else {
+                    details.push(controls)
+                }
             }
         }
+        let mut strip = surface()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .child(line)
+            .children(details);
         if let Some(r) = p
             .pending
             .as_ref()
@@ -398,7 +432,7 @@ impl Owl {
         let mut block = v_flex().w_full().gap_2();
         for (idx, item) in items.iter().enumerate() {
             if !slots.iter().any(|(_, h, _)| h == &item.host) {
-                block = block.child(self.image_strip(m, p, item, idx, cx));
+                block = block.child(self.image_strip(m, p, item, idx, 0., cx));
             }
         }
         let mut start = 0;
@@ -426,7 +460,7 @@ impl Owl {
             }
             start = at;
             if first {
-                block = block.child(self.image_strip(m, p, item, idx, cx));
+                block = block.child(self.image_strip(m, p, item, idx, 0., cx));
             }
             if let Some((_, picture)) = image {
                 block = block.child(img(picture.clone()).w_full().h(px(245.)).flex_shrink_0());
