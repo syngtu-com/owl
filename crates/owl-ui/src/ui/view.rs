@@ -1006,12 +1006,20 @@ impl Owl {
                     .when(compact, |e| e.child(text(date(m.time, true), 11., DIM))),
             )
             .when(!compact, |e| e.child(text(date(m.time, true), 12., DIM)));
+        let inset = if short {
+            12.
+        } else if compact {
+            14.
+        } else {
+            24.
+        };
+        let body_width = (width - 2. * inset).max(1.);
         let mut content = v_flex()
             .w_full()
             .flex_shrink_0()
-            .p(px(if compact { 14. } else { 24. }))
+            .p(px(inset))
             .gap_4()
-            .when(short, |e| e.py_2().px_3().gap_1())
+            .when(short, |e| e.py_2().gap_1())
             .child(
                 h_flex()
                     .items_start()
@@ -1190,7 +1198,7 @@ impl Owl {
             })
             .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
             .child(line())
-            .child(self.reader_body(m, width - if short {24.} else if compact {28.} else {48.}, w,cx).contain_text_selection(("reading-body",i)));
+            .child(self.reader_body(m, body_width, w,cx).contain_text_selection(("reading-body",i)));
         if !m.files.is_empty() {
             content = content.child(line()).child(
                 v_flex()

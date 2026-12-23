@@ -169,7 +169,7 @@ pub(super) fn band(
     let set = &nodes[..count];
     let stacked = (available < 460. && (total > 0 || count <= 2) && !gallery(set))
         || (available < 570. && media_pair(set))
-        || (available < 680. && masthead(set))
+        || (available < 640. && masthead(set))
         || (fixed_width > 0.
             && fixed_width + gap + available * f32::from(total) / 100. > available);
     Some((
@@ -235,7 +235,7 @@ pub(super) fn navigation(
     let multiple = rows.len() > 1;
     let mut nav = v_flex().min_w_0().w_full().gap_2();
     for range in rows {
-        let spare = width - 10. - sizes[range.clone()].iter().sum::<f32>();
+        let spare = width - sizes[range.clone()].iter().sum::<f32>();
         let gap = (width * 0.065)
             .min(spare / range.len().saturating_sub(1).max(1) as f32)
             .clamp(0., 56.);
@@ -318,6 +318,61 @@ fn outer_width(mut nodes: &[Node]) -> Option<u16> {
         nodes = children;
     }
     None
+}
+
+// 纸面统一留边，背景、表格、图文和正文共用同一内容宽度。
+pub(super) fn page_inset(width: f32, template: bool) -> f32 {
+    let pad = if template {
+        (width * 0.025).clamp(8., 24.)
+    } else {
+        (width * 0.05).clamp(14., 36.)
+    };
+    pad.min(((width - 1.) / 2.).max(0.))
+}
+
+// 先扣除所有间隔，再分配固定列、百分比列和弹性列。
+// 将同一结果用于外层 GPUI 容器和内部文字测量，避免由布局引擎再次压缩。
+pub(super) fn column_widths(nodes: &[Node], width: f32, gap: f32) -> Vec<f32> {
+    let usable = (width - gap * nodes.len().saturating_sub(1) as f32).max(0.);
+    let mut fixed = 0.;
+    let mut percent = 0.;
+    let mut auto = 0;
+    let sizes = nodes
+        .iter()
+        .map(|node| {
+            let Node::Group(_, style, _) = node else {
+                return None;
+            };
+            match style.width {
+                Some(Width::Px(n)) => {
+                    let size = f32::from(n).min(extent(
+                        style.layout.as_deref().and_then(|l| l.max_width),
+                        usable,
+                    ));
+                    fixed += size;
+                    Some((size, true))
+                }
+                Some(Width::Percent(n)) => {
+                    let size = f32::from(n) * usable / 100.;
+                    percent += size;
+                    Some((size, false))
+                }
+                None => {
+                    auto += 1;
+                    None
+                }
+            }
+        })
+        .collect::<Vec<_>>();
+    let rest = (usable - fixed).max(0.);
+    sizes
+        .into_iter()
+        .map(|size| match size {
+            Some((w, true)) => w * (usable / fixed.max(1.)).min(1.),
+            Some((w, false)) => w * (rest / percent.max(1.)).min(1.),
+            None => (rest - percent).max(0.) / auto.max(1) as f32,
+        })
+        .collect()
 }
 
 /// 返回实际纸面宽度和是否沿用模板自身留白。窄栏重排正文，字号不随宽度缩小。
@@ -491,6 +546,27 @@ mod tests {
         );
         assert!(super::inline_links(&[image(), image(), image()]).is_none());
     }
+    #[test]
+    fn page_budget_accounts_for_gutters_columns_and_wrapped_links() {
+        let nodes = [column(20, vec![image()]), column(70, vec![])];
+        for width in [320., 390., 560., 640., 680., 740., 900., 960., 1200.] {
+            let inset = super::page_inset(width, true);
+            let inner = width - 2. * inset;
+            let sizes = super::column_widths(&nodes, inner, 12.);
+            assert!(inset >= 8. && sizes.iter().sum::<f32>() + 12. + inset * 2. <= width + 0.01);
+            let labels = [26., 48., 60., 48., 24., 36., 60.];
+            let rows = super::nav_rows(&labels, sizes[1]);
+            for row in rows {
+                assert!(
+                    labels[row.clone()].iter().sum::<f32>() + 10. * (row.len() - 1) as f32
+                        <= sizes[1] + 0.01
+                );
+            }
+        }
+        let pair = [column(50, vec![]), column(50, vec![])];
+        assert_eq!(super::column_widths(&pair, 740., 20.), vec![360., 360.]);
+    }
+
     #[test]
     fn narrow_nav_balances_short_links() {
         let sizes = [26., 50., 62., 50., 26., 38., 62.];

@@ -315,8 +315,16 @@ fn render_nodes(
     };
     let header = band_width.is_some() && flow::masthead(nodes);
     let media = band_width.is_some() && flow::media_pair(nodes);
+    let gap = if mode == Flow::Columns && flow::gallery(nodes) {
+        (band_width.unwrap_or_default() * 0.04).min(12.)
+    } else {
+        style.layout.as_deref().map_or(0., |l| f32::from(l.gap))
+    };
+    let band_columns = band_width
+        .filter(|_| mode == Flow::Columns && !media)
+        .map(|w| flow::column_widths(nodes, w, gap));
     let mut rest = nodes;
-    while let Some((first, tail)) = rest.split_first() {
+    while let Some((_, tail)) = rest.split_first() {
         if mode == Flow::Normal
             && resources.reader.is_some()
             && !style.layout.as_deref().is_some_and(|l| l.column)
@@ -342,16 +350,6 @@ fn render_nodes(
         {
             let (set, next) = rest.split_at(len);
             let mut row = flow::band_view(flow, style);
-            let mut inner = width;
-            if flow::masthead(set) && flow == Flow::Stacked {
-                let inset = (width * 0.04).clamp(12., 24.);
-                row = row.px(px(inset));
-                inner -= 2. * inset;
-            } else if flow::masthead(set) && flow == Flow::Columns && width < 900. {
-                let inset = (width * 0.022).clamp(12., 20.);
-                row = row.px(px(inset));
-                inner -= inset * 2.;
-            }
             if flow::gallery(set) && flow == Flow::Columns {
                 row = row.justify_center().gap(px((width * 0.04).min(12.)));
             }
@@ -360,7 +358,7 @@ fn render_nodes(
                 style,
                 resources,
                 row,
-                Some(inner.max(1.)),
+                Some(width.max(1.)),
                 flow,
             ));
             // 图文页脚后若紧跟独立说明行，给接下来的文字留出明确的分隔。
@@ -390,14 +388,15 @@ fn render_nodes(
             rest = &rest[count..];
             continue;
         }
-        let node = if mode == Flow::Columns
+        let node_index = if mode == Flow::Columns
             && nodes.len() == 2
             && matches!(&nodes[0],Node::Group(_,s,_) if s.layout.as_deref().is_some_and(|l| l.float_right))
         {
-            &nodes[tail.len()]
+            tail.len()
         } else {
-            first
+            nodes.len() - rest.len()
         };
+        let node = &nodes[node_index];
         let first_column = rest.len() == nodes.len();
         rest = tail;
         let cell = if let Flow::Table(widths) = mode {
@@ -413,6 +412,11 @@ fn render_nodes(
             if header && first_column && mode == Flow::Stacked {
                 Some(w.min(148.))
             } else if media {
+                let w = if mode == Flow::Columns {
+                    (w - gap).max(1.)
+                } else {
+                    w
+                };
                 let side = flow::image_column_width(nodes, w, mode);
                 if first_column {
                     (mode == Flow::Columns).then_some(w - side)
@@ -420,7 +424,7 @@ fn render_nodes(
                     Some(side)
                 }
             } else {
-                None
+                band_columns.as_ref().map(|widths| widths[node_index])
             }
         });
         let child = match node {
@@ -1126,13 +1130,10 @@ impl Owl {
                     .and_then(|p| p.embedded.as_deref())
                     .unwrap_or_default();
                 let (page_width, template) = flow::page_layout(nodes, width);
-                let pad = if template {
-                    0.
-                } else {
-                    (page_width * 0.05).clamp(14., 36.)
-                };
+                let pad = flow::page_inset(page_width, template);
                 let page = v_flex()
                     .w(px(page_width))
+                    .max_w_full()
                     .flex_shrink_0()
                     .min_w_0()
                     .overflow_hidden()
