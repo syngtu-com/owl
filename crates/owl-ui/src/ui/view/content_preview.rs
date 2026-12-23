@@ -370,6 +370,7 @@ impl Owl {
                         {
                             m.reading = Some(Arc::new(src.reading.clone()));
                             m.web = Some(web.clone());
+                            m.layout_version = model::reading::LAYOUT_VERSION;
                             // 串行写入，失败仅影响下次是否还需读原信。
                             drop(this.db.cache_reading(m));
                         }

@@ -183,27 +183,10 @@ fn declarations(raw: &str) -> String {
 }
 
 fn stylesheet(raw: &str, media: bool) -> String {
-    let mut rest = raw;
     let mut out = String::new();
-    for _ in 0..128 {
-        let Some((selector, body)) = rest.split_once('{') else {
-            break;
-        };
-        let mut level = 1;
-        let Some(end) = body.char_indices().find_map(|(i, c)| {
-            match c {
-                '{' => level += 1,
-                '}' => level -= 1,
-                _ => {}
-            }
-            (level == 0).then_some(i)
-        }) else {
-            break;
-        };
-        rest = &body[end + 1..];
-        let selector = selector.trim();
+    super::css::blocks(raw, |selector, body| {
         if selector.len() > 200 {
-            continue;
+            return;
         }
         if media
             && selector.starts_with("@media ")
@@ -212,19 +195,19 @@ fn stylesheet(raw: &str, media: bool) -> String {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " .-():,".contains(c))
         {
-            let rules = stylesheet(&body[..end], false);
+            let rules = stylesheet(body, false);
             let _ = write!(out, "{selector}{{{rules}}}");
         } else if !selector.is_empty()
             && selector
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " -_.,#*>".contains(c))
         {
-            let css = declarations(&body[..end]);
+            let css = declarations(body);
             if !css.is_empty() {
                 let _ = write!(out, "{selector}{{{css}}}");
             }
         }
-    }
+    });
     out
 }
 

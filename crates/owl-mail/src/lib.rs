@@ -2,6 +2,7 @@
 mod compose;
 pub use compose::preview_html;
 mod html;
+pub use html::LayoutCache;
 pub mod link;
 pub mod remote;
 use anyhow::{Context, Result, anyhow, ensure};
@@ -102,6 +103,7 @@ fn decode(bytes: &[u8]) -> Result<Mail> {
         html_signals,
         reading: Some(sources.reading.into()),
         web: sources.web,
+        layout_version: owl_core::model::reading::LAYOUT_VERSION,
         ..Mail::default()
     })
 }

@@ -1,6 +1,6 @@
 //! 只向 GPUI Kit 提交由排版树生成的文本标记。地址不进入组件，图片由宿主单独绘制。
 use super::*;
-use gpui_kit::base::text::{TextView, TextViewStyle};
+use gpui_kit::base::text::TextView;
 use model::reading::Font;
 use std::fmt::Write;
 
@@ -14,6 +14,10 @@ enum Target {
 struct Paragraph {
     html: String,
     gap: f32,
+    ink: Option<u32>,
+    width: Option<f32>,
+    used: f32,
+    size: f32,
     targets: Vec<Target>,
 }
 
@@ -28,6 +32,7 @@ impl Paragraph {
     }
 
     fn paragraph(&mut self, runs: &[Run]) {
+        self.used = 0.;
         self.html.push_str("<p>");
         self.runs(runs, 0);
         self.html.push_str("</p>");
@@ -35,6 +40,13 @@ impl Paragraph {
 
     fn escape(&mut self, value: &str) {
         for ch in value.chars() {
+            if self.width.is_some() {
+                if ch == '\n' {
+                    self.used = 0.
+                } else {
+                    self.used += document::advance(ch, self.size);
+                }
+            }
             match ch {
                 '<' => self.html.push_str("&lt;"),
                 '>' => self.html.push_str("&gt;"),
@@ -47,6 +59,13 @@ impl Paragraph {
     }
 
     fn link(&mut self, label: &str, target: Target) {
+        // 在文字之后剩余空间仅够放协议或半个短标签时，整段链接另起一行。
+        if let Some(width) = self.width
+            && document::break_before_link(label, self.size, self.used, width)
+        {
+            self.html.push_str("<br>");
+            self.used = 0.;
+        }
         let _ = write!(self.html, "<a href=\"{}\">", self.targets.len());
         self.targets.push(target);
         self.escape(label);
@@ -54,6 +73,7 @@ impl Paragraph {
     }
 
     fn append(&mut self, text: &str, font: Font, anchor: Option<u8>, href: Option<&str>) {
+        self.size = f32::from(font.size);
         let tags = [
             (font.bold, "b"),
             (font.italic, "i"),
@@ -66,6 +86,9 @@ impl Paragraph {
         }
         if let Some(bg) = font.background {
             let _ = write!(self.html, "<mark color=\"#{bg:06x}\">");
+        }
+        if anchor.is_some() && font.color != 0x2563c7 && self.ink.is_none() {
+            self.ink = Some(font.color);
         }
         if let Some(slot) = anchor {
             self.link(text, Target::Original(slot, text.to_owned()));
@@ -95,6 +118,22 @@ impl Paragraph {
     }
 }
 
+// 单个 Kit 文本组件共用基准字形。只在明确换行且字体不同的地方分段，保持链接完整。
+fn different_lines(runs: &[Run]) -> bool {
+    runs.windows(2).any(|r| {
+        let (a, b) = (r[0].font, r[1].font);
+        (a.size, a.family, a.color) != (b.size, b.family, b.color)
+    }) && runs.iter().any(|r| r.text.contains('\n'))
+        && !runs
+            .iter()
+            .any(|r| r.text.contains('\n') && (r.anchor.is_some() || r.href.is_some()))
+        && runs
+            .iter()
+            .map(|r| r.text.matches('\n').count())
+            .sum::<usize>()
+            <= 48
+}
+
 fn representative(runs: &[Run]) -> Font {
     runs.iter()
         .filter(|r| r.anchor.is_none())
@@ -113,7 +152,8 @@ fn prose(node: &Node) -> Option<(Block, &LayoutStyle, &[Run])> {
     let [Node::Line(runs)] = children.as_slice() else {
         return None;
     };
-    (s.layout.is_none()
+    (!different_lines(runs)
+        && s.layout.is_none()
         && s.padding == [0; 4]
         && s.background.is_none()
         && s.border.is_none()
@@ -124,10 +164,14 @@ fn prose(node: &Node) -> Option<(Block, &LayoutStyle, &[Run])> {
     .then_some((*kind, s, runs))
 }
 
-fn continuous(nodes: &[Node]) -> Option<(usize, Paragraph, Font, &LayoutStyle)> {
+fn continuous(
+    nodes: &[Node],
+    width: Option<f32>,
+) -> Option<(usize, Paragraph, Font, &LayoutStyle)> {
     let (kind, style, first) = prose(nodes.first()?)?;
     let font = representative(first);
     let mut p = Paragraph {
+        width,
         gap: if kind == Block::Paragraph && style.line_height == 0 {
             0.5
         } else {
@@ -182,6 +226,7 @@ pub(in super::super) struct Reader {
     owner: WeakEntity<Owl>,
     key: Arc<Message>,
     seq: usize,
+    pub(super) width: Option<f32>,
 }
 
 impl Reader {
@@ -190,6 +235,7 @@ impl Reader {
             owner: cx.weak_entity(),
             key: Arc::new(Message(m.owner.clone(), m.id.clone(), m.message_id.clone())),
             seq: 0,
+            width: None,
         }
     }
 
@@ -218,7 +264,7 @@ impl Reader {
     }
 
     pub(super) fn paragraphs(&mut self, nodes: &[Node]) -> Option<(usize, Div)> {
-        let (count, p, font, style) = continuous(nodes)?;
+        let (count, p, font, style) = continuous(nodes, self.width)?;
         let padded = p.gap > 0.;
         let view = self
             .view(p, font, style, false, None)
@@ -227,7 +273,37 @@ impl Reader {
     }
 
     pub(super) fn line_after(&mut self, runs: &[Run], style: &LayoutStyle, prefix: usize) -> Div {
-        let mut p = Paragraph::default();
+        if prefix == 0 && different_lines(runs) {
+            let mut view = v_flex().min_w_0().w_full();
+            let mut line = Vec::new();
+            for r in runs {
+                for (i, part) in r.text.split('\n').enumerate() {
+                    if i != 0 {
+                        view = view.child(if line.is_empty() {
+                            div().h(px(prose::line_height(r.font.size as f32, style)))
+                        } else {
+                            self.line_after(&line, style, 0)
+                        });
+                        line.clear();
+                    }
+                    if !part.is_empty() {
+                        line.push(Run {
+                            text: part.to_owned(),
+                            font: r.font,
+                            anchor: r.anchor,
+                            href: r.href.clone(),
+                        });
+                    }
+                }
+            }
+            return view.when(!line.is_empty(), |v| {
+                v.child(self.line_after(&line, style, 0))
+            });
+        }
+        let mut p = Paragraph {
+            width: self.width,
+            ..Default::default()
+        };
         p.runs(runs, prefix);
         self.view(p, representative(runs), style, false, None)
     }
@@ -245,19 +321,14 @@ impl Reader {
         let owner = self.owner.clone();
         let size = font.size.clamp(10, 42) as f32;
         let height = prose::line_height(size, style);
-        let color = link_color.unwrap_or(if dark { 0x78bdff } else { 0x1266d6 });
+
         let id = SharedString::from(format!(
             "mail-{:?}",
             (&key.0, &key.1, &key.2, self.seq, dark)
         ));
         let view = document::read_only(
             TextView::html(id, p.html),
-            TextViewStyle::default()
-                .with_dark(dark)
-                .with_foreground(rgb(font.color).into())
-                .with_paragraph_gap(rems(p.gap))
-                .with_link(rgb(color).into())
-                .with_link_hover(rgb(if dark { 0xa5d6ff } else { 0x084ca6 }).into()),
+            document::typography(dark, font.color, link_color.or(p.ink), p.gap),
         )
         .on_link_click(move |slot, event, w, cx| {
             if event.is_secondary() {
@@ -507,7 +578,7 @@ mod document_tests {
             Node::Divider,
             paragraph("后记", None),
         ];
-        let (count, p, ..) = continuous(&nodes).unwrap();
+        let (count, p, ..) = continuous(&nodes, None).unwrap();
         assert_eq!(count, 3);
         assert_eq!(
             p.html,
@@ -535,7 +606,7 @@ mod document_tests {
         }
         for boundary in [second, decorated, paragraph(" ", None), Node::Divider] {
             assert_eq!(
-                continuous(&[first.clone(), boundary, first.clone()])
+                continuous(&[first.clone(), boundary, first.clone()], None)
                     .unwrap()
                     .0,
                 1

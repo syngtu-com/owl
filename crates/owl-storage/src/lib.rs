@@ -150,7 +150,7 @@ impl Store {
         }));
         rx
     }
-    /// 旧信按需补齐排版。只补两个缓存字段，不覆盖同步期间的已读、星标或文件夹变更。
+    /// 旧信按需补齐排版。只补排版、静态文档及其版本，不覆盖同步期间的已读、星标或文件夹变更。
     pub fn cache_reading(&self, m: &Mail) -> oneshot::Receiver<Result<bool>> {
         let (owner, id, mid) = (m.owner.clone(), m.id.clone(), m.message_id.clone());
         let reading = m.reading.clone();
@@ -166,12 +166,35 @@ impl Store {
             let reading = serde_json::to_string(&reading)?;
             let markup = serde_json::to_string(&web)?;
             Ok(db.execute(
-                "UPDATE messages SET payload=json_set(payload,'$.reading',json(?4),'$.web',json(?5))
+                "UPDATE messages SET payload=json_set(payload,'$.reading',json(?4),'$.web',json(?5),'$.layout_version',?7)
                  WHERE account=?1 AND id=?2 AND json_extract(payload,'$.message_id')=?3
                  AND coalesce(json_extract(payload,'$.web.version'),0) < ?6
                  AND json_extract(payload,'$.folder') NOT IN ('Drafts','Spam')",
-                 params![owner, id, mid, reading, markup, web.version],
+                 params![owner, id, mid, reading, markup, web.version, owl_core::model::reading::LAYOUT_VERSION],
             )? == 1)
+        })
+    }
+
+    /// 仅当原信、静态标记和排版版本仍匹配时更新。保留同步期间的标记和其他字段。
+    pub fn upgrade_layout(&self, m: &Mail) -> oneshot::Receiver<Result<bool>> {
+        let (account, id, mid) = (m.owner.clone(), m.id.clone(), m.message_id.clone());
+        let (reading, doc) = (m.reading.clone(), m.web.clone());
+        self.run(move |db| {
+            use owl_core::model::reading::{Body, LAYOUT_VERSION};
+            let (Some(body), Some(doc)) = (reading, doc) else {
+                return Ok(false);
+            };
+            if !matches!(*body, Body::Html(_)) {
+                return Ok(false);
+            }
+            let layout = serde_json::to_string(&body)?;
+            let markup = serde_json::to_string(&doc)?;
+            Ok(db.execute("UPDATE messages SET payload=json_set(payload,'$.reading',json(?4),'$.layout_version',?5)
+                WHERE account=?1 AND id=?2 AND json_extract(payload,'$.message_id')=?3
+                AND coalesce(json_extract(payload,'$.layout_version'),0) < ?5
+                AND json_extract(payload,'$.web')=json(?6)
+                AND json_extract(payload,'$.folder') NOT IN ('Drafts','Spam')",
+                params![account, id, mid, layout, LAYOUT_VERSION, markup])?==1)
         })
     }
 
@@ -703,6 +726,60 @@ mod tests {
         assert_eq!(stored.web.as_ref().unwrap().markup, "<p>Formatted</p>");
         assert!(
             matches!(stored.reading.as_deref(),Some(Body::Html(nodes)) if matches!(&nodes[0],Node::Line(runs) if runs[0].text=="Formatted"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn conditional_layout_upgrade_preserves_mail_state_and_refuses_replaced_content() -> Result<()>
+    {
+        use owl_core::model::{
+            Folder,
+            reading::{Body, LAYOUT_VERSION, Node, WebDocument},
+        };
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("test.sqlite");
+        let (store, _, _) = Store::open(&path)?;
+        let a = Profiles::from_legacy(Account {
+            email: "test@example.invalid".into(),
+            ..Default::default()
+        });
+        store.activate(a.clone(), vec![]).blocking_recv()??;
+        let account = a.current().unwrap();
+        let mut m = Mail {
+            owner: account.key(),
+            id: "imap-2-9".into(),
+            message_id: "fixed".into(),
+            body: "original".into(),
+            web: Some(
+                WebDocument {
+                    version: 2,
+                    markup: "<hr>".into(),
+                    images: vec![],
+                }
+                .into(),
+            ),
+            reading: Some(Body::Html(vec![Node::Divider]).into()),
+            ..Default::default()
+        };
+        let pending = m.clone();
+        m.starred = true;
+        m.unread = true;
+        m.folder = Folder::Archive;
+        store.put(account, &m).blocking_recv()??;
+        let mut replaced = pending.clone();
+        std::sync::Arc::make_mut(replaced.web.as_mut().unwrap())
+            .markup
+            .push(' ');
+        assert!(!store.upgrade_layout(&replaced).blocking_recv()??);
+        assert!(store.upgrade_layout(&pending).blocking_recv()??);
+        assert!(!store.upgrade_layout(&pending).blocking_recv()??);
+        drop(store);
+        let (_, _, rows) = Store::open(&path)?;
+        let row = rows.iter().find(|r| r.id == m.id).unwrap();
+        assert_eq!(row.layout_version, LAYOUT_VERSION);
+        assert!(
+            row.unread && row.starred && row.folder == Folder::Archive && row.body == "original"
         );
         Ok(())
     }

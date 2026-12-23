@@ -1,6 +1,6 @@
 //! 只将明确支持的属性转成有界数值或枚举。任何 CSS 都不会交给浏览器。
 use html5ever::tokenizer::Tag;
-use owl_core::model::reading::{Align, Family, Font, Style, Width};
+use owl_core::model::reading::{Align, Family, Font, Placement, Style, Width};
 
 pub(super) fn attr<'a>(tag: &'a Tag, key: &str) -> Option<&'a str> {
     tag.attrs
@@ -50,6 +50,8 @@ fn color(value: &str) -> Option<u32> {
 fn length(s: &str, em: u8) -> Option<u16> {
     let (n, factor) = if let Some(n) = s.strip_suffix("pt") {
         (n, 4. / 3.)
+    } else if let Some(n) = s.strip_suffix("rem") {
+        (n, 16.)
     } else if let Some(n) = s.strip_suffix("em") {
         (n, em as f32)
     } else {
@@ -93,7 +95,7 @@ pub(super) struct Format {
     pub height: Option<u16>,
 }
 impl Format {
-    pub fn child(parent: &Self, tag: &Tag, rules: &[(String, String)]) -> Self {
+    pub fn child<'a>(parent: &Self, tag: &'a Tag, rules: impl Iterator<Item = &'a str>) -> Self {
         let name = tag.name.as_ref();
         let mut f = Self {
             font: parent.font,
@@ -178,21 +180,58 @@ impl Format {
             f.style.layout_mut().centered = true;
             f.style.align = parent.style.align;
         }
-        let classes = attr(tag, "class").unwrap_or("");
-        for (selector, css) in rules {
-            if selector == name
-                || selector
-                    .strip_prefix('.')
-                    .is_some_and(|c| classes.split_ascii_whitespace().any(|s| s == c))
-                || selector
-                    .strip_prefix('#')
-                    .is_some_and(|id| attr(tag, "id") == Some(id))
-            {
-                f.declarations(css);
+        // 先按选择器优先级与源码顺序，最后应用行内声明。重要声明单独排序。
+        let mut declarations = Vec::new();
+        for css in rules.chain(attr(tag, "style")) {
+            for part in css.split(';').take(96) {
+                let Some((key, value)) = part.split_once(':') else {
+                    continue;
+                };
+                if key.len() > 64 || value.len() > 512 {
+                    continue;
+                }
+                if declarations.len() >= 256 {
+                    f.hidden = true;
+                    return f;
+                }
+                let (v, important) = match value.rsplit_once('!') {
+                    Some((v, hint)) if hint.trim().eq_ignore_ascii_case("important") => (v, true),
+                    _ => (value, false),
+                };
+                declarations.push((
+                    important,
+                    key.trim().to_ascii_lowercase(),
+                    v.trim().to_ascii_lowercase(),
+                ));
             }
         }
-        if let Some(css) = attr(tag, "style") {
-            f.declarations(css)
+        // 相对字号相对于父级计算，em 间距和行高依赖最终字号。
+        declarations.sort_by_key(|(important, key, _)| (key != "font-size", *important));
+        for (_, key, value) in declarations {
+            if matches!(value.as_str(), "inherit" | "unset") {
+                match key.as_str() {
+                    "font-size" => f.font.size = parent.font.size,
+                    "font-family" => f.font.family = parent.font.family,
+                    "font-weight" => f.font.bold = parent.font.bold,
+                    "font-style" => f.font.italic = parent.font.italic,
+                    "color" => f.font.color = parent.font.color,
+                    "text-align" => f.style.align = parent.style.align,
+                    "line-height" => f.style.line_height = parent.style.line_height,
+                    _ => {}
+                }
+            } else if key == "font-size" {
+                let n = value
+                    .strip_suffix('%')
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.)
+                    .map(|n| (n * f32::from(parent.font.size) / 100.).round() as u16)
+                    .or_else(|| length(&value, parent.font.size));
+                if let Some(n) = n {
+                    f.font.size = n.clamp(10, 42) as u8;
+                }
+            } else {
+                f.apply(&key, &value)
+            }
         }
         if matches!(
             name,
@@ -202,17 +241,6 @@ impl Format {
             f.font.background = f.style.background;
         }
         f
-    }
-    fn declarations(&mut self, css: &str) {
-        for part in css.split(';').take(96) {
-            if let Some((k, v)) = part.split_once(':') {
-                let value = v.trim().to_ascii_lowercase();
-                self.apply(
-                    &k.trim().to_ascii_lowercase(),
-                    value.trim_end_matches("!important").trim(),
-                );
-            }
-        }
     }
     fn apply(&mut self, key: &str, v: &str) {
         let len = |v: &str| length(v, self.font.size);
@@ -245,9 +273,27 @@ impl Format {
                 l.float_right = v == "right";
             }
             "flex-direction" => style.layout_mut().column = v.starts_with("column"),
-            "align-items" | "vertical-align" => {
-                style.layout_mut().middle = matches!(v, "center" | "middle")
+            "justify-content" | "align-items" => {
+                let p = match v {
+                    "center" => Placement::Center,
+                    "start" | "flex-start" => Placement::Start,
+                    "end" | "flex-end" => Placement::End,
+                    "space-between" => Placement::Between,
+                    "space-around" => Placement::Around,
+                    "space-evenly" => Placement::Evenly,
+                    "stretch" => Placement::Stretch,
+                    _ => return,
+                };
+                let l = style.layout_mut();
+                if key == "align-items" {
+                    l.items = Some(p);
+                    l.middle = p == Placement::Center;
+                } else {
+                    l.justify = Some(p);
+                }
             }
+            "min-width" => style.layout_mut().min_width = width(v, self.font.size),
+            "vertical-align" => style.layout_mut().middle = matches!(v, "center" | "middle"),
             "gap" | "column-gap" => {
                 if let Some(n) = spacing(v.split_whitespace().next_back().unwrap_or("")) {
                     style.layout_mut().gap = n
@@ -266,11 +312,6 @@ impl Format {
             "visibility" if matches!(v, "hidden" | "collapse") => self.hidden = true,
             "opacity" if v.parse::<f32>().is_ok_and(|x| x <= 0.) => self.hidden = true,
             "mso-hide" if v == "all" => self.hidden = true,
-            "font-size" => {
-                if let Some(n) = len(v) {
-                    self.font.size = n.clamp(10, 42) as u8
-                }
-            }
             "font-family" => {
                 if let Some(f) = family(v) {
                     self.font.family = Some(f)
@@ -361,7 +402,7 @@ impl Format {
                         } else if v == "auto" {
                             Some((0, 0))
                         } else {
-                            spacing(v).map(|px| (px, 0))
+                            len(v).map(|px| (px.min(80) as u8, 0))
                         }
                     })
                     .collect::<Option<Vec<_>>>();
@@ -397,8 +438,8 @@ impl Format {
                     "margin-bottom" => 2,
                     _ => 3,
                 };
-                if let Some(n) = spacing(v) {
-                    style.layout_mut().margin[index] = n;
+                if let Some(n) = len(v) {
+                    style.layout_mut().margin[index] = n.min(80) as u8;
                 }
             }
             _ => {

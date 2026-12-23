@@ -1298,6 +1298,7 @@ impl Owl {
 impl Render for Owl {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.retain_content_preview();
+        self.prepare_layout();
         self.prepare_inline(cx);
         self.prepare_embedded(cx);
         let width = f32::from(w.viewport_size().width);

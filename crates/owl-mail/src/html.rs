@@ -1,5 +1,8 @@
 //! 安全信号和原生排版使用同一次分词。同步时不保存原始 HTML 和资源地址。
+mod css;
 mod reading;
+mod rebuild;
+pub use rebuild::LayoutCache;
 mod style;
 mod web;
 use crate::remote::Sources;

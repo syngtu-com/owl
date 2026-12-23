@@ -1,6 +1,6 @@
 //! 只处理助手展示副本。复制、放入草稿和后续对话仍取模型原文。
 use super::*;
-use gpui_kit::base::text::{TextView, TextViewStyle};
+use gpui_kit::base::text::TextView;
 use markdown::mdast::Node;
 
 fn placeholder(alt: &str) -> String {
@@ -82,20 +82,8 @@ pub(super) fn view(
     // 窄停靠栏优先折行，降到列宽下限后只在表格内部横向滚动。
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
-    let style = TextViewStyle::default()
+    let style = document::typography(true, 0xe2e2e6, None, 0.65)
         .with_table(table)
-        .with_link(rgb(0x85bfff).into())
-        .with_inline_code_style(
-            StyleRefinement::default()
-                .bg(rgb(HOVER))
-                .text_color(rgb(0xbddafd)),
-        )
-        .with_dark(true)
-        .with_foreground(rgb(0xe2e2e6).into())
-        .with_muted_foreground(rgb(SUB).into())
-        .with_paragraph_gap(rems(0.5))
-        .with_border(rgb(EDGE).into())
-        .with_code_background(rgb(BAR).into())
         .with_table_head(StyleRefinement::default().bg(rgb(HOVER)))
         .with_table_cell(
             StyleRefinement::default()
@@ -106,11 +94,13 @@ pub(super) fn view(
         .with_heading(|level| {
             StyleRefinement::default()
                 .text_size(px(match level {
-                    1..=4 => 18.,
+                    1 => 20.,
+                    2 => 18.,
+                    3..=4 => 17.,
                     5 => 16.,
                     _ => 15.,
                 }))
-                .line_height(px(25.))
+                .line_height(px(if level <= 2 { 28. } else { 24. }))
                 .text_color(rgb(TEXT))
                 .font_weight(FontWeight::BOLD)
         });

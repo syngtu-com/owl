@@ -417,6 +417,8 @@ pub struct Mail {
     pub reading: Option<Arc<reading::Body>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<Arc<reading::WebDocument>>,
+    #[serde(default)]
+    pub layout_version: u8,
     /// 仅本机草稿保留源文档。SMTP 编码只读取渲染结果和用户选择的附件。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markdown: Option<Arc<reading::MarkdownDraft>>,

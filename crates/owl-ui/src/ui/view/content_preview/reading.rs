@@ -6,8 +6,8 @@ mod prose;
 mod table;
 use document::family;
 use flow::Flow;
-use model::reading::ImageSource;
 use model::reading::{Align, Block, Body, Node, Run, Style as LayoutStyle, Width};
+use model::reading::{ImageSource, Placement};
 
 fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
     // GPUI 的单个 StyledText 共用字号。按显式换行拆分，让标题字号只影响所在行。
@@ -78,6 +78,25 @@ fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
         )
 }
 
+fn flex_alignment(mut v: Div, l: &model::reading::Layout) -> Div {
+    v = match l.items {
+        Some(Placement::Center) => v.items_center(),
+        Some(Placement::Start) => v.items_start(),
+        Some(Placement::End) => v.items_end(),
+        Some(Placement::Stretch) => v.items_stretch(),
+        _ => v,
+    };
+    match l.justify {
+        Some(Placement::Center) => v.justify_center(),
+        Some(Placement::Start) => v.justify_start(),
+        Some(Placement::End) => v.justify_end(),
+        Some(Placement::Between) => v.justify_between(),
+        Some(Placement::Around) => v.justify_around(),
+        Some(Placement::Evenly) => v.justify_evenly(),
+        _ => v,
+    }
+}
+
 fn group(kind: Block, s: &LayoutStyle, stretch: bool) -> Div {
     let mut view = if kind == Block::Row {
         h_flex().items_stretch()
@@ -107,6 +126,9 @@ fn group(kind: Block, s: &LayoutStyle, stretch: bool) -> Div {
         view = view.pt(t).pr(r).pb(b).pl(l);
     }
     if let Some(l) = s.layout.as_deref() {
+        if l.horizontal && l.column {
+            view = flex_alignment(view, l);
+        }
         let [t, r, b, left] = l.margin.map(|v| px(v as f32));
         view = view
             .mt(t)
@@ -148,12 +170,18 @@ fn group(kind: Block, s: &LayoutStyle, stretch: bool) -> Div {
             v.overflow_hidden()
         })
         .when(s.radius > 0, |v| v.rounded(px(s.radius as f32)))
-        .when(s.align == Align::Center && kind != Block::Row, |v| {
-            v.items_center()
-        })
-        .when(s.align == Align::Right && kind != Block::Row, |v| {
-            v.items_end()
-        })
+        .when(
+            s.align == Align::Center
+                && kind != Block::Row
+                && s.layout.as_deref().is_none_or(|l| l.items.is_none()),
+            |v| v.items_center(),
+        )
+        .when(
+            s.align == Align::Right
+                && kind != Block::Row
+                && s.layout.as_deref().is_none_or(|l| l.items.is_none()),
+            |v| v.items_end(),
+        )
 }
 
 fn span(node: &Node) -> usize {
@@ -237,6 +265,9 @@ fn render_nodes(
     let media = band_width.is_some() && flow::media_pair(nodes);
     let mut rest = nodes;
     while let Some((first, tail)) = rest.split_first() {
+        if let Some(reader) = resources.reader.as_mut() {
+            reader.width = available_width;
+        }
         if mode == Flow::Normal
             && resources.reader.is_some()
             && let Some((skip, gap)) = prose::spacing(rest, rest.len() == nodes.len())
@@ -360,13 +391,46 @@ fn render_nodes(
                             }
                         });
                     if header && first_column && mode == Flow::Columns {
-                        let inset = width * 0.15;
+                        let inset = (width * 0.15).min(((width - 132.) / 2.).max(0.));
                         container = container.px(px(inset));
                         width -= 2. * inset;
                     }
                     let layout = format.layout.as_deref();
                     if let Some(l) = layout {
                         width = width.min(flow::extent(l.max_width, available));
+                        if mode == Flow::Normal && *kind == Block::Section {
+                            // 对称大外边距常用于居中插图。按阅读栏限制为可用宽度，不得挤扁图片。
+                            let [_, right, _, left] = l.margin;
+                            if left == right
+                                && left > 0
+                                && (format.width.is_some() || l.max_width.is_some())
+                            {
+                                let pad = f32::from(left).min((available - width).max(0.) / 2.);
+                                width = width.min(available - 2. * pad);
+                                container = container.mx_auto().w(px(width));
+                            } else if left != 0 || right != 0 {
+                                width = width
+                                    .min((available - f32::from(left) - f32::from(right)).max(1.));
+                            }
+                            if let Some(min) = l.min_width {
+                                let min = flow::extent(Some(min), available);
+                                width = width.max(min);
+                                container = container.min_w(px(min)).max_w(px(width));
+                            }
+                            if l.column
+                                && format.width.is_some()
+                                && left == 0
+                                && right == 0
+                                && style
+                                    .layout
+                                    .as_deref()
+                                    .is_none_or(|parent| !parent.horizontal)
+                                && (format.align == Align::Center
+                                    || flow::centered_blocks(children))
+                            {
+                                container = container.mx_auto();
+                            }
+                        }
                         if l.padding_percent != [0; 4] && !header {
                             let [top, right, bottom, left] = l
                                 .padding_percent
@@ -792,6 +856,28 @@ impl Owl {
         })
     }
 
+    pub(in crate::ui::view) fn prepare_layout(&mut self) {
+        if self.prefer_plain || self.selected_mail().is_none() {
+            return;
+        }
+        let Some(m) = self.selected.and_then(|i| self.mails.get_mut(i)) else {
+            return;
+        };
+        if m.restricted() || matches!(m.folder, Folder::Spam | Folder::Drafts) {
+            return;
+        }
+        if let (Some(doc), Some(body)) = (&m.web, &m.reading)
+            && let Some(updated) = self
+                .layout_cache
+                .get_mut()
+                .upgrade(doc, body, m.layout_version)
+        {
+            m.reading = Some(updated);
+            m.layout_version = model::reading::LAYOUT_VERSION;
+            drop(self.db.upgrade_layout(m));
+        }
+    }
+
     pub(in crate::ui::view) fn reader_body(&self, m: &Mail, width: f32, cx: &Context<Self>) -> Div {
         let preview = self
             .content_preview
@@ -799,8 +885,19 @@ impl Owl {
             .filter(|p| p.reader && p.matches(m));
         let body = preview
             .and_then(|p| p.sources.as_ref())
+            .filter(|s| {
+                s.web.is_none()
+                    || s.web != m.web
+                    || m.layout_version != model::reading::LAYOUT_VERSION
+            })
             .map(|s| &s.reading)
             .or(m.reading.as_deref());
+        let variant = if !self.prefer_plain && !m.restricted() && m.folder != Folder::Spam {
+            body.and_then(|b| self.layout_cache.borrow_mut().responsive(b, width as u16))
+        } else {
+            None
+        };
+        let body = variant.as_deref().or(body);
         if m.restricted() || matches!(body, Some(Body::Plain)) {
             return self.plain_body(m, cx);
         }

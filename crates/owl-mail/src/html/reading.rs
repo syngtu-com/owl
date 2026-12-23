@@ -1,4 +1,5 @@
 //! 基于与安全检测相同的分词结果构建静态排版，不保留原始标签。
+use super::css::{self, Element, Rule};
 use super::style::{Format, attr};
 use crate::remote::Sources;
 use html5ever::tokenizer::Tag;
@@ -7,6 +8,7 @@ use owl_core::model::reading::{Block, Body, Node, Run, Width};
 
 #[derive(Default)]
 struct Frame {
+    element: Element,
     anchor: Option<u8>,
     name: String,
     format: Format,
@@ -20,7 +22,8 @@ struct Frame {
 pub(super) struct Builder {
     root: Vec<Node>,
     stack: Vec<Frame>,
-    rules: Vec<(String, String)>,
+    rules: Vec<Rule>,
+    pub(super) width: Option<u16>,
     css: String,
     count: usize,
     failed: bool,
@@ -62,28 +65,7 @@ impl Builder {
     fn pop(&mut self) {
         let Some(f) = self.stack.pop() else { return };
         if f.name == "style" {
-            // 仅支持独立的标签、class 和 id 选择器。限制展开的规则数量和长度。
-            for group in self.css.split('}') {
-                let Some((selectors, body)) = group.split_once('{') else {
-                    continue;
-                };
-                if body.len() > 1024 || body.contains('{') {
-                    continue;
-                }
-                for key in selectors.split(',').map(str::trim) {
-                    if self.rules.len() >= 96 {
-                        break;
-                    }
-                    if !key.is_empty()
-                        && key.len() < 80
-                        && key
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || ".#-_".contains(c))
-                    {
-                        self.rules.push((key.to_owned(), body.to_owned()));
-                    }
-                }
-            }
+            css::extend(&mut self.rules, &self.css, self.width);
             self.css.clear();
         }
         if !f.format.hidden
@@ -113,6 +95,17 @@ impl Builder {
             }
         }
     }
+    fn format(&self, parent: &Format, tag: &Tag, element: &Element) -> Format {
+        let parents: Vec<_> = self.stack.iter().map(|f| &f.element).collect();
+        Format::child(
+            parent,
+            tag,
+            self.rules
+                .iter()
+                .filter(|r| r.matches(&parents, element))
+                .map(Rule::declarations),
+        )
+    }
     pub fn open(&mut self, tag: &Tag) -> bool {
         let name = tag.name.as_ref();
         if self.failed || self.count >= 2400 || self.stack.len() >= 24 {
@@ -129,7 +122,11 @@ impl Builder {
             _ => {}
         }
         let parent = self.stack.last().map(|f| &f.format);
-        let mut format = Format::child(parent.unwrap_or(&Format::default()), tag, &self.rules);
+        let flex_child = parent
+            .and_then(|p| p.style.layout.as_deref())
+            .is_some_and(|l| l.horizontal);
+        let element = Element::new(tag);
+        let mut format = self.format(parent.unwrap_or(&Format::default()), tag, &element);
         if matches!(name, "th" | "td")
             && let Some(table) = self.stack.iter().rev().find(|f| f.name == "table")
         {
@@ -177,14 +174,16 @@ impl Builder {
         if !void {
             let kind = block(tag).or_else(|| {
                 (matches!(name, "span" | "a" | "nav")
-                    && format
-                        .style
-                        .layout
-                        .as_ref()
-                        .is_some_and(|l| l.inline || l.horizontal || l.block))
+                    && (flex_child
+                        || format
+                            .style
+                            .layout
+                            .as_ref()
+                            .is_some_and(|l| l.inline || l.horizontal || l.block)))
                 .then_some(Block::Section)
             });
             self.stack.push(Frame {
+                element,
                 name: name.to_owned(),
                 format,
                 block: kind,
@@ -286,7 +285,7 @@ impl Builder {
         if self.hidden() {
             return;
         }
-        let fmt = Format::child(&Format::default(), tag, &self.rules);
+        let fmt = self.format(&Format::default(), tag, &Element::new(tag));
         let alt = attr(tag, "alt").unwrap_or("").chars().take(128).collect();
         self.children().push(Node::Image {
             source,
@@ -308,6 +307,10 @@ impl Builder {
             self.pop()
         }
         self.rules.clear();
+    }
+    pub(super) fn cached(mut self) -> Option<Vec<Node>> {
+        self.finish_part();
+        (!self.failed && !self.root.is_empty()).then_some(self.root)
     }
     pub fn finish(mut self, src: &Sources, html: bool) -> Body {
         if !html {

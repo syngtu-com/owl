@@ -153,6 +153,13 @@ pub(super) fn band(
     ))
 }
 
+pub(super) fn centered_blocks(children: &[Node]) -> bool {
+    !children.is_empty()
+        && children
+            .iter()
+            .all(|n| matches!(n,Node::Group(_,s,_) if s.align==Align::Center))
+}
+
 pub(super) fn template(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| {
         matches!(n, Node::Group(Block::Section, s, c)
@@ -174,6 +181,10 @@ pub(super) fn band_view(flow: Flow, s: &LayoutStyle) -> Div {
             |v| v.items_start(),
         ),
     };
+    let view = match l {
+        Some(l) if l.horizontal && flow == Flow::Columns => flex_alignment(view, l),
+        _ => view,
+    };
     view.w_full().min_w_0().flex_shrink_0()
 }
 
@@ -190,32 +201,65 @@ pub(super) fn navigation(
     width: f32,
     reader: &mut kit::Reader,
 ) -> Div {
-    // 每一项单独参与折行，中文标签不在字间拆开。宽屏保留链接之间的留白。
-    let sizes = links
+    let sizes: Vec<_> = links
         .iter()
-        .map(|r| r.text.chars().count() as f32 * f32::from(r.font.size) + 1.);
-    let spare = width - sizes.clone().sum::<f32>();
-    let gap = (width * 0.065)
-        .min(spare / (links.len() - 1) as f32)
-        .clamp(10., 56.);
-    let mut row = h_flex()
-        .flex_wrap()
-        .gap_x(px(gap))
-        .gap_y_1()
-        .w_full()
-        .min_w_0();
-    for (label, size) in links.iter().zip(sizes) {
-        row = row.child(
-            reader
-                .nav_item(label, s)
-                .w(px(size))
-                .max_w_full()
-                .flex_shrink_0(),
-        );
+        .map(|r| r.text.chars().count() as f32 * f32::from(r.font.size) + 2.)
+        .collect();
+    let rows = nav_rows(&sizes, width);
+    let multiple = rows.len() > 1;
+    let mut nav = v_flex().min_w_0().w_full().gap_2();
+    for range in rows {
+        let spare = width - sizes[range.clone()].iter().sum::<f32>();
+        let gap = (width * 0.065)
+            .min(spare / range.len().saturating_sub(1).max(1) as f32)
+            .clamp(0., 56.);
+        let mut row = h_flex()
+            .gap_x(px(gap))
+            .w_full()
+            .min_w_0()
+            .when(multiple, |r| r.justify_center());
+        for i in range {
+            row = row.child(
+                reader
+                    .nav_item(links[i], s)
+                    .w(px(sizes[i]))
+                    .max_w_full()
+                    .flex_shrink_0(),
+            );
+        }
+        nav = nav.child(row);
     }
-    row
+    nav
 }
 
+// 在至多十二个短项目之间选断行，先最少行数，再平衡各行剩余宽度。
+fn nav_rows(sizes: &[f32], width: f32) -> Vec<std::ops::Range<usize>> {
+    let n = sizes.len();
+    let mut best = vec![(usize::MAX, f32::INFINITY, n); n + 1];
+    best[n] = (0, 0., n);
+    for i in (0..n).rev() {
+        let mut used = 0.;
+        for j in i..n {
+            used += sizes[j] + if j == i { 0. } else { 10. };
+            if used > width && j != i {
+                break;
+            }
+            let (lines, cost, _) = best[j + 1];
+            let candidate = (lines + 1, cost + (width - used).powi(2), j + 1);
+            if candidate < best[i] {
+                best[i] = candidate;
+            }
+        }
+    }
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < n {
+        let end = best[i].2;
+        out.push(i..end);
+        i = end;
+    }
+    out
+}
 pub(super) fn legacy_navigation(
     runs: &[Run],
     s: &LayoutStyle,
@@ -420,5 +464,14 @@ mod tests {
             Some((2, Flow::Columns))
         );
         assert!(super::inline_links(&[image(), image(), image()]).is_none());
+    }
+    #[test]
+    fn narrow_nav_balances_short_links() {
+        let sizes = [26., 50., 62., 50., 26., 38., 62.];
+        let rows = super::nav_rows(&sizes, 342.);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.len() >= 3));
+        assert_eq!(super::nav_rows(&sizes, 600.).len(), 1);
+        assert_eq!(super::nav_rows(&sizes, 12.).len(), 7);
     }
 }

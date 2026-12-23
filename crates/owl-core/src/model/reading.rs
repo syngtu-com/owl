@@ -75,6 +75,9 @@ pub struct Style {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    pub min_width: Option<Width>,
+    pub justify: Option<Placement>,
+    pub items: Option<Placement>,
     pub max_width: Option<Width>,
     pub margin: [u8; 4],
     pub padding_percent: [u8; 4],
@@ -90,6 +93,19 @@ pub struct Layout {
     pub middle: bool,
     pub flush: bool,
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Placement {
+    Start,
+    Center,
+    End,
+    Between,
+    Around,
+    Evenly,
+    Stretch,
+}
+
+/// 独立于静态 HTML 和锚点索引版本。只用于阅读树。
+pub const LAYOUT_VERSION: u8 = 1;
 impl Style {
     pub fn layout_mut(&mut self) -> &mut Layout {
         self.layout.get_or_insert_with(Default::default)
