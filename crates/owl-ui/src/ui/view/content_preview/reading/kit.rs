@@ -131,8 +131,15 @@ impl Reader {
                 ..Default::default()
             },
             true,
+            None,
         )
     }
+    pub(super) fn nav_item(&mut self, run: &Run, style: &LayoutStyle) -> Div {
+        let mut p = Paragraph::default();
+        p.append(&run.text, run.font, run.anchor, run.href.as_deref());
+        self.view(p, run.font, style, false, Some(run.font.color))
+    }
+
     pub(super) fn line(&mut self, runs: &[Run], style: &LayoutStyle) -> Div {
         let mut p = Paragraph::default();
         for r in runs {
@@ -145,9 +152,16 @@ impl Reader {
             .or(runs.first())
             .map(|r| r.font)
             .unwrap_or_default();
-        self.view(p, font, style, false)
+        self.view(p, font, style, false, None)
     }
-    fn view(&mut self, p: Paragraph, font: Font, style: &LayoutStyle, dark: bool) -> Div {
+    fn view(
+        &mut self,
+        p: Paragraph,
+        font: Font,
+        style: &LayoutStyle,
+        dark: bool,
+        link_color: Option<u32>,
+    ) -> Div {
         self.seq += 1;
         let key = self.key.clone();
         let owner = self.owner.clone();
@@ -157,7 +171,7 @@ impl Reader {
         } else {
             (style.line_height as f32).clamp(size * 1.12, 80.)
         };
-        let color = if dark { 0x78bdff } else { 0x1266d6 };
+        let color = link_color.unwrap_or(if dark { 0x78bdff } else { 0x1266d6 });
         let id = SharedString::from(format!(
             "mail-{:?}",
             (&key.0, &key.1, &key.2, self.seq, dark)

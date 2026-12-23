@@ -33,6 +33,60 @@ fn has_image(node: &Node) -> bool {
     }
 }
 
+// 由短链接组成的行应当按词组换行，不能把每个链接当作等宽正文栏。
+pub(super) fn inline_links(nodes: &[Node]) -> Option<Vec<&Run>> {
+    if !(3..=12).contains(&nodes.len()) {
+        return None;
+    }
+    nodes
+        .iter()
+        .map(|n| {
+            let Node::Group(Block::Section, s, c) = n else {
+                return None;
+            };
+            let [Node::Line(runs)] = c.as_slice() else {
+                return None;
+            };
+            let [r] = runs.as_slice() else { return None };
+            (s.width.is_none()
+                && s.background.is_none()
+                && s.layout.as_ref().is_some_and(|l| l.inline)
+                && r.anchor.is_some()
+                && (1..=12).contains(&r.text.trim().chars().count())
+                && r.font.size <= 16
+                && !r.text.contains('\n'))
+            .then_some(r)
+        })
+        .collect()
+}
+
+pub(super) fn gallery(nodes: &[Node]) -> bool {
+    (2..=4).contains(&nodes.len())
+        && nodes.iter().all(|node| {
+            matches!(node, Node::Group(Block::Section,s,c)
+            if matches!(s.width, Some(Width::Percent(1..=50)))
+                && matches!(c.as_slice(),[Node::Image{..}]))
+        })
+}
+
+pub(super) fn media_pair(nodes: &[Node]) -> bool {
+    matches!(nodes,[Node::Group(Block::Section,_,_), Node::Group(Block::Section,s,c)]
+        if matches!(s.width, Some(Width::Percent(1..=40))) && gallery(c))
+}
+
+pub(super) fn image_column_width(nodes: &[Node], available: f32, mode: Flow) -> f32 {
+    let Some(Node::Group(_, style, _)) = nodes.last() else {
+        return available;
+    };
+    if mode == Flow::Stacked {
+        available.min(230.)
+    } else {
+        extent(style.width, available)
+            .max(180.)
+            .min(available * 0.4)
+    }
+}
+
 pub(super) fn band(nodes: &[Node], style: &LayoutStyle, available: f32) -> Option<(usize, Flow)> {
     let layout = style.layout.as_deref();
     if nodes.len() < 2 || layout.is_some_and(|l| l.column) {
@@ -84,7 +138,11 @@ pub(super) fn band(nodes: &[Node], style: &LayoutStyle, available: f32) -> Optio
     }
     // 混合百分比、固定宽度和间距时，保留容器可容纳的并排布局。
     let gap = f32::from(layout.map_or(0, |l| l.gap)) * (count - 1) as f32;
-    let stacked = (available < 460. && (total > 0 || count <= 2))
+    // 小型图片组常被嵌在窄侧栏中，整组随外层折行，内部仍按图片比例并排。
+    let set = &nodes[..count];
+    let stacked = (available < 460. && (total > 0 || count <= 2) && !gallery(set))
+        || (available < 570. && media_pair(set))
+        || (available < 640. && masthead(set))
         || (fixed_width > 0.
             && fixed_width + gap + available * f32::from(total) / 100. > available);
     Some((
@@ -125,26 +183,48 @@ use crate::model::reading::navigation_labels as labels;
 
 pub(super) fn masthead(nodes: &[Node]) -> bool {
     matches!(nodes,[Node::Group(Block::Section,_,left),Node::Group(Block::Section,s,right)]
-        if matches!(left.as_slice(),[Node::Image{..}]) && matches!(right.as_slice(),[Node::Line(r)] if labels(r,s).is_some()))
+        if matches!(left.as_slice(),[Node::Image{..}]) && (matches!(right.as_slice(),[Node::Line(r)] if labels(r,s).is_some()) || inline_links(right).is_some()))
 }
 
-pub(super) fn navigation(runs: &[Run], s: &LayoutStyle, reader: &mut kit::Reader) -> Option<Div> {
-    let labels = labels(runs, s)?;
+pub(super) fn navigation(
+    links: Vec<&Run>,
+    s: &LayoutStyle,
+    width: f32,
+    reader: &mut kit::Reader,
+) -> Div {
+    // 每一项单独参与折行，中文标签不在字间拆开。宽屏保留链接之间的留白。
+    let sizes = links
+        .iter()
+        .map(|r| r.text.chars().count() as f32 * f32::from(r.font.size) + 1.);
+    let spare = width - sizes.clone().sum::<f32>();
+    let gap = (width * 0.065)
+        .min(spare / (links.len() - 1) as f32)
+        .clamp(10., 56.);
     let mut row = h_flex()
-        .justify_between()
         .flex_wrap()
-        .gap_2()
+        .gap_x(px(gap))
+        .gap_y_1()
         .w_full()
         .min_w_0();
-    for label in labels {
+    for (label, size) in links.iter().zip(sizes) {
         row = row.child(
             reader
-                .line(std::slice::from_ref(label), s)
-                .w_auto()
+                .nav_item(label, s)
+                .w(px(size))
+                .max_w_full()
                 .flex_shrink_0(),
         );
     }
-    Some(row)
+    row
+}
+
+pub(super) fn legacy_navigation(
+    runs: &[Run],
+    s: &LayoutStyle,
+    width: f32,
+    reader: &mut kit::Reader,
+) -> Option<Div> {
+    Some(navigation(labels(runs, s)?, s, width, reader))
 }
 
 /// 只沿单一外层容器寻找模板宽度。内嵌表格、签名和并排栏的尺寸不能决定整封邮件的宽度。
@@ -284,5 +364,63 @@ mod tests {
             page_layout(&[column(50, vec![fixed(400, vec![])])], 850.),
             (850., false)
         );
+    }
+
+    #[test]
+    fn narrow_media_column_keeps_linked_tiles_together() {
+        let tiles = vec![column(45, vec![image()]), column(45, vec![image()])];
+        let nodes = [column(80, vec![]), column(20, tiles.clone())];
+        let s = LayoutStyle::default();
+        for (w, mode) in [
+            (1152., Flow::Columns),
+            (718., Flow::Columns),
+            (490., Flow::Stacked),
+            (322., Flow::Stacked),
+        ] {
+            assert_eq!(band(&nodes, &s, w), Some((2, mode)));
+            let inner = super::image_column_width(&nodes, w, mode);
+            assert!((180. ..=231.).contains(&inner));
+            assert_eq!(band(&tiles, &s, inner), Some((2, Flow::Columns)));
+        }
+        assert!(!super::gallery(&[
+            column(45, vec![image()]),
+            column(45, vec![Node::Divider])
+        ]));
+    }
+
+    #[test]
+    fn short_inline_links_wrap_as_units_but_are_not_article_columns() {
+        let links = (0..5)
+            .map(|i| {
+                let mut s = LayoutStyle::default();
+                s.layout_mut().inline = true;
+                let font = crate::model::reading::Font {
+                    size: 12,
+                    ..Default::default()
+                };
+                Node::Group(
+                    Block::Section,
+                    s,
+                    vec![Node::Line(vec![crate::model::reading::Run {
+                        text: format!("栏目{i}"),
+                        font,
+                        anchor: Some(i),
+                        href: None,
+                    }])],
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(super::inline_links(&links).unwrap().len(), 5);
+        let header = [column(20, vec![image()]), column(70, links)];
+        assert!(super::masthead(&header));
+        assert_eq!(
+            band(&header, &LayoutStyle::default(), 517.),
+            Some((2, Flow::Stacked))
+        );
+        assert_eq!(
+            band(&header, &LayoutStyle::default(), 748.),
+            Some((2, Flow::Columns))
+        );
+        assert!(super::inline_links(&[image(), image(), image()]).is_none());
     }
 }

@@ -233,12 +233,19 @@ pub(in crate::ui) fn picture(image: &Arc<Image>, width: Option<Width>, height: O
     } else {
         1.
     };
+    // 先限制容器宽度，再让内层按实际宽度计算高度。否则布局引擎会在应用
+    // max-width 前按整行宽度计算纵向空间，小图和 1px 图片也会撑高整页。
     div()
         .w(relative(fraction))
         .max_w(px(cap.min(900. * ratio)))
-        .aspect_ratio(ratio)
+        .min_w_0()
         .flex_shrink_0()
-        .child(img(image.clone()).size_full())
+        .child(
+            div()
+                .w_full()
+                .aspect_ratio(ratio)
+                .child(img(image.clone()).size_full()),
+        )
 }
 
 #[derive(Default)]
@@ -258,6 +265,19 @@ fn render_nodes(
 ) -> Div {
     let columns = nodes.iter().map(span).sum::<usize>().max(1);
     let answer = surface == Surface::Answer;
+    if mode == Flow::Normal
+        && let Surface::Mail(w) = surface
+        && let Some(reader) = resources.reader.as_mut()
+        && let Some(links) = flow::inline_links(nodes)
+    {
+        return parent.child(flow::navigation(links, style, w, reader));
+    }
+    let band_width = match surface {
+        Surface::Mail(w) if matches!(mode, Flow::Columns | Flow::Stacked) => Some(w),
+        _ => None,
+    };
+    let header = band_width.is_some() && flow::masthead(nodes);
+    let media = band_width.is_some() && flow::media_pair(nodes);
     let mut rest = nodes;
     while let Some((first, tail)) = rest.split_first() {
         if mode == Flow::Normal
@@ -266,17 +286,35 @@ fn render_nodes(
         {
             let (set, next) = rest.split_at(len);
             let mut row = flow::band_view(flow, style);
-            if flow::masthead(set)
-                && style.padding[1] == 0
-                && style.padding[3] == 0
-                && style
+            let mut inner = width;
+            if flow::masthead(set) && flow == Flow::Stacked {
+                let inset = (width * 0.04).clamp(12., 24.);
+                row = row.px(px(inset));
+                inner -= 2. * inset;
+            }
+            if flow::gallery(set) && flow == Flow::Columns {
+                row = row.justify_center().gap(px((width * 0.04).min(12.)));
+            }
+            parent = parent.child(render_nodes(
+                set,
+                style,
+                resources,
+                row,
+                Surface::Mail(inner.max(1.)),
+                flow,
+            ));
+            // 图文页脚后若紧跟独立说明行，给接下来的文字留出明确的分隔。
+            if flow::media_pair(set)
+                && style.background.is_some()
+                && let [Node::Group(Block::Section, footer, tail)] = next
+                && matches!(tail.as_slice(), [Node::Line(_)])
+                && footer
                     .layout
                     .as_deref()
-                    .is_none_or(|l| l.padding_percent == [0; 4])
+                    .is_some_and(|l| l.margin[0] > 0 && l.edges[0].is_none())
             {
-                row = row.px(px((width * 0.03).clamp(12., 36.)));
+                parent = parent.child(div().h(px(1.)).mt_2().flex_shrink_0().bg(rgba(0x0000000d)));
             }
-            parent = parent.child(render_nodes(set, style, resources, row, surface, flow));
             rest = next;
             continue;
         }
@@ -288,12 +326,35 @@ fn render_nodes(
         } else {
             first
         };
+        let first_column = rest.len() == nodes.len();
         rest = tail;
+        let column = band_width.and_then(|w| {
+            if header && first_column && mode == Flow::Stacked {
+                Some(w.min(148.))
+            } else if media {
+                let side = flow::image_column_width(nodes, w, mode);
+                if first_column {
+                    (mode == Flow::Columns).then_some(w - side)
+                } else {
+                    Some(side)
+                }
+            } else {
+                None
+            }
+        });
         let child = match node {
             Node::Line(runs) => {
                 if let Some(reader) = resources.reader.as_mut() {
-                    flow::navigation(runs, style, reader)
-                        .unwrap_or_else(|| reader.line(runs, style))
+                    flow::legacy_navigation(
+                        runs,
+                        style,
+                        match surface {
+                            Surface::Mail(w) => w,
+                            _ => 0.,
+                        },
+                        reader,
+                    )
+                    .unwrap_or_else(|| reader.line(runs, style))
                 } else {
                     paragraph(runs, style)
                 }
@@ -310,15 +371,22 @@ fn render_nodes(
                     group(*kind, format, matches!(mode, Flow::Stacked | Flow::Columns));
                 let mut nested = surface;
                 if let Surface::Mail(available) = surface {
-                    let mut width = if mode == Flow::Stacked {
-                        available
-                    } else {
-                        flow::extent(format.width, available)
-                    };
+                    let mut width = column.unwrap_or_else(|| {
+                        if mode == Flow::Stacked {
+                            available
+                        } else {
+                            flow::extent(format.width, available)
+                        }
+                    });
+                    if header && first_column && mode == Flow::Columns {
+                        let inset = width * 0.15;
+                        container = container.px(px(inset));
+                        width -= 2. * inset;
+                    }
                     let layout = format.layout.as_deref();
                     if let Some(l) = layout {
                         width = width.min(flow::extent(l.max_width, available));
-                        if l.padding_percent != [0; 4] {
+                        if l.padding_percent != [0; 4] && !header {
                             let [top, right, bottom, left] = l
                                 .padding_percent
                                 .map(|v| (available * v as f32 / 100.).min(64.));
@@ -455,12 +523,19 @@ fn render_nodes(
             }
         };
         let child = match (mode, node) {
+            (Flow::Stacked, _) => {
+                child.when_some(column, |v, w| v.max_w(px(w)).when(media, |v| v.mx_auto()))
+            }
             (Flow::Columns, Node::Group(_, s, _)) => {
                 let wrapper = div().min_w_0();
-                match s.width {
-                    Some(Width::Percent(n)) => wrapper.w(relative(n as f32 / 100.)),
-                    Some(Width::Px(n)) => wrapper.w(px(n as f32)),
-                    None => wrapper.flex_1(),
+                if let Some(width) = column {
+                    wrapper.w(px(width))
+                } else {
+                    match s.width {
+                        Some(Width::Percent(n)) => wrapper.w(relative(n as f32 / 100.)),
+                        Some(Width::Px(n)) => wrapper.w(px(n as f32)),
+                        None => wrapper.flex_1(),
+                    }
                 }
                 .child(child)
             }
