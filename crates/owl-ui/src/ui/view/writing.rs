@@ -99,7 +99,7 @@ fn tool(id: &'static str, g: G, disabled: bool, active: bool) -> Button {
         .tooltip(id)
         .h(px(29.))
         .w(px(30.))
-        .when(active, |b| b.bg(rgb(ACTIVE)))
+        .when(active, |b| b.bg(rgb(SELECTED)).text_color(rgb(ACCENT)))
         .child(icon(g, 15.))
 }
 fn table_panel(rows: Vec<Vec<String>>, w: &mut Window, cx: &mut Context<Owl>) -> Panel {
@@ -589,7 +589,9 @@ impl Owl {
                     .ghost()
                     .h(px(29.))
                     .px_2()
-                    .when(narrow == r.narrow_preview, |b| b.bg(rgb(ACTIVE)))
+                    .when(narrow == r.narrow_preview, |b| {
+                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .accessibility_label(format!("{label}宽度预览"))
                     .child(icon(g, 15.))
                     .child(label)

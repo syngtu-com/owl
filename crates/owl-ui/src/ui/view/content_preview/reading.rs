@@ -616,7 +616,13 @@ impl Owl {
             .tooltip("从邮箱只读获取原信，补齐排版和链接索引。图片仍按原有授权加载。")
     }
 
-    fn reading_switch(&self, m: &Mail, preview: Option<&Preview>, cx: &Context<Self>) -> Div {
+    fn reading_switch(
+        &self,
+        m: &Mail,
+        preview: Option<&Preview>,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut switch = h_flex().gap_1().p(px(2.)).bg(rgb(LIST)).rounded_md();
         let has_original = m.folder != Folder::Spam
             && preview
@@ -638,8 +644,8 @@ impl Owl {
                     .ghost()
                     .h(px(26.))
                     .px_2()
-                    .when(selected, |b| b.bg(rgb(HOVER)))
-                    .child(text(label, 12., if selected { TEXT } else { SUB }))
+                    .when(selected, |b| b.bg(rgb(SELECTED)))
+                    .child(text(label, 12., if selected { ACCENT } else { SUB }))
                     .accessibility_label(format!(
                         "{}{}阅读",
                         if selected { "已选择" } else { "切换到" },
@@ -681,16 +687,22 @@ impl Owl {
             }
         }
         bar.child(spacer()).when(!self.prefer_plain, |d| {
-            d.child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
-                .child(text(
-                    if has_original && self.prefer_original {
-                        "原始宽度"
-                    } else {
-                        "原生阅读"
-                    },
-                    12.,
-                    SUB,
-                ))
+            let label = if has_original && self.prefer_original {
+                "原始宽度"
+            } else {
+                "原生阅读"
+            };
+            d.child(
+                h_flex()
+                    .id("reader-status")
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
+                    .when(!upgrade || width >= 380., |e| {
+                        e.child(text(label, 12., SUB))
+                    })
+                    .tooltip(move |w, cx| tooltip::Tooltip::new(label).build(w, cx)),
+            )
         })
     }
 
@@ -709,7 +721,7 @@ impl Owl {
         let mut area = v_flex().w_full().min_w_0().gap_2();
         match body {
             Some(Body::Html(nodes)) => {
-                area = area.child(self.reading_switch(m, preview, cx));
+                area = area.child(self.reading_switch(m, preview, width, cx));
                 if self.prefer_plain {
                     return area.child(self.plain_body(m, cx));
                 }

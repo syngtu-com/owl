@@ -56,6 +56,15 @@ fn main_layout_survives_restart_and_ignores_invalid_data() -> Result<()> {
     let path = dir.path().join("mail.sqlite");
     let (db, _, _) = Store::open(&path)?;
     assert_eq!(db.main_layout().blocking_recv()??, MainLayout::default());
+    db.save_preference(
+        "main_layout",
+        serde_json::json!({"sidebar_collapsed":true, "maximized":true}),
+    )
+    .blocking_recv()??;
+    let legacy = db.main_layout().blocking_recv()??;
+    assert!(legacy.maximized);
+    assert_eq!(legacy.sidebar_collapsed, Some(true));
+    assert_eq!(legacy.list_width, None);
     let mut layout = MainLayout {
         display: Some("secondary".into()),
         bounds: Some([-1500., 45., 1350., 750.]),

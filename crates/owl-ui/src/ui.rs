@@ -298,7 +298,7 @@ pub struct Owl {
     risk_writes: guard::ReviewWrites,
     cancel_sync: Option<Arc<AtomicBool>>,
     list_scroll: VirtualListScrollHandle,
-    list_drag: Option<(Pixels, f32)>,
+    list_drag: Option<(Pixels, f32, Option<f32>)>,
 }
 // 已读邮件只在它仍是当前阅读对象时保留这一行，真实未读统计和四象限仍按 Folder::matches。
 fn list_matches(folder: Folder, mail: &Mail, current: bool) -> bool {

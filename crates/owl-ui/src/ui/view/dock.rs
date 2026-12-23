@@ -136,7 +136,7 @@ impl Owl {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let resize = move |this: &mut Owl, point: Point<Pixels>, cx: &mut Context<Owl>| {
-            if let Some((origin, initial)) = this.list_drag {
+            if let Some((origin, initial, _)) = this.list_drag {
                 let target = initial + f32::from(point.x - origin);
                 this.layout.list_width = Some(MailPanes::fit(work, compact, Some(target)).list);
                 cx.notify();
@@ -144,10 +144,11 @@ impl Owl {
         };
         let finish =
             move |this: &mut Owl, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Owl>| {
-                if this.list_drag.is_some() {
-                    if let Some((origin, _)) = this.list_drag
-                        && event.position.x != origin
-                    {
+                if let Some((origin, _, previous)) = this.list_drag {
+                    if event.position.x == origin {
+                        // 点击或拖回起点时保留原始偏好，尤其不能将自动宽度锁定为像素值。
+                        this.layout.list_width = previous;
+                    } else {
                         resize(this, event.position, cx);
                         this.save_main_layout(cx);
                     }
@@ -182,7 +183,7 @@ impl Owl {
                         this.layout.list_width = None;
                         this.save_main_layout(cx);
                     } else {
-                        this.list_drag = Some((event.position.x, width));
+                        this.list_drag = Some((event.position.x, width, this.layout.list_width));
                     }
                     cx.notify();
                 }),
