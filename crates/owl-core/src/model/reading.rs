@@ -122,6 +122,26 @@ pub struct Run {
     pub font: Font,
     pub text: String,
 }
+/// 原生展示和邮件引用共用旧版导航识别条件。
+pub fn navigation_labels<'a>(runs: &'a [Run], s: &Style) -> Option<Vec<&'a Run>> {
+    if !matches!(s.width, Some(Width::Percent(50..=100))) {
+        return None;
+    }
+    let labels = runs
+        .iter()
+        .filter(|r| !r.text.trim().is_empty())
+        .collect::<Vec<_>>();
+    if !(3..=12).contains(&labels.len())
+        || labels
+            .iter()
+            .any(|r| r.font.size > 14 || r.text.contains('\n') || r.text.chars().count() > 12)
+        || !runs.iter().any(|r| r.text.trim().is_empty())
+    {
+        return None;
+    }
+    Some(labels)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Node {
     Group(Block, Style, Vec<Node>),

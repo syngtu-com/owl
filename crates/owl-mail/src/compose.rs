@@ -122,15 +122,29 @@ fn render(
             .layout
             .as_ref()
             .is_none_or(|l| !l.column && !l.horizontal)
-        && paired_sections(nodes);
+        && nodes.get(..2).is_some_and(paired_sections);
     let gallery = quoted
         && matches!(parent.width, Some(Width::Percent(1..=40)))
         && matches!(nodes, [Node::Image { .. }, Node::Image { .. }]);
     for (i, node) in nodes.iter().enumerate() {
         match node {
             Node::Line(runs) => {
-                for run in runs {
-                    span(html, run)?;
+                if quoted && i > 0 && matches!(nodes[i - 1], Node::Line(_)) {
+                    html.push_str("<br>");
+                }
+                if quoted
+                    && nodes.len() == 1
+                    && let Some(labels) = navigation_labels(runs, parent)
+                {
+                    html.push_str(r#"<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-left:12px;">"#);
+                    for label in labels {
+                        span(html, label)?;
+                    }
+                    html.push_str("</div>");
+                } else {
+                    for run in runs {
+                        span(html, run)?;
+                    }
                 }
             }
             Node::Divider => {
@@ -172,7 +186,7 @@ fn render(
                     html,
                     " style=\"text-align:{align};padding:{t}px {r}px {b}px {l}px;max-width:100%;"
                 )?;
-                if columns {
+                if columns && i < 2 {
                     html.push_str("display:inline-block;vertical-align:top;box-sizing:border-box;");
                 }
                 if *block == Block::Quote && style.left_accent.is_none() {
@@ -586,6 +600,7 @@ mod tests {
                     picture(ImageSource::Embedded),
                 ],
             ),
+            section(100, vec![Node::Divider]),
         ];
         assert!(
             !preview_html(&nodes, None, |_, _| Some(0))
@@ -596,6 +611,36 @@ mod tests {
         let html = preview_html(&[], Some(&quote), |_, _| Some(0)).unwrap();
         assert_eq!(html.matches("display:inline-block").count(), 4);
         assert_eq!(html.matches("max-width:49%").count(), 2);
+    }
+
+    #[test]
+    fn quote_navigation_keeps_label_spacing() {
+        let runs = ["主页", " ", "帮助", " ", "关于"]
+            .into_iter()
+            .map(|label| Run {
+                href: None,
+                text: label.into(),
+                font: Font {
+                    size: 12,
+                    ..Default::default()
+                },
+            })
+            .collect();
+        let quote = Node::Group(
+            Block::Quote,
+            Style::default(),
+            vec![Node::Group(
+                Block::Section,
+                Style {
+                    width: Some(Width::Percent(70)),
+                    ..Default::default()
+                },
+                vec![Node::Line(runs)],
+            )],
+        );
+        let html = preview_html(&[], Some(&quote), |_, _| None).unwrap();
+        assert!(html.contains("justify-content:space-between"));
+        assert_eq!(html.matches("<span").count(), 3);
     }
 
     #[test]

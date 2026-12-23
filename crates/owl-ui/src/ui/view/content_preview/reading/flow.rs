@@ -113,24 +113,7 @@ pub(super) fn band_view(flow: Flow, s: &LayoutStyle) -> Div {
     view.w_full().min_w_0().flex_shrink_0()
 }
 
-fn labels<'a>(runs: &'a [Run], s: &LayoutStyle) -> Option<Vec<&'a Run>> {
-    if !matches!(s.width, Some(Width::Percent(50..=100))) {
-        return None;
-    }
-    let labels = runs
-        .iter()
-        .filter(|r| !r.text.trim().is_empty())
-        .collect::<Vec<_>>();
-    if !(3..=12).contains(&labels.len())
-        || labels
-            .iter()
-            .any(|r| r.font.size > 14 || r.text.contains('\n') || r.text.chars().count() > 12)
-        || !runs.iter().any(|r| r.text.trim().is_empty())
-    {
-        return None;
-    }
-    Some(labels)
-}
+use crate::model::reading::navigation_labels as labels;
 
 pub(super) fn masthead(nodes: &[Node]) -> bool {
     matches!(nodes,[Node::Group(Block::Section,_,left),Node::Group(Block::Section,s,right)]
