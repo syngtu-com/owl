@@ -36,13 +36,24 @@ const TERMS: &[Term] = &[
         ..hint("智能收信规则", "Smart Mail Rules")
     },
     Term {
-        en_aliases: &["Group Emails by Subject", "Group by Email Subject"],
+        zh_aliases: &["邮件按主题合并", "按主题合并邮件", "按主题合并"],
+        en_aliases: &[
+            "Group Emails by Subject",
+            "Group by Email Subject",
+            "Group Mail by Subject",
+            "Group Messages by Subject",
+        ],
         ..hint("按主题聚合", "Group by Subject")
     },
     Term {
         zh_aliases: &["在独立窗口打开"],
         en_aliases: &["Open in Separate Window", "Open in a Separate Window"],
         ..hint("独立窗口打开", "Open in New Window")
+    },
+    Term {
+        zh_aliases: &["分享邮件至会话"],
+        en_aliases: &["Share Mail to Chat", "Share Emails to Chat"],
+        ..hint("分享邮件到会话", "Share Email to Chat")
     },
     hint("进入控制台", "Open the console"),
     hint("Web服务器", "web server"),
@@ -117,6 +128,11 @@ pub(super) fn guidance(source: &str, target: Language, existing: &str) -> String
         .take(6)
         .collect::<Vec<_>>();
     let mut text = "保留否定、条件、期限、单位和版本号，不补写事实。".to_owned();
+    if target == Language::English && source.contains("筛选") && source.contains("需要处理") {
+        text.push_str(
+            "筛选需要处理的邮件表示找出需处理的邮件，用 identify 或 pick out，不能译为排除。",
+        );
+    }
     if !pairs.is_empty() {
         text.push_str(&format!("统一用词（按语境变形）{}。", pairs.join("、")));
     }
@@ -172,6 +188,23 @@ pub(super) fn normalize(source: &str, value: &str, target: &str) -> String {
         }
     }
     if lang == Language::English {
+        if source.contains("筛选需要处理的")
+            && !source.contains("不需要")
+            && !source.contains("不要")
+            && !source.contains("排除")
+            && !source.contains("过滤掉")
+        {
+            // Only disambiguate this positive action, without touching negative or unrelated filters.
+            for noun in [
+                "important messages",
+                "important emails",
+                "messages",
+                "emails",
+            ] {
+                let phrase = format!("filter out {noun} that need attention");
+                text = text.replace(&phrase, &format!("identify {noun} that need attention"));
+            }
+        }
         if lower_source.contains("web服务器") || lower_source.contains("web 服务器") {
             text = text.replace(" Web server", " web server");
         }
@@ -185,6 +218,23 @@ pub(super) fn normalize(source: &str, value: &str, target: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preserve_action_direction_and_feature_case() {
+        let input = "You can filter out important messages that need attention.";
+        assert_eq!(
+            normalize("筛选需要处理的重要消息", input, "en"),
+            "You can identify important messages that need attention."
+        );
+        assert_eq!(normalize("过滤掉这类提示", input, "en"), input);
+        assert_eq!(
+            normalize("邮件按主题合并", "Group emails by subject", "en"),
+            "Group by Subject"
+        );
+        assert_eq!(
+            normalize("邮箱助手", "Mailbox Assistant", "en"),
+            "Mail Assistant"
+        );
+    }
     #[test]
     fn fixed_names_respect_scope_links_and_identifiers() {
         for value in [

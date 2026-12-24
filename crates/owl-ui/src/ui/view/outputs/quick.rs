@@ -166,28 +166,32 @@ impl Owl {
                 .is_some_and(|c| c.secret.is_some())
         {
             cx.spawn(async move |this, cx| {
-                let mut last = owl_app::vault_status().phase;
-                for _ in 0..32 {
+                let mut last = None;
+                // A timeout ends the request. Keep observing only the OS unlock to
+                // indicate when a new, explicitly approved attempt is possible.
+                loop {
                     cx.background_executor()
-                        .timer(std::time::Duration::from_millis(250))
+                        .timer(std::time::Duration::from_millis(if owl_app::vault_status().unlock_ms>8000 {1000}else{250}))
                         .await;
                     let now = owl_app::vault_status().phase;
                     if this
                         .update(cx, |this, cx| {
-                            if !matches!(this.outputs.quick, Quick::Running(_,token) if token==id) {
+                            if !matches!(this.outputs.quick, Quick::Running(_,token) if token==id)
+                                && !matches!(&this.outputs.quick,Quick::Error(K::TranslateMail,err) if err.starts_with("翻译准备超时")) {
                                 return false;
                             }
-                            if last != now {
+                            if last != Some(now) {
                                 cx.notify();
                             }
-                            now != owl_app::VaultPhase::Ready
+                            matches!(now,owl_app::VaultPhase::Opening | owl_app::VaultPhase::Unlocking | owl_app::VaultPhase::Cold)
+                                && (now!=owl_app::VaultPhase::Cold || matches!(this.outputs.quick,Quick::Running(..)))
                         })
                         .ok()
                         != Some(true)
                     {
                         break;
                     }
-                    last = now;
+                    last = Some(now);
                 }
             })
             .detach();
@@ -657,15 +661,34 @@ impl Owl {
                     }))
             }
             Quick::Error(k, err) => {
+                use owl_app::VaultPhase;
+                let mut pending = false;
+                let message = if *k == K::TranslateMail && err.starts_with("翻译准备超时") {
+                    match owl_app::vault_status().phase {
+                        VaultPhase::Opening | VaultPhase::Unlocking => {
+                            pending = true;
+                            "本次翻译未发送。系统仍在解锁，请留意授权提示。".to_owned()
+                        }
+                        VaultPhase::Ready => {
+                            "本次准备超时，未发送内容。凭据现已就绪，可重试。".to_owned()
+                        }
+                        _ => err.clone(),
+                    }
+                } else {
+                    err.clone()
+                };
                 bar = bar
-                    .child(text(err.clone(), 12., STAR))
-                    .child(self.button(
-                        "retry-quick",
-                        G::RefreshCw,
-                        "重试",
-                        act(OutputOp::Run(*k, false)),
-                        cx,
-                    ))
+                    .child(text(message, 12., STAR))
+                    .child(
+                        self.button(
+                            "retry-quick",
+                            G::RefreshCw,
+                            if pending { "等待解锁" } else { "重试" },
+                            act(OutputOp::Run(*k, false)),
+                            cx,
+                        )
+                        .disabled(pending),
+                    )
                     .child(close("关闭"))
             }
             Quick::Temporary(body, translation) => {
