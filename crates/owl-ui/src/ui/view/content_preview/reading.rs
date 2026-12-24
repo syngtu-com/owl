@@ -9,6 +9,18 @@ use flow::Flow;
 use model::reading::{Align, Block, Body, Node, Run, Style as LayoutStyle, Width};
 use model::reading::{ImageSource, Placement};
 
+fn apply_layout(nodes: &mut [Node], layout: &crate::ai::TranslatedLayout) {
+    for node in nodes {
+        match node {
+            Node::Group(_, _, children) => apply_layout(children, layout),
+            Node::Line(runs) => {
+                layout.apply(runs);
+            }
+            _ => (),
+        }
+    }
+}
+
 fn scale_text(nodes: &mut [Node], step: i8) {
     for node in nodes {
         match node {
@@ -256,6 +268,7 @@ struct Resources<'a> {
     images: &'a [(&'a Item, &'a Pictures)],
     local: &'a [(usize, Arc<Image>)],
     reader: Option<kit::Reader>,
+    bilingual: Option<crate::ai::TranslatedLayout>,
 }
 
 impl Resources<'_> {
@@ -272,6 +285,82 @@ impl Resources<'_> {
         };
         all.iter().find(|(n, _)| *n == index).map(|(_, v)| v)
     }
+}
+
+// HTML <br> joins multiple paragraphs in one line node. Split before
+// pairing but never split a verified anchor or synthesize a new target.
+fn paired_line(
+    reader: &mut kit::Reader,
+    runs: &[Run],
+    style: &LayoutStyle,
+    layout: &crate::ai::TranslatedLayout,
+    wide: bool,
+) -> Div {
+    let mut row = |runs: &[Run]| {
+        let original = reader.line_after(runs, style, 0);
+
+        let mut dst = runs.to_vec();
+        if !layout.apply(&mut dst) {
+            return original;
+        }
+        let translated = reader.line_after(&dst, style, 0);
+
+        let pair = if wide {
+            h_flex().gap_4().items_start()
+        } else {
+            v_flex().gap_1()
+        };
+        let col = || {
+            v_flex()
+                .min_w_0()
+                .when(wide, |e| e.flex_1())
+                .when(!wide, |e| e.w_full())
+        };
+        pair.w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .pb_2()
+            .child(col().child(original))
+            .child(
+                col()
+                    .pl_2()
+                    .border_l_2()
+                    .border_color(rgb(0x87b7e6))
+                    .child(translated),
+            )
+    };
+    if !runs
+        .iter()
+        .any(|r| r.text.contains('\n') && r.anchor.is_none() && r.href.is_none())
+    {
+        return row(runs);
+    }
+    let mut group = v_flex().w_full().min_w_0().flex_shrink_0();
+    let mut line = Vec::new();
+    for run in runs {
+        if run.anchor.is_some() || run.href.is_some() {
+            line.push(run.clone());
+            continue;
+        }
+        for (index, part) in run.text.split('\n').enumerate() {
+            if index > 0 && !line.is_empty() {
+                group = group.child(row(&line));
+                line.clear();
+            }
+            if !part.is_empty() {
+                line.push(Run {
+                    text: part.into(),
+                    font: run.font,
+                    href: None,
+                    anchor: None,
+                })
+            }
+        }
+    }
+    if !line.is_empty() {
+        group = group.child(row(&line))
+    }
+    group
 }
 
 fn render_nodes(
@@ -345,6 +434,7 @@ fn render_nodes(
         if mode == Flow::Normal
             && resources.reader.is_some()
             && !style.layout.as_deref().is_some_and(|l| l.column)
+            && resources.bilingual.is_none()
             && let Some((n, icons)) = kit::mixed(rest, resources, style)
         {
             parent = parent.child(icons);
@@ -399,6 +489,7 @@ fn render_nodes(
                 .as_deref()
                 .is_some_and(|l| l.horizontal || l.column)
             && let Some(reader) = resources.reader.as_mut()
+            && resources.bilingual.is_none()
             && let Some((count, view)) = reader.paragraphs(rest)
         {
             parent = parent.child(view);
@@ -453,7 +544,19 @@ fn render_nodes(
                         available_width.unwrap_or_default(),
                         reader,
                     )
-                    .unwrap_or_else(|| reader.line_after(runs, style, 0))
+                    .unwrap_or_else(|| {
+                        if let Some(layout) = &resources.bilingual {
+                            paired_line(
+                                reader,
+                                runs,
+                                style,
+                                layout,
+                                available_width.unwrap_or_default() >= 780.,
+                            )
+                        } else {
+                            reader.line_after(runs, style, 0)
+                        }
+                    })
                 } else {
                     paragraph(runs, style)
                 }
@@ -582,6 +685,7 @@ fn render_nodes(
                     container = container.pl(px(0.));
                 }
                 if mode == Flow::List
+                    && resources.bilingual.is_none()
                     && *kind == Block::Paragraph
                     && let Some(reader) = resources.reader.as_mut()
                     && let Some((mark, body, remaining, indent)) =
@@ -1195,7 +1299,15 @@ impl Owl {
                     .filter(|_| self.local_images_allowed(m))
                     .and_then(|p| p.embedded.as_deref())
                     .unwrap_or_default();
-                let translated = self.translated_nodes(nodes);
+                let translation = self.reading_translation();
+                let translated = translation.as_ref().and_then(|(map, both)| {
+                    if *both {
+                        return None;
+                    }
+                    let mut result = nodes.to_vec();
+                    apply_layout(&mut result, map);
+                    Some(result)
+                });
                 let nodes = translated.as_deref().unwrap_or(nodes);
                 let scaled = (self.reading_zoom != 0).then(|| {
                     let mut result = nodes.to_vec();
@@ -1226,6 +1338,7 @@ impl Owl {
                         images: &images,
                         local,
                         reader: Some(kit::Reader::new(m, cx).with_window(w)),
+                        bilingual: translation.and_then(|(map, both)| both.then_some(map)),
                     },
                     page,
                     Some((page_width - pad * 2.).max(1.)),
@@ -1512,6 +1625,18 @@ pub fn visual_mail(
         images: &[(&source, &pictures)],
         local: &[],
         reader: Some(kit::Reader::fixture(window, click)),
+        bilingual: html.contains("<!-- paired -->").then(|| {
+            crate::ai::TranslatedLayout::new([
+                ("产品更新", "Product update"),
+                (
+                    "请在下周五前核对账单。",
+                    "Please check the invoice by next Friday.",
+                ),
+                ("项目", "Item"),
+                ("发货时间", "Delivery date"),
+                ("明天上午", "Tomorrow morning"),
+            ])
+        }),
     };
     let body = render_nodes(
         &nodes,

@@ -49,6 +49,7 @@ mod regression {
             ("report", include_str!("templates/report.html")),
             ("card", include_str!("templates/card.html")),
             ("bilingual", ""),
+            ("paired", include_str!("templates/paired.html")),
         ] {
             for width in [360, 600, 960] {
                 let click = Arc::new(AtomicUsize::new(0));

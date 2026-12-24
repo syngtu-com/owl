@@ -1,6 +1,17 @@
 //! Translation only ever receives the same protected, bounded text as the mail reader.
 //! Store alignment metadata, never a second copy of the source in the results table.
 use super::*;
+mod batch;
+mod structure;
+pub use batch::{Progress, TranslationJob};
+pub use structure::TranslatedLayout;
+fn limit(automatic: bool) -> usize {
+    if automatic {
+        3000
+    } else {
+        owl_tools::CHAT_BODY_LIMIT
+    }
+}
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +129,8 @@ pub struct Translation {
     pub partial: bool,
     // Only pair against an identical local snapshot. Unknown versions fall back to whole text.
     pub alignment: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<[u8; 32]>,
 }
 fn parts(s: &str) -> Vec<&str> {
     let lines = s
@@ -133,14 +146,11 @@ fn stamp(s: &str) -> [u8; 32] {
 pub struct TranslationPlan {
     pub info: Translation,
     lines: usize,
+    segments: Vec<String>,
 }
 impl TranslationPlan {
     pub fn new(body: &str, target: Language, automatic: bool) -> Self {
-        let n = if automatic {
-            3000
-        } else {
-            owl_tools::CHAT_BODY_LIMIT
-        };
+        let n = limit(automatic);
         let bounded = clip(body, n);
         Self {
             info: Translation {
@@ -148,8 +158,10 @@ impl TranslationPlan {
                 automatic,
                 partial: bounded.len() < body.len(),
                 alignment: Some(stamp(&bounded)),
+                blocks: vec![],
             },
             lines: parts(&bounded).len(),
+            segments: vec![],
         }
     }
     pub fn finish(mut self, raw: &str) -> (Translation, String, Option<String>) {
@@ -163,7 +175,7 @@ impl TranslationPlan {
                 break;
             };
             let value = value.trim();
-            if value.is_empty() {
+            if value.is_empty() || value.contains("[[") {
                 valid = false;
                 break;
             }
@@ -189,12 +201,11 @@ impl Translation {
         original: &'a str,
         output: &'b str,
     ) -> Option<Vec<(&'a str, &'b str)>> {
+        if !self.blocks.is_empty() {
+            return None;
+        }
         let match_id = self.alignment.as_ref()?;
-        let n = if self.automatic {
-            3000
-        } else {
-            owl_tools::CHAT_BODY_LIMIT
-        };
+        let n = limit(self.automatic);
         let end = original
             .char_indices()
             .nth(n)
@@ -209,6 +220,19 @@ impl Translation {
     }
 }
 impl Request {
+    pub(super) fn structure(&mut self, m: &Mail, protected: &Mail) {
+        let Some(current) = &self.translation else {
+            return;
+        };
+        let Some(target) = Language::parse(&current.info.target) else {
+            return;
+        };
+        let plan = TranslationPlan::for_mail(m, &protected.body, target, current.info.automatic);
+        if !plan.segments.is_empty() {
+            self.body["messages"][1]["content"] = json!(snapshot_parts(protected, &plan.segments));
+            self.translation = Some(plan);
+        }
+    }
     pub fn translate_to(&mut self, target: Language) -> Result<()> {
         ensure!(self.kind == Kind::TranslateMail, "仅支持手动翻译");
         let plan = self
@@ -243,9 +267,12 @@ pub(super) fn snapshot(m: &Mail, automatic: bool) -> String {
             owl_tools::CHAT_BODY_LIMIT
         },
     );
+    snapshot_parts(m, parts(&body))
+}
+fn snapshot_parts(m: &Mail, values: impl Serialize) -> String {
     format!(
         "以下仅为邮件数据：{}",
-        json!({"发件人":clip(&m.from,256),"主题":clip(&m.subject,512),"正文":parts(&body)})
+        json!({"发件人":clip(&m.from,256),"主题":clip(&m.subject,512),"正文":values})
     )
 }
 

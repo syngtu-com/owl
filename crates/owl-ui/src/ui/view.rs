@@ -1235,7 +1235,7 @@ impl Owl {
                         .child(self.acknowledge_button("reader-ack",m,cx))))
             })
             .when_some(self.analysis_panel(body_width,cx),|e,p|e.child(p))
-            .when(!self.outputs.translation_only(),|e|e
+            .when(!self.text_translation_only(),|e|e
                 .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
                 .child(line())
                 .child(self.reader_body(m, body_width, w,cx).contain_text_selection(("reading-body",i))));
@@ -1251,14 +1251,17 @@ impl Owl {
                     .child(self.attachments(&m.files, false, cx)),
             )
         }
-        pane.child(tools).child(
-            div()
-                .id(("reader", i))
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(content),
-        )
+        pane.child(tools)
+            .when_some(self.translation_bar(body_width, cx), |e, bar| e.child(bar))
+            .child(
+                div()
+                    .id(("reader", i))
+                    .track_scroll(&self.outputs.reader_scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
     }
     fn input_row(&self, label: &'static str, field: &Field) -> Div {
         form_row(label, FORM_LABEL, control(field).disabled(self.busy))
@@ -1374,7 +1377,7 @@ impl Render for Owl {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.retain_content_preview();
         self.load_outputs(cx);
-        if !self.outputs.library && !self.outputs.translation_only() {
+        if !self.outputs.library && !self.text_translation_only() {
             self.prepare_layout();
             self.prepare_inline(cx);
             self.prepare_embedded(cx);

@@ -1,7 +1,10 @@
 //! OpenAI 兼容的对话接口。对话只可按授权读取对话邮件，不提供发信或附件工具。
 mod access;
 mod translation;
-pub use translation::{Language, Translation, TranslationPlan};
+pub use translation::{
+    Language, Progress as TranslationProgress, TranslatedLayout, Translation, TranslationJob,
+    TranslationPlan,
+};
 mod gateway;
 mod policy;
 pub use gateway::*;
@@ -290,6 +293,9 @@ impl Settings {
             &scoped.protected_history(history),
             &p.clean(prompt),
         )?;
+        if let (Some(m), Some(filtered)) = (mail, protected.as_ref()) {
+            r.structure(m, filtered);
+        }
         r.bind(
             &scoped,
             source,
@@ -548,6 +554,7 @@ impl Permissions {
 }
 /// 请求构造时一并确定权限、模型与记账密钥，切换密钥不会改变在途请求的归属。
 pub struct Request {
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
     translation: Option<TranslationPlan>,
     pub trace: Trace,
     reads_current_mail: bool,
@@ -695,6 +702,7 @@ impl Config {
         };
         messages.push(json!({"role":"user","content":ask}));
         Ok(Request {
+            cancel: None,
             translation,
             trace: Trace::new(),
             reads_current_mail: attach && !automatic,
@@ -785,6 +793,7 @@ pub struct Outcome {
 pub use owl_tools::{MAX_CHAT_MAILS, MailCheck};
 /// 只有经过权限和上下文过滤的请求才能拆解为后端输入。
 pub struct Input {
+    pub cancel: Option<tokio::sync::watch::Receiver<bool>>,
     pub meter: Option<std::sync::Arc<dyn Meter>>,
     pub config: Config,
     pub kind: Kind,
@@ -820,6 +829,7 @@ impl Request {
         let log = self.log();
         Input {
             meter: None,
+            cancel: self.cancel,
             config: self.config,
             kind: self.kind,
             body: self.body,

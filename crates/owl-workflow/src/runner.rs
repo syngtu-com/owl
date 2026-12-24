@@ -342,7 +342,12 @@ impl<D: Dispatcher> Runner<'_, D> {
                     .privacy
                     .protect(m);
                 item.set_translation(
-                    owl_ai::TranslationPlan::new(&protected.body, owl_ai::Language::Chinese, true),
+                    owl_ai::TranslationPlan::for_mail(
+                        m,
+                        &protected.body,
+                        owl_ai::Language::Chinese,
+                        true,
+                    ),
                     &answer,
                 );
                 item.run = Some(self.run.to_owned());

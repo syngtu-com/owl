@@ -106,7 +106,7 @@ impl Artifact {
     }
     pub fn set_translation(&mut self, plan: owl_ai::TranslationPlan, raw: &str) {
         let (info, translated, summary) = plan.finish(raw);
-        self.version = 2;
+        self.version = if info.blocks.is_empty() { 2 } else { 3 };
         self.translation = Some(info);
         self.body = translated;
         self.companion = summary;

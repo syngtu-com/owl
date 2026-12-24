@@ -22,7 +22,6 @@ pub(in crate::ui) enum Mode {
     Original,
     Translation,
     Both,
-    Inline,
 }
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum OutputOp {
@@ -41,6 +40,9 @@ pub(in crate::ui) enum OutputOp {
     Translate(Language),
     Legacy(Uuid),
     Detail,
+    TranslationInfo,
+    TranslationText,
+    CloseTranslation,
     Run(crate::ai::Kind, bool),
     Proposal(usize),
     CopyTemporary,
@@ -64,6 +66,15 @@ pub(in crate::ui) struct Outputs {
     selected: Option<Uuid>,
     confirm: Option<Uuid>,
     mode: Mode,
+    show_original: bool,
+    translation_info: bool,
+    translation_text: bool,
+    pub(super) reader_scroll: ScrollHandle,
+    preview: Option<crate::ai::TranslatedLayout>,
+    layout_cache:
+        std::cell::RefCell<std::collections::HashMap<Uuid, Option<crate::ai::TranslatedLayout>>>,
+    progress: Option<(u64, crate::ai::TranslationProgress)>,
+    cancels: std::collections::HashMap<Uuid, tokio::sync::watch::Sender<bool>>,
     collapsed: bool,
     target: Option<Language>,
     detailed: bool,
@@ -128,6 +139,12 @@ impl Outputs {
     pub(in crate::ui) fn invalidate(&mut self) {
         self.query = None;
         self.mode = Mode::Original;
+        self.show_original = false;
+        self.translation_info = false;
+        self.translation_text = false;
+        self.progress = None;
+        self.preview = None;
+        self.reader_scroll = ScrollHandle::new();
         self.source = None;
         self.target = None;
         self.legacy = false;
@@ -135,6 +152,7 @@ impl Outputs {
         self.collapsed = true;
         self.quick = Quick::Idle;
         self.previews.clear();
+        self.layout_cache.get_mut().clear();
         self.dirty = false;
         self.revision = self.revision.wrapping_add(1);
         self.rows.clear();
@@ -248,6 +266,7 @@ impl Owl {
                             .map(|r| (r.id, report_preview(&r.body)))
                             .collect();
                     }
+                    this.outputs.layout_cache.get_mut().clear();
                     this.outputs.rows = rows;
                 } else {
                     this.outputs.error = true
@@ -347,8 +366,28 @@ impl Owl {
             }
             Back => self.outputs.selected = None,
             Mode(mode) => {
+                let handle = self.outputs.reader_scroll.clone();
+                let ratio =
+                    f32::from(-handle.offset().y) / f32::from(handle.max_offset().y).max(1.);
+                w.on_next_frame(move |w, _| {
+                    handle.set_offset(point(px(0.), -handle.max_offset().y * ratio.clamp(0., 1.)));
+                    w.refresh();
+                });
+                self.outputs.show_original = mode == self::Mode::Original;
                 self.outputs.mode = mode;
                 self.outputs.collapsed = true;
+            }
+            TranslationText => {
+                self.outputs.translation_text ^= true;
+                self.outputs.translation_info = false;
+                self.outputs.mode = self::Mode::Translation;
+            }
+            TranslationInfo => self.outputs.translation_info ^= true,
+            CloseTranslation => {
+                self.outputs.show_original = false;
+                self.outputs.translation_info = false;
+                self.outputs.translation_text = false;
+                self.outputs.mode = self::Mode::Original;
             }
             Detail => self.outputs.detailed ^= true,
             Legacy(id) => {
@@ -366,6 +405,9 @@ impl Owl {
                 }
                 self.outputs.quick = Quick::Idle;
                 self.outputs.legacy = false;
+                self.outputs.show_original = false;
+                self.outputs.translation_info = false;
+                self.outputs.translation_text = false;
                 self.outputs.target = Some(lang);
                 self.outputs.selected = None;
                 self.outputs.mode = self::Mode::Original;
@@ -380,6 +422,10 @@ impl Owl {
                 }
             }
             Run(k, approved) => {
+                if k == crate::ai::Kind::TranslateMail && !approved {
+                    self.outputs.reader_scroll.set_offset(Default::default());
+                    self.outputs.translation_text = false;
+                }
                 if !matches!(self.outputs.quick, Quick::Running(..))
                     && let Err(err) = self.run_quick(k, approved, w, cx)
                 {
@@ -399,8 +445,13 @@ impl Owl {
             }
             Dismiss => {
                 if let Quick::Running(_, token) = self.outputs.quick {
+                    if let Some(stop) = self.outputs.cancels.remove(&token) {
+                        let _ = stop.send(true);
+                    }
                     self.outputs.pending_results.retain(|_, (_, v)| *v != token);
                 }
+                self.outputs.progress = None;
+                self.outputs.preview = None;
                 self.outputs.quick = Quick::Idle;
             }
             CopyTemporary => {
@@ -409,6 +460,7 @@ impl Owl {
                 }
             }
             Collapse => {
+                self.outputs.show_original = false;
                 self.outputs.collapsed ^= true;
                 self.outputs.detailed = false;
                 self.outputs.mode = self::Mode::Original;
@@ -495,7 +547,7 @@ impl Owl {
             .when(active, |b| b.primary())
             .on_click(cx.listener(move |this, _, w, cx| this.act(act(op), w, cx)))
     }
-    fn result_body(&self, item: &Artifact, width: f32, cx: &Context<Self>) -> Div {
+    fn result_body(&self, item: &Artifact, _width: f32, cx: &Context<Self>) -> Div {
         let id = item.id;
         let info = format!(
             "{} · {}{}",
@@ -552,7 +604,7 @@ impl Owl {
             );
         }
         if item.kind == Kind::Translation {
-            return self.translated_body(box_, item, width);
+            return box_;
         }
         if item.kind == Kind::Summary && item.body.chars().count() > 150 {
             box_ = box_.child(self.button(
@@ -578,6 +630,95 @@ impl Owl {
             answer::prepare(&item.body).as_ref(),
         ))
     }
+    pub(super) fn translation_bar(&self, width: f32, cx: &Context<Self>) -> Option<Div> {
+        let state = &self.outputs;
+        if state.mode == Mode::Original && !state.show_original {
+            return None;
+        }
+        let item = state.current(Kind::Translation)?;
+        let mut row = h_flex().gap_1().flex_wrap().min_w_0();
+        for (id, label, mode) in [
+            ("original", "原文", Mode::Original),
+            ("translation", "译文", Mode::Translation),
+            ("both", "双语", Mode::Both),
+        ] {
+            row = row.child(self.output_chip(
+                id,
+                label,
+                OutputOp::Mode(mode),
+                state.mode == mode,
+                cx,
+            ));
+        }
+        if !state.legacy
+            && let Some(lang) = state.target
+        {
+            row = row.child(self.language_selector(
+                lang,
+                lang.label(),
+                OutputOp::Translate(lang),
+                true,
+                cx,
+            ));
+        }
+        if item.translation.as_ref().is_some_and(|v| v.partial) {
+            row = row.child(text("部分译文", 12., STAR));
+        }
+        row = row
+            .child(spacer())
+            .when(!state.translation_info, |r| {
+                r.child(self.tool(
+                    "copy-translation",
+                    G::Copy,
+                    "复制译文",
+                    act(OutputOp::Copy(item.id)),
+                    cx,
+                ))
+            })
+            .child(self.tool(
+                "translation-info",
+                G::Info,
+                "译文详情与版本",
+                act(OutputOp::TranslationInfo),
+                cx,
+            ))
+            .child(self.tool(
+                "translation-close",
+                G::X,
+                "关闭翻译",
+                act(OutputOp::CloseTranslation),
+                cx,
+            ));
+        let mut bar = v_flex()
+            .px_3()
+            .py_1()
+            .gap_1()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(rgb(EDGE))
+            .child(row);
+        if state.translation_info {
+            bar = bar
+                .child(self.result_body(item, width, cx))
+                .child(
+                    self.versions(item, cx)
+                        .when(!state.legacy && !self.prefer_plain, |r| {
+                            r.child(self.output_chip(
+                                "translation-text",
+                                if state.translation_text {
+                                    "恢复原位排版"
+                                } else {
+                                    "查看纯译文"
+                                },
+                                OutputOp::TranslationText,
+                                false,
+                                cx,
+                            ))
+                        }),
+                );
+        }
+        Some(bar)
+    }
     pub(super) fn analysis_panel(&self, width: f32, cx: &Context<Self>) -> Option<Div> {
         let state = &self.outputs;
         if state.library || self.selected_mail().is_none() {
@@ -587,7 +728,9 @@ impl Owl {
             return None;
         }
         let summary = state.current(Kind::Summary);
-        let translation = state.current(Kind::Translation);
+        let translation = state
+            .current(Kind::Translation)
+            .filter(|_| self.text_translation_only());
         if (summary.is_none() || state.collapsed)
             && (translation.is_none() || state.mode == Mode::Original)
         {
@@ -606,32 +749,7 @@ impl Owl {
                 .child(self.versions(r, cx));
         }
         if let Some(r) = translation.filter(|_| state.mode != Mode::Original) {
-            let mut tabs = h_flex()
-                .gap_1()
-                .flex_wrap()
-                .child(icon(G::Languages, 16.).text_color(rgb(ACCENT)));
-            for (id, label, mode) in [
-                ("translation", "译文", Mode::Translation),
-                ("both", "双语对照", Mode::Both),
-                ("inline", "原位翻译", Mode::Inline),
-            ] {
-                if mode == Mode::Inline && !self.has_inline() {
-                    continue;
-                }
-                tabs = tabs.child(self.output_chip(
-                    id,
-                    label,
-                    OutputOp::Mode(mode),
-                    state.mode == mode,
-                    cx,
-                ));
-            }
-            panel = panel.child(tabs);
-            if state.mode != Mode::Original {
-                panel = panel
-                    .child(self.result_body(r, width, cx))
-                    .child(self.versions(r, cx));
-            }
+            panel = self.translated_body(panel, r, width);
         }
         Some(panel)
     }

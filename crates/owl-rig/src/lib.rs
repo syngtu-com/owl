@@ -18,6 +18,7 @@ impl Backend for RigBackend {
 }
 #[derive(Clone)]
 struct Api {
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
     meter: Option<std::sync::Arc<dyn Meter>>,
     url: Url,
     key: Option<String>,
@@ -66,6 +67,7 @@ impl Api {
         }
         Ok(Self {
             meter: None,
+            cancel: None,
             url,
             key,
             client: pool.get().unwrap().clone(),
@@ -87,7 +89,25 @@ impl Api {
                 }
             }
         }
-        let answer = self.send(body, log).await;
+        let answer = if let Some(mut stop) = self.cancel.clone() {
+            let cancelled = async move {
+                if stop.wait_for(|v| *v).await.is_err() {
+                    std::future::pending::<()>().await
+                }
+            };
+            let mut cancel = std::pin::pin!(cancelled);
+            let mut sending = std::pin::pin!(self.send(body, log));
+            std::future::poll_fn(|cx| {
+                if cancel.as_mut().poll(cx).is_ready() {
+                    std::task::Poll::Ready(Err(anyhow!("已取消翻译")))
+                } else {
+                    sending.as_mut().poll(cx)
+                }
+            })
+            .await
+        } else {
+            self.send(body, log).await
+        };
         if let Some(meter) = &self.meter {
             let tokens = log
                 .input
@@ -150,6 +170,7 @@ async fn call(mut request: Input, override_key: Option<String>) -> Outcome {
     let result: Result<String> = async {
         let mut api = Api::new(&request.config, override_key).await?;
         api.meter = request.meter.take();
+        api.cancel = request.cancel.take();
         let k = request.kind;
         let answer = if matches!(
             k,
@@ -203,4 +224,42 @@ async fn call(mut request: Input, override_key: Option<String>) -> Outcome {
         }
     }
     Outcome { result, logs }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    #[test]
+    fn cancelled_translation_does_not_dispatch_or_skip_settlement() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Default)]
+        struct Observer(Mutex<Vec<Option<u64>>>);
+        impl Meter for Observer {
+            fn record(&self, _: &Log, usage: Option<u64>) -> Receipt {
+                self.0.lock().unwrap().push(usage);
+                Box::pin(async { Ok(String::new()) })
+            }
+        }
+        let meter = Arc::new(Observer::default());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut key = Config::preset(4);
+            key.endpoint = "http://127.0.0.1:1/v1".into();
+            key.model = "offline".into();
+            let mut api = Api::new(&key, Some("unused".into())).await.unwrap();
+            api.meter = Some(meter.clone());
+            let mut req = key.test_request().unwrap();
+            let sender = req.cancellation();
+            sender.send(true).unwrap();
+            let mut input = req.into_input();
+            api.cancel = input.cancel;
+            input.log.task = Kind::TranslateMail.label().into();
+            let error = api.exchange("{}", &mut input.log).await.unwrap_err();
+            assert_eq!(error.to_string(), "已取消翻译");
+            assert_eq!(*meter.0.lock().unwrap(), [None, Some(0)]);
+        });
+    }
 }

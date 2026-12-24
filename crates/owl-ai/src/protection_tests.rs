@@ -249,3 +249,149 @@ fn translation_uses_only_the_authorized_body_and_explicit_target() -> Result<()>
     assert!(s.request(Kind::TranslateMail, Some(&m), &[], "").is_err());
     Ok(())
 }
+
+fn structured(text: &str) -> Mail {
+    use owl_core::model::reading::{Body, Node, Run};
+    Mail {
+        body: text.into(),
+        reading: Some(std::sync::Arc::new(Body::Html(
+            text.lines()
+                .map(|s| {
+                    Node::Line(vec![Run {
+                        text: s.into(),
+                        anchor: None,
+                        href: None,
+                        font: Default::default(),
+                    }])
+                })
+                .collect(),
+        ))),
+        ..message("a")
+    }
+}
+#[test]
+fn structure_never_sends_hidden_text_links_or_image_sources() -> Result<()> {
+    use owl_core::model::reading::{Body, ImageSource, Node};
+    let mut s = config();
+    s.access
+        .controls
+        .privacy
+        .hidden
+        .extend([Field::Quotes, Field::Signature, Field::Subject]);
+    let mut m =
+        structured("visible\nvisible\nopen https://example.org\n> quote-text\n-- \nsignature-text");
+    let Body::Html(nodes) = std::sync::Arc::make_mut(m.reading.as_mut().unwrap()) else {
+        panic!()
+    };
+    nodes.push(Node::Image {
+        source: ImageSource::Remote("private.test".into()),
+        index: 0,
+        width: None,
+        height: None,
+        alt: "private-alt".into(),
+    });
+    let Node::Line(runs) = &mut nodes[1] else {
+        panic!()
+    };
+    runs[0].anchor = Some(1);
+    let mut r = s.request(Kind::TranslateMail, Some(&m), &[], "")?;
+    let wire = r.body.to_string();
+    for secret in [
+        "quote-text",
+        "signature-text",
+        "private-title",
+        "private.test",
+        "private-alt",
+        "example.org",
+    ] {
+        assert!(!wire.contains(secret), "{secret}");
+    }
+    assert_eq!(wire.matches("visible").count(), 1);
+    let plan = r.translation_plan().unwrap();
+    assert_eq!(plan.info.blocks.len(), 2);
+    let (info, body, _) = plan.finish("[[1]] 看得见\n[[2]] 打开");
+    let original = s.access.controls.privacy.protect(&m).body;
+    let map = info.layout(&original, &body).unwrap();
+    assert!(info.layout("changed", &body).is_none());
+    let Body::Html(nodes) = m.reading.as_deref().unwrap() else {
+        panic!()
+    };
+    assert!(map.matches(nodes));
+    for (i, expected) in ["看得见", "visible", "打开 https://example.org"]
+        .iter()
+        .enumerate()
+    {
+        let Node::Line(mut runs) = nodes[i].clone() else {
+            panic!()
+        };
+        map.apply(&mut runs);
+        assert_eq!(&runs[0].text, expected);
+    }
+    assert!(
+        !info
+            .layout(&original, "https://bad.invalid\nwww.example.org")
+            .unwrap()
+            .matches(nodes)
+    );
+    Ok(())
+}
+#[test]
+fn structured_batch_resumes_only_matching_validated_prefix() -> Result<()> {
+    let s = config();
+    let m = structured(
+        &(1..=18)
+            .map(|i| format!("第{i}段"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let mut r = s.request(Kind::TranslateMail, Some(&m), &[], "")?;
+    let mut job = TranslationJob::begin(&r, None).unwrap();
+    let a = job.next_batch();
+    assert!(!a.body.to_string().contains("第17段"));
+    let translated = (1..=16)
+        .map(|i| format!("[[{i}]] paragraph {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(job.append(&translated)?.is_none());
+    assert_eq!(job.progress().counts(), (16, 18));
+    let mut resumed = TranslationJob::begin(&r, Some(job.progress())).unwrap();
+    let b = resumed.next_batch();
+    assert_ne!(a.trace.run, b.trace.run);
+    assert!(b.trace.delivery.is_some());
+    assert!(!b.body.to_string().contains("第1段"));
+    assert!(resumed.append("[[2]] wrong").is_err());
+    assert_eq!(resumed.progress().counts(), (16, 18));
+    let answer = resumed.append("[[1]] seventeen\n[[2]] eighteen")?.unwrap();
+    assert!(answer.ends_with("[[18]] eighteen"));
+    r.translate_to(Language::Japanese)?;
+    assert_eq!(
+        TranslationJob::begin(&r, Some(job.progress()))
+            .unwrap()
+            .progress()
+            .counts(),
+        (0, 18)
+    );
+    Ok(())
+}
+#[test]
+fn structured_layout_handles_newlines_duplicate_and_legacy_metadata() -> Result<()> {
+    use owl_core::model::reading::{Body, Node};
+    let m = structured("甲\n乙\n甲");
+    let plan = TranslationPlan::for_mail(&m, &m.body, Language::English, false);
+    let (meta, body, _) = plan.finish("[[1]] A\n[[2]] B");
+    let map = meta.layout(&m.body, &body).unwrap();
+    let Body::Html(nodes) = m.reading.as_deref().unwrap() else {
+        panic!()
+    };
+    let Node::Line(mut runs) = nodes[0].clone() else {
+        panic!()
+    };
+    runs[0].text = " 甲\n乙\n甲".into();
+    assert!(map.apply(&mut runs));
+    assert_eq!(runs[0].text, " A\nB\nA");
+    let legacy: Translation = serde_json::from_value(
+        json!({"target":"en","automatic":false,"partial":false,"alignment":null}),
+    )?;
+    assert!(legacy.blocks.is_empty());
+    Ok(())
+}

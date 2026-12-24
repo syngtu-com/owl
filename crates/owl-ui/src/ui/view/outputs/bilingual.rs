@@ -1,46 +1,8 @@
 use super::*;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use model::reading::{Body, Node};
+use model::reading::Body;
 use std::collections::HashMap;
 
-fn replaceable(run: &str, translated: &str) -> bool {
-    !run.is_empty()
-        && [run, translated]
-            .iter()
-            .all(|s| model::reading::visible_urls(s).next().is_none())
-}
-fn has_line(nodes: &[Node], pairs: &HashMap<&str, &str>) -> bool {
-    nodes.iter().any(|node| match node {
-        Node::Group(_, _, children) => has_line(children, pairs),
-        Node::Line(runs) => runs.iter().any(|run| {
-            run.anchor.is_none() && run.href.is_none() && pairs.contains_key(run.text.trim())
-        }),
-        _ => false,
-    })
-}
-// Keep the original, locally parsed tree. Never turn model text into markup, URLs or image sources.
-fn replace_lines(nodes: &mut [Node], pairs: &mut HashMap<&str, &str>) -> usize {
-    let mut n = 0;
-    for node in nodes {
-        match node {
-            Node::Group(_, _, children) => n += replace_lines(children, pairs),
-            Node::Line(runs) => {
-                for run in runs {
-                    if run.anchor.is_some() || run.href.is_some() {
-                        continue;
-                    }
-                    let line = run.text.trim();
-                    if let Some(translated) = pairs.remove(line) {
-                        run.text = run.text.replacen(line, translated, 1);
-                        n += 1;
-                    }
-                }
-            }
-            _ => (),
-        }
-    }
-    n
-}
 impl Owl {
     pub(super) fn language_selector(
         &self,
@@ -116,6 +78,9 @@ impl Owl {
                     }
                     menu
                 });
+        if state.mode != Mode::Original || state.show_original {
+            return h_flex().child(text(lang.label(), 12., SUB)).child(selector);
+        }
         h_flex()
             .child(
                 self.button("translate-current", G::Languages, label, act(op), cx)
@@ -133,36 +98,46 @@ impl Owl {
         let source = self.outputs.source.as_deref()?;
         info.pairs(source, &r.body)
     }
-    fn inline_parts(&self) -> Option<(&[Node], HashMap<&str, &str>)> {
-        if self.outputs.mode == Mode::Original || self.prefer_plain {
+    pub(in crate::ui::view) fn reading_translation(
+        &self,
+    ) -> Option<(crate::ai::TranslatedLayout, bool)> {
+        if self.prefer_plain || self.outputs.library || self.outputs.translation_text {
+            return None;
+        }
+        if let Some(preview) = &self.outputs.preview {
+            return Some((preview.clone(), true));
+        }
+        if self.outputs.mode == Mode::Original {
             return None;
         }
         let item = self.outputs.current(Kind::Translation)?;
-        let pairs = self.aligned(item)?;
+        if let Some(layout) = self.outputs.layout_cache.borrow().get(&item.id) {
+            return layout.clone().map(|v| (v, self.outputs.mode == Mode::Both));
+        }
+        let source = self.outputs.source.as_deref()?;
+        let info = item.translation.as_ref()?;
+        let layout = if !info.blocks.is_empty() {
+            info.layout(source, &item.body)?
+        } else {
+            // Legacy translations are safe to place only for unambiguous lines.
+            let mut pairs = HashMap::new();
+            for (src, dst) in self.aligned(item)? {
+                pairs.entry(src).and_modify(|d| *d = "").or_insert(dst);
+            }
+            crate::ai::TranslatedLayout::new(pairs)
+        };
         let Body::Html(nodes) = self.selected_mail()?.reading.as_deref()? else {
             return None;
         };
-        let mut replacements = HashMap::new();
-        for (src, dst) in pairs {
-            replacements
-                .entry(src)
-                .and_modify(|s| *s = "")
-                .or_insert(dst);
-        }
-        replacements.retain(|src, dst| !dst.is_empty() && replaceable(src, dst));
-        Some((nodes, replacements))
+        let mapped = layout.matches(nodes).then_some(layout);
+        self.outputs
+            .layout_cache
+            .borrow_mut()
+            .insert(item.id, mapped.clone());
+        mapped.map(|layout| (layout, self.outputs.mode == Mode::Both))
     }
-    pub(super) fn has_inline(&self) -> bool {
-        self.inline_parts()
-            .is_some_and(|(nodes, map)| has_line(nodes, &map))
-    }
-    pub(in crate::ui::view) fn translated_nodes(&self, nodes: &[Node]) -> Option<Vec<Node>> {
-        if self.outputs.mode != Mode::Inline {
-            return None;
-        }
-        let (_, mut replacements) = self.inline_parts()?;
-        let mut result = nodes.to_vec();
-        (replace_lines(&mut result, &mut replacements) > 0).then_some(result)
+    pub(in crate::ui::view) fn text_translation_only(&self) -> bool {
+        self.outputs.translation_only() && self.reading_translation().is_none()
     }
     pub(super) fn translated_body(&self, mut panel: Div, r: &Artifact, width: f32) -> Div {
         let Some(info) = &r.translation else {
@@ -195,13 +170,6 @@ impl Owl {
             12.,
             SUB,
         ));
-        if self.outputs.mode == Mode::Inline && self.has_inline() {
-            return panel.child(text(
-                "仅替换可精确匹配的文字，链接和未匹配部分保留原文",
-                12.,
-                SUB,
-            ));
-        }
         let para = |s: &str, color| {
             text(s.to_owned(), 14., color)
                 .line_height(px(22.))
@@ -287,24 +255,4 @@ pub fn visual_bilingual(width: f32) -> Div {
         "英文",
         width >= 780.,
     )
-}
-#[cfg(test)]
-mod tests {
-    use super::{HashMap, Node, replace_lines, rich};
-    #[test]
-    fn model_urls_are_never_inserted_into_original_runs() {
-        assert!(!super::replaceable("here", "https://example.org/"));
-        assert!(!super::replaceable("https://example.org/", "here"));
-    }
-    #[test]
-    fn inline_preserves_links_and_never_parses_model_markup() {
-        let mut nodes = vec![rich::line("hello".into()), rich::line("world".into())];
-        if let Node::Line(r) = &mut nodes[1] {
-            r[0].anchor = Some(1);
-        }
-        let mut pairs = HashMap::from([("hello", "<img src=x>"), ("world", "替换")]);
-        assert_eq!(replace_lines(&mut nodes, &mut pairs), 1);
-        assert!(matches!(&nodes[0],Node::Line(r) if r[0].text=="<img src=x>"&&r[0].href.is_none()));
-        assert!(matches!(&nodes[1],Node::Line(r) if r[0].text=="world"&&r[0].anchor==Some(1)));
-    }
 }
