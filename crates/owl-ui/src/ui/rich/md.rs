@@ -1,8 +1,10 @@
 //! 只把 Markdown 转成 Owl 已有的静态排版节点。禁止原始 HTML、文件路径和远程图片加载。
+//! @author Andersen
 use super::*;
 use markdown::{ParseOptions, mdast::Node as M, to_mdast};
 use model::reading::{Family, web_link};
 
+/// 为代码片段选择固定宽度的显示格式。
 fn code(mut font: Font) -> Font {
     font.family = Some(Family::Mono);
     font.background = Some(0xeff3fa);
@@ -10,6 +12,7 @@ fn code(mut font: Font) -> Font {
     font
 }
 
+/// 创建具有独立格式的行内文字。
 fn run(text: impl Into<String>, font: Font, href: Option<String>) -> Run {
     Run {
         anchor: None,
@@ -19,18 +22,23 @@ fn run(text: impl Into<String>, font: Font, href: Option<String>) -> Run {
     }
 }
 
+/// 从标记文本生成受限的邮件节点。
 struct Renderer<'a> {
+    /// 原始可编辑文本。
     source: &'a str,
+    /// 文档内可引用的链接定义。
     definitions: HashMap<&'a str, &'a str>,
 }
 
 impl Renderer<'_> {
+    /// 将不解析的内容保留为普通文本。
     fn literal(&self, n: &M) -> &str {
         n.position()
             .and_then(|p| self.source.get(p.start.offset..p.end.offset))
             .unwrap_or("")
     }
 
+    /// 转换强调、链接等行内结构。
     fn inline(&self, nodes: &[M], font: Font, runs: &mut Vec<Run>) {
         for n in nodes {
             let mut f = font;
@@ -80,6 +88,7 @@ impl Renderer<'_> {
         }
     }
 
+    /// 按块转换标题、列表、代码与表格。
     fn blocks(&self, nodes: &[M]) -> Vec<Node> {
         let mut out = vec![];
         for n in nodes {
@@ -237,6 +246,7 @@ pub(in crate::ui) fn checked<T>(text: &str, render: impl FnOnce(&[M], Vec<&M>) -
     Some(render(&root.children, nodes))
 }
 
+/// 解析标记文本并应用安全约束。
 fn parse(text: &str) -> Vec<Node> {
     if text.trim().is_empty() {
         return vec![];
@@ -337,6 +347,7 @@ fn source_line(n: &Node) -> Option<String> {
 }
 
 impl Document {
+    /// 生成用于预览或投递的正文节点。
     pub fn output(&self, range: Range<usize>) -> Vec<Node> {
         if !self.markdown {
             return self.nodes(range);
@@ -387,6 +398,7 @@ impl Document {
         d
     }
 
+    /// 按当前选区插入常用语法。
     pub fn snippet(&mut self, before: &str, example: &str, after: &str, block: bool) {
         let sel = self.selection();
         let text = if sel.is_empty() {
@@ -429,6 +441,7 @@ impl Document {
 }
 
 impl Document {
+    /// 用户明确选择时生成源码附件。
     pub(super) fn source_file(&self) -> String {
         let mut text = String::new();
         let mut start = 0;
@@ -441,6 +454,7 @@ impl Document {
         text
     }
 
+    /// 转换为另一种编辑模式下的文档。
     fn converted(&self) -> Self {
         if !self.markdown {
             return Self::as_source(&self.nodes(0..self.text.len()));
@@ -460,11 +474,13 @@ impl Document {
 }
 
 impl Rich {
+    /// 统计需要在切换时保持的图片引用。
     pub fn image_count(&self, m: &Mail, ordinary: usize) -> usize {
         m.files
             .len()
             .saturating_sub(ordinary + usize::from(self.doc.markdown && self.attach_source))
     }
+    /// 在标记文本和富文本之间切换。
     pub fn switch_markdown(&mut self) {
         let target = self
             .alternate
@@ -479,6 +495,7 @@ impl Rich {
         self.layout.clear();
         self.follow.set(true);
     }
+    /// 插入语法模板并更新选择范围。
     pub fn insert_snippet(&mut self, before: &str, example: &str, after: &str, block: bool) {
         if self
             .doc
@@ -501,6 +518,7 @@ mod tests {
         Align, Block, Document, Family, File, Font, ImageSource, Node, Width, collect, parse, plain,
     };
 
+    /// 取出仍可编辑的标记原文。
     fn source(value: &str) -> Document {
         let mut doc = Document {
             markdown: true,
@@ -510,6 +528,7 @@ mod tests {
         doc
     }
 
+    /// 两种模式使用一致的表格样式与代码显示。
     #[test]
     fn rich_and_markdown_use_the_same_table_style_and_readable_code() {
         let doc = source(
@@ -545,6 +564,7 @@ mod tests {
         assert!(matches!(&code[0],Node::Line(runs) if runs[0].font.color>0xcccccc));
     }
 
+    /// 验证转换后只包含受支持的邮件结构。
     #[test]
     fn markdown_to_safe_mail_layout() {
         let nodes = parse(
@@ -578,6 +598,7 @@ mod tests {
         assert!(runs.iter().any(|r| r.font.family == Some(Family::Mono)));
         assert!(matches!(nodes.last(), Some(Node::Divider)));
     }
+    /// 外部媒体与非网页链接保持不可执行。
     #[test]
     fn markdown_external_media_and_non_web_links_are_inert() {
         let result = parse(
@@ -597,6 +618,7 @@ mod tests {
         assert!(text.contains("<img"));
     }
 
+    /// 保存草稿后保留源码、图片与引文。
     #[test]
     fn markdown_source_survives_draft_save_with_images_and_quotes() {
         let raw = "# 标题 🦉\n\n**正文**  \n\n";
@@ -640,6 +662,7 @@ mod tests {
         );
     }
 
+    /// 多字节选区插入语法后光标位置正确。
     #[test]
     fn markdown_snippets_preserve_multibyte_selection_and_caret() {
         let mut d = source("周五🦉");
@@ -653,6 +676,7 @@ mod tests {
         assert_eq!(d.selected_text(), "标题");
     }
 
+    /// 切换模式保留可编辑标题与普通列表。
     #[test]
     fn markdown_switch_preserves_editable_headings_and_simple_lists() {
         let md = source("# 标题\n\n**注意**\n\n1. 春\n2. 夏");
@@ -666,6 +690,7 @@ mod tests {
         assert_eq!(lines.text, "1. 周一\n2. 周二");
     }
 
+    /// 自定义富文本段落不因切换模式丢失。
     #[test]
     fn markdown_does_not_drop_custom_rich_paragraphs() {
         let mut doc = source("排版");

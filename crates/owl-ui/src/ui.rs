@@ -1,4 +1,5 @@
 //! 原生邮件工作台。主线程持有选择状态，SQLite 和网络结果按任务返回。
+//! @author Andersen
 mod accounts;
 mod rich;
 use crate::store::diagnostics::Event as LogEvent;
@@ -51,6 +52,7 @@ actions!(
     owl,
     [Compose, SaveDraft, FindMail, Settings, AboutOwl, Quit]
 );
+/// 注册桌面系统菜单与操作入口。
 pub fn menus(name: &'static str, cx: &mut App) {
     use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
     cx.bind_keys([
@@ -145,7 +147,9 @@ pub fn menus(name: &'static str, cx: &mut App) {
     ]);
 }
 
+/// 可由界面实体共享的文本输入状态。
 type Field = Entity<InputState>;
+/// 为表单初始化输入框和占位说明。
 fn field(label: &str, value: &str, window: &mut Window, cx: &mut Context<Owl>) -> Field {
     cx.new(|cx| {
         InputState::new(window, cx)
@@ -153,18 +157,29 @@ fn field(label: &str, value: &str, window: &mut Window, cx: &mut Context<Owl>) -
             .default_value(value.to_string())
     })
 }
+/// 单封草稿的编辑状态。
 struct Editor {
+    /// 写信翻译的临时状态。
     translation: Option<view::DraftTranslation>,
+    /// 当前编辑的邮件快照。
     mail: Mail,
+    /// 发件账号在配置列表中的位置。
     sender: usize,
+    /// 收件人输入框。
     to: Field,
+    /// 是否展示抄送区域。
     show_cc: bool,
+    /// 是否展开更多排版工具。
     more_format: bool,
+    /// 抄送人输入框。
     cc: Field,
+    /// 邮件主题输入框。
     subject: Field,
+    /// 保存正文排版、图片和编辑历史。
     rich: rich::Rich,
 }
 impl Editor {
+    /// 汇集表单及正文形成待保存邮件。
     fn snapshot(&self, cx: &App) -> Mail {
         let mut m = Mail {
             to: self.to.read(cx).value().trim().into(),
@@ -178,141 +193,267 @@ impl Editor {
         m
     }
 }
+/// 浏览器登录时使用的应用配置。
 struct OAuthForm {
+    /// 处理登录的邮箱服务商。
     provider: owl_app::oauth::Provider,
+    /// 应用编号输入框。
     id: Field,
+    /// 桌面应用认证参数输入框。
     secret: Field,
+    /// 是否改用密码登录。
     password_mode: bool,
+    /// 是否展开高级授权配置。
     options: bool,
+    /// 可供取消当前登录的标志。
     waiting: Option<Arc<AtomicBool>>,
+    /// 当前授权失败的可见提示。
     error: String,
 }
 impl Drop for OAuthForm {
+    /// 关闭表单时取消仍在等待的登录。
     fn drop(&mut self) {
         if let Some(stop) = &self.waiting {
             stop.store(true, Ordering::Relaxed);
         }
     }
 }
+/// 新增或编辑邮箱的表单状态。
 struct Login {
+    /// 个人选择的邮箱图标。
     custom_icon: model::MailIcon,
+    /// 当前浏览器登录配置。
     oauth: Option<OAuthForm>,
+    /// 选中的服务商预设。
     provider: Option<model::MailProvider>,
+    /// 切换服务商时保留的主机输入。
     server_drafts: HashMap<&'static str, (String, String)>,
+    /// 是否展示服务器编辑区。
     advanced: bool,
+    /// 正在编辑的邮箱序号，缺省为新增。
     index: Option<usize>,
+    /// 邮箱地址输入框。
     email: Field,
+    /// 本次输入的密码或授权码。
     password: Field,
+    /// 收件主机输入框。
     imap: Field,
+    /// 发件主机输入框。
     smtp: Field,
 }
+/// 主窗口统一派发的交互命令。
 #[derive(Clone, Copy)]
 enum Action {
+    /// 展开或收起邮箱侧栏。
     Sidebar,
+    /// 处理分析结果或报告操作。
     Output(view::OutputOp),
+    /// 转交助手业务命令。
     Ai(Op),
+    /// 转交待办事项操作。
     Task(T),
+    /// 切换垃圾邮件分类。
     Spam,
+    /// 选择邮件目录。
     Folder(Folder),
+    /// 打开指定行的邮件。
     Select(usize),
+    /// 切换批量选择模式。
     Multi,
+    /// 切换单封邮件的勾选状态。
     Check(usize),
+    /// 更改邮件排序方向。
     Sort,
+    /// 筛选仍需要复核的草稿。
     FilterDrafts,
+    /// 相对当前行移动选择。
     Move(isize),
+    /// 切换当前邮件的星标。
     Star,
+    /// 调整已读状态。
     Mark,
+    /// 移入废纸篓或还原邮件。
     Trash,
+    /// 切换归档状态。
     Archive,
+    /// 复制当前内容。
     Copy,
+    /// 开始撰写新邮件。
     New,
+    /// 继续编辑现有草稿。
     Edit,
+    /// 按原信创建回复。
     Reply,
+    /// 创建转发草稿。
     Forward,
+    /// 关闭当前操作页面。
     Close,
+    /// 将编辑内容保存为草稿。
     Save,
+    /// 用户确认后提交投递。
     Send,
+    /// 选择本地文件作为附件。
     Attach,
+    /// 移除指定的草稿附件。
     Remove(usize),
+    /// 下载所选附件。
     Download(usize),
+    /// 打开应用设置。
     Settings,
+    /// 回到此前的设置位置。
     ResumeSettings,
+    /// 处理本地存储操作。
     Storage(StorageAction),
+    /// 打开或更新凭据安全页面。
     Credentials(credentials::Operation),
+    /// 浏览本机活动与诊断。
     Logs(LogAction),
+    /// 处理安全中心命令。
     Guard(GuardAction),
+    /// 发起邮箱同步。
     Sync,
+    /// 取消在途的同步任务。
     CancelSync,
+    /// 验证当前邮箱连接。
     Connect,
+    /// 展示版本与授权资料。
     About,
+    /// 打开已注册的扩展页。
     Extension(usize),
+    /// 创建或编辑某个邮箱。
     Configure(Option<usize>),
+    /// 应用服务商预设。
     ChooseProvider(model::MailProvider),
+    /// 为当前邮箱选择图标。
     SetMailIcon(model::MailIcon),
+    /// 开始浏览器授权。
     Authorize,
+    /// 取消正在等待的登录。
     CancelLogin,
+    /// 切换应用配置展开状态。
     OAuthOptions,
+    /// 切换邮箱登录方式。
     LoginMethod,
+    /// 显示或收起服务器配置。
     ServerOptions,
+    /// 调整邮箱服务商联动。
     Link(link::LinkAction),
+    /// 提交账号设置。
     SaveAccount,
+    /// 切换活动邮箱。
     Switch(usize),
+    /// 修改统一视图展示的邮箱。
     Filter(usize),
+    /// 选择所有启用邮箱。
     All,
+    /// 切换账号启用状态。
     Toggle(usize),
+    /// 选择此次写信使用的身份。
     Sender(usize),
+    /// 展开或收起抄送输入。
     ShowCc,
+    /// 展开更多文字格式。
     MoreFormat,
+    /// 清除指定邮箱的本机凭据。
     ClearSecret(usize),
+    /// 展示移除账号前的确认。
     ConfirmRemoval(usize),
+    /// 移除已确认的账号配置。
     Forget(usize),
+    /// 将焦点移至搜索框。
     Find,
+    /// 请求退出主程序。
     Quit,
 }
+/// 主窗口共享的界面与交互状态。
 pub struct Owl {
+    /// 静态注册的扩展设置入口。
     extensions: Vec<crate::SettingsEntry>,
+    /// 当前构建绑定的应用身份。
     product: owl_app::Product,
+    /// 模型调用和能力校验服务。
     assistant: owl_app::assistant::AssistantService,
+    /// 助手会话、设置与任务状态。
     ai: Assistant,
+    /// 待办和四象限面板状态。
     planner: Planner,
+    /// 邮件分析和报告浏览状态。
     outputs: view::Outputs,
+    /// 串行存储任务入口。
     db: Store,
+    /// 后台异步任务运行环境。
     runtime: Arc<Runtime>,
+    /// 邮箱列表及当前过滤范围。
     profiles: Profiles,
+    /// 每个邮箱的最近同步结果。
     reports: HashMap<Account, Result<String, String>>,
+    /// 各邮箱独立的同步取消信号。
     jobs: HashMap<Account, Arc<AtomicBool>>,
+    /// 当前邮件的受限内容预览。
     content_preview: Option<view::Preview>,
+    /// 根据栏宽复用的阅读布局。
     layout_cache: std::cell::RefCell<protocol::LayoutCache>,
+    /// 已核验的图片显示缓存。
     picture_cache: view::content_preview::PictureCache,
+    /// 是否优先以纯文本方式阅读。
     prefer_plain: bool,
+    /// 用户调整的阅读缩放档位。
     reading_zoom: i8,
+    /// 本机内容规则和处置记录。
     content_book: Option<crate::store::content::Book>,
+    /// 当前会话载入的邮件。
     mails: Vec<Mail>,
+    /// 当前选中的文件夹或聚合视图。
     folder: Folder,
+    /// 正在阅读的邮件下标。
     selected: Option<usize>,
+    /// 批量选择时保存的稳定邮件引用。
     checked: Option<Vec<crate::store::chats::MailRef>>,
+    /// 是否按时间升序排列。
     ascending: bool,
+    /// 是否只显示待复核草稿。
     review_drafts: bool,
+    /// 主窗口的尺寸与位置偏好。
     layout: crate::store::layout::MainLayout,
+    /// 合并连续窗口变动的延迟保存任务。
     layout_save: Option<gpui_kit::Task<()>>,
+    /// 是否正在使用文件选择器。
     picker_open: bool,
+    /// 当前可继续编辑的草稿状态。
     editor: Option<Editor>,
+    /// 置于阅读区上方的功能页面。
     page: Option<Page>,
+    /// 设置页及返回目标。
     settings_route: Option<(Action, Option<Action>)>,
+    /// 最近一次取得的磁盘用量快照。
     usage: Option<crate::store::storage::Usage>,
+    /// 当前存储设置区域。
     storage_tab: storage::Tab,
+    /// 尚可编辑的保留与清理策略。
     maintenance: crate::store::storage::Policy,
+    /// 搜索文字输入组件。
     search: Field,
+    /// 已应用于列表的搜索条件。
     query: String,
+    /// 各邮箱独立的远程联动执行者。
     writers: HashMap<Account, link::Writer>,
+    /// 按账号保留的联动失败提示。
     link_errors: HashMap<Account, String>,
+    /// 主窗口的桌面句柄。
     main_window: AnyWindowHandle,
+    /// 全局快捷键的焦点入口。
     focus: FocusHandle,
+    /// 当前操作结果的可见提示。
     status: String,
+    /// 是否正在执行需互斥的交互。
     busy: bool,
+    /// 按邮件隔离尚未提交的安全复核。
     risk_writes: guard::ReviewWrites,
+    /// 当前同步批次的停止标志。
     cancel_sync: Option<Arc<AtomicBool>>,
+    /// 虚拟邮件列表的滚动位置。
     list_scroll: VirtualListScrollHandle,
+    /// 拖动列表分隔线时的起始位置与宽度。
     list_drag: Option<(Pixels, f32, Option<f32>)>,
 }
 // 已读邮件只在它仍是当前阅读对象时保留这一行，真实未读统计和四象限仍按 Folder::matches。
@@ -323,6 +464,7 @@ fn list_matches(folder: Folder, mail: &Mail, current: bool) -> bool {
             && !matches!(mail.folder, Folder::Trash | Folder::Spam))
 }
 impl Owl {
+    /// 从应用会话恢复主窗口和各子面板。
     pub fn new(
         app: owl_app::Application,
         extensions: Vec<crate::SettingsEntry>,
@@ -449,6 +591,7 @@ impl Owl {
         Self::start_reminders(cx);
         this
     }
+    /// 计算符合邮箱、目录与搜索条件的邮件。
     fn visible(&self) -> Vec<usize> {
         let mut ids: Vec<_> = self
             .mails
@@ -472,6 +615,7 @@ impl Owl {
         }
         ids
     }
+    /// 确定筛选后的初始选中项。
     fn first(&mut self) {
         self.checked = None;
         // 智能未读箱只在明确打开邮件后标记。切换邮箱、筛选、排序不代替用户阅读。
@@ -482,6 +626,7 @@ impl Owl {
         };
         self.list_scroll.set_offset(point(px(0.), px(0.)));
     }
+    /// 关闭窗口前处理当前编辑状态。
     fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
         if self.busy || !self.risk_writes.is_empty() {
             self.status = "请等待当前任务结束后再退出".into();
@@ -521,6 +666,7 @@ impl Owl {
         self.editor = None;
         true
     }
+    /// 将指定邮件装入编辑器。
     fn start_edit(&mut self, mut mail: Mail, w: &mut Window, cx: &mut Context<Self>) {
         let to = field("多个地址用英文逗号分隔", &mail.to, w, cx);
         let cc = field("可选", &mail.cc, w, cx);
@@ -586,6 +732,7 @@ impl Owl {
             rich,
         });
     }
+    /// 保存草稿或按用户操作请求投递。
     fn save(&mut self, send: bool, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         if editor.rich.panel.is_some() {
@@ -676,9 +823,11 @@ impl Owl {
         })
         .detach();
     }
+    /// 打开本机附件选择器。
     fn attach(&mut self, inline: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.add_paths(inline, None, w, cx);
     }
+    /// 将用户选择的文件加入草稿。
     fn add_paths(
         &mut self,
         inline: bool,
@@ -688,9 +837,11 @@ impl Owl {
     ) {
         self.load_files(inline, paths, None, w, cx);
     }
+    /// 处理剪贴板中的图片。
     fn paste_picture(&mut self, bytes: Vec<u8>, w: &mut Window, cx: &mut Context<Self>) {
         self.load_files(true, None, Some(bytes), w, cx);
     }
+    /// 按附件引用恢复所需文件内容。
     fn load_files(
         &mut self,
         inline: bool,
@@ -792,6 +943,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 将指定附件写入用户选择的位置。
     fn download(&mut self, file: File, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_new_path(
             &dirs::download_dir().unwrap_or_else(std::env::temp_dir),
@@ -822,12 +974,14 @@ impl Owl {
         })
         .detach();
     }
+    /// 切换原信并更新阅读状态。
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
         self.selected = Some(i);
         if let Some(op) = link::mark_opened(&mut self.mails[i]) {
             self.persist_action(i, op, cx);
         }
     }
+    /// 分派主窗口操作并同步界面反馈。
     fn act(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         use self::Action::*;
         if self.route_window_action(action, w, cx) {

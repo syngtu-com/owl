@@ -1,26 +1,41 @@
 //! Draft translations stay in the active editor. Applying text is a separate undoable edit.
+//! @author Andersen
 use super::*;
 use crate::ai::{Capability, Decision, Kind, Language, Source};
 use anyhow::{Result, anyhow, ensure};
 use std::ops::Range;
 use uuid::Uuid;
 
+/// 写信时独立于原草稿的翻译预览。
 pub(in crate::ui) struct Preview {
+    /// 当前请求的唯一标识。
     id: Uuid,
+    /// 待翻译的原文字节范围。
     range: Range<usize>,
+    /// 发起请求时的原文快照。
     original: String,
+    /// 当前草稿的发件身份。
     owner: String,
+    /// 授权与配置代次。
     epoch: u64,
+    /// 用户选择的目标语言。
     target: Language,
+    /// 当前翻译处理阶段。
     state: State,
 }
+/// 草稿翻译从确认到可用的状态。
 enum State {
+    /// 等待用户核对原文。
     Review,
+    /// 正在请求译文。
     Running,
+    /// 保留原文并显示失败原因。
     Failed(String),
+    /// 可供用户核对的返回译文。
     Ready(String),
 }
 impl Preview {
+    /// 复核草稿、原文字段与当前配置仍一致。
     fn matches(&self, e: &Editor, epoch: u64) -> bool {
         self.epoch == epoch
             && e.rich.doc.text == self.original
@@ -34,6 +49,7 @@ impl Preview {
     }
 }
 impl Owl {
+    /// 显示原文、译文和用户确认入口。
     pub(super) fn draft_translation(&self, e: &Editor, cx: &Context<Self>) -> Div {
         let Some(p) = &e.translation else {
             return div();
@@ -119,6 +135,7 @@ impl Owl {
             ),
         )
     }
+    /// 从当前选区准备独立翻译快照。
     pub(super) fn prepare_draft_translation(&mut self, cx: &mut Context<Self>) {
         let Some(e) = &mut self.editor else { return };
         let Some(sender) = self.profiles.sender(e.sender) else {
@@ -151,6 +168,7 @@ impl Owl {
         });
         cx.notify();
     }
+    /// 在许可范围内发出草稿翻译请求。
     fn translate_draft(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let e = self.editor.as_ref().ok_or_else(|| anyhow!("请打开草稿"))?;
         let p = e

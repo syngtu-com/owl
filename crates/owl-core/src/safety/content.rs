@@ -1,22 +1,31 @@
 //! 本机内容授权独立于整封邮件的复核、自动化权限和发件人名单。
+//! @author Andersen
 use super::{Findings, LINKS, Mail, Risk, SenderRules, executable, parse};
 use crate::model::Folder;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// 按访问风险区分的邮件资源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Kind {
+    /// 普通外部图片。
     Image,
+    /// 可追踪打开行为的资源。
     Tracker,
+    /// 可访问的外部地址。
     Link,
+    /// 随信文件。
     Attachment,
+    /// 二维码目标。
     Qr,
+    /// 可执行或主动加载的内容。
     Active,
 }
 
 impl Kind {
+    /// 安全设置中的类型次序。
     pub const ALL: [Self; 6] = [
         Self::Image,
         Self::Tracker,
@@ -25,6 +34,7 @@ impl Kind {
         Self::Qr,
         Self::Active,
     ];
+    /// 给出资源的显示名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::Image => "远程图片",
@@ -35,19 +45,25 @@ impl Kind {
             Self::Active => "活动内容",
         }
     }
+    /// 判断是否归为图片请求。
     pub fn image(self) -> bool {
         matches!(self, Self::Image | Self::Tracker)
     }
 }
 
+/// 同类同源资源的统计条目。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
+    /// 适用的授权类别。
     pub kind: Kind,
+    /// 精确匹配的来源主机。
     pub host: String,
+    /// 本组出现次数。
     pub count: usize,
 }
 
 impl Item {
+    /// 为首次命中的来源创建条目。
     pub fn new(kind: Kind, host: &str) -> Self {
         Self {
             kind,
@@ -55,6 +71,7 @@ impl Item {
             count: 1,
         }
     }
+    /// 同一类别和主机只累加出现次数。
     pub fn group(items: &mut Vec<Self>, kind: Kind, host: &str) {
         if let Some(item) = items.iter_mut().find(|r| r.kind == kind && r.host == host) {
             item.count += 1;
@@ -62,6 +79,7 @@ impl Item {
             items.push(Self::new(kind, host));
         }
     }
+    /// 判断该类内容能否由用户放行。
     pub fn can_allow(&self) -> bool {
         match self.kind {
             Kind::Image | Kind::Tracker | Kind::Link => !self.host.is_empty(),
@@ -71,6 +89,7 @@ impl Item {
     }
 }
 
+/// 规范化地址中的主机部分。
 pub fn domain(raw: &str) -> Option<String> {
     let url = parse(raw)?;
     let name = url.domain()?;
@@ -87,6 +106,7 @@ pub fn domain(raw: &str) -> Option<String> {
     .then(|| name.to_owned())
 }
 
+/// 识别可能用于追踪的路径。
 pub fn tracking_path(raw: &str) -> bool {
     parse(raw).is_some_and(|url| {
         url.path().split('/').any(|part| {
@@ -101,11 +121,15 @@ pub fn tracking_path(raw: &str) -> bool {
 /// 只在阅读和预览时构造，含参数的目标不能写入策略、事件或模型上下文。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
+    /// 待核对的目标主机。
     pub host: String,
+    /// 保留原始目的地的地址。
     pub address: String,
+    /// 是否支持用户确认后访问。
     pub visit: bool,
 }
 impl Link {
+    /// 从文本中提取可供复核的目标。
     pub fn inspect(raw: &str) -> Option<Self> {
         if raw.len() > 4096 {
             return None;
@@ -141,6 +165,7 @@ impl Link {
     }
 }
 
+/// 汇集信件涉及的访问目标。
 fn targets(mail: &Mail) -> impl Iterator<Item = &str> {
     [&mail.subject, &mail.body]
         .into_iter()
@@ -152,6 +177,7 @@ fn targets(mail: &Mail) -> impl Iterator<Item = &str> {
         })
         .filter(|s| s.len() <= 4096)
 }
+/// 枚举邮件中能够复核的链接。
 pub fn links(mail: &Mail) -> Vec<Link> {
     let mut seen = BTreeSet::new();
     targets(mail)
@@ -161,6 +187,7 @@ pub fn links(mail: &Mail) -> Vec<Link> {
         .collect()
 }
 
+/// 生成当前邮件的受控内容清单。
 pub fn inventory(m: &Mail) -> Vec<Item> {
     if matches!(m.folder, Folder::Drafts) {
         return vec![];
@@ -212,23 +239,35 @@ pub fn inventory(m: &Mail) -> Vec<Item> {
     items
 }
 
+/// 已保存规则覆盖的范围。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
+    /// 限于单封邮件。
     Message(String),
+    /// 限于指定发件人。
     Sender(String),
+    /// 限于精确来源域名。
     Domain,
 }
+/// 内容访问的持久化规则。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
+    /// 约束规则生效的邮箱。
     pub owner: Option<String>,
+    /// 规则匹配的资源类型。
     pub kind: Kind,
+    /// 受控的目标主机。
     pub host: String,
+    /// 授权扩展到的对象。
     pub scope: Scope,
+    /// 是否明确拒绝访问。
     pub block: bool,
+    /// 暂停时保留规则但不应用。
     pub paused: bool,
 }
 impl Rule {
+    /// 仅为当前邮件生成匹配条件。
     pub fn message(m: &Mail, i: &Item) -> Self {
         Self {
             owner: Some(m.owner.clone()),
@@ -239,6 +278,7 @@ impl Rule {
             paused: false,
         }
     }
+    /// 为可识别的发件人生成匹配条件。
     pub fn sender(m: &Mail, i: &Item) -> Option<Self> {
         let from = SenderRules::normalize(&m.from).ok()?;
         (!from.starts_with('@')).then(|| Self {
@@ -246,6 +286,7 @@ impl Rule {
             ..Self::message(m, i)
         })
     }
+    /// 核对规则是否仍具备必要信息。
     pub fn valid(&self) -> bool {
         let item = Item::new(self.kind, &self.host);
         (self.block || item.can_allow())
@@ -261,12 +302,14 @@ impl Rule {
                 Scope::Domain => !self.host.is_empty(),
             }
     }
+    /// 比较两条规则所约束的资源范围。
     pub fn same_target(&self, other: &Self) -> bool {
         self.owner == other.owner
             && self.kind == other.kind
             && self.host == other.host
             && self.scope == other.scope
     }
+    /// 按邮箱、范围和来源判定是否命中。
     pub fn matches(&self, m: &Mail, i: &Item) -> bool {
         !self.paused
             && self.kind == i.kind
@@ -280,14 +323,20 @@ impl Rule {
     }
 }
 
+/// 资源访问的有效结论。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Decision {
+    /// 等待用户明确授权。
     Ask,
+    /// 可以按规则载入。
     Allow,
+    /// 已被规则阻止。
     Block,
+    /// 由上层策略锁定，无法覆盖。
     Locked,
 }
 impl Decision {
+    /// 显示当前决策的含义。
     pub fn label(self) -> &'static str {
         match self {
             Self::Ask => "待确认",
@@ -297,6 +346,7 @@ impl Decision {
         }
     }
 }
+/// 综合用户规则与组织限制确定访问结论。
 pub fn decide(rules: &[Rule], m: &Mail, i: &Item, organization_block: bool) -> Decision {
     if organization_block || i.kind == Kind::Active {
         return Decision::Locked;
@@ -316,6 +366,7 @@ pub fn decide(rules: &[Rule], m: &Mail, i: &Item, organization_block: bool) -> D
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 构造仅供规则测试的来信。
     fn sample() -> Mail {
         Mail {
             owner: "a".into(),
@@ -324,6 +375,7 @@ mod tests {
             ..Default::default()
         }
     }
+    /// 验证授权按邮箱、类别和完整来源隔离。
     #[test]
     fn isolated_by_mailbox_kind_and_exact_origin() {
         let m = sample();
@@ -357,6 +409,7 @@ mod tests {
         rules[2].paused = true;
         assert_eq!(decide(&rules, &m, &img, false), Decision::Allow);
     }
+    /// 相同风险归组且主动内容始终不得执行。
     #[test]
     fn groups_risk_items_and_never_opens_active_payloads() {
         let mut m = sample();

@@ -1,5 +1,6 @@
 //! Desktop OAuth 2.0. Only a loopback authorization code and a PKCE verifier
 //! reach the token endpoint. The IMAP/SMTP adapters receive access tokens only.
+//! @author Andersen
 mod callback;
 #[cfg(test)]
 mod tests;
@@ -22,12 +23,16 @@ use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+/// 支持桌面授权的邮箱服务商。
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Provider {
+    /// 谷歌邮箱授权。
     Google,
+    /// 微软邮箱授权。
     Microsoft,
 }
 impl Provider {
+    /// 从已选邮箱预设确定授权服务。
     pub fn from_preset(p: MailProvider) -> Option<Self> {
         match p.id {
             "gmail" => Some(Self::Google),
@@ -35,6 +40,7 @@ impl Provider {
             _ => None,
         }
     }
+    /// 还原授权对应的服务器预设。
     pub fn preset(self) -> MailProvider {
         MailProvider::by_id(match self {
             Self::Google => "gmail",
@@ -42,6 +48,7 @@ impl Provider {
         })
         .unwrap()
     }
+    /// 选择本次授权使用的应用编号。
     pub fn client_id(self) -> String {
         match self {
             Self::Google => setting("OWL_GOOGLE_CLIENT_ID", option_env!("OWL_GOOGLE_CLIENT_ID")),
@@ -51,6 +58,7 @@ impl Provider {
             ),
         }
     }
+    /// 验证账号和授权服务方是否一致。
     fn check(self, a: &Account) -> Result<()> {
         let preset = self.preset();
         ensure!(
@@ -62,6 +70,7 @@ impl Provider {
         );
         Ok(())
     }
+    /// 提供固定的授权和令牌端点。
     fn endpoints(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Google => (
@@ -77,6 +86,7 @@ impl Provider {
         }
     }
 }
+/// 解析运行环境和编译期的桌面配置。
 fn setting(name: &str, baked: Option<&str>) -> String {
     std::env::var(name)
         .ok()
@@ -85,43 +95,61 @@ fn setting(name: &str, baked: Option<&str>) -> String {
         .trim()
         .to_owned()
 }
+/// 当前登录使用的桌面应用参数。
 #[derive(Serialize, Deserialize)]
 struct Client {
+    /// 所属授权服务商。
     provider: Provider,
+    /// 服务商登记的应用编号。
     id: String,
+    /// 桌面应用的可选认证参数。
     secret: String,
 }
+/// 用于后续续期的授权记录。
 #[derive(Serialize, Deserialize)]
 struct Grant {
+    /// 续期时必须沿用的应用身份。
     client: Client,
+    /// 可轮换的刷新凭据。
     refresh: String,
 }
+/// 仅在内存使用的短期授权。
 struct Access {
+    /// 供邮件协议使用的访问令牌。
     token: String,
+    /// 单调时钟上的失效时刻。
     until: Instant,
 }
 impl Drop for Access {
+    /// 释放时清理持有的敏感内容。
     fn drop(&mut self) {
         self.token.zeroize();
     }
 }
 impl Drop for Grant {
+    /// 结束使用后清理令牌材料。
     fn drop(&mut self) {
         self.refresh.zeroize();
         self.client.secret.zeroize();
     }
 }
 
+/// 成功登录后待交给账号管理的状态。
 pub struct Authorized {
+    /// 授权所绑定的邮箱。
     account: Account,
+    /// 需要持久化的续期材料。
     grant: Grant,
+    /// 当前会话可用的短期凭据。
     access: Access,
 }
 impl Authorized {
+    /// 转换为收发协议接受的认证方式。
     pub fn auth(&self, account: &Account) -> Result<MailAuth> {
         ensure!(account == &self.account, "授权账号不一致");
         Ok(MailAuth::Bearer(self.access.token.clone()))
     }
+    /// 按邮箱绑定保存续期记录。
     pub fn save(&self, account: &Account) -> Result<String> {
         ensure!(account == &self.account, "授权账号不一致");
         self.grant.client.provider.check(account)?;
@@ -141,15 +169,24 @@ impl Authorized {
         Ok(id)
     }
 }
+/// 一次浏览器授权所需的临时状态。
 pub struct Flow {
+    /// 正在授权的邮箱。
     account: Account,
+    /// 仅接收本机回调的监听器。
     listener: TcpListener,
+    /// 本次流程的回调地址。
     redirect: String,
+    /// 防止不同授权流程串用的状态值。
     state: String,
+    /// 仅用于本次授权码交换的校验串。
     verifier: String,
+    /// 发起请求的应用配置。
     client: Client,
+    /// 交给浏览器打开的授权地址。
     pub url: Url,
 }
+/// 生成独立的随机授权参数。
 fn random() -> String {
     // Two independent v4 UUIDs supply 244 bits of OS randomness.
     let mut bytes = [0u8; 32];
@@ -158,11 +195,13 @@ fn random() -> String {
     }
     URL_SAFE_NO_PAD.encode(bytes)
 }
+/// 从校验串生成授权挑战值。
 fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
 impl Flow {
+    /// 绑定回环端口并准备授权页面。
     pub fn start(provider: Provider, a: &Account, id: String, mut secret: String) -> Result<Self> {
         provider.check(a)?;
         ensure!(!id.is_empty(), "请先配置 OAuth 桌面应用的客户端 ID");
@@ -252,14 +291,20 @@ impl Flow {
         })
     }
 }
+/// 令牌端点返回的可解析字段。
 #[derive(Deserialize)]
 struct Tokens {
+    /// 临时访问凭据。
     access_token: String,
+    /// 服务商可选返回的新续期材料。
     refresh_token: Option<String>,
+    /// 服务商声明的有效秒数。
     expires_in: u64,
+    /// 返回凭据采用的认证方式。
     token_type: String,
 }
 impl Client {
+    /// 完成本次授权码兑换。
     fn exchange(&self, params: &[(&str, &str)]) -> Result<(Access, Option<String>)> {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("client_id", &self.id);
@@ -273,6 +318,7 @@ impl Client {
             .block_on(exchange(self.provider.endpoints().1, form.finish()))
     }
 }
+/// 向指定端点提交令牌交换请求。
 async fn exchange(endpoint: &str, form: String) -> Result<(Access, Option<String>)> {
     let start = Instant::now();
     let mut res = reqwest::Client::builder()
@@ -325,23 +371,31 @@ async fn exchange(endpoint: &str, form: String) -> Result<(Access, Option<String
 
 // Serialize rotation and removal per credential, never across different mailboxes.
 struct Cached {
+    /// 临时令牌绑定的邮箱。
     account: Account,
+    /// 缓存的短期认证信息。
     access: Access,
+    /// 缓存写入时的失效代次。
     epoch: u64,
 }
 impl Cached {
+    /// 同时检查账号、代次与有效期。
     fn valid(&self, a: &Account, epoch: u64) -> Result<Option<MailAuth>> {
         ensure!(self.account == *a, "OAuth 邮箱或服务器已变更，请重新登录");
         Ok((epoch == self.epoch && self.access.until > Instant::now())
             .then(|| MailAuth::Bearer(self.access.token.clone())))
     }
 }
+/// 每个凭据引用独立持有的缓存槽。
 #[derive(Default)]
 struct TokenSlot {
+    /// 当前有效的授权代次。
     epoch: AtomicU64,
+    /// 可复用的访问凭据。
     cached: Mutex<Option<Cached>>,
 }
 impl TokenSlot {
+    /// 使旧令牌及进行中的旧请求失效。
     fn invalidate(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut cached) = self.cached.try_lock() {
@@ -349,8 +403,11 @@ impl TokenSlot {
         }
     }
 }
+/// 可在并发续期之间共享的缓存槽。
 type Slot = Arc<TokenSlot>;
+/// 仅在进程内保留的访问令牌索引。
 static CACHE: LazyLock<Mutex<HashMap<String, Slot>>> = LazyLock::new(Default::default);
+/// 按凭据标识定位独立缓存。
 fn slot(id: &str) -> Slot {
     CACHE
         .lock()
@@ -359,17 +416,20 @@ fn slot(id: &str) -> Slot {
         .or_default()
         .clone()
 }
+/// 清空会话内的短期授权。
 pub fn clear_access() {
     // Never block the UI on a provider refresh.
     for s in CACHE.lock().unwrap().values() {
         s.invalidate();
     }
 }
+/// 作废对应账号的缓存结果。
 pub fn invalidate(id: &str) {
     if let Some(s) = CACHE.lock().unwrap().get(id) {
         s.invalidate();
     }
 }
+/// 移除已解绑的授权记录。
 pub fn remove(id: &str) -> Result<()> {
     if !id.starts_with("oauth:") {
         return vault::remove(id);
@@ -381,6 +441,7 @@ pub fn remove(id: &str) -> Result<()> {
     CACHE.lock().unwrap().remove(id);
     Ok(())
 }
+/// 恢复与当前账号匹配的授权。
 pub fn load(a: &Account, id: &str) -> Result<MailAuth> {
     if !id.starts_with("oauth:") {
         return vault::load(a, id).map(MailAuth::Password);

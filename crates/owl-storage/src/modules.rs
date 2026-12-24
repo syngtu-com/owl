@@ -1,16 +1,21 @@
 //! 模块只能通过自己的命名空间读写一份非敏感 JSON 配置。沿用应用的串行写队列。
+//! @author Andersen
 use super::Store;
 use anyhow::{Result, ensure};
 use rusqlite::OptionalExtension;
 use serde::{Serialize, de::DeserializeOwned};
 
+/// 以模块标识隔离的非敏感偏好。
 #[derive(Clone)]
 pub struct ModulePreferences {
+    /// 当前应用会话的本地存储。
     store: Store,
+    /// 加入模块命名空间的偏好键。
     key: String,
 }
 
 impl ModulePreferences {
+    /// 验证模块标识的长度与字符范围。
     pub fn valid_id(id: &str) -> bool {
         (1..=80).contains(&id.len())
             && id.split('.').all(|segment| {
@@ -21,6 +26,7 @@ impl ModulePreferences {
             })
     }
 
+    /// 仅为有效的模块标识建立存储入口。
     pub fn new(store: &Store, id: &str) -> Result<Self> {
         ensure!(Self::valid_id(id), "模块标识无效");
         Ok(Self {
@@ -29,6 +35,7 @@ impl ModulePreferences {
         })
     }
 
+    /// 恢复该模块的偏好配置。
     pub async fn load<T: DeserializeOwned + Send + 'static>(&self) -> Result<Option<T>> {
         let key = self.key.clone();
         self.store
@@ -43,6 +50,7 @@ impl ModulePreferences {
             .await?
     }
 
+    /// 仅保存当前模块拥有的配置。
     pub async fn save<T: Serialize + Send + 'static>(&self, value: T) -> Result<()> {
         let key = self.key.clone();
         self.store
@@ -58,6 +66,7 @@ impl ModulePreferences {
             .await?
     }
 
+    /// 清除当前模块的偏好记录。
     pub async fn clear(&self) -> Result<()> {
         let key = self.key.clone();
         self.store
@@ -69,6 +78,7 @@ impl ModulePreferences {
     }
 }
 
+/// 验证模块间隔离和跨重启恢复。
 #[test]
 fn preferences_are_scoped_and_survive_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;

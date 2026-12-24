@@ -1,9 +1,11 @@
 //! 本机和服务商分别保留结果，同一运行可展开查看全部状态变化。
+//! @author Andersen
 use super::*;
 use crate::ui::permissions::Panel;
 use crate::ui::{assistant::Form, control::Pick};
 use uuid::Uuid;
 
+/// 将流程内部状态转换为可见说明。
 pub(super) fn status(s: &str) -> (&'static str, u32) {
     match s {
         "queued" => ("排队中", SUB),
@@ -24,12 +26,14 @@ pub(super) fn status(s: &str) -> (&'static str, u32) {
         _ => ("未知状态", DIM),
     }
 }
+/// 格式化执行记录中的本地时间。
 fn time(at: i64) -> String {
     DateTime::from_timestamp(at, 0)
         .map(|t| t.with_timezone(&Local).format("%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
 }
 impl Owl {
+    /// 展示任务筛选、执行步骤与异常处理入口。
     pub(super) fn execution_page(&self, f: &Form, changed: bool, cx: &Context<Self>) -> Div {
         let disabled = changed || self.busy;
         let mut bar = h_flex().gap_1().flex_wrap();

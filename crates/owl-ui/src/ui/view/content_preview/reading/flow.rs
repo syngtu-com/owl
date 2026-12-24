@@ -1,16 +1,25 @@
 //! 将安全排版树的相邻分栏组合成一行，不改变正文、图片序号或授权。
+//! @author Andersen
 use super::*;
 
+/// 原信内容区域的排列策略。
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Flow<'a> {
+    /// 普通纵向正文。
     Normal,
+    /// 带项目标记的条目。
     List,
+    /// 按单元格对齐的内容。
     Table(&'a [f32]),
+    /// 同行排列多个内容区。
     Columns,
+    /// 宽度不足时依次纵向显示。
     Stacked,
+    /// 连续图片组成的区域。
     Pictures,
 }
 
+/// 根据固定宽度或百分比计算实际占用。
 pub(super) fn extent(width: Option<Width>, available: f32) -> f32 {
     match width {
         Some(Width::Px(px)) => available.min(px as f32),
@@ -19,6 +28,7 @@ pub(super) fn extent(width: Option<Width>, available: f32) -> f32 {
     }
 }
 
+/// 检查节点及其后代是否含有图片。
 fn has_image(node: &Node) -> bool {
     match node {
         Node::Image { .. } => true,
@@ -54,6 +64,7 @@ pub(super) fn inline_links(nodes: &[Node]) -> Option<Vec<&Run>> {
         .collect()
 }
 
+/// 判断连续内容是否可作为图集排列。
 pub(super) fn gallery(nodes: &[Node]) -> bool {
     (2..=4).contains(&nodes.len())
         && nodes.iter().all(|node| {
@@ -92,11 +103,13 @@ pub(super) fn media_card(
     (available - image - gap >= 224.).then_some((index, image, gap))
 }
 
+/// 识别可并排展示的媒体组合。
 pub(super) fn media_pair(nodes: &[Node]) -> bool {
     matches!(nodes,[Node::Group(Block::Section,_,_), Node::Group(Block::Section,s,c)]
         if matches!(s.width, Some(Width::Percent(1..=40))) && gallery(c))
 }
 
+/// 计算图片所在栏的可用宽度。
 pub(super) fn image_column_width(nodes: &[Node], available: f32, mode: Flow) -> f32 {
     let Some(Node::Group(_, style, _)) = nodes.last() else {
         return available;
@@ -110,6 +123,7 @@ pub(super) fn image_column_width(nodes: &[Node], available: f32, mode: Flow) -> 
     }
 }
 
+/// 根据当前结构与空间选择排列策略。
 pub(super) fn band(
     nodes: &[Node],
     style: &LayoutStyle,
@@ -182,6 +196,7 @@ pub(super) fn band(
     ))
 }
 
+/// 判断块级子项是否整体居中。
 pub(super) fn centered_blocks(children: &[Node]) -> bool {
     !children.is_empty()
         && children
@@ -189,6 +204,7 @@ pub(super) fn centered_blocks(children: &[Node]) -> bool {
             .all(|n| matches!(n,Node::Group(_,s,_) if s.align==Align::Center))
 }
 
+/// 识别需要限制整体宽度的邮件模板。
 pub(super) fn template(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| {
         matches!(n, Node::Group(Block::Section, s, c)
@@ -196,6 +212,7 @@ pub(super) fn template(nodes: &[Node]) -> bool {
     })
 }
 
+/// 为当前排列方式建立容器。
 pub(super) fn band_view(flow: Flow, s: &LayoutStyle) -> Div {
     let l = s.layout.as_deref();
     let gap = l.map_or(0, |l| l.gap);
@@ -219,11 +236,13 @@ pub(super) fn band_view(flow: Flow, s: &LayoutStyle) -> Div {
 
 use crate::model::reading::navigation_labels as labels;
 
+/// 判断当前结构是否具有模板页头特征。
 pub(super) fn masthead(nodes: &[Node]) -> bool {
     matches!(nodes,[Node::Group(Block::Section,_,left),Node::Group(Block::Section,s,right)]
         if matches!(left.as_slice(),[Node::Image{..}]) && (matches!(right.as_slice(),[Node::Line(r)] if labels(r,s).is_some()) || inline_links(right).is_some()))
 }
 
+/// 按可用宽度组织可独立点击的导航项。
 pub(super) fn navigation(
     links: Vec<&Run>,
     s: &LayoutStyle,
@@ -308,6 +327,7 @@ fn nav_rows(sizes: &[f32], width: f32) -> Vec<std::ops::Range<usize>> {
     }
     out
 }
+/// 为缺少新布局信息的历史导航恢复排列。
 pub(super) fn legacy_navigation(
     runs: &[Run],
     s: &LayoutStyle,
@@ -420,6 +440,7 @@ pub(super) fn page_layout(nodes: &[Node], available: f32) -> (f32, bool) {
 mod tests {
     use super::{Block, Flow, ImageSource, LayoutStyle, Node, Width, band, page_layout};
 
+    /// 创建带占位来源的测试图片。
     fn image() -> Node {
         Node::Image {
             source: ImageSource::Embedded,
@@ -429,6 +450,7 @@ mod tests {
             alt: String::new(),
         }
     }
+    /// 构造指定宽度的测试内容栏。
     fn column(w: u8, children: Vec<Node>) -> Node {
         Node::Group(
             Block::Section,
@@ -439,6 +461,7 @@ mod tests {
             children,
         )
     }
+    /// 遇到通栏节点或窄屏时结束旧式分栏。
     #[test]
     fn legacy_columns_stop_at_full_width_and_stack_on_small_screens() {
         let s = LayoutStyle::default();
@@ -454,6 +477,7 @@ mod tests {
         };
         assert_eq!(band(pics, s, 160.), Some((2, Flow::Pictures)));
     }
+    /// 显式样式和普通段落采用不同的布局依据。
     #[test]
     fn explicit_css_and_ordinary_paragraphs_do_not_share_heuristics() {
         let mut s = LayoutStyle::default();
@@ -468,6 +492,7 @@ mod tests {
             None
         );
     }
+    /// 创建指定固定宽度的布局样例。
     fn fixed(w: u16, children: Vec<Node>) -> Node {
         Node::Group(
             Block::Section,
@@ -479,6 +504,7 @@ mod tests {
         )
     }
 
+    /// 固定栏与间距无法同时放下时改为换行。
     #[test]
     fn fixed_columns_reflow_when_gap_no_longer_fits() {
         let mut style = LayoutStyle::default();
@@ -490,6 +516,7 @@ mod tests {
         assert_eq!(band(&nodes, &style, 390.), Some((2, Flow::Stacked)));
     }
 
+    /// 扩大阅读区后恢复原信标称宽度。
     #[test]
     fn html_fits_the_pane_and_restores_nominal_width_when_expanded() {
         let doc = [fixed(1200, vec![fixed(1600, vec![])])];
@@ -500,6 +527,7 @@ mod tests {
         assert_eq!(page_layout(&[fixed(1440, vec![])], 1800.), (1440., true));
     }
 
+    /// 模板上限只约束整页而不取签名或单元格宽度。
     #[test]
     fn full_width_wrapper_honors_template_cap_but_not_signature_or_cell_widths() {
         let mut style = LayoutStyle {
@@ -520,6 +548,7 @@ mod tests {
         );
     }
 
+    /// 窄图片栏内的链接卡片仍然成组显示。
     #[test]
     fn narrow_media_column_keeps_linked_tiles_together() {
         let tiles = vec![column(45, vec![image()]), column(45, vec![image()])];
@@ -542,6 +571,7 @@ mod tests {
         ]));
     }
 
+    /// 短行内链接可整体换行且不误判为文章分栏。
     #[test]
     fn short_inline_links_wrap_as_units_but_are_not_article_columns() {
         let links = (0..5)
@@ -577,6 +607,7 @@ mod tests {
         );
         assert!(super::inline_links(&[image(), image(), image()]).is_none());
     }
+    /// 页面宽度计算包含边距、分栏和链接换行。
     #[test]
     fn page_budget_accounts_for_gutters_columns_and_wrapped_links() {
         let nodes = [column(20, vec![image()]), column(70, vec![])];
@@ -598,6 +629,7 @@ mod tests {
         assert_eq!(super::column_widths(&pair, 740., 20.), vec![360., 360.]);
     }
 
+    /// 窄导航在各行间均衡分配短链接。
     #[test]
     fn narrow_nav_balances_short_links() {
         let sizes = [26., 50., 62., 50., 26., 38., 62.];

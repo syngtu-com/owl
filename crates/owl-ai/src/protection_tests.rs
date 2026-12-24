@@ -1,5 +1,8 @@
+//! 验证授权、脱敏和翻译对齐均以可见原文为边界。
+//! @author Andersen
 use super::*;
 use Capability::*;
+/// 构造限制范围测试用连接。
 fn config() -> Settings {
     let c = Config::preset(0);
     let mut s = Settings {
@@ -11,6 +14,7 @@ fn config() -> Settings {
     s.automation.enabled.insert(RuleId::Daily);
     s
 }
+/// 生成带可识别字段的测试邮件。
 fn message(owner: &str) -> Mail {
     Mail {
         owner: owner.into(),
@@ -21,6 +25,7 @@ fn message(owner: &str) -> Mail {
         ..Default::default()
     }
 }
+/// 工具、提示与历史均取邮箱交集。
 #[test]
 fn mailbox_intersection_applies_to_tools_prompts_and_history() -> Result<()> {
     let mut s = config();
@@ -73,6 +78,7 @@ fn mailbox_intersection_applies_to_tools_prompts_and_history() -> Result<()> {
     assert!(s.request(Kind::Chat, None, &[], "问题").is_ok());
     Ok(())
 }
+/// 目标授权绑定到具体路径、模型和邮箱。
 #[test]
 fn endpoint_is_bound_to_config_path_model_and_owner() {
     let mut s = config();
@@ -102,6 +108,7 @@ fn endpoint_is_bound_to_config_path_model_and_owner() {
         assert_eq!(p.permits(c), !host.ends_with("example.com"));
     }
 }
+/// 汇总报告前先过滤来源。
 #[test]
 fn report_is_filtered_before_composition() -> Result<()> {
     let mut s = config();
@@ -123,6 +130,7 @@ fn report_is_filtered_before_composition() -> Result<()> {
     );
     Ok(())
 }
+/// 验证默认脱敏与可选联系方式过滤。
 #[test]
 fn default_masking_and_optional_contact_fields() {
     let p = Privacy {
@@ -145,6 +153,7 @@ fn default_masking_and_optional_contact_fields() {
     }
     assert_eq!(p.clean("会议 09:30"), "会议 09:30");
 }
+/// 拒绝未知、受限与未确认操作。
 #[test]
 fn registry_refuses_unknown_fixed_and_unconfirmed_tools() {
     let mut s = config();
@@ -178,6 +187,7 @@ fn registry_refuses_unknown_fixed_and_unconfirmed_tools() {
         }
     }
 }
+/// 采用日月和不同范围中更严格的预算。
 #[test]
 fn daily_and_monthly_limits_use_the_strictest_applicable_scope() {
     let date = day(chrono::Local::now().timestamp());
@@ -204,6 +214,7 @@ fn daily_and_monthly_limits_use_the_strictest_applicable_scope() {
     assert!(!ledger.status(&c, "k", true, "2999-01-01").paused);
 }
 
+/// 翻译只接收允许的正文和目标。
 #[test]
 fn translation_uses_only_the_authorized_body_and_explicit_target() -> Result<()> {
     let mut s = config();
@@ -250,6 +261,7 @@ fn translation_uses_only_the_authorized_body_and_explicit_target() -> Result<()>
     Ok(())
 }
 
+/// 构造带布局的翻译输入。
 fn structured(text: &str) -> Mail {
     use owl_core::model::reading::{Body, Node, Run};
     Mail {
@@ -269,6 +281,7 @@ fn structured(text: &str) -> Mail {
         ..message("a")
     }
 }
+/// 禁止发送隐藏文本、链接和图片来源。
 #[test]
 fn structure_never_sends_hidden_text_links_or_image_sources() -> Result<()> {
     use owl_core::model::reading::{Body, ImageSource, Node};
@@ -335,6 +348,7 @@ fn structure_never_sends_hidden_text_links_or_image_sources() -> Result<()> {
     );
     Ok(())
 }
+/// 仅恢复已核验且匹配的翻译前缀。
 #[test]
 fn structured_batch_resumes_only_matching_validated_prefix() -> Result<()> {
     let s = config();
@@ -373,6 +387,7 @@ fn structured_batch_resumes_only_matching_validated_prefix() -> Result<()> {
     );
     Ok(())
 }
+/// 核对换行、重复段落与历史对齐信息。
 #[test]
 fn structured_layout_handles_newlines_duplicate_and_legacy_metadata() -> Result<()> {
     use owl_core::model::reading::{Body, Node};
@@ -396,6 +411,7 @@ fn structured_layout_handles_newlines_duplicate_and_legacy_metadata() -> Result<
     Ok(())
 }
 
+/// 行内链接保持整句且不采用生成的网址。
 #[test]
 fn inline_link_keeps_sentence_together_and_never_uses_generated_destinations() -> Result<()> {
     use owl_core::model::reading::{Body, Node, Run};
@@ -439,6 +455,7 @@ fn inline_link_keeps_sentence_together_and_never_uses_generated_destinations() -
     Ok(())
 }
 
+/// 翻译标签不能替换原始目标。
 #[test]
 fn link_labels_are_independent_and_cannot_replace_targets() -> Result<()> {
     use owl_core::model::reading::{Body, Node};
@@ -480,6 +497,7 @@ fn link_labels_are_independent_and_cannot_replace_targets() -> Result<()> {
     assert!(runs[0].href.is_none());
     Ok(())
 }
+/// 单段重译只发所选来源并保留旧版本。
 #[test]
 fn paragraph_only_sends_selected_source_and_never_overwrites_prior_version() -> Result<()> {
     use owl_core::model::reading::{Body, Node};
@@ -521,6 +539,7 @@ fn paragraph_only_sends_selected_source_and_never_overwrites_prior_version() -> 
     assert!(body.contains("Confirmed"));
     Ok(())
 }
+/// 恢复进度时复核密钥、模型与正文。
 #[test]
 fn restored_progress_validates_key_provider_model_and_content() -> Result<()> {
     let mail = structured(
@@ -559,6 +578,7 @@ fn restored_progress_validates_key_provider_model_and_content() -> Result<()> {
     Ok(())
 }
 
+/// 长段暂停后按完整字符重新拼接。
 #[test]
 fn long_paragraph_reassembles_after_pause_without_splitting_utf8() -> Result<()> {
     let mail = structured(&"示例。".repeat(900));
@@ -576,6 +596,7 @@ fn long_paragraph_reassembles_after_pause_without_splitting_utf8() -> Result<()>
     Ok(())
 }
 
+/// 已核验标签本地复用且次序不变。
 #[test]
 fn verified_labels_skip_the_wire_and_return_in_original_order() -> Result<()> {
     use owl_core::model::reading::{Body, Node};
@@ -625,6 +646,7 @@ fn verified_labels_skip_the_wire_and_return_in_original_order() -> Result<()> {
     Ok(())
 }
 
+/// 短模板分批保留链接和进度边界。
 #[test]
 fn short_template_batch_keeps_links_and_checkpoint_boundaries() -> Result<()> {
     use owl_core::model::reading::{Body, Node};
@@ -665,6 +687,7 @@ fn short_template_batch_keeps_links_and_checkpoint_boundaries() -> Result<()> {
     Ok(())
 }
 
+/// 恢复处理后术语仍符合当前范围。
 #[test]
 fn terminology_stays_consistent_across_resume_and_scope_changes() -> Result<()> {
     let mut lines = (1..=33)
@@ -703,6 +726,7 @@ fn terminology_stays_consistent_across_resume_and_scope_changes() -> Result<()> 
     Ok(())
 }
 
+/// 纯文本术语只匹配可见内容。
 #[test]
 fn plain_translation_matches_only_visible_source_terms() -> Result<()> {
     let mut mail = message("a");
@@ -722,6 +746,7 @@ fn plain_translation_matches_only_visible_source_terms() -> Result<()> {
     Ok(())
 }
 
+/// 个人词条留在本地且风格限定在本次任务。
 #[test]
 fn personal_labels_are_local_and_style_is_scoped() -> Result<()> {
     let mut s = config();

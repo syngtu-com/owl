@@ -1,8 +1,10 @@
+// 本机图片的文字与二维码识别桥接，仅向调用方提供受限的识别结果。
+// @author Andersen
 #import <Foundation/Foundation.h>
 #import <Vision/Vision.h>
 #import <ImageIO/ImageIO.h>
 
-// No paths or networking. The synchronous call returns only bounded UTF-8 observations.
+/// 只处理输入字节，不访问路径或网络。返回写入的 UTF-8 字节数，失败时返回零。
 size_t owl_vision(const uint8_t *bytes, size_t size, uint8_t *output, size_t capacity) {
     @autoreleasepool {
         @try {

@@ -1,44 +1,77 @@
 //! Unsaved permission edits live on the settings form. Simulations only inspect metadata.
+//! @author Andersen
 use super::assistant::Form;
 use super::*;
 use crate::ai::{self, Budget, Overflow, RuleId, Settings, Source};
 use anyhow::{Result, ensure};
+/// 隐私、用量和模拟检查的交互选项。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pick {
+    /// 切换隐私规则所属邮箱。
     Privacy(Option<usize>),
+    /// 选择允许的传输方式。
     Mode(usize),
+    /// 切换指定模型目标的许可。
     Target(usize),
+    /// 选择传输前省略的字段。
     Hide(ai::Field),
+    /// 切换电话号码脱敏。
     Phone,
+    /// 切换邮箱地址脱敏。
     Email,
+    /// 选择模拟检查所用账号。
     Account(usize),
+    /// 选择模拟请求的入口。
     Source(Source),
+    /// 选择需要模拟的操作。
     Action(usize),
+    /// 选择用于评估的模型配置。
     Model(Option<usize>),
+    /// 选择全局或单个连接的预算。
     Budget(Option<usize>),
+    /// 调整触及上限后的处理方式。
     Overflow(Overflow),
+    /// 设置预警百分比。
     Warn(u8),
+    /// 调整历史保留天数。
     Days(u16),
+    /// 按密钥筛选调用记录。
     Filter(Option<usize>),
+    /// 指定调用历史的时间范围。
     Time(u16),
+    /// 请求清除历史记录。
     Clear,
+    /// 确认当前清理动作。
     Confirm,
 }
+/// 附加保护设置的编辑状态。
 #[derive(Default)]
 pub(super) struct Controls {
+    /// 当前编辑隐私规则的邮箱。
     pub owner: Option<usize>,
+    /// 模拟操作使用的账号。
     pub account: Option<usize>,
+    /// 模拟操作的触发来源。
     pub source: Option<Source>,
+    /// 模拟操作的类别下标。
     pub action: usize,
+    /// 模拟请求的模型编号。
     pub model: Option<usize>,
+    /// 预算所属的连接编号。
     pub budget: Option<usize>,
+    /// 日月调用与令牌上限输入框。
     pub fields: Option<[Field; 4]>,
+    /// 记录列表的密钥筛选条件。
     pub filter: Option<usize>,
+    /// 查询或保留的天数。
     pub days: u16,
+    /// 用于查找调用明细的输入。
     pub search: Option<Field>,
+    /// 当前是否等待清理确认。
     pub clear: bool,
 }
 impl Form {
+    /// 读取当前范围的预算值。
     pub fn budget(&self, s: &Settings) -> Budget {
         let c = &self.access.controls;
         self.protect
@@ -48,6 +81,7 @@ impl Form {
                 c.keys.get(key.usage_id()).copied().unwrap_or_default()
             })
     }
+    /// 定位需要修改的预算条目。
     fn budget_mut(&mut self, s: &Settings) -> &mut Budget {
         let c = &mut self.access.controls;
         if let Some(k) = self.protect.budget.and_then(|i| s.keys.get(i)) {
@@ -56,6 +90,7 @@ impl Form {
             &mut c.budget
         }
     }
+    /// 将各项限额恢复到输入框。
     pub fn limits_input(&self, cx: &App) -> Result<Option<[u64; 4]>> {
         let Some(fields) = &self.protect.fields else {
             return Ok(None);
@@ -75,6 +110,7 @@ impl Form {
         }
         Ok(Some(values))
     }
+    /// 检查已有数值是否发生变化。
     pub fn edited(&self, s: &Settings, cx: &App) -> bool {
         self.access != s.access
             || match self.limits_input(cx) {
@@ -83,6 +119,7 @@ impl Form {
                 Err(_) => true,
             }
     }
+    /// 将输入同步至未提交的预算配置。
     pub fn sync_budget(&mut self, s: &Settings, cx: &App) -> Result<()> {
         if let Some(values) = self.limits_input(cx)?
             && self.budget(s).limits != values
@@ -91,6 +128,7 @@ impl Form {
         }
         Ok(())
     }
+    /// 载入当前范围的编辑数值。
     pub fn load_inputs(&mut self, s: &Settings, w: &mut Window, cx: &mut Context<Owl>) {
         self.protect.fields = Some(self.budget(s).limits.map(|v| {
             let input = field(
@@ -103,6 +141,7 @@ impl Form {
             input
         }));
     }
+    /// 处理隐私和预算选项变化。
     pub fn pick(
         &mut self,
         op: Pick,
@@ -182,6 +221,7 @@ impl Form {
         }
         Ok(())
     }
+    /// 在实际执行前预览策略结论。
     pub fn preview(&self, s: &Settings, cx: &App) -> Settings {
         let mut next = s.clone();
         next.access = self.access.clone();
@@ -201,6 +241,7 @@ impl Form {
         }
         next
     }
+    /// 描述当前限制影响的数据和操作。
     pub fn impact(
         &self,
         old: &Settings,
@@ -277,6 +318,7 @@ impl Form {
     }
 }
 impl Owl {
+    /// 从独立计量账本刷新用量。
     pub(super) fn refresh_meter(&self, cx: &mut Context<Self>) {
         let ledger = self.db.ledger();
         let bytes = self.db.log_bytes();
@@ -294,10 +336,12 @@ impl Owl {
         })
         .detach();
     }
+    /// 按保留期限缩减历史记录。
     pub(super) fn trim_logs(&mut self, cutoff: i64) {
         self.ai.audit.retain(|r| r.time >= cutoff);
         self.ai.stats.logs.retain(|r| r.time >= cutoff);
     }
+    /// 清理用户确认的调用明细。
     pub(super) fn clear_records(&mut self, cx: &mut Context<Self>) {
         let rx = self.db.clear_history();
         self.busy = true;

@@ -1,16 +1,24 @@
 //! Local reading affordances. No model output is interpreted as a target or an action.
+//! @author Andersen
 use super::*;
 use crate::ai::TranslatedLayout;
 
+/// 双语阅读中仅影响本地展示的选项。
 #[derive(Default)]
 pub(super) struct Options {
+    /// 发起段落操作的弱窗口引用。
     pub(super) view: Option<WeakEntity<Owl>>,
+    /// 当前显示的译文版本号。
     pub(super) version: Option<Uuid>,
+    /// 阅读字号缩放档位。
     pub(super) zoom: i8,
+    /// 可供导航使用的译文标签。
     pub(super) nav: Option<TranslatedLayout>,
+    /// 为可操作段落分配的顺序号。
     pub(super) index: usize,
 }
 
+/// 按每档百分之十调整文字并限制最终字号。
 pub(super) fn scale(runs: &mut [Run], step: i8) {
     if step == 0 {
         return;
@@ -22,6 +30,7 @@ pub(super) fn scale(runs: &mut [Run], step: i8) {
 }
 
 impl Options {
+    /// 向双语段落附加复制与局部重译操作。
     pub(super) fn pair(&mut self, pair: Div, keys: Vec<[u8; 32]>, copy: String) -> Div {
         let Some(view) = &self.view else { return pair };
         let view = view.clone();
@@ -65,6 +74,7 @@ impl Options {
 // Only remove a trailing, self-contained quote or a small subscription
 // footer. Never drop a table cell, image, main message or subsequent reply.
 fn footer(node: &Node) -> bool {
+    /// 收集需要组成段落对照的内容。
     fn collect(n: &Node, s: &mut String) -> bool {
         match n {
             Node::Line(runs) => {
@@ -123,6 +133,7 @@ fn footer(node: &Node) -> bool {
         || ((lower.contains("copyright") || lower.contains('©'))
             && (lower.contains("退订") || lower.contains("unsubscribe")))
 }
+/// 判断片段是否包含需要显示的有效内容。
 fn meaningful(n: &Node) -> bool {
     match n {
         Node::Line(runs) => runs.iter().any(|r| r.text.trim().chars().count() >= 4),
@@ -131,6 +142,7 @@ fn meaningful(n: &Node) -> bool {
         _ => false,
     }
 }
+/// 识别可以折叠的尾部内容。
 pub(super) fn fold(nodes: &mut Vec<Node>, expanded: bool) -> Option<&'static str> {
     find_tail(nodes, expanded, false)
 }
@@ -188,6 +200,7 @@ pub(super) fn labels(
     nodes: &[Node],
     layout: &TranslatedLayout,
 ) -> std::collections::HashMap<(u8, String), String> {
+    /// 递归检查嵌套正文的可折叠范围。
     fn visit(
         nodes: &[Node],
         map: &TranslatedLayout,
@@ -218,6 +231,7 @@ pub(super) fn labels(
 #[cfg(test)]
 mod tests {
     use super::{Block, Node, Run, fold};
+    /// 创建尾部折叠检测的测试行。
     fn line(text: &str) -> Node {
         Node::Line(vec![Run {
             text: text.into(),
@@ -226,6 +240,7 @@ mod tests {
             font: Default::default(),
         }])
     }
+    /// 仅折叠具有明确特征的末尾内容。
     #[test]
     fn folds_only_explicit_trailing_content() {
         let quote = Node::Group(Block::Quote, Default::default(), vec![line("old reply")]);
@@ -243,6 +258,7 @@ mod tests {
         assert_eq!(fold(&mut mail, false), None);
     }
 
+    /// 嵌套页脚中的图片和混合分栏保持可见。
     #[test]
     fn nested_footer_keeps_images_and_mixed_columns() {
         use super::ImageSource;
@@ -297,6 +313,7 @@ mod tests {
         }
     }
 
+    /// 翻译后的链接文字只能映射到原始核验位置。
     #[test]
     fn translated_label_maps_only_to_its_verified_source_slot() {
         use super::{Arc, Body, Mail, labels};

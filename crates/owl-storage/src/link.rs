@@ -1,13 +1,16 @@
 //! 本地变更和联动请求在同一个事务中提交。移动后只修改服务端定位，保留会话、待办引用。
+//! @author Andersen
 use super::*;
 use owl_core::link::{Location, Operation, Pending};
 
+/// 检查当前邮箱是否仍允许指定联动。
 fn allowed(profiles: &Profiles, key: &str, op: Operation) -> bool {
     profiles.enabled().any(|(_, a)| a.key() == key)
         && profiles.vault.contains_key(key)
         && profiles.links.get(key).is_some_and(|s| s.allows(op))
 }
 
+/// 清理已禁用范围内的联动任务。
 pub(super) fn discard_disabled(tx: &Connection, profiles: &Profiles) -> Result<()> {
     let mut query = tx.prepare("SELECT q.seq,q.account,q.operation,q.automatic,q.requires_review FROM provider_queue q JOIN task_runs t ON t.id=q.run WHERE t.state NOT IN ('submitting','uncertain')")?;
     let mut remove = vec![];
@@ -28,6 +31,7 @@ pub(super) fn discard_disabled(tx: &Connection, profiles: &Profiles) -> Result<(
     Ok(())
 }
 
+/// 从数据库恢复当前邮箱配置。
 pub(super) fn profiles(db: &Connection) -> Result<Profiles> {
     let raw: String = db.query_row(
         "SELECT value FROM preferences WHERE key='profiles'",
@@ -40,6 +44,7 @@ pub(super) fn profiles(db: &Connection) -> Result<Profiles> {
 use approvals::{Remote, Ticket};
 use owl_ai::{Capability, Decision, RuleId, Settings, Source};
 
+/// 读取联动执行时适用的权限设置。
 pub(super) fn policy(db: &Connection) -> Result<Settings> {
     let raw: Option<String> = db
         .query_row(
@@ -51,6 +56,7 @@ pub(super) fn policy(db: &Connection) -> Result<Settings> {
     raw.map(|s| Settings::decode(&s))
         .unwrap_or_else(|| Ok(Settings::default()))
 }
+/// 判断自动联动需满足的约束。
 fn automatic(s: &Settings, owner: &str, op: Operation) -> Decision {
     let (cap, rule) = match op {
         Operation::Star(true) => (Capability::ProviderStar, RuleId::Client),
@@ -69,6 +75,7 @@ fn automatic(s: &Settings, owner: &str, op: Operation) -> Decision {
         .decision
 }
 
+/// 标记本次授权和服务器操作的对应关系。
 fn stamp(s: &Settings, owner: &str, op: Operation) -> String {
     let access = s.access.scoped([owner], Source::Incoming);
     owl_ai::revision((
@@ -79,6 +86,7 @@ fn stamp(s: &Settings, owner: &str, op: Operation) -> String {
         s.current().map(|c| (c.target(), c.usage_id())),
     ))
 }
+/// 撤权后清除不能再提交的操作。
 pub(super) fn revoke(tx: &Connection, s: &Settings) -> Result<()> {
     let mut query=tx.prepare("SELECT q.seq,q.account,q.operation,q.requires_review,q.policy_revision FROM provider_queue q JOIN task_runs t ON q.run=t.id WHERE automatic=1 AND t.state NOT IN ('submitting','uncertain')")?;
     let mut remove = vec![];
@@ -99,6 +107,7 @@ pub(super) fn revoke(tx: &Connection, s: &Settings) -> Result<()> {
     Ok(())
 }
 
+/// 核验审批与当前联动目标一致。
 pub(super) fn valid_review(tx: &Connection, t: &Ticket) -> Result<bool> {
     let Some(r) = &t.remote else { return Ok(false) };
     let p = profiles(tx)?;
@@ -111,6 +120,7 @@ pub(super) fn valid_review(tx: &Connection, t: &Ticket) -> Result<bool> {
     Ok(tx.prepare("SELECT 1 FROM provider_queue q JOIN task_runs t ON q.run=t.id WHERE q.run=? AND q.account=? AND q.mail_id=? AND q.operation=? AND q.automatic=? AND t.state='waiting'")?.exists(params![t.run,t.owner,t.source,serde_json::to_string(&r.op)?,r.automatic])?)
 }
 
+/// 在本地变更事务中登记联动动作。
 pub(super) fn enqueue(
     tx: &Connection,
     owner: &str,
@@ -237,6 +247,7 @@ impl Store {
             Ok(ok)
         })
     }
+    /// 保留失败状态供后续核对。
     pub fn fail_action(&self, seq: i64) -> oneshot::Receiver<Result<()>> {
         self.run(move|db|{
             db.execute("UPDATE task_runs SET state=CASE WHEN state='submitting' THEN 'uncertain' ELSE 'failed' END,
@@ -245,6 +256,7 @@ impl Store {
             Ok(())
         })
     }
+    /// 按人工确认结果处理结果不明的提交。
     pub fn resolve_submission(&self, run: String, retry: bool) -> oneshot::Receiver<Result<()>> {
         self.run(move|db|{
             let tx=db.transaction()?;
@@ -267,6 +279,7 @@ impl Store {
         })
     }
 
+    /// 保存本地动作及获准的联动任务。
     pub fn save_action(
         &self,
         a: &Account,
@@ -338,6 +351,7 @@ impl Store {
         })
     }
 
+    /// 落盘服务器回执并更新原信位置。
     pub fn finish_action(
         &self,
         job: Pending,
@@ -367,6 +381,7 @@ mod tests {
     use super::*;
     use owl_core::link::LinkSettings;
 
+    /// 创建联动测试的账号配置。
     fn account(name: &str) -> Account {
         Account {
             email: format!("{name}@example.com"),
@@ -374,6 +389,7 @@ mod tests {
             smtp: "smtp.example.com".into(),
         }
     }
+    /// 构造带服务器位置的原信。
     fn mail(a: &Account, id: &str) -> Mail {
         Mail {
             owner: a.key(),
@@ -381,6 +397,7 @@ mod tests {
             ..Mail::default()
         }
     }
+    /// 建立明确允许联动的测试条件。
     fn enabled(a: &Account) -> Profiles {
         let mut p = Profiles::from_legacy(a.clone());
         p.vault.insert(a.key(), "credential-ref".into());
@@ -394,6 +411,7 @@ mod tests {
         p
     }
 
+    /// 本地阅读状态跨重启且默认不写回。
     #[test]
     fn reading_persists_across_restart_without_writeback() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -422,6 +440,7 @@ mod tests {
         Ok(())
     }
 
+    /// 仅为已授权的下载邮件变更排队。
     #[test]
     fn only_authorized_changes_on_downloaded_mail_are_queued() -> Result<()> {
         let (db, _, _) = Store::open(Path::new(":memory:"))?;
@@ -478,6 +497,7 @@ mod tests {
         Ok(())
     }
 
+    /// 队列跨重启跟踪移动后的编号并避免重复下载。
     #[test]
     fn queue_survives_restart_and_tracks_new_uids_without_duplicate_downloads() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -543,6 +563,7 @@ mod tests {
         Ok(())
     }
 
+    /// 审核范围持久化且避免重复提交。
     #[test]
     fn review_is_durable_scoped_and_prevents_duplicate_writes() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -596,6 +617,7 @@ mod tests {
         Ok(())
     }
 
+    /// 本机垃圾判定不授予远端移动权，撤权取消认领。
     #[test]
     fn local_spam_decision_never_grants_remote_move_and_revocation_cancels_claim() -> Result<()> {
         let (db, _, _) = Store::open(Path::new(":memory:"))?;
@@ -652,6 +674,7 @@ mod tests {
         Ok(())
     }
 
+    /// 崩溃后不重放结果不明的移动操作。
     #[test]
     fn crash_during_submission_never_replays_unknown_move() -> Result<()> {
         let dir = tempfile::tempdir()?;

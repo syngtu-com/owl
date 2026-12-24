@@ -1,3 +1,5 @@
+//! 展示邮件数据保护、预算限制和授权预演。
+//! @author Andersen
 use super::*;
 use crate::{
     ai::{self, Capability as C, Decision, Kind, RuleId, Source},
@@ -7,8 +9,10 @@ use gpui_kit::component::{
     menu::{DropdownMenu, PopupMenuItem},
     switch::Switch,
 };
+/// 策略选择器允许展示的选项集合。
 type Options = Vec<(Pick, String)>;
 
+/// 统一隐私控制面板的分组样式。
 fn card(title: &str) -> Div {
     surface()
         .p_4()
@@ -17,6 +21,7 @@ fn card(title: &str) -> Div {
         .child(text(title.to_string(), 14., TEXT).font_weight(FontWeight::SEMIBOLD))
         .child(line())
 }
+/// 绑定布尔保护条件的交互控件。
 fn toggle(
     id: impl Into<ElementId>,
     label: &str,
@@ -44,6 +49,7 @@ fn toggle(
         )
 }
 impl Owl {
+    /// 提供策略范围与模式的选择。
     pub(super) fn select_policy(
         &self,
         id: &'static str,
@@ -93,6 +99,7 @@ impl Owl {
                 menu
             })
     }
+    /// 配置允许传输的字段和目标。
     pub(super) fn protection_page(&self, f: &Form, cx: &Context<Self>) -> Div {
         let controls = &f.access.controls;
         let owner = f.protect.owner;
@@ -254,6 +261,7 @@ impl Owl {
             .child(toggle("protect-email","遮盖邮箱地址",p.mask_email,Pick::Email,self.busy,cx)))
         .child(hint_box("适用于对话、按需读信、收件规则和报告。多邮箱采用共同允许的范围。签名、引用和敏感信息按格式识别，可能误判或遗漏。仅限制邮件数据时仍可进行纯文字对话。"))
     }
+    /// 预演指定操作的授权结论。
     pub(super) fn simulation_page(&self, f: &Form, cx: &Context<Self>) -> Div {
         let state = &f.protect;
         let index = state
@@ -523,6 +531,7 @@ impl Owl {
 }
 
 impl Owl {
+    /// 设定分连接及全局调用上限。
     pub(super) fn budget_page(&self, f: &Form, cx: &Context<Self>) -> Div {
         let s = &self.ai.settings;
         let key = f
@@ -600,6 +609,7 @@ impl Owl {
             ));
         v_flex().gap_3().child(panel).child(hint_box("留空或填 0 表示不限。全局和密钥限额同时生效，按本机日期重置。暂停自动化仅限制收件规则和定时报告。连接测试、重试及按需读取的后续请求分别计次。Token 以返回用量为准，在途请求可能超过上限。"))
     }
+    /// 设置本机记录的保留周期。
     pub(super) fn retention(&self, f: &Form, changed: bool, cx: &Context<Self>) -> Div {
         let mut row = h_flex()
             .gap_2()

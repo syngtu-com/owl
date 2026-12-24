@@ -1,50 +1,85 @@
 //! 会话目录只持有标题与邮件引用。只有正在查看或等待回复的会话保留完整消息。
+//! @author Andersen
 use super::*;
 use crate::store::chats::{MailRef, Session, mail_ref};
 use anyhow::{anyhow, ensure};
 use uuid::Uuid;
 
+/// 会话列表与邮件关联操作。
 #[derive(Clone, Copy)]
 pub(super) enum HistoryAction {
+    /// 新建独立对话。
     New,
+    /// 恢复指定会话。
     Select(Uuid),
+    /// 打开邮件选择器。
     Picker(bool),
+    /// 更改某封邮件的选中状态。
     ToggleMail(usize),
+    /// 从对话中移除邮件。
     RemoveMail(usize),
+    /// 切换会话置顶。
     Pin(Uuid),
+    /// 开始修改会话标题。
     Rename(Uuid),
+    /// 请求删除会话。
     Delete(Option<Uuid>),
+    /// 提交当前管理操作。
     Confirm,
+    /// 放弃当前管理操作。
     Cancel,
+    /// 复用以往的对话内容。
     Reuse(usize),
+    /// 打开历史记录关联的原信。
     Original(usize, usize),
+    /// 把已有文字填入输入框。
     Prefill(&'static str),
 }
+/// 需要二次处理的会话变更。
 pub(super) enum Manage {
+    /// 编辑会话名称。
     Rename(Uuid, Field),
+    /// 确认删除目标会话。
     Delete(Option<Uuid>),
 }
+/// 助手的主要功能区。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AssistantTab {
+    /// 当前对话面板。
     Chat,
+    /// 已保存的会话列表。
     History,
+    /// 快捷工具集合。
     Toolbox,
 }
+/// 一次打开的对话交互状态。
 pub(super) struct Chat {
+    /// 是否显示常用操作。
     pub shortcuts: bool,
+    /// 是否暂时收起对话。
     pub minimized: bool,
+    /// 当前会话的稳定编号。
     pub id: Uuid,
+    /// 已准备展示的回答内容。
     pub answers: std::cell::RefCell<Vec<(String, Option<SharedString>)>>,
+    /// 尚未提交的问题输入框。
     pub input: Field,
+    /// 历史会话搜索条件。
     pub search: Field,
+    /// 关联邮件的选择状态。
     pub picker: Option<Field>,
+    /// 正在等待提交的会话管理操作。
     pub manage: Option<Manage>,
+    /// 可以展示给用户的失败原因。
     pub error: String,
+    /// 对话内容的滚动位置。
     pub scroll: ScrollHandle,
+    /// 当前助手子页面。
     pub tab: AssistantTab,
 }
 
 impl Assistant {
+    /// 按编号查找已知会话。
     pub(super) fn session(&self, id: Uuid) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
     }
@@ -59,6 +94,7 @@ impl Assistant {
         }
         self.release_session(id);
     }
+    /// 释放当前会话关联的临时资源。
     pub(super) fn release_session(&mut self, id: Uuid) {
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id)
             && !s.pending
@@ -75,6 +111,7 @@ impl Assistant {
             selected.filter(|_| explicit || self.settings.permits(crate::ai::Kind::Summary)),
         )
     }
+    /// 确定适合恢复的最近会话。
     fn recent(&self, mail: Option<&Mail>) -> Option<Uuid> {
         self.sessions
             .iter()
@@ -85,6 +122,7 @@ impl Assistant {
 }
 
 impl Owl {
+    /// 定位会话关联的原始邮件。
     pub(super) fn session_mail<'a>(&'a self, session: &Session) -> Option<&'a Mail> {
         if !self
             .ai
@@ -100,6 +138,7 @@ impl Owl {
         }
         self.resolve_mail(&session.mails[0])
     }
+    /// 按邮箱和稳定编号解析本地引用。
     pub(super) fn resolve_mail(&self, key: &MailRef) -> Option<&Mail> {
         self.mails.iter().find(|m| {
             m.owner == key.0
@@ -110,6 +149,7 @@ impl Owl {
                     .is_some_and(|a| self.profiles.includes(a))
         })
     }
+    /// 收集本次对话允许关联的邮件。
     pub(super) fn conversation_mails(&self, session: &Session) -> Result<Vec<&Mail>> {
         if !self
             .ai
@@ -131,6 +171,7 @@ impl Owl {
             })
             .collect()
     }
+    /// 确认选中会话仍符合当前范围。
     pub(super) fn checked_session(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let Some(keys) = &self.checked else {
             return Ok(());
@@ -154,6 +195,7 @@ impl Owl {
         self.checked = None;
         Ok(())
     }
+    /// 将已选邮件加入对话上下文。
     pub(super) fn attach_selected(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let key = mail_ref(
             self.selected_mail()
@@ -164,6 +206,7 @@ impl Owl {
         }
         Ok(())
     }
+    /// 向已打开的会话追加原信。
     fn append_to_open(
         &mut self,
         keys: &[MailRef],
@@ -198,6 +241,7 @@ impl Owl {
         cx.notify();
         Ok(true)
     }
+    /// 返回当前可供对话使用的选择。
     pub(super) fn selected_mail(&self) -> Option<&Mail> {
         // 写信和看板没有可见的阅读区，不把上次选中的邮件附给新会话。
         if self.editor.is_some()
@@ -210,6 +254,7 @@ impl Owl {
         }
         self.selected.and_then(|i| self.mails.get(i))
     }
+    /// 打开助手并按来源选择会话。
     pub(super) fn open_chat(&mut self, for_mail: bool, w: &mut Window, cx: &mut Context<Self>) {
         let resume = self
             .ai
@@ -223,10 +268,12 @@ impl Owl {
             self.new_session(for_mail, w, cx);
         }
     }
+    /// 初始化独立的空白问题与历史。
     pub(super) fn new_session(&mut self, explicit: bool, w: &mut Window, cx: &mut Context<Self>) {
         let session = self.ai.draft_session(self.selected_mail(), explicit);
         self.start_session(session, w, cx);
     }
+    /// 将目标会话置为活动对话。
     pub(super) fn start_session(
         &mut self,
         session: Session,
@@ -237,6 +284,7 @@ impl Owl {
         self.ai.sessions.push(session);
         self.select_session(id, w, cx);
     }
+    /// 更新当前问题并保留草稿。
     fn chat_input(id: Uuid, value: &str, w: &mut Window, cx: &mut Context<Self>) -> Field {
         let input = field("输入问题或回复要求…", value, w, cx);
         cx.subscribe_in(&input, w, move |this, field, event: &InputEvent, w, cx| {
@@ -263,12 +311,14 @@ impl Owl {
         .detach();
         input
     }
+    /// 修改历史对话筛选条件。
     fn chat_search(value: &str, w: &mut Window, cx: &mut Context<Self>) -> Field {
         let search = field("搜索会话标题", value, w, cx);
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         search
     }
+    /// 更新关联邮件选择器的检索内容。
     fn mail_search(value: &str, w: &mut Window, cx: &mut Context<Self>) -> Field {
         let search = field("搜索主题、发件人或正文…", value, w, cx);
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
@@ -297,6 +347,7 @@ impl Owl {
         }
         cx.notify();
     }
+    /// 切换到指定会话并恢复输入。
     fn select_session(&mut self, id: Uuid, w: &mut Window, cx: &mut Context<Self>) {
         if self.ai.session(id).is_none() {
             return;
@@ -359,6 +410,7 @@ impl Owl {
             .detach();
         }
     }
+    /// 将对话状态写入本地存储。
     pub(super) fn write_session(&mut self, id: Uuid, with_turn: bool, cx: &mut Context<Self>) {
         let Some(session) = self.ai.session(id) else {
             return;
@@ -378,6 +430,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 分派会话管理与邮件引用操作。
     pub(super) fn history_action(
         &mut self,
         action: HistoryAction,
@@ -573,6 +626,7 @@ mod tests {
     use super::{Assistant, Session};
     use crate::ai::Turn;
 
+    /// 验证授权前关联邮件仅保存在本机。
     #[test]
     fn explicit_mail_context_is_local_before_authorization() {
         use crate::ai::{Config, Kind};
@@ -605,6 +659,7 @@ mod tests {
         assert!(ai.settings.permits(Kind::Summary));
     }
 
+    /// 未发送的多信会话隐藏后不并入单信对话。
     #[test]
     fn hiding_an_unsent_batch_keeps_it_separate_from_single_mail_chats() {
         let mut ai = Assistant::default();
@@ -619,6 +674,7 @@ mod tests {
         assert!(ai.sessions.is_empty());
     }
 
+    /// 按原信或最近会话恢复并释放后台生成状态。
     #[test]
     fn open_by_mail_or_last_session_and_release_background_generation() {
         let mut ai = Assistant::default();

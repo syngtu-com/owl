@@ -1,4 +1,5 @@
 //! Local AI output. Mail identity always includes the mailbox. Never infer a source from a title.
+//! @author Andersen
 use super::*;
 use anyhow::ensure;
 use owl_core::model::Folder;
@@ -6,18 +7,25 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+/// 可单独查看和清理的本地结果类别。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    /// 按目标语言区分的邮件译文。
     Translation,
+    /// 对单封原信的概括。
     Summary,
+    /// 按天汇总的邮件报告。
     Daily,
+    /// 按周汇总的邮件报告。
     Weekly,
 }
 impl Kind {
+    /// 判断是否属于跨邮件报告。
     pub fn report(self) -> bool {
         matches!(self, Self::Daily | Self::Weekly)
     }
+    /// 展示结果类型的中文名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::Translation => "译文与摘要",
@@ -26,6 +34,7 @@ impl Kind {
             Self::Weekly => "周报",
         }
     }
+    /// 持久化时使用的稳定代号。
     pub(super) fn code(self) -> &'static str {
         match self {
             Self::Translation => "translate",
@@ -36,33 +45,52 @@ impl Kind {
     }
 }
 
+/// 关联原信或报告范围的结果版本。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Artifact {
+    /// 可继续执行的翻译进度。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<owl_ai::TranslationProgress>,
+    /// 此次修订所依据的旧结果编号。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revises: Option<Uuid>,
+    /// 单份结果的唯一标识。
     pub id: Uuid,
+    /// 结果归属的邮箱范围。
     pub owner: String,
+    /// 决定展示与保留策略的类别。
     pub kind: Kind,
+    /// 写入时间戳。
     pub created: i64,
+    /// 列表和详情显示的标题。
     pub title: String,
+    /// 实际生成的文本内容。
     pub body: String,
+    /// 译文对齐及语言元数据。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<owl_ai::Translation>,
+    /// 与主要结果配套的补充文字。
     #[serde(skip)]
     pub companion: Option<String>,
+    /// 对应的来源邮件集合。
     pub sources: Vec<String>,
+    /// 生成结果的调用来源。
     pub origin: Option<owl_ai::Source>,
+    /// 生成时使用的模型。
     pub model: String,
+    /// 提供生成服务的连接方。
     pub provider: String,
+    /// 结果格式的版本号。
     pub version: u16,
+    /// 关联的任务运行标识。
     pub run: Option<String>,
+    /// 核对原始输入是否一致的标记。
     fingerprint: Option<[u8; 32]>,
     // Preserve additional fields from old local archives, including flags and unknown fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy: Option<serde_json::Value>,
 }
+/// 根据来源内容形成可比对的标识。
 fn fingerprint(mail: &Mail) -> [u8; 32] {
     let mut digest = Sha256::new();
     for part in [
@@ -78,6 +106,7 @@ fn fingerprint(mail: &Mail) -> [u8; 32] {
     digest.finalize().into()
 }
 impl Artifact {
+    /// 初始化独立的分析结果版本。
     pub fn new(
         kind: Kind,
         mail: &Mail,
@@ -110,6 +139,7 @@ impl Artifact {
             fingerprint: (!kind.report()).then(|| fingerprint(mail)),
         }
     }
+    /// 绑定对应的翻译元数据。
     pub fn set_translation(&mut self, plan: owl_ai::TranslationPlan, raw: &str) {
         let (info, translated, summary) = plan.finish(raw);
         self.version = if info.blocks.is_empty() { 2 } else { 3 };
@@ -117,6 +147,7 @@ impl Artifact {
         self.body = translated;
         self.companion = summary;
     }
+    /// 判断结果能否用于当前原信。
     pub fn matches(&self, m: &Mail) -> bool {
         !self.kind.report()
             && self.owner == m.owner
@@ -126,6 +157,7 @@ impl Artifact {
                 .as_ref()
                 .is_none_or(|v| *v == fingerprint(m))
     }
+    /// 将结果和来源关系写入事务。
     pub(super) fn insert(&self, db: &Connection) -> Result<()> {
         ensure!(self.progress.is_none(), "未完成的翻译不能作为正式结果");
         ensure!(
@@ -163,6 +195,7 @@ impl Artifact {
         Ok(())
     }
 }
+/// 将历史流程产物迁入独立结果表。
 pub(super) fn migrate(db: &Connection) -> Result<()> {
     // Skip edited/moved messages, ambiguous runs and referenced local mail. Deleting those
     // rows would orphan existing links or cascade through message deletion triggers.
@@ -275,12 +308,14 @@ impl Store {
     ) -> oneshot::Receiver<Result<Vec<Artifact>>> {
         self.read_results(mail, false)
     }
+    /// 查询可供当前阅读器展示的结果。
     pub fn reader_results(
         &self,
         mail: Option<chats::MailRef>,
     ) -> oneshot::Receiver<Result<Vec<Artifact>>> {
         self.read_results(mail, true)
     }
+    /// 按选定范围读取分析与报告。
     fn read_results(
         &self,
         mail: Option<chats::MailRef>,
@@ -300,6 +335,7 @@ impl Store {
             Ok(results)
         })
     }
+    /// 保存指定原信的分析结果。
     pub fn save_mail_result(&self, item: Artifact) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
             let tx = db.transaction()?;
@@ -338,6 +374,7 @@ impl Store {
             Ok(())
         })
     }
+    /// 移除指定版本与关联索引。
     pub fn delete_result(&self, owner: String, id: Uuid) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
             ensure!(
@@ -357,6 +394,7 @@ mod tests {
     use super::*;
     use crate::storage::{Category, Policy};
 
+    /// 按语言保留译文版本并单独存放摘要。
     #[test]
     fn translations_keep_per_language_versions_and_separate_the_summary() -> Result<()> {
         use owl_ai::{Language, TranslationPlan};
@@ -403,6 +441,7 @@ mod tests {
         assert_eq!(rows[3].body, "摘要");
         Ok(())
     }
+    /// 构造迁移前的历史分析内容。
     fn legacy() -> Mail {
         Mail {
             id: Uuid::new_v4().to_string(),
@@ -415,6 +454,7 @@ mod tests {
             ..Default::default()
         }
     }
+    /// 建立旧版数据库结构。
     fn v12(path: &Path) -> Result<Connection> {
         let (store, _, _) = Store::open(path)?;
         drop(store);
@@ -422,6 +462,7 @@ mod tests {
         db.execute_batch("DROP TABLE ai_results;PRAGMA user_version=12;")?;
         Ok(db)
     }
+    /// 为迁移场景写入已知记录。
     fn put(db: &Connection, m: &Mail, owner: &str, source: &str, action: &str) -> Result<()> {
         let mut json = serde_json::to_value(m)?;
         json["unknown_v12_field"] = "不丢失".into();
@@ -437,6 +478,7 @@ mod tests {
         }
         Ok(())
     }
+    /// 迁移只关联唯一匹配的历史结果且保留原字段。
     #[test]
     fn upgrade_matches_only_unique_local_workflow_results_and_preserves_legacy_fields() -> Result<()>
     {
@@ -526,6 +568,7 @@ mod tests {
         }
         Ok(())
     }
+    /// 迁移失败时回滚来源数据和库版本。
     #[test]
     fn migration_failure_rolls_back_source_rows_and_database_version() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -546,6 +589,7 @@ mod tests {
         );
         Ok(())
     }
+    /// 清理只影响快照范围内已到期的结果。
     #[test]
     fn results_are_scoped_to_source_and_cleanup_respects_snapshot_and_retention() -> Result<()> {
         let tmp = tempfile::tempdir()?;

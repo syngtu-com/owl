@@ -1,4 +1,5 @@
 //! 阅读区和安全中心共用一个临时会话。仅当前预览持有地址、二维码原文与临时授权图片。
+//! @author Andersen
 use super::*;
 use crate::ui::guard::{MailKey, Tab};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -18,28 +19,48 @@ mod inline;
 mod pipeline;
 pub(in crate::ui) mod reading;
 
+/// 保留原信索引的可绘制图片。
 type Pictures = Vec<(usize, Arc<Image>)>;
 
+/// 一次阅读期间的内容访问状态。
 pub(in crate::ui) struct Preview {
+    /// 是否正在阅读正文。
     reader: bool,
+    /// 是否请求原信排版。
     requested_html: bool,
+    /// 已解码的信内图片。
     embedded: Option<Pictures>,
+    /// 可中止的本地图片解码任务。
     decoding: Option<tokio::task::AbortHandle>,
+    /// 是否展开受控内容详情。
     expanded: bool,
+    /// 是否显示图片来源明细。
     image_details: bool,
+    /// 正文内图片的排队与定位状态。
     inline: inline::Inline,
+    /// 当前预览绑定的原信身份。
     key: MailKey,
+    /// 是否从风险列表进入。
     pub(in crate::ui) opened_from_risk: bool,
+    /// 使旧预览的异步响应失效的标记。
     token: Uuid,
+    /// 本次加载或校验结果提示。
     note: String,
+    /// 从已核验原信恢复的资源集合。
     sources: Option<Arc<Sources>>,
+    /// 正在执行的外部资源加载任务。
     loading: Option<tokio::task::AbortHandle>,
+    /// 按资源来源保存的图片内容。
     pictures: Vec<(Item, Pictures)>,
+    /// 已识别的二维码信息。
     codes: Vec<String>,
+    /// 只在本次预览有效的放行记录。
     once: Vec<Item>,
+    /// 等待确认的规则草案。
     pending: Option<Rule>,
 }
 impl Drop for Preview {
+    /// 预览释放时中止尚未完成的加载。
     fn drop(&mut self) {
         if let Some(job) = self.decoding.take() {
             job.abort()
@@ -51,9 +72,11 @@ impl Drop for Preview {
 }
 
 impl Preview {
+    /// 判断当前预览是否仍属于指定邮件。
     pub(super) fn matches(&self, m: &Mail) -> bool {
         m.owner == self.key.0 && m.id == self.key.1
     }
+    /// 为新打开的邮件创建独立临时授权域。
     fn new(m: &Mail) -> Self {
         Self {
             reader: false,
@@ -75,16 +98,19 @@ impl Preview {
             pending: None,
         }
     }
+    /// 结合单次授权和固定限制检查资源。
     fn allowed(&self, item: &Item, decision: Decision) -> bool {
         decision == Decision::Allow || (decision == Decision::Ask && self.once.contains(item))
     }
 }
 
 impl Owl {
+    /// 使当前邮件已失效的图片结果退出展示。
     pub(in crate::ui) fn invalidate_mail_images(&mut self) {
         self.picture_cache = PictureCache::default();
     }
 
+    /// 从本机存储刷新内容授权和事件。
     pub(in crate::ui) fn refresh_content(&mut self, cx: &mut Context<Self>) {
         self.invalidate_mail_images();
         self.content_preview = None;
@@ -100,6 +126,7 @@ impl Owl {
         .detach();
     }
 
+    /// 保存规则变化并重新核对可见资源。
     pub(super) fn change_content_rule(
         &mut self,
         old: Option<Rule>,
@@ -151,6 +178,7 @@ impl Owl {
         .detach();
     }
 
+    /// 为当前预览记录处置动作。
     fn log_content(&mut self, kind: Kind, action: &'static str, cx: &mut Context<Self>) {
         let Some(p) = &self.content_preview else {
             return;
@@ -158,6 +186,7 @@ impl Owl {
         self.record_content(p.key.clone(), kind, action, cx);
     }
 
+    /// 按原信身份提交受控访问历史。
     fn record_content(
         &mut self,
         key: MailKey,
@@ -182,6 +211,7 @@ impl Owl {
         .detach();
     }
 
+    /// 仅保留仍符合当前阅读范围的预览。
     pub(super) fn retain_content_preview(&mut self) {
         let Some(p) = &self.content_preview else {
             return;
@@ -214,6 +244,7 @@ impl Owl {
         }
     }
 
+    /// 展开指定原信的受控资源详情。
     pub(in crate::ui) fn expand_content(&mut self, i: usize, cx: &mut Context<Self>) {
         if let Some(m) = self.mails.get(i) {
             if let Some(p) = &mut self.content_preview
@@ -231,6 +262,7 @@ impl Owl {
         }
     }
 
+    /// 按展开状态提供收起或查看入口。
     pub(super) fn expand_button(&self, i: usize, open: bool, cx: &Context<Self>) -> Button {
         Button::new(("content-details", i))
             .small()
@@ -254,6 +286,7 @@ impl Owl {
             }))
     }
 
+    /// 生成阅读区中的内容安全提示。
     pub(super) fn reader_content(&self, i: usize, m: &Mail, cx: &Context<Self>) -> Option<Div> {
         let mut items = content::inventory(m);
         items.retain(|i| i.kind != Kind::Image);
@@ -308,11 +341,13 @@ impl Owl {
         )
     }
 
+    /// 核对异步结果的预览标记和原信。
     fn current_content(&self, token: Uuid) -> Option<(&Preview, &Mail)> {
         let p = self.content_preview.as_ref().filter(|p| p.token == token)?;
         Some((p, self.mails.iter().find(|m| p.matches(m))?))
     }
 
+    /// 从原信提取可复核的资源来源。
     fn inspect_sources(&mut self, token: Uuid, cx: &mut Context<Self>) {
         let Some((p, m)) = self.current_content(token) else {
             return;
@@ -396,6 +431,7 @@ impl Owl {
         .detach();
     }
 
+    /// 加载获准来源中的图片并核对当前上下文。
     fn load_images(&mut self, token: Uuid, item: Item, cx: &mut Context<Self>) {
         let Some((p, m)) = self.current_content(token) else {
             return;
@@ -452,6 +488,7 @@ impl Owl {
         .detach();
     }
 
+    /// 对选中资源进行本机二维码识别。
     fn read_codes(&mut self, token: Uuid, item: Item, cx: &mut Context<Self>) {
         let Some((p, m)) = self.current_content(token) else {
             return;
@@ -504,6 +541,7 @@ impl Owl {
         .detach();
     }
 
+    /// 提供按邮件、发件人或域名授权的菜单。
     fn grant_menu(
         &self,
         m: &Mail,
@@ -577,6 +615,7 @@ impl Owl {
             })
     }
 
+    /// 编辑待提交的访问条件。
     fn grant_editor(&self, m: &Mail, r: &Rule, cx: &Context<Self>) -> Div {
         let next = r.clone();
         let old = self
@@ -645,6 +684,7 @@ impl Owl {
             .child(row.child(spacer()).child(cancel).child(save))
     }
 
+    /// 展示链接的真实来源和核对入口。
     fn link_row(
         &self,
         idx: usize,
@@ -699,6 +739,7 @@ impl Owl {
             })
     }
 
+    /// 展开原信资源及其有效授权。
     pub(super) fn content_details(&self, m: &Mail, items: &[Item], cx: &Context<Self>) -> Div {
         let Some(p) = self.content_preview.as_ref().filter(|p| p.matches(m)) else {
             return div();
@@ -1047,6 +1088,7 @@ impl Owl {
 #[cfg(test)]
 mod tests {
     use super::{Decision, Item, Kind, Mail, Preview};
+    /// 本次放行仅限当前预览且不能绕过阻止规则。
     #[test]
     fn one_time_access_is_bound_to_the_preview_and_cannot_override_blocks() {
         let mut m = Mail {

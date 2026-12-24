@@ -1,4 +1,5 @@
 //! 邮件与对话共用 GPUI Kit 的只读文本入口。编辑及预览共用同一份字体映射。
+//! @author Andersen
 use super::*;
 use gpui_kit::base::text::{SelectionFormat, TextView, TextViewStyle};
 use model::reading::{Family, Font};
@@ -52,6 +53,7 @@ pub(super) fn typography(dark: bool, ink: u32, link: Option<u32>, gap: f32) -> T
         )
 }
 
+/// 为文字片段设置字号与行高。
 pub(super) fn frame(size: f32, height: f32) -> Div {
     div()
         .min_w_0()
@@ -61,6 +63,7 @@ pub(super) fn frame(size: f32, height: f32) -> Div {
         .line_height(px(height))
 }
 
+/// 将受限的邮件字体属性映射为高亮效果。
 pub(super) fn highlight(f: Font) -> HighlightStyle {
     HighlightStyle {
         color: Some(rgb(f.color).into()),
@@ -79,6 +82,7 @@ pub(super) fn highlight(f: Font) -> HighlightStyle {
     }
 }
 
+/// 为各类字体选择本机可用字族。
 pub(super) fn family(f: Family) -> &'static str {
     match f {
         Family::Sans => "Arial",

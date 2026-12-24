@@ -1,3 +1,5 @@
+//! 绘制任务列表、四象限看板与候选核对界面。
+//! @author Andersen
 use super::*;
 use crate::{
     todo::{Filter, Quadrant as Q, Todo, format_time},
@@ -6,9 +8,11 @@ use crate::{
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 
+/// 按重要性和紧急程度区分颜色。
 fn accent(q: Q) -> u32 {
     [0xff9286, 0x80baff, 0xeec169, 0x93c6af][q.index()]
 }
+/// 展示任务状态或象限标记。
 fn tag(q: Q) -> Div {
     h_flex()
         .gap_1()
@@ -16,12 +20,15 @@ fn tag(q: Q) -> Div {
         .child(div().size(px(6.)).rounded_full().bg(rgb(accent(q))))
         .child(text(q.label(), 11.5, SUB))
 }
+/// 构造任务区统一的内容面板。
 fn panel() -> Div {
     surface().overflow_hidden()
 }
+/// 显示可操作的单个待办。
 fn task(a: T) -> A {
     A::Task(a)
 }
+/// 展示任务来源和截止时间。
 fn details(t: &Todo) -> String {
     let mut fields = vec![];
     if !t.person.is_empty() {
@@ -38,6 +45,7 @@ fn details(t: &Todo) -> String {
     fields.join("   ·   ")
 }
 impl Owl {
+    /// 为当前邮件提供关联待办操作。
     pub(super) fn mail_task_menu(
         mut menu: PopupMenu,
         index: usize,
@@ -67,9 +75,11 @@ impl Owl {
         }
         menu
     }
+    /// 展示或调整原信优先级。
     pub(super) fn mail_priority(&self, m: &Mail) -> Option<Div> {
         self.planner.data.analysis(m).quadrant.map(tag)
     }
+    /// 提供列表与四象限切换入口。
     pub(super) fn todo_nav(&self, compact: bool, cx: &Context<Self>) -> impl IntoElement {
         let count = self
             .planner
@@ -100,6 +110,7 @@ impl Owl {
                 e.tooltip(|w, cx| tooltip::Tooltip::new("待办事项").build(w, cx))
             })
     }
+    /// 绘制任务列表中的可选行。
     fn task_row(&self, index: usize, t: &Todo, compact: bool, cx: &Context<Self>) -> Div {
         let id = t.id;
         let late = !t.done && t.due.is_some_and(|d| d < Local::now().timestamp());
@@ -188,6 +199,7 @@ impl Owl {
                 cx,
             ))
     }
+    /// 在看板上显示来源邮件。
     fn board_mail(&self, i: usize, cx: &Context<Self>) -> impl IntoElement {
         let m = &self.mails[i];
         let target = cx.entity().downgrade();
@@ -225,6 +237,7 @@ impl Owl {
             ))
             .context_menu(move |menu, _, _| Self::mail_task_menu(menu, i, target.clone()))
     }
+    /// 按象限组织任务和邮件卡片。
     pub(super) fn todo_board(&self, width: f32, cx: &Context<Self>) -> Div {
         let p = &self.planner;
         let mode = if p.mail_board { Mode::Mail } else { p.mode };
@@ -518,6 +531,7 @@ impl Owl {
         board.child(matrix)
     }
 
+    /// 编辑任务内容、提醒和截止时间。
     pub(super) fn task_dialog(&self, f: &EditTask, short: bool, cx: &Context<Self>) -> Div {
         let exists = self.planner.data.todos.iter().any(|x| x.id == f.task.id);
         let mut form = v_flex()
@@ -670,6 +684,7 @@ impl Owl {
                         ),
                 );
             }
+            /// 对齐表单字段的标签宽度。
             const LABEL: f32 = 60.;
             let field_row =
                 |label: &'static str, input: &Field| form_row(label, LABEL, control(input));
@@ -766,6 +781,7 @@ impl Owl {
                     .child(spacer()),
             )
     }
+    /// 供用户审阅自动提取的事项。
     pub(super) fn suggestions(&self, turn: usize, items: &[Todo], cx: &Context<Self>) -> Div {
         let mut card = panel().p_3().gap_2();
         let mut count = 0;
@@ -838,6 +854,7 @@ impl Owl {
         }
         card
     }
+    /// 展示当前已到期的提醒。
     pub(super) fn alert_bar(&self, cx: &Context<Self>) -> Div {
         let n = self.planner.alerts.len();
         let title = self
@@ -878,6 +895,7 @@ impl Owl {
             .child(self.tool("hide-due", G::X, "关闭提醒", task(T::Dismiss), cx))
     }
 }
+/// 为建议提供编辑与导入入口。
 fn import_actions(owl: &Owl, turn: usize, count: usize, cx: &Context<Owl>) -> Div {
     h_flex()
         .child(text("请核对负责人和截止时间，确认后启用到期提醒。", 11.5, DIM).flex_1())

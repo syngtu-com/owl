@@ -1,9 +1,12 @@
+//! 为单个邮箱配置允许同步到服务商的操作。
+//! @author Andersen
 use super::*;
 use crate::ui::link::LinkAction;
 use gpui_kit::component::switch::Switch;
 use owl_app::link::LinkSettings;
 
 impl Owl {
+    /// 展示单邮箱的同步动作与确认开关。
     pub(super) fn link_settings(
         &self,
         index: usize,
@@ -94,6 +97,7 @@ impl Owl {
             page = page.child(hint_box(format!("最近一次联动异常 · {error}")));
         }
         let mut rows = surface().px_4();
+        /// 可绑定到联动设置行的切换操作。
         type Toggle = fn(&mut LinkSettings) -> &mut bool;
         let options: [(G, &str, &str, Toggle); 5] = [
             (G::Star, "星标", "添加或取消星标。", |v| {

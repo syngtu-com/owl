@@ -1,4 +1,5 @@
 //! 收件技能注册表。声明触发范围、顺序和幂等条件，不持有数据库或模型客户端。
+//! @author Andersen
 pub mod flows;
 pub mod vision;
 
@@ -19,27 +20,42 @@ use owl_ai::{self as ai, Kind};
 use owl_core::model::{Folder, Mail};
 use owl_tasks::{Analysis, Change, PlannerData, Quadrant, Source, Todo};
 
+/// 触发收件技能的入口。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
+    /// 正常接收新邮件。
     Received,
+    /// 用户指定的历史补处理。
     Backfill,
+    /// 单独检查垃圾邮件。
     SpamScan,
 }
 
+/// 内置处理步骤的注册信息。
 #[derive(Clone, Copy)]
 pub struct Skill {
+    /// 稳定的技能编号。
     pub id: &'static str,
+    /// 对应的模型任务类型。
     pub kind: Kind,
+    /// 收件流程中的执行顺序。
     pub priority: u8,
+    /// 执行前需要满足的条件。
     ready: fn(&Mail, Analysis) -> bool,
+    /// 将模型响应转为受限的业务结果。
     decode: fn(&Mail, &str) -> Result<Effect>,
 }
+/// 允许提交给宿主的候选变化。
 pub enum Effect {
+    /// 垃圾邮件判定结果。
     Verdict(bool),
+    /// 待办优先级建议。
     Priority(Quadrant),
+    /// 待用户确认的候选事项。
     Suggestions(Vec<Todo>),
 }
 
+/// 内置收件技能与顺序表。
 pub const REGISTRY: &[Skill] = &[
     Skill {
         id: "mail.spam",
@@ -69,6 +85,7 @@ pub const REGISTRY: &[Skill] = &[
     },
 ];
 
+/// 按触发入口选择适用步骤。
 pub fn steps(trigger: Trigger, permissions: ai::Permissions) -> impl Iterator<Item = Skill> {
     REGISTRY.iter().copied().filter(move |skill| {
         (trigger != Trigger::SpamScan || skill.kind == Kind::Spam)
@@ -77,14 +94,17 @@ pub fn steps(trigger: Trigger, permissions: ai::Permissions) -> impl Iterator<It
 }
 
 impl Skill {
+    /// 判断邮件是否仍满足处理条件。
     pub fn ready(self, mail: &Mail, state: Analysis) -> bool {
         mail.folder == Folder::Inbox && (self.ready)(mail, state)
     }
+    /// 按技能约定解析响应。
     pub fn decode(self, mail: &Mail, reply: &str) -> Result<Effect> {
         (self.decode)(mail, reply)
     }
 }
 
+/// 根据目录和已有结果筛选候选邮件。
 pub fn eligible(mail: &Mail, state: Analysis, permissions: ai::Permissions) -> bool {
     steps(Trigger::Backfill, permissions).any(|skill| skill.ready(mail, state))
 }
@@ -109,6 +129,7 @@ pub fn change(data: &PlannerData, mail: &Mail, effect: Effect) -> Option<Change>
 mod tests {
     use super::*;
 
+    /// 注册标识唯一且优先级严格有序。
     #[test]
     fn registry_has_unique_ids_and_strict_priority_order() {
         let mut ids = std::collections::HashSet::new();
@@ -136,6 +157,7 @@ mod tests {
         );
     }
 
+    /// 补处理跳过已完成步骤和不适用目录。
     #[test]
     fn backfill_skips_completed_skills_and_other_folders() {
         let mut m = owl_core::sample::letters().remove(0);

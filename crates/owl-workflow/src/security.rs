@@ -1,11 +1,14 @@
 //! 收件防护顺序固定。恢复审批时复用已完成的检测，每次仅批准当前步骤。
+//! @author Andersen
 use super::*;
 use owl_ai::{Permissions, RuleId};
 use owl_core::safety::{Findings, Risk, SenderRule, Stage};
 use owl_skills::vision;
 
+/// 来信安全检查的阶段顺序。
 const ORDER: [RuleId; 3] = [RuleId::Security, RuleId::ImageSafety, RuleId::Threat];
 
+/// 根据已完成记录决定是否重新检测。
 fn due(rule: RuleId, p: Permissions, model: bool, mail: &Mail) -> bool {
     let old = mail.security.as_ref();
     if old.is_some_and(|v| v.blocked() || v.released) {
@@ -20,10 +23,12 @@ fn due(rule: RuleId, p: Permissions, model: bool, mail: &Mail) -> bool {
         _ => false,
     }
 }
+/// 判断当前风险检查是否适用。
 pub(super) fn needed(p: Permissions, model: bool, mail: &Mail) -> bool {
     ORDER.into_iter().any(|r| due(r, p, model, mail))
 }
 
+/// 检查允许在本机读取的图片信号。
 async fn images(
     settings: &Settings,
     db: &Store,
@@ -54,6 +59,7 @@ async fn images(
     Ok(())
 }
 
+/// 依次执行安全步骤并阻止不适合的后续处理。
 pub(super) async fn check(
     runner: &runner::Runner<'_, impl Dispatcher>,
     step: &Step<'_>,

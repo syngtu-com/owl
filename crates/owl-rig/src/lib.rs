@@ -1,4 +1,5 @@
 //! OpenAI 兼容模型适配器。只有交互式请求使用 Rig，固定 Skills 每步仅一次 HTTP 调用。
+//! @author Andersen
 mod agent;
 mod models;
 mod prepare;
@@ -8,11 +9,14 @@ use reqwest::Url;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+/// 负责模型交互与固定任务请求的后端。
 pub struct RigBackend;
 impl Backend for RigBackend {
+    /// 发现配置端点支持的模型。
     fn models(&self, config: Config, key: Option<String>) -> ModelsFuture {
         Box::pin(models::list(config, key))
     }
+    /// 根据用途选择请求和结果处理流程。
     fn execute(&self, request: Input, override_key: Option<String>) -> ResponseFuture {
         let queued = Instant::now();
         let translation = request.kind == Kind::TranslateMail;
@@ -30,16 +34,23 @@ impl Backend for RigBackend {
         })
     }
 }
+/// 一次调用依赖的连接与计量状态。
 #[derive(Clone)]
 struct Api {
+    /// 中止后续传输的信号。
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    /// 请求预算和用量的记录接口。
     meter: Option<std::sync::Arc<dyn Meter>>,
+    /// 经校验的目标端点。
     url: Url,
+    /// 仅为本次调用取得的认证材料。
     key: Option<zeroize::Zeroizing<String>>,
+    /// 按传输范围选择的连接池。
     client: reqwest::Client,
 }
 
 impl Api {
+    /// 准备可发送请求的连接上下文。
     async fn connect(
         config: &Config,
         override_key: Option<String>,
@@ -102,15 +113,20 @@ impl Api {
             key: key?,
         })
     }
+    /// 根据地址类型复用客户端。
     fn pool(url: &Url) -> &'static std::sync::OnceLock<reqwest::Client> {
         use std::sync::OnceLock;
+        /// 本机模型使用的独立连接池。
         static LOCAL: OnceLock<reqwest::Client> = OnceLock::new();
+        /// 外部模型使用的连接池。
         static REMOTE: OnceLock<reqwest::Client> = OnceLock::new();
         if Self::local(url) { &LOCAL } else { &REMOTE }
     }
+    /// 判断请求是否面向本机。
     fn local(url: &Url) -> bool {
         matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
     }
+    /// 为当前连接选取传输实例。
     fn client(url: &Url) -> Result<reqwest::Client> {
         // 连接池不保存 Authorization。本机服务和外部 HTTPS 分开，避免本地邮件进入代理。
         let pool = Self::pool(url);
@@ -126,6 +142,7 @@ impl Api {
         }
         Ok(pool.get().unwrap().clone())
     }
+    /// 完成单次请求与结果交换。
     async fn exchange(
         &self,
         body: impl Into<reqwest::Body>,
@@ -173,6 +190,7 @@ impl Api {
         }
         answer
     }
+    /// 提交已授权的请求内容。
     async fn send(
         &self,
         body: impl Into<reqwest::Body>,
@@ -220,11 +238,13 @@ impl Api {
     }
 }
 
+/// 对接模型任务和调用日志。
 #[cfg(test)]
 async fn call(request: Input, override_key: Option<String>) -> Outcome {
     dispatch(request, override_key, Instant::now()).await
 }
 
+/// 执行对应用途的模型请求。
 async fn dispatch(mut request: Input, override_key: Option<String>, queued: Instant) -> Outcome {
     let mut logs = Vec::new();
     let start = Instant::now();
@@ -311,12 +331,15 @@ async fn dispatch(mut request: Input, override_key: Option<String>, queued: Inst
 #[cfg(test)]
 mod cancel_tests {
     use super::*;
+    /// 取消翻译时禁止新请求且必须完成结算。
     #[test]
     fn cancelled_translation_does_not_dispatch_or_skip_settlement() {
         use std::sync::{Arc, Mutex};
+        /// 追踪预算调用的测试替身。
         #[derive(Default)]
         struct Observer(Mutex<Vec<Option<u64>>>);
         impl Meter for Observer {
+            /// 捕获计量事件以供断言。
             fn record(&self, _: &Log, usage: Option<u64>) -> Receipt {
                 self.0.lock().unwrap().push(usage);
                 Box::pin(async { Ok(String::new()) })

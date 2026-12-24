@@ -1,19 +1,31 @@
 //! 阅读区只自动处理普通图片。先核对原信，随后逐域重新判定授权。
+//! @author Andersen
 use super::*;
 
+/// 正文内按来源调度的图片请求。
 #[derive(Default)]
 pub(super) struct Inline {
+    /// 是否已解析原信来源。
     pub(super) inspected: bool,
+    /// 是否已核对磁盘缓存。
     disk_checked: bool,
+    /// 是否已检查跨信复用的图片。
     shared_checked: bool,
+    /// 待分批获取的来源列表。
     pub(super) batch: Vec<String>,
+    /// 是否已有排队处理任务。
     pub(super) queued: bool,
+    /// 当前明确请求的来源。
     requested: Option<String>,
+    /// 本次预览已尝试加载的主机。
     pub(super) attempted: Vec<String>,
+    /// 正在等待结果的来源。
     pub(super) inflight: Option<String>,
+    /// 原信图片序号与来源内位置。
     pub(super) slots: Option<Vec<(usize, String, usize)>>,
 }
 
+/// 判断是否为普通图片类别。
 fn ordinary(m: &Mail) -> Vec<Item> {
     content::inventory(m)
         .into_iter()
@@ -22,6 +34,7 @@ fn ordinary(m: &Mail) -> Vec<Item> {
 }
 
 impl Preview {
+    /// 筛选可供正文显示的资源项。
     pub(super) fn image_items(&self, m: &Mail) -> Vec<Item> {
         let mut items = ordinary(m);
         if let Some(src) = &self.sources {
@@ -55,6 +68,7 @@ impl Preview {
         items
     }
 
+    /// 规则变化后清理对应来源的临时状态。
     pub(super) fn reset_inline_rule(&mut self, changed: Option<&Rule>) {
         let pending = self.inline.inflight.take();
         let cancelled = std::mem::take(&mut self.inline.batch);
@@ -74,6 +88,7 @@ impl Preview {
         self.codes.clear();
     }
 
+    /// 检查是否已有相同来源的请求。
     pub(super) fn requested(&self, item: &Item) -> bool {
         self.inline.requested.as_ref().is_some_and(|host| {
             host == &item.host
@@ -85,6 +100,7 @@ impl Preview {
         })
     }
 
+    /// 结合当前规则判断图片是否应加载。
     fn wants_image(&self, m: &Mail, item: &Item, decision: Decision) -> bool {
         item.kind == Kind::Image
             && !self.inline.attempted.contains(&item.host)
@@ -99,6 +115,7 @@ impl Preview {
 }
 
 impl Owl {
+    /// 登记用户主动要求的正文图片。
     pub(super) fn request_inline(&mut self, token: Uuid, host: &str, cx: &mut Context<Self>) {
         let Some((p, m)) = self.current_content(token) else {
             return;
@@ -123,6 +140,7 @@ impl Owl {
             cx.notify()
         }
     }
+    /// 关闭详情时保留有效的正文显示状态。
     pub(super) fn close_details(&mut self) {
         if let Some(p) = self.content_preview.as_mut().filter(|p| p.reader) {
             p.expanded = false;
@@ -144,6 +162,7 @@ impl Owl {
         }
     }
 
+    /// 按权限和缓存状态准备内联加载。
     pub(in crate::ui::view) fn prepare_inline(&mut self, cx: &mut Context<Self>) {
         if self.page.is_some()
             || self.editor.is_some()
@@ -303,6 +322,7 @@ impl Owl {
         }
     }
 
+    /// 生成当前来源的图片展示区。
     pub(super) fn image_strip(
         &self,
         m: &Mail,
@@ -502,6 +522,7 @@ impl Owl {
         strip
     }
 
+    /// 把已获准图片定位到纯文本正文。
     pub(super) fn plain_body(&self, m: &Mail, cx: &Context<Self>) -> Div {
         let body = m.display_body();
         let mut reader = reading::kit::Reader::new(m, cx);
@@ -566,6 +587,7 @@ impl Owl {
 mod tests {
     use super::{Decision, Folder, Item, Kind, Mail, Preview, Rule};
 
+    /// 同一次阅读只自动载入受信任的普通图片。
     #[test]
     fn auto_load_only_trusted_ordinary_images_once_per_view() {
         let mut m = Mail::default();
@@ -587,6 +609,7 @@ mod tests {
         assert!(!p.wants_image(&m, &Item::new(Kind::Image, "b.example"), Decision::Ask));
     }
 
+    /// 撤权仅隐藏目标来源，不重置其他来源。
     #[test]
     fn revocation_hides_target_without_resetting_another_origin() {
         let m = Mail::default();

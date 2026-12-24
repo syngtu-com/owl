@@ -1,4 +1,7 @@
+//! 使用受控替身验证本机凭据生命周期和失败恢复。
+//! @author Andersen
 use super::*;
+/// 保持历史服务名且禁止运行中切换域。
 #[test]
 fn original_service_names_are_stable_and_cannot_be_rebound() {
     assert_eq!(service("mail"), "com.owl.desktop.mail");
@@ -7,6 +10,7 @@ fn original_service_names_are_stable_and_cannot_be_rebound() {
     assert!(initialize("another.product").is_err());
 }
 
+/// 更换服务器后不可沿用旧凭据。
 #[test]
 fn never_reuse_after_server_change() {
     let mut a = Account {
@@ -23,6 +27,7 @@ fn never_reuse_after_server_change() {
     a.smtp = "other.example.com".into();
     assert!(decode(&a, value.as_bytes()).is_err());
 }
+/// 在受控环境验证系统凭据往返。
 #[test]
 #[ignore = "使用独立随机条目验证本机系统凭据库"]
 fn platform_roundtrip() -> Result<()> {
@@ -30,8 +35,10 @@ fn platform_roundtrip() -> Result<()> {
     // Isolated random test services. Never use any real product domain.
     let domain = Box::leak(format!("test.owl.vault.{}", Uuid::new_v4()).into_boxed_str());
     configure(domain, dir.path())?;
+    /// 测试结束后清理临时凭据。
     struct Cleanup(std::path::PathBuf);
     impl Drop for Cleanup {
+        /// 释放测试创建的系统条目。
         fn drop(&mut self) {
             if let Ok(db) = store::open(&self.0)
                 && let Ok(id) =
@@ -125,24 +132,35 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+/// 模拟操作系统的授权与清理行为。
 #[derive(Default)]
 struct Mock {
+    /// 模拟待迁移的旧记录。
     legacy: HashMap<String, Vec<u8>>,
+    /// 测试专用主密钥材料。
     master: Option<Vec<u8>>,
+    /// 统计主密钥请求次数。
     reads: usize,
+    /// 统计历史记录读取次数。
     legacy_reads: usize,
+    /// 统计旧项清理次数。
     deletes: usize,
+    /// 模拟用户拒绝读取。
     deny: bool,
+    /// 模拟用户拒绝清理。
     deny_delete: bool,
 }
+/// 可供多个任务共享的系统存储替身。
 type ProviderMock = Arc<Mutex<Mock>>;
 impl Provider for ProviderMock {
+    /// 创建测试专用的主密钥。
     fn create(&self, _: &str, key: &[u8]) -> Result<()> {
         let mut os = self.lock().unwrap();
         assert!(os.master.is_none());
         os.master = Some(key.to_vec());
         Ok(())
     }
+    /// 记录模拟解锁次数并响应拒绝条件。
     fn master(&self, _: &str) -> Result<Zeroizing<Vec<u8>>> {
         let mut os = self.lock().unwrap();
         os.reads += 1;
@@ -151,6 +169,7 @@ impl Provider for ProviderMock {
             os.master.clone().ok_or_else(|| anyhow!("主密钥丢失"))?,
         ))
     }
+    /// 模拟访问历史系统记录。
     fn legacy(&self, kind: &str, id: &str) -> Result<Zeroizing<Vec<u8>>> {
         let mut os = self.lock().unwrap();
         os.legacy_reads += 1;
@@ -162,6 +181,7 @@ impl Provider for ProviderMock {
                 .ok_or_else(|| anyhow!("不存在"))?,
         ))
     }
+    /// 验证删除请求和清理重试。
     fn remove(&self, kind: &str, id: &str) -> Result<()> {
         let mut os = self.lock().unwrap();
         os.deletes += 1;
@@ -171,14 +191,18 @@ impl Provider for ProviderMock {
     }
 }
 
+/// 用于验证端点绑定的测试地址。
 const URL: &str = "https://example.invalid/v1";
+/// 构造可辨识的邮箱凭据内容。
 fn value() -> Vec<u8> {
     serde_json::to_vec(&(URL, "mock-credential-456")).unwrap()
 }
+/// 构造仅供测试的模型配置。
 fn ai(m: &CredentialManager<ProviderMock>) -> Result<String> {
     m.load("ai", "1", |b| decode_ai(URL, b))
 }
 
+/// 跨重启验证旧凭据迁移与轮换。
 #[test]
 fn legacy_migration_and_rotation_across_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -238,6 +262,7 @@ fn legacy_migration_and_rotation_across_restart() -> Result<()> {
     assert_eq!(m.load("mail", "1", |b| decode(&a, b))?, "中文授权码");
     Ok(())
 }
+/// 合并并发解锁并限制重复弹窗。
 #[test]
 fn parallel_unlock_and_repeated_denial() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -265,6 +290,7 @@ fn parallel_unlock_and_repeated_denial() -> Result<()> {
     assert_eq!(os.lock().unwrap().reads, 3);
     Ok(())
 }
+/// 中断的迁移在重启后只重试清理。
 #[test]
 fn interrupted_migration_retries_cleanup_only_after_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -285,6 +311,7 @@ fn interrupted_migration_retries_cleanup_only_after_restart() -> Result<()> {
     assert_eq!(os.lock().unwrap().legacy_reads, 1);
     Ok(())
 }
+/// 损坏、缺少密钥或服务域不符时不得回退。
 #[test]
 fn corruption_missing_key_and_wrong_namespace_never_fall_back() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -311,6 +338,7 @@ fn corruption_missing_key_and_wrong_namespace_never_fall_back() -> Result<()> {
     assert_eq!(os.lock().unwrap().legacy_reads, 0);
     Ok(())
 }
+/// 事务失败保留原记录且限制反复请求。
 #[test]
 fn failed_commit_keeps_original_and_denied_legacy_is_throttled() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -337,6 +365,7 @@ fn failed_commit_keeps_original_and_denied_legacy_is_throttled() -> Result<()> {
     Ok(())
 }
 
+/// 允许已授权轮换完成但不能恢复已删除记录。
 #[test]
 fn rotated_token_can_finish_during_lock_but_cannot_restore_a_deleted_record() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -356,6 +385,7 @@ fn rotated_token_can_finish_during_lock_but_cannot_restore_a_deleted_record() ->
     Ok(())
 }
 
+/// 被动检查不请求授权且清理可以续作。
 #[test]
 fn settings_inspection_is_passive_and_manual_cleanup_is_resumable() -> Result<()> {
     use inventory::{Reference, Status::*, inspect_with};
@@ -396,6 +426,7 @@ fn settings_inspection_is_passive_and_manual_cleanup_is_resumable() -> Result<()
     Ok(())
 }
 
+/// 手动迁移校验绑定并拒绝异常结构。
 #[test]
 fn settings_migration_checks_binding_and_never_falls_back_on_bad_schema() -> Result<()> {
     use inventory::{Reference, Status::*, inspect_with};
@@ -435,13 +466,19 @@ fn settings_migration_checks_binding_and_never_falls_back_on_bad_schema() -> Res
 
 // Keep the OS dialog open until the AI read completes, without ever touching Keychain.
 struct PausedMail {
+    /// 模拟系统授权的共享状态。
     os: ProviderMock,
+    /// 通知测试线程操作已进入等待。
     entered: std::sync::mpsc::Sender<()>,
+    /// 允许等待中的系统调用完成。
     release: Mutex<std::sync::mpsc::Receiver<()>>,
+    /// 控制旧凭据清理的时机。
     cleanup: bool,
+    /// 是否延迟主密钥解锁。
     pause_unlock: bool,
 }
 impl PausedMail {
+    /// 等待测试线程明确释放。
     fn wait(&self) -> Result<()> {
         self.entered.send(())?;
         self.release
@@ -452,21 +489,25 @@ impl PausedMail {
     }
 }
 impl Provider for PausedMail {
+    /// 通过系统替身创建测试记录。
     fn create(&self, id: &str, key: &[u8]) -> Result<()> {
         self.os.create(id, key)
     }
+    /// 模拟延迟返回的解锁结果。
     fn master(&self, id: &str) -> Result<Zeroizing<Vec<u8>>> {
         if self.pause_unlock {
             self.wait()?;
         }
         self.os.master(id)
     }
+    /// 模拟等待用户同意的旧项读取。
     fn legacy(&self, kind: &str, id: &str) -> Result<Zeroizing<Vec<u8>>> {
         if !self.cleanup && kind == "mail" {
             self.wait()?;
         }
         self.os.legacy(kind, id)
     }
+    /// 模拟等待用户确认的清理请求。
     fn remove(&self, kind: &str, id: &str) -> Result<()> {
         if self.cleanup && kind == "mail" {
             self.wait()?;
@@ -475,6 +516,7 @@ impl Provider for PausedMail {
     }
 }
 
+/// 邮箱授权等待不能阻塞模型密钥操作。
 #[test]
 fn mail_prompt_does_not_hold_up_ai() -> Result<()> {
     use std::{
@@ -524,6 +566,7 @@ fn mail_prompt_does_not_hold_up_ai() -> Result<()> {
     Ok(())
 }
 
+/// 锁屏后丢弃尚未完成的旧项读取。
 #[test]
 fn locking_during_legacy_prompt_invalidates_pending_read() -> Result<()> {
     use std::sync::mpsc;
@@ -564,6 +607,7 @@ fn locking_during_legacy_prompt_invalidates_pending_read() -> Result<()> {
     Ok(())
 }
 
+/// 等待系统授权时释放状态锁且锁屏后结果失效。
 #[test]
 fn unlock_flight_does_not_hold_state_and_cannot_survive_lock() -> Result<()> {
     use std::sync::mpsc;

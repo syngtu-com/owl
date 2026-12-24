@@ -1,11 +1,14 @@
 //! 助手历史与邮件使用同一 SQLite 工作队列。会话仅引用原邮件，不复制原文或附件。
+//! @author Andersen
 use super::*;
 use owl_ai::Turn;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// 按邮箱和邮件编号定位会话来源。
 pub type MailRef = (String, String);
 
+/// 生成与当前邮件绑定的持久化引用。
 pub fn mail_ref(mail: &Mail) -> MailRef {
     (mail.owner.clone(), mail.id.clone())
 }
@@ -14,10 +17,13 @@ pub fn mail_ref(mail: &Mail) -> MailRef {
 fn read_links<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<MailRef>, D::Error> {
+    /// 兼容新旧会话的来源格式。
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Links {
+        /// 单封原信的旧记录。
         Single(MailRef),
+        /// 多封邮件的引用列表。
         Many(Vec<MailRef>),
     }
     Ok(match Option::<Links>::deserialize(d)? {
@@ -27,28 +33,40 @@ fn read_links<'de, D: serde::Deserializer<'de>>(
     })
 }
 
+/// 可在窗口间恢复的助手会话。
 #[derive(Serialize, Deserialize, Default)]
 pub struct Session {
+    /// 会话唯一标识。
     pub id: Uuid,
+    /// 会话列表显示名称。
     pub title: String,
+    /// 最后变更时间戳。
     pub updated: i64,
+    /// 是否优先展示。
     pub pinned: bool,
+    /// 关联的邮件引用集合。
     #[serde(default, alias = "mail", deserialize_with = "read_links")]
     pub mails: Vec<MailRef>,
+    /// 当前上下文可见的起始轮次。
     #[serde(default)]
     context_start: usize,
+    /// 按需读取的对话记录。
     #[serde(skip)]
     pub turns: Option<Vec<Turn>>,
+    /// 是否尚有请求等待完成。
     #[serde(skip)]
     pub pending: bool,
+    /// 未提交的输入文字。
     #[serde(skip)]
     pub draft: String,
 }
 
 impl Session {
+    /// 创建独立的空会话。
     pub fn new(mail: Option<&Mail>) -> Self {
         Self::with_mails(mail.map(mail_ref).into_iter().collect())
     }
+    /// 创建带指定邮件上下文的新会话。
     pub fn with_mails(mails: Vec<MailRef>) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -57,6 +75,7 @@ impl Session {
             ..Self::default()
         }
     }
+    /// 根据已有内容提供会话标题。
     pub fn title(&self) -> &str {
         if self.title.is_empty() {
             "新会话"
@@ -64,6 +83,7 @@ impl Session {
             &self.title
         }
     }
+    /// 判断当前会话是否关联目标邮件。
     pub fn linked(&self, m: &Mail) -> bool {
         self.mails
             .iter()
@@ -83,6 +103,7 @@ impl Session {
         self.set_mails(merged)?;
         Ok(true)
     }
+    /// 更新邮件集合并划定上下文边界。
     pub fn set_mails(&mut self, mails: Vec<MailRef>) -> Result<()> {
         anyhow::ensure!(!self.pending && self.turns.is_some(), "请等待本次请求结束");
         anyhow::ensure!(
@@ -97,17 +118,21 @@ impl Session {
         }
         Ok(())
     }
+    /// 只返回可复用的历史对话。
     pub fn context_turns(&self) -> &[Turn] {
         self.turns().get(self.context_start..).unwrap_or_default()
     }
+    /// 检查回复是否属于当前会话目标。
     pub fn can_reply_to(&self, index: usize) -> bool {
         self.mails.len() == 1
             && index >= self.context_start
             && self.turns().get(index).is_some_and(|t| t.used_mail)
     }
+    /// 读取已载入的历史轮次。
     pub fn turns(&self) -> &[Turn] {
         self.turns.as_deref().unwrap_or_default()
     }
+    /// 将会话标记为等待本轮结果。
     pub fn begin(&mut self, turn: Turn, title: &str) {
         if self.title.is_empty() {
             self.title = title
@@ -122,6 +147,7 @@ impl Session {
         self.pending = true;
         self.turns.as_mut().expect("loaded session").push(turn);
     }
+    /// 结束当前请求并保留对话记录。
     pub fn finish(&mut self, result: Result<String>) {
         self.pending = false;
         if let Some(t) = self.turns.as_mut().and_then(|items| items.last_mut()) {
@@ -134,6 +160,7 @@ impl Session {
 }
 
 impl Store {
+    /// 查询会话列表及排序信息。
     pub fn sessions(&self) -> oneshot::Receiver<Result<Vec<Session>>> {
         self.run(|db| {
             let mut statement = db.prepare("SELECT metadata FROM ai_chats")?;
@@ -142,6 +169,7 @@ impl Store {
         })
     }
 
+    /// 按会话编号加载历史内容。
     pub fn turns(&self, id: Uuid) -> oneshot::Receiver<Result<Vec<Turn>>> {
         self.run(move |db| {
             let mut statement =
@@ -198,6 +226,7 @@ impl Store {
         })
     }
 
+    /// 删除指定会话及其记录。
     pub fn delete_sessions(&self, id: Option<Uuid>) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
             let tx = db.transaction()?;
@@ -219,6 +248,7 @@ mod tests {
     use super::*;
     use owl_core::model::Account;
 
+    /// 构造用于持久化验证的测试提问。
     fn question(ask: &str) -> Turn {
         Turn {
             ask: ask.into(),
@@ -228,6 +258,7 @@ mod tests {
         }
     }
 
+    /// 追加记录须原子提交并保留未发送文字。
     #[test]
     fn append_is_atomic_and_preserves_the_open_draft() -> Result<()> {
         let keys: Vec<_> = (0..owl_ai::MAX_CHAT_MAILS)
@@ -251,6 +282,7 @@ mod tests {
         Ok(())
     }
 
+    /// 恢复历史单信引用与变化后的上下文。
     #[test]
     fn old_links_and_changed_context_survive_reload() -> Result<()> {
         let (db, _, mails) = crate::fixture_store(Path::new(":memory:"))?;
@@ -297,6 +329,7 @@ mod tests {
         Ok(())
     }
 
+    /// 会话跨重启保存且与邮件清理解耦。
     #[test]
     fn conversations_persist_separately_across_restart_and_cleanup() -> Result<()> {
         let root = tempfile::tempdir()?;

@@ -1,13 +1,16 @@
 //! 只将明确支持的属性转成有界数值或枚举。任何 CSS 都不会交给浏览器。
+//! @author Andersen
 use html5ever::tokenizer::Tag;
 use owl_core::model::reading::{Align, Family, Font, Placement, Style, Width};
 
+/// 提取指定名称的元素属性。
 pub(super) fn attr<'a>(tag: &'a Tag, key: &str) -> Option<&'a str> {
     tag.attrs
         .iter()
         .find(|a| a.name.local.as_ref() == key)
         .map(|a| a.value.trim())
 }
+/// 解析支持的颜色表示。
 fn color(value: &str) -> Option<u32> {
     if let Some(hex) = value
         .strip_prefix('#')
@@ -47,6 +50,7 @@ fn color(value: &str) -> Option<u32> {
     })
 }
 
+/// 将受限长度转换为布局值。
 fn length(s: &str, em: u8) -> Option<u16> {
     let (n, factor) = if let Some(n) = s.strip_suffix("pt") {
         (n, 4. / 3.)
@@ -60,6 +64,7 @@ fn length(s: &str, em: u8) -> Option<u16> {
     let n = n.parse::<f32>().ok()? * factor;
     (n.is_finite() && n >= 0.).then(|| n.round() as u16)
 }
+/// 区分固定宽度与百分比。
 fn width(s: &str, em: u8) -> Option<Width> {
     if let Some(n) = s.strip_suffix('%') {
         let n = n.parse::<f32>().ok()?;
@@ -70,6 +75,7 @@ fn width(s: &str, em: u8) -> Option<Width> {
     }
 }
 
+/// 将网页字体归入可用字体类别。
 fn family(s: &str) -> Option<Family> {
     s.split(',').find_map(|part| {
         Some(match part.trim().trim_matches(['\'', '"']) {
@@ -86,15 +92,22 @@ fn family(s: &str) -> Option<Family> {
     })
 }
 
+/// 从父元素继承的显示上下文。
 #[derive(Default)]
 pub(super) struct Format {
+    /// 行内文字的字形设置。
     pub font: Font,
+    /// 当前元素的块级布局规则。
     pub style: Style,
+    /// 是否隐藏整段内容。
     pub hidden: bool,
+    /// 是否保留原始空白。
     pub pre: bool,
+    /// 元素声明的高度。
     pub height: Option<u16>,
 }
 impl Format {
+    /// 按继承规则创建子级样式。
     pub fn child<'a>(parent: &Self, tag: &'a Tag, rules: impl Iterator<Item = &'a str>) -> Self {
         let name = tag.name.as_ref();
         let mut f = Self {
@@ -242,6 +255,7 @@ impl Format {
         }
         f
     }
+    /// 将允许的样式声明合并到当前层。
     fn apply(&mut self, key: &str, v: &str) {
         let len = |v: &str| length(v, self.font.size);
         let spacing = |v: &str| len(v).map(|n| n.min(40) as u8);

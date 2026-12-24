@@ -1,3 +1,5 @@
+//! 展示运行事件、失败原因及对应排查建议。
+//! @author Andersen
 use super::*;
 use crate::{
     store::diagnostics::{Level, Module},
@@ -5,6 +7,7 @@ use crate::{
 };
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 
+/// 按诊断级别选择提示颜色。
 fn color(level: Level) -> u32 {
     match level {
         Level::Error => 0xff9385,
@@ -12,6 +15,7 @@ fn color(level: Level) -> u32 {
         Level::Info => 0x81bdfa,
     }
 }
+/// 构造活动记录的筛选条件。
 fn filter(
     id: &'static str,
     label: &'static str,
@@ -44,6 +48,7 @@ fn filter(
         })
 }
 impl Owl {
+    /// 展示本机事件和处理建议。
     pub(super) fn runtime_log_view(&self, p: &LogPanel, cx: &Context<Self>) -> Div {
         use Activity::*;
         let mut tabs = section_tabs();
@@ -274,6 +279,7 @@ impl Owl {
                 ))
             })
     }
+    /// 提供按模块及时间范围查询的运行日志。
     fn system_logs(&self, p: &LogPanel, cx: &Context<Self>) -> Div {
         let rows = p.filtered(cx);
         let n = rows.len();

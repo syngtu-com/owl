@@ -1,4 +1,5 @@
 //! 所有统计、清理与迁移串行执行。目录指针留在原始应用目录。
+//! @author Andersen
 use super::{Connection, Context, Mail, Profiles, Result, Store, oneshot, read};
 use anyhow::ensure;
 use std::{
@@ -14,8 +15,11 @@ mod usage;
 pub use maintenance::{Category, Policy};
 pub use usage::Usage;
 
+/// 初始目录中的位置指针文件。
 const CONFIG: &str = "storage.json";
+/// 主邮件数据库文件名。
 const DB: &str = "mail.sqlite";
+/// 迁移时一起检查的数据库和事务文件。
 const DB_FILES: [&str; 4] = [
     DB,
     "mail.sqlite-wal",
@@ -26,13 +30,19 @@ const DB_FILES: [&str; 4] = [
 // 本机草稿和发件使用 UUID 或 local- 前缀。
 const CACHE: &str = "messages.id GLOB 'imap-*' OR messages.id GLOB 'sent-*'";
 
+/// 活动目录与实例锁的生命周期。
 pub(super) struct Location {
+    /// 初次启动找到的配置目录。
     root: PathBuf,
+    /// 当前邮件数据库实际目录。
     pub(super) home: PathBuf,
+    /// 保持初始目录独占的文件句柄。
     _instance: File,
+    /// 自定义目录另行获取的互斥锁。
     target_lock: Option<File>,
 }
 
+/// 以非阻塞方式阻止同一目录重复打开。
 fn lock(dir: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .create(true)
@@ -46,6 +56,7 @@ fn lock(dir: &Path) -> Result<File> {
 }
 
 impl Location {
+    /// 恢复自定义路径，设备缺失时拒绝新建空库。
     pub(super) fn open(root: &Path) -> Result<Self> {
         fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
@@ -74,29 +85,46 @@ impl Location {
     }
 }
 
+/// 用户明确选择的数据整理范围。
 pub enum Cleanup {
+    /// 回收无引用资源和空闲页。
     Compact,
+    /// 移除可重新下载的缓存。
     Cache,
+    /// 仅清理指定邮箱的服务器缓存。
     Mailbox(String),
 
+    /// 清空本机邮件与相关记录。
     All,
 }
 
+/// 单个邮箱占用的分类汇总。
 #[derive(Default)]
 pub struct MailboxUsage {
+    /// 邮箱地址与主机组成的关联键。
     pub key: String,
+    /// 当前邮件总数。
     pub messages: u64,
+    /// 邮件记录的字节数。
     pub message_bytes: u64,
+    /// 可重新下载的缓存条数。
     pub cached: u64,
+    /// 关联附件数。
     pub attachments: u64,
+    /// 附件内容字节数。
     pub attachment_bytes: u64,
+    /// 已缓存图片数。
     pub images: u64,
+    /// 图片缓存字节数。
     pub image_bytes: u64,
+    /// 分析与报告占用字节数。
     pub result_bytes: u64,
+    /// 已保存的结果数量。
     pub results: u64,
 }
 
 impl MailboxUsage {
+    /// 拆分展示用的邮箱地址与主机。
     pub fn address(&self) -> (&str, &str) {
         match self.key.rsplit_once('|') {
             Some(("", "")) => ("历史本地邮件", ""),
@@ -180,11 +208,15 @@ fn mailbox_usage(db: &Connection) -> Result<Vec<MailboxUsage>> {
     Ok(list)
 }
 
+/// 存储操作完成后的刷新内容。
 pub struct ChangeResult {
+    /// 仍需展示的本地邮件。
     pub mails: Vec<Mail>,
+    /// 本次整理结果的提示。
     pub message: String,
 }
 
+/// 按清理范围更新数据库并重读剩余邮件。
 fn clean(db: &mut Connection, mode: Cleanup, profiles: &Profiles) -> Result<ChangeResult> {
     let tx = db.transaction()?;
 
@@ -251,11 +283,13 @@ fn clean(db: &mut Connection, mode: Cleanup, profiles: &Profiles) -> Result<Chan
 }
 
 impl Store {
+    /// 获取与当前数据库一致的容量快照。
     pub fn usage(&self) -> oneshot::Receiver<Result<Usage>> {
         self.with_journal(|db, loc, journal| {
             usage::measure(db, loc.as_ref().context("未配置存储位置")?, journal)
         })
     }
+    /// 将用户确认的清理提交给串行队列。
     pub fn clean(
         &self,
         mode: Cleanup,
@@ -263,6 +297,7 @@ impl Store {
     ) -> oneshot::Receiver<Result<ChangeResult>> {
         self.run(move |db| clean(db, mode, &profiles))
     }
+    /// 由数据库工作线程迁移活动文件。
     pub fn relocate(
         &self,
         dir: PathBuf,
@@ -289,6 +324,7 @@ mod tests {
     use owl_core::model::{Account, File as Attachment, Folder};
     use tempfile::tempdir;
 
+    /// 按原初始目录重开测试数据库。
     pub(super) fn reopen(root: &Path) -> Result<(Store, Profiles, Vec<Mail>)> {
         // 等上一实例的工作线程关闭 SQLite 连接并释放目录锁。
         for _ in 0..100 {
@@ -301,6 +337,7 @@ mod tests {
         Store::open_managed(root)
     }
 
+    /// 带活动事务日志迁移后可重开并恢复默认位置。
     #[test]
     fn migrate_live_wal_and_reopen_then_restore_default() -> Result<()> {
         let tmp = tempdir()?;
@@ -347,6 +384,7 @@ mod tests {
         Ok(())
     }
 
+    /// 目标冲突、设备缺失和指针失败时保护原库。
     #[test]
     fn migration_collision_missing_device_and_pointer_failure_are_safe() -> Result<()> {
         let tmp = tempdir()?;
@@ -406,6 +444,7 @@ mod tests {
         Ok(())
     }
 
+    /// 分账号清理保留其他编号、草稿和共享文件。
     #[test]
     fn per_mailbox_cache_keeps_other_uids_drafts_and_shared_files() -> Result<()> {
         let tmp = tempdir()?;
@@ -494,6 +533,7 @@ mod tests {
         Ok(())
     }
 
+    /// 旧缓存仍按原始收信主机隔离。
     #[test]
     fn historical_cache_is_scoped_to_its_original_server() -> Result<()> {
         let tmp = tempdir()?;
@@ -526,6 +566,7 @@ mod tests {
         Ok(())
     }
 
+    /// 清除缓存时保留草稿共用的附件与凭据。
     #[test]
     fn cache_cleanup_preserves_shared_draft_files_and_credentials() -> Result<()> {
         let tmp = tempdir()?;

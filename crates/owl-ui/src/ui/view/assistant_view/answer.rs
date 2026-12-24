@@ -1,8 +1,10 @@
 //! 只处理助手展示副本。复制、放入草稿和后续对话仍取模型原文。
+//! @author Andersen
 use super::*;
 use gpui_kit::base::text::TextView;
 use markdown::mdast::Node;
 
+/// 用可读的替代文字表示未加载图片。
 fn placeholder(alt: &str) -> String {
     // 替代文本可以含 Markdown 标记，只作为普通文字展示。
     let mut text = String::from("【外部图片未嵌入：");
@@ -16,6 +18,7 @@ fn placeholder(alt: &str) -> String {
     text
 }
 
+/// 为回答准备受限的格式化文本。
 pub(in crate::ui) fn prepare(source: &str) -> Option<SharedString> {
     let mut normalized = String::new();
     let input =
@@ -87,6 +90,7 @@ pub(in crate::ui) fn prepare(source: &str) -> Option<SharedString> {
     })?
 }
 
+/// 将处理后的回答绘制为可读内容。
 pub(in crate::ui) fn view(
     id: uuid::Uuid,
     index: usize,
@@ -147,6 +151,7 @@ pub(in crate::ui) fn view(
 mod tests {
     use super::prepare;
 
+    /// 历史摘要保留代码和标记结构。
     #[test]
     fn legacy_summary_preserves_code_and_structured_markdown() {
         assert_eq!(
@@ -162,6 +167,7 @@ mod tests {
         assert_eq!(prepare(markdown).unwrap().as_ref(), markdown);
     }
 
+    /// 长地址保留真实目标，命名链接保留标签。
     #[test]
     fn long_web_urls_keep_the_destination_and_named_links_keep_their_label() {
         let url = format!("https://example.org/{}", "long".repeat(24));
@@ -170,6 +176,7 @@ mod tests {
         let named = format!("[操作说明]({url})");
         assert_eq!(prepare(&named).unwrap().as_ref(), named);
     }
+    /// 图片不自动加载且输入上限生效。
     #[test]
     fn images_stay_inert_and_input_limits_still_apply() {
         let source = "中文 ![图](https://example.org/x) ![附件][id]\n\n[id]: file:///tmp/x";

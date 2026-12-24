@@ -1,9 +1,12 @@
+//! 在同一存储任务中维护待办与来源邮件的分析标记。
+//! @author Andersen
 use super::*;
 #[cfg(test)]
 use owl_tasks::{Analysis, Todo};
 pub use owl_tasks::{Change, PlannerData};
 
 impl Store {
+    /// 恢复任务列表及邮件标签。
     pub fn planner(&self) -> oneshot::Receiver<Result<PlannerData>> {
         self.run(|db| {
             let mut data = PlannerData::default();
@@ -22,9 +25,11 @@ impl Store {
             Ok(data)
         })
     }
+    /// 持久化用户确认的任务变化。
     pub fn save_todos(&self, change: Change) -> oneshot::Receiver<Result<()>> {
         self.save_analysis(change, None)
     }
+    /// 同一事务保存分析标记与候选待办。
     pub fn save_analysis(
         &self,
         change: Change,
@@ -61,6 +66,7 @@ impl Store {
 mod tests {
     use super::*;
     use owl_tasks::Quadrant;
+    /// 任务与来源标签应一同提交并可跨重启恢复。
     #[test]
     fn task_and_label_commit_together_and_survive_restart() -> Result<()> {
         let dir = tempfile::tempdir()?;

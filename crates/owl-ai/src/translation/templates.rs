@@ -1,5 +1,6 @@
 //! Exact, reviewed translations only. Never carry model output, identifiers,
 //! URLs or arbitrary text between messages, senders or accounts.
+//! @author Andersen
 use super::{Language, structure};
 
 // Navigation labels are ambiguous in prose. Require the verified link role.
@@ -22,6 +23,7 @@ const LABELS: &[(&str, &str)] = &[
     ("管理订阅", "Manage Subscriptions"),
     ("设置订阅", "Subscription Settings"),
 ];
+/// 可复用的固定通知模板。
 const NOTICES: &[(&str, &str)] = &[
     (
         "本邮件为系统邮件，请勿回复。",
@@ -37,6 +39,7 @@ const NOTICES: &[(&str, &str)] = &[
     ),
 ];
 
+/// 按语言和原文匹配本地译法。
 pub(super) fn lookup(source: &str, key: &[u8; 32], target: Language) -> Option<String> {
     let link = *key == structure::block_key(source, true);
     let table = if link { LABELS } else { NOTICES };

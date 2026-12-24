@@ -1,15 +1,24 @@
+//! 维护翻译文体和用户自定义的本地术语表。
+//! @author Andersen
 use super::*;
 
+/// 用户指定的翻译语气。
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum TranslationStyle {
+    /// 跟随邮件语境。
     #[default]
     Auto,
+    /// 适合商务往来。
     Business,
+    /// 保留技术表述。
     Technical,
+    /// 偏向自然措辞。
     Natural,
 }
 impl TranslationStyle {
+    /// 设置中可选的全部风格。
     pub const ALL: [Self; 4] = [Self::Auto, Self::Business, Self::Technical, Self::Natural];
+    /// 向用户展示的风格名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "自动识别",
@@ -24,19 +33,24 @@ impl TranslationStyle {
 #[derive(Default, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranslationPreferences {
+    /// 当前使用的语言风格。
     pub style: TranslationStyle,
+    /// 个人术语映射。
     pub terms: String,
 }
 impl TranslationPreferences {
+    /// 是否沿用内置翻译偏好。
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
+    /// 拆分用户提供的术语对应项。
     fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
         self.terms
             .split([';', '；'])
             .filter_map(|s| s.split_once('='))
             .map(|(a, b)| (a.trim(), b.trim()))
     }
+    /// 校验可保存的偏好内容。
     pub fn validated(self) -> Result<Self> {
         if self.terms.trim().is_empty() {
             return Ok(Self {
@@ -82,6 +96,7 @@ impl TranslationPreferences {
             style: self.style,
         })
     }
+    /// 查找可完全在本地替换的词条。
     pub(super) fn lookup(&self, source: &str, target: &str) -> Option<String> {
         self.pairs().find_map(|(zh, en)| match target {
             "en" if source.trim() == zh => Some(en.to_owned()),
@@ -90,6 +105,7 @@ impl TranslationPreferences {
         })
     }
 }
+/// 个人词典只允许精确匹配。
 #[test]
 fn exact_local_dictionary_only() {
     let prefs = TranslationPreferences {

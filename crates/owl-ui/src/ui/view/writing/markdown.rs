@@ -1,6 +1,9 @@
+//! 提供源码编辑模式选择与常用语法工具。
+//! @author Andersen
 use super::*;
 
 impl Owl {
+    /// 提供富文本与标记源码的切换入口。
     pub(in crate::ui::view) fn writer_modes(&self, r: &Rich, cx: &Context<Self>) -> Div {
         let preview = r.preview.is_some();
         let mut modes = h_flex()
@@ -58,6 +61,7 @@ impl Owl {
         modes
     }
 
+    /// 为源码选择区提供常用语法工具。
     pub(super) fn markdown_tools(&self, r: &Rich, frozen: bool, cx: &Context<Self>) -> Div {
         let mut tools = h_flex().flex_wrap().gap(px(2.));
         let blocked =

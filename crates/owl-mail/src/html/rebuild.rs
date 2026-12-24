@@ -1,4 +1,5 @@
 //! 只重排已清洗的静态文档。这里没有网络、权限或原信 URL 解析入口。
+//! @author Andersen
 use super::{css, reading::Builder, style::attr};
 use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, EndTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
@@ -7,14 +8,21 @@ use html5ever::tokenizer::{
 use owl_core::model::reading::{Body, LAYOUT_VERSION, Node, WebDocument};
 use std::sync::{Arc, Weak};
 
+/// 根据缓存标记重新构造原生布局。
 struct Replay<'a> {
+    /// 只读的历史文档输入。
     doc: &'a WebDocument,
+    /// 当前宽度下的排版构造器。
     builder: Builder,
+    /// 下一个需恢复的图片索引。
     image: usize,
+    /// 是否已经无法安全对应旧内容。
     invalid: bool,
 }
 impl TokenSink for Replay<'_> {
+    /// 向分词器传递重排状态。
     type Handle = ();
+    /// 重放标签、文字和本地图片槽位。
     fn process_token(&mut self, t: Token, _: u64) -> TokenSinkResult<()> {
         match t {
             CharacterTokens(s) => self.builder.text(&s, false),
@@ -44,9 +52,12 @@ impl TokenSink for Replay<'_> {
 
 // 将旧树按阅读顺序展开。允许分组、行及字体边界变化，但保留全部文字、图片位置和锚点。
 enum Leaf<'a> {
+    /// 待匹配的行内文本。
     Run(&'a owl_core::model::reading::Run),
+    /// 需要保留的非文字节点。
     Object(&'a Node),
 }
+/// 按阅读顺序收集叶节点。
 fn leaves<'a>(nodes: &'a [Node], out: &mut std::collections::VecDeque<Leaf<'a>>) {
     for n in nodes {
         match n {
@@ -58,12 +69,16 @@ fn leaves<'a>(nodes: &'a [Node], out: &mut std::collections::VecDeque<Leaf<'a>>)
         }
     }
 }
+/// 追踪新旧布局匹配进度。
 #[derive(Default)]
 struct Cursor<'a> {
+    /// 尚未消费的原始节点。
     old: std::collections::VecDeque<Leaf<'a>>,
+    /// 当前原文片段内的偏移。
     offset: usize,
 }
 impl Cursor<'_> {
+    /// 把原始链接和资源重新绑定到新布局。
     fn reconnect(&mut self, nodes: &mut [Node]) -> Option<()> {
         for n in nodes {
             match n {
@@ -135,6 +150,7 @@ impl Cursor<'_> {
         Some(())
     }
 }
+/// 重排失败时允许调用方保留原文。
 fn rebuild(doc: &WebDocument, previous: &Body, width: Option<u16>) -> Option<Body> {
     let Body::Html(nodes) = previous else {
         return None;
@@ -174,13 +190,19 @@ fn rebuild(doc: &WebDocument, previous: &Body, width: Option<u16>) -> Option<Bod
 /// 只保留当前邮件和当前宽度区间的排版，不在每个绘制帧内解析。
 #[derive(Default)]
 pub struct LayoutCache {
+    /// 用于重排的受限标记。
     doc: Weak<WebDocument>,
+    /// 作为回退的基础排版。
     base: Weak<Body>,
+    /// 可能改变布局的宽度断点。
     points: Vec<u16>,
+    /// 当前宽度所在区间。
     bucket: Option<usize>,
+    /// 对应区间复用的布局。
     variant: Option<Arc<Body>>,
 }
 impl LayoutCache {
+    /// 补齐可安全恢复的历史排列信息。
     pub fn upgrade(
         &mut self,
         doc: &Arc<WebDocument>,
@@ -209,6 +231,7 @@ impl LayoutCache {
         self.base = Arc::downgrade(&updated);
         Some(updated)
     }
+    /// 仅跨越断点后重新排版。
     pub fn responsive(&mut self, body: &Body, width: u16) -> Option<Arc<Body>> {
         if self.points.is_empty() || !std::ptr::eq(self.base.as_ptr(), body) {
             return None;
@@ -229,23 +252,28 @@ mod tests {
         Mail,
         reading::{Align, Placement, Run, Style, Width},
     };
+    /// 准备含测试标记的邮件。
     fn mail(body: &str) -> Mail {
         crate::decode(format!("Content-Type: text/html; charset=utf-8\r\n\r\n{body}").as_bytes())
             .unwrap()
     }
+    /// 取出测试节点的样式和子项。
     fn children(node: &Node) -> (&Style, &[Node]) {
         let Node::Group(_, s, c) = node else { panic!() };
         (s, c)
     }
+    /// 校验并提取行内文字片段。
     fn lines(node: &Node) -> &[Run] {
         let Node::Line(r) = node else { panic!() };
         r
     }
+    /// 取出网页正文的顶层节点。
     fn root(body: &Body) -> &[Node] {
         let Body::Html(v) = body else { panic!() };
         v
     }
 
+    /// 验证相邻分支的选择器隔离与字体继承。
     #[test]
     fn cascade_scopes_selectors_across_cousins_and_inherits_font() {
         let m = mail(
@@ -269,6 +297,7 @@ mod tests {
         );
         assert_eq!(lines(&children(&ns[1]).1[0])[0].font.size, 15);
     }
+    /// 升级旧表格缓存时保留嵌套行。
     #[test]
     fn upgrades_previous_table_cache_without_replacing_nested_rows() {
         let m = mail(
@@ -289,6 +318,7 @@ mod tests {
         assert_eq!(children(&children(&cells[1]).1[0]).1.len(), 1);
     }
 
+    /// 验证弹性子项各自的边框和对齐。
     #[test]
     fn flex_children_keep_their_own_box_and_alignment() {
         let m = mail(
@@ -307,6 +337,7 @@ mod tests {
         assert!(matches!(l.max_width, Some(Width::Percent(70))));
         assert!(lines(&v[0])[0].font.bold);
     }
+    /// 重排时保留链接、图片编号与空白。
     #[test]
     fn migration_preserves_anchor_indices_images_and_whitespace() {
         let m = mail(
@@ -336,6 +367,7 @@ mod tests {
                 .is_none()
         );
     }
+    /// 验证同一断点区间内复用布局。
     #[test]
     fn responsive_changes_only_when_crossing_breakpoint() {
         let m = mail(

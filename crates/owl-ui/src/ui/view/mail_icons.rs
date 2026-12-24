@@ -1,6 +1,8 @@
 //! 统一渲染邮箱标识。只有「其他邮箱」可以替换图案和颜色。
+//! @author Andersen
 use super::*;
 use model::{MailGlyph as Glyph, MailIcon, MailTone as Tone};
+/// 自定义邮箱可用的图形集合。
 const GLYPHS: [(Glyph, &str); 10] = [
     (Glyph::Initial, "首字母"),
     (Glyph::Mail, "信封"),
@@ -13,6 +15,7 @@ const GLYPHS: [(Glyph, &str); 10] = [
     (Glyph::Code, "开发"),
     (Glyph::Globe, "国际"),
 ];
+/// 自定义标记的配色选项。
 const TONES: [(Tone, &str); 10] = [
     (Tone::Gray, "石墨灰"),
     (Tone::Blue, "蓝色"),
@@ -25,6 +28,7 @@ const TONES: [(Tone, &str); 10] = [
     (Tone::Teal, "青绿"),
     (Tone::Cyan, "湖蓝"),
 ];
+/// 将图标色系换算为具体颜色。
 fn color(t: Tone) -> u32 {
     match t {
         Tone::Gray => 0x60636b,
@@ -39,6 +43,7 @@ fn color(t: Tone) -> u32 {
         Tone::Cyan => 0x2087a8,
     }
 }
+/// 按账号用途匹配界面符号。
 fn glyph(g: Glyph, address: &str, size: f32, ink: u32) -> Div {
     let cell = h_flex().justify_center().size(px(size)).flex_shrink_0();
     let symbol = match g {
@@ -64,12 +69,16 @@ fn glyph(g: Glyph, address: &str, size: f32, ink: u32) -> Div {
     };
     cell.child(icon(symbol, size).text_color(rgb(ink)))
 }
+/// 邮箱头像的显示来源。
 #[derive(Clone, Copy)]
 pub(super) enum Badge {
+    /// 服务商提供的品牌图标。
     Brand(model::MailProvider),
+    /// 用户指定的图形和颜色。
     Custom(MailIcon),
 }
 impl Badge {
+    /// 根据标记类型绘制邮箱头像。
     pub(super) fn render(self, address: &str, size: f32) -> Div {
         let style = match self {
             Self::Custom(style) => style,
@@ -104,6 +113,7 @@ impl Badge {
     }
 }
 impl Owl {
+    /// 选择当前账号应使用的头像。
     pub(super) fn badge(&self, a: &Account) -> Badge {
         let p = self.profiles.provider(a);
         if p == model::CUSTOM {
@@ -112,6 +122,7 @@ impl Owl {
             Badge::Brand(p)
         }
     }
+    /// 提供自定义图形与颜色的选择区域。
     pub(super) fn icon_picker(&self, f: &Login, cx: &Context<Self>) -> Div {
         let address = f.email.read(cx).value();
         let style = f.custom_icon;

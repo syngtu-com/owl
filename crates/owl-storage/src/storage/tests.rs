@@ -1,8 +1,11 @@
+//! 核验文件迁移、回滚与分类清理的边界。
+//! @author Andersen
 use super::*;
 use crate::diagnostics::Event;
 use owl_core::model::{Account, File as Attachment};
 use tempfile::tempdir;
 
+/// 核对当前分类统计与文件大小。
 fn verify_usage(u: &Usage) -> Result<()> {
     let mut disk = 0;
     for (home, files) in [(&u.home, DB_FILES), (&u.log_home, migration::LOG_FILES)] {
@@ -31,6 +34,7 @@ fn verify_usage(u: &Usage) -> Result<()> {
     Ok(())
 }
 
+/// 分类清理相互隔离且统计与实际占用一致。
 #[test]
 fn totals_match_real_files_and_manual_clear_does_not_cross_categories() -> Result<()> {
     let tmp = tempdir()?;
@@ -106,6 +110,7 @@ fn totals_match_real_files_and_manual_clear_does_not_cross_categories() -> Resul
     Ok(())
 }
 
+/// 自动维护需显式启用且跨重启保持限制。
 #[test]
 fn automatic_policy_is_opt_in_bounded_and_survives_restart() -> Result<()> {
     let tmp = tempdir()?;
@@ -179,6 +184,7 @@ fn automatic_policy_is_opt_in_bounded_and_survives_restart() -> Result<()> {
     Ok(())
 }
 
+/// 旧分离日志迁移拒绝冲突且支持恢复默认目录。
 #[test]
 fn legacy_split_log_migration_rejects_conflicts_and_restores_default() -> Result<()> {
     let tmp = tempdir()?;
@@ -224,6 +230,7 @@ fn legacy_split_log_migration_rejects_conflicts_and_restores_default() -> Result
     Ok(())
 }
 
+/// 指针写入失败回滚两份快照并保持旧日志可用。
 #[test]
 fn pointer_failure_rolls_back_both_snapshots_and_keeps_active_log() -> Result<()> {
     let tmp = tempdir()?;
@@ -244,6 +251,7 @@ fn pointer_failure_rolls_back_both_snapshots_and_keeps_active_log() -> Result<()
     }
     Ok(())
 }
+/// 未完成进度可重开并由新结果原子替换。
 #[test]
 fn pending_progress_survives_reopen_and_is_replaced_atomically() -> Result<()> {
     use crate::{

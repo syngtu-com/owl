@@ -1,4 +1,5 @@
 //! 安全信号和原生排版使用同一次分词。同步时不保存原始 HTML 和资源地址。
+//! @author Andersen
 mod css;
 mod reading;
 mod rebuild;
@@ -17,21 +18,30 @@ use owl_core::safety::{
     content::{self, Item, Kind, Link},
 };
 
+/// 一次解析中同步收集风险和布局。
 #[derive(Default)]
 struct Collector {
+    /// 检测出的安全信号。
     facts: Findings,
+    /// 静态排版构造器。
     builder: reading::Builder,
+    /// 受限标记文档的生成状态。
     web: web::Builder,
+    /// 已识别的信内资源。
     embedded: std::collections::HashMap<String, usize>,
+    /// 记录图片及链接的访问来源。
     sources: Sources,
+    /// 正在收集文字的链接。
     anchor: Option<(String, String)>,
 }
 impl Collector {
+    /// 收尾当前标签并完成风险核对。
     fn close(&mut self) {
         if let Some((host, label)) = self.anchor.take() {
             self.facts.anchor(&host, &label);
         }
     }
+    /// 登记图片来源与排版位置。
     fn image(&mut self, value: &str, hidden: bool, tag: &Tag) {
         let s = value.trim();
         if !hidden
@@ -84,7 +94,9 @@ impl Collector {
     }
 }
 impl TokenSink for Collector {
+    /// 连接分词器与收集器的句柄。
     type Handle = ();
+    /// 按标记类别分派解析事件。
     fn process_token(&mut self, token: Token, _: u64) -> TokenSinkResult<()> {
         match token {
             CharacterTokens(text) => {
@@ -180,13 +192,16 @@ impl TokenSink for Collector {
     }
 }
 
+/// 提取不依赖界面显示的风险信号。
 #[cfg(test)]
 fn signals(msg: &Message<'_>) -> Option<Findings> {
     parse(msg, &super::attachment_parts(msg)).0
 }
+/// 汇总原信中的受控资源。
 pub(super) fn sources(msg: &Message<'_>) -> Sources {
     parse(msg, &super::attachment_parts(msg)).1
 }
+/// 解析并生成可阅读的正文。
 pub(super) fn parse(msg: &Message<'_>, parts: &[(usize, bool)]) -> (Option<Findings>, Sources) {
     let mut sink = Collector::default();
     for (index, (part, _)) in parts.iter().copied().enumerate() {
@@ -253,6 +268,7 @@ mod tests {
     use super::*;
     use crate::decode;
 
+    /// 多部分邮件保留隐藏风险信号但不暴露网址。
     #[test]
     fn mime_alternative_keeps_hidden_indicators_without_urls() {
         let msg=decode(b"Content-Type: multipart/alternative; boundary=owl\r\n\r\n--owl\r\nContent-Type: text/plain\r\n\r\nHello\r\n--owl\r\nContent-Type: text/html\r\n\r\n<A HREF='https://other.example/abc'><b>https://trusted.example</b></A><img src='//images.example/pixel'><a href='https://download.example/a&#46;EXE?x=1'>get</a>\r\n--owl--\r\n").unwrap();
@@ -264,6 +280,7 @@ mod tests {
                 && f.risks.contains(&Risk::Download)
         );
     }
+    /// 普通远程图片仅触发提示。
     #[test]
     fn ordinary_remote_image_is_an_advisory_only() {
         let m =
@@ -273,6 +290,7 @@ mod tests {
         assert!(f.remote_images && !f.blocked());
     }
 
+    /// 内嵌图片与一致的主机不应误报。
     #[test]
     fn inline_images_and_matching_hosts_are_not_remote_alerts() {
         let m=decode(b"Content-Type: text/html\r\n\r\n<img src='cid:one'><a href='https://example.com/a'>https://example.com</a>").unwrap();
@@ -280,6 +298,7 @@ mod tests {
     }
 }
 
+/// 追踪像素不得复用普通图片授权。
 #[test]
 fn pixels_never_share_authorization_with_ordinary_images() {
     let raw=b"Content-Type: text/html\r\n\r\n<img src='https://i.example/a'><img src='https://i.example/b?uid=123' width='1' height='1'><img src='https://i.example/beacon.gif'><img src='https://i.example/a' style='display:none'><a href='https://a.example/login'>b.example</a>";
@@ -296,6 +315,7 @@ fn pixels_never_share_authorization_with_ordinary_images() {
     assert_eq!(src.links.len(), 1);
 }
 
+/// 原生布局按主机稳定编号并使用可读文字。
 #[test]
 fn inline_layout_uses_reading_text_and_stable_per_host_indices() {
     let raw = "Content-Type: text/html; charset=utf-8\r\n\r\n<head><style>ignore</style></head><img src='https://a.example/1'>正文<img src='https://b.example/1'><img src='https://a.example/2'>尾声<img src='https://a.example/1'><img src='https://a.example/3'><img src='https://a.example/3' width='1' height='1'>";
@@ -327,11 +347,13 @@ mod reading_tests {
         safety::{Risk, content::Kind},
     };
 
+    /// 构造仅含网页正文的测试邮件。
     fn html(content: &str) -> Mail {
         decode(format!("Content-Type: text/html; charset=UTF-8\r\n\r\n{content}").as_bytes())
             .unwrap()
     }
 
+    /// 响应式内容的每个资源都需通过访问检查。
     #[test]
     fn web_keeps_responsive_layout_but_gates_every_resource() {
         let mail = html(
@@ -370,6 +392,7 @@ mod reading_tests {
         assert!(bad.materialize(|_, _| None).is_none());
     }
 
+    /// 静态布局保留表格文字并排除主动内容。
     #[test]
     fn static_layout_preserves_table_runs_and_excludes_active_content() {
         let mail = html(
@@ -416,6 +439,7 @@ mod reading_tests {
         }
     }
 
+    /// 下载索引与原始图片顺序保持一致。
     #[test]
     fn original_image_order_and_promotion_match_download_indices() {
         let m = html(
@@ -445,6 +469,7 @@ mod reading_tests {
         assert!(!format!("{nodes:?}").contains("token"));
     }
 
+    /// 信内图片应关联本地附件且不联网。
     #[test]
     fn embedded_picture_is_bound_to_local_mime_file_and_not_a_remote_request() {
         let m=decode(b"Content-Type: multipart/related; boundary=owl\r\n\r\n--owl\r\nContent-Type: text/html\r\n\r\n<p>Logo<img src='cid:art'></p>\r\n--owl\r\nContent-Type: image/png\r\nContent-ID: <art>\r\nContent-Disposition: inline; filename=logo.png\r\n\r\nplaceholder\r\n--owl--\r\n").unwrap();
@@ -467,6 +492,7 @@ mod reading_tests {
         assert!(crate::remote::normalize(b"placeholder").is_err());
     }
 
+    /// 限制模板尺寸并移除主动标记。
     #[test]
     fn bounded_template_geometry_survives_without_active_html() {
         use owl_core::model::reading::Width;
@@ -503,6 +529,7 @@ mod reading_tests {
             matches!(&cells[0],Node::Group(Block::Cell(_),s,_) if s.layout.as_deref().unwrap().flush)
         );
     }
+    /// 嵌套过深或无有效内容时降级为纯文本。
     #[test]
     fn excessive_nesting_and_empty_markup_fall_back_to_text() {
         for s in [
@@ -517,6 +544,7 @@ mod reading_tests {
     }
 }
 
+/// 接收链接只保存稳定槽位。
 #[test]
 fn received_links_keep_only_stable_slots() {
     use owl_core::model::reading::{Body, Node};

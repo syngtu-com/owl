@@ -1,4 +1,5 @@
 //! 在 Tokio 阻塞线程上执行 IMAP 增量拉取、用户选择的联动操作和 SMTP 投递。
+//! @author Andersen
 mod compose;
 pub use compose::preview_html;
 mod html;
@@ -20,9 +21,12 @@ use std::{
     time::Duration,
 };
 
+/// 邮件连接的超时限制。
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// 单次处理的邮件字节上限。
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
+/// 分离服务器地址和可选端口。
 fn endpoint(value: &str, default: u16) -> Result<(&str, u16)> {
     let (host, port) = match value.split_once(':') {
         Some((host, port)) => (host, port.parse::<u16>().context("端口无效")?),
@@ -38,12 +42,14 @@ fn endpoint(value: &str, default: u16) -> Result<(&str, u16)> {
     );
     Ok((host, port))
 }
+/// 核对邮箱与收发主机配置。
 pub fn validate(a: &Account) -> Result<()> {
     a.email.parse::<lettre::Address>().context("邮箱地址无效")?;
     endpoint(&a.imap, 993)?;
     endpoint(&a.smtp, 465)?;
     Ok(())
 }
+/// 遍历原信可用的附件部分。
 fn attachment_parts(msg: &mail_parser::Message<'_>) -> Vec<(usize, bool)> {
     let mut entries = vec![];
     for (i, f) in msg.parts.iter().enumerate() {
@@ -61,10 +67,12 @@ fn attachment_parts(msg: &mail_parser::Message<'_>) -> Vec<(usize, bool)> {
     entries
 }
 
+/// 从原始字节恢复本地邮件。
 #[cfg(test)]
 fn decode(bytes: &[u8]) -> Result<Mail> {
     decode_indexed(bytes).map(|pair| pair.0)
 }
+/// 保留附件与内嵌资源的对应编号。
 fn decode_indexed(bytes: &[u8]) -> Result<(Mail, remote::Sources)> {
     let msg = MessageParser::default()
         .parse(bytes)
@@ -115,9 +123,12 @@ fn decode_indexed(bytes: &[u8]) -> Result<(Mail, remote::Sources)> {
     ))
 }
 
+/// IMAP 认证器依次借用邮箱地址和访问令牌，仅在登录时构造响应。
 struct Xoauth<'a>(&'a str, &'a str);
 impl imap::Authenticator for Xoauth<'_> {
+    /// 按协议返回认证响应。
     type Response = String;
+    /// 生成指定账号的令牌认证内容。
     fn process(&self, challenge: &[u8]) -> String {
         if challenge.is_empty() {
             format!("user={}\x01auth=Bearer {}\x01\x01", self.0, self.1)
@@ -127,6 +138,7 @@ impl imap::Authenticator for Xoauth<'_> {
         }
     }
 }
+/// 根据现有凭据种类选择登录方式。
 fn login<T: std::io::Read + std::io::Write>(
     client: imap::Client<T>,
     a: &Account,
@@ -143,6 +155,7 @@ fn login<T: std::io::Read + std::io::Write>(
             }),
     }
 }
+/// 发起邮箱增量接收。
 pub fn receive(
     a: &Account,
     password: &MailAuth,
@@ -153,6 +166,7 @@ pub fn receive(
     pull(connect_imap(a)?, a, password, known, stop)
 }
 
+/// 建立安全的收件服务器连接。
 fn connect_imap(a: &Account) -> Result<native_tls::TlsStream<TcpStream>> {
     validate(a)?;
     let (host, port) = endpoint(&a.imap, 993)?;
@@ -209,18 +223,23 @@ fn pull(
     Ok((batch.mails, batch.info))
 }
 
+/// 单次同步的补充状态。
 #[derive(Default)]
 pub struct SyncInfo {
     // 仅在收信到阅读区之间传递，绝不序列化到邮件、日志或模型。
     pub images: Vec<(String, remote::Sources)>,
+    /// 未能接收的项目数。
     pub skipped: usize,
+    /// 已发送目录的同步提示。
     sent_hint: Option<&'static str>,
 }
 
 impl SyncInfo {
+    /// 判断是否仅完成部分同步。
     pub fn partial(&self) -> bool {
         self.sent_hint.is_some() || self.skipped > 0
     }
+    /// 汇总新增数量和遗漏原因。
     pub fn status(&self, added: usize) -> String {
         let mut msg = match self.sent_hint {
             Some(reason) => format!("收件箱已同步 · {reason}"),
@@ -234,12 +253,17 @@ impl SyncInfo {
     }
 }
 
+/// 共用接收限额的一批邮件。
 struct Batch {
+    /// 已完成解析的邮件。
     mails: Vec<Mail>,
+    /// 批次的异常和提示。
     info: SyncInfo,
+    /// 剩余接收额度。
     budget: usize,
 }
 
+/// 识别服务器上的已发送文件夹。
 fn sent_folder(names: &[imap::types::Name]) -> Option<&str> {
     use imap::types::NameAttribute;
     let mut fallback = None;
@@ -294,6 +318,7 @@ fn is_local_copy(raw: &[u8], known: &HashSet<String>) -> bool {
         .is_some_and(|(id, _)| uuid::Uuid::parse_str(id).is_ok() && known.contains(id))
 }
 
+/// 在指定目录按编号增量拉取。
 fn pull_folder(
     session: &mut imap::Session<impl std::io::Read + std::io::Write>,
     name: &str,
@@ -373,6 +398,7 @@ fn pull_folder(
     Ok(())
 }
 
+/// 按草稿内容构建可投递的多部分邮件。
 pub fn build(m: &Mail) -> Result<Message> {
     ensure!(!m.to.trim().is_empty(), "请填写收件人");
     ensure!(!m.subject.contains(['\r', '\n']), "主题不能换行");
@@ -398,6 +424,7 @@ pub fn build(m: &Mail) -> Result<Message> {
     }
     Ok(builder.multipart(compose::parts(m)?)?)
 }
+/// 经认证的发件服务器投递已确认邮件。
 pub fn send(a: &Account, password: &MailAuth, m: &Mail) -> Result<()> {
     ensure!(m.from == a.address(), "发件人与投递账号不一致");
     let message = build(m)?;
@@ -432,6 +459,7 @@ pub fn send(a: &Account, password: &MailAuth, m: &Mail) -> Result<()> {
 mod tests {
     use super::*;
     use std::io::{Cursor, Read, Write};
+    /// 验证编码往返和收件人解析。
     #[test]
     fn mime_round_trip_and_recipients() {
         let mut m = Mail::draft(&Account {
@@ -456,6 +484,7 @@ mod tests {
         assert_eq!(parsed.files[0].name, "清单.csv");
         assert_eq!(parsed.files[0].bytes, m.files[0].bytes);
     }
+    /// 预设邮箱使用支持的安全传输方式。
     #[test]
     fn presets_use_supported_secure_transports() {
         use owl_core::model::{CUSTOM, MailProvider, PROVIDERS};
@@ -474,6 +503,7 @@ mod tests {
             assert_eq!(MailProvider::detect(&a), p);
         }
     }
+    /// 拒绝不合法地址和服务器。
     #[test]
     fn rejects_invalid_addresses_and_hosts() {
         let mut m = Mail::draft(&Account {
@@ -491,6 +521,7 @@ mod tests {
             ("smtp.example.com", 587)
         );
     }
+    /// 本地日历解析器可读取行内邀请。
     #[test]
     fn inline_calendar_is_available_to_local_reader() {
         let m=decode(b"From: a@example.com\r\nSubject: meeting\r\nContent-Type: text/calendar; charset=utf-8\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR").unwrap();
@@ -498,6 +529,7 @@ mod tests {
         assert_eq!(m.files[0].name, "invite.ics");
     }
 
+    /// 仅含网页部分时仍可提取可读正文。
     #[test]
     fn html_only_is_read_as_text() {
         let m = decode(b"Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hello <b>Owl</b></p>")
@@ -505,21 +537,26 @@ mod tests {
         assert!(m.body.contains("Owl"));
         assert!(!m.body.contains("<b>"));
     }
+    /// 模拟 IMAP 会话，依次保存预设响应的读取位置和客户端命令缓冲区。
     struct Script<'a>(Cursor<Vec<u8>>, &'a mut Vec<u8>);
     impl Read for Script<'_> {
+        /// 向客户端提供预设回复。
         fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
             self.0.read(b)
         }
     }
     impl Write for Script<'_> {
+        /// 记录待断言的客户端命令。
         fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
             self.1.write(b)
         }
+        /// 完成模拟写入而不访问网络。
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
     }
 
+    /// 令牌登录失败不得回退密码认证。
     #[test]
     fn imap_oauth_does_not_fall_back_to_login() {
         for succeed in [true, false] {
@@ -549,6 +586,7 @@ mod tests {
             }
         }
     }
+    /// 已发送目录独立同步并排除本机副本。
     #[test]
     fn server_sent_is_separate_and_skips_owl_copies() {
         let id = uuid::Uuid::new_v4().to_string();
@@ -625,6 +663,7 @@ mod tests {
         }
     }
 
+    /// 验证收信过程不改动服务器状态。
     #[test]
     fn imap_read_only_session() {
         let raw = "From: Example <a@example.com>\r\nSubject: Test\r\n\r\nHello";

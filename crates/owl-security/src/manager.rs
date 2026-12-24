@@ -1,3 +1,5 @@
+//! 协调并发解锁、缓存失效与历史凭据迁移。
+//! @author Andersen
 use super::{
     platform::Provider,
     store::{self, Encryptor},
@@ -14,52 +16,82 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+/// 凭据准备过程中的可见阶段。
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// 尚未发起访问。
     #[default]
     Cold,
+    /// 正在打开本地库。
     Opening,
+    /// 等待系统解锁。
     Unlocking,
+    /// 可以读取加密记录。
     Ready,
+    /// 当前会话已锁定。
     Locked,
+    /// 本次准备未能完成。
     Unavailable,
 }
+/// 不包含凭据内容的解锁状态。
 #[derive(Default, Clone, Copy)]
 pub struct UnlockStatus {
+    /// 当前所处的准备阶段。
     pub phase: Phase,
+    /// 打开数据库耗时，单位为毫秒。
     pub database_ms: u64,
+    /// 系统解锁耗时，单位为毫秒。
     pub unlock_ms: u64,
+    /// 本次准备的起始时间。
     started: Option<std::time::Instant>,
 }
 
+/// 需要同步访问的解锁状态。
 #[derive(Default)]
 struct State {
+    /// 是否已有线程负责初始化。
     opening: bool,
+    /// 已打开的本机存储连接。
     db: Option<Connection>,
+    /// 解锁后才可使用的记录处理器。
     cipher: Option<Arc<Encryptor>>,
+    /// 用于识别锁屏前完成事件的代次。
     epoch: u64,
+    /// 重试控制状态。
     retry: [u64; 2],
+    /// 暂时禁止重复请求的范围。
     blocked: HashSet<String>,
+    /// 本轮已尝试清理的历史记录。
     cleanup_attempted: HashSet<String>,
 }
 
 // Only key store and local database work is serialized. Network operations
 // never hold this mutex. UI actions only touch atomics.
 pub(super) struct CredentialManager<P> {
+    /// 本机凭据文件位置。
     pub(super) path: PathBuf,
+    /// 应用所属的系统服务域。
     domain: &'static str,
+    /// 对接系统凭据存储的实现。
     provider: P,
     // Acquire the family gate before inner. Only the initial master unlock
     // must serialize both families. Legacy OS dialogs never hold inner.
     operations: [Mutex<()>; 2],
+    /// 受互斥保护的内部状态。
     inner: Mutex<State>,
+    /// 通知等待中的并发读取者。
     ready: std::sync::Condvar,
+    /// 独立保存的准备阶段统计。
     metrics: Mutex<UnlockStatus>,
+    /// 按业务入口控制再次尝试。
     retry: [AtomicU64; 2],
+    /// 会话是否已暂停。
     suspended: AtomicBool,
+    /// 使暂停前的请求失效的代次。
     epoch: AtomicU64,
 }
 impl<P: Provider> CredentialManager<P> {
+    /// 以固定路径和服务域创建管理器。
     pub fn new(path: PathBuf, domain: &'static str, provider: P) -> Self {
         Self {
             path,
@@ -74,6 +106,7 @@ impl<P: Provider> CredentialManager<P> {
             epoch: AtomicU64::new(0),
         }
     }
+    /// 串行化同类凭据操作。
     fn operation(&self, kind: &str) -> Result<std::sync::MutexGuard<'_, ()>> {
         let guard = self.operations[usize::from(kind == "ai")]
             .lock()
@@ -81,9 +114,11 @@ impl<P: Provider> CredentialManager<P> {
         ensure!(self.available(), "凭据库已锁定");
         Ok(guard)
     }
+    /// 用户主动重试后解除对应限制。
     pub fn retry(&self, ai: bool) {
         self.retry[ai as usize].fetch_add(1, Ordering::SeqCst);
     }
+    /// 暂停访问并作废既有解锁状态。
     pub fn suspend(&self) {
         self.suspended.store(true, Ordering::SeqCst);
         self.epoch.fetch_add(1, Ordering::SeqCst);
@@ -92,12 +127,15 @@ impl<P: Provider> CredentialManager<P> {
             state.cipher.take();
         }
     }
+    /// 恢复后允许新的操作。
     pub fn resume(&self) {
         self.suspended.store(false, Ordering::SeqCst);
     }
+    /// 检查当前会话的可用性。
     pub fn available(&self) -> bool {
         !self.suspended.load(Ordering::SeqCst)
     }
+    /// 返回不涉及敏感值的耗时与状态。
     pub fn status(&self) -> UnlockStatus {
         let mut snapshot = *self.metrics.lock().unwrap();
         if !self.available() {
@@ -113,9 +151,11 @@ impl<P: Provider> CredentialManager<P> {
         }
         snapshot
     }
+    /// 在实际使用前准备加密库。
     pub fn warm(&self) -> Result<()> {
         self.run(None, |_, _, _| Ok(()))
     }
+    /// 在有效会话中协调数据库和解锁操作。
     fn run<T>(
         &self,
         requested: Option<&str>,
@@ -221,12 +261,14 @@ impl<P: Provider> CredentialManager<P> {
         }
         result
     }
+    /// 提交加密记录后处理旧项。
     pub fn save(&self, kind: &str, id: &str, bytes: Zeroizing<Vec<u8>>) -> Result<()> {
         let _op = self.operation(kind)?;
         self.run(None, |_, db, cipher| {
             cipher.write(db, kind, id, &bytes, false)
         })
     }
+    /// 读取绑定的记录并按需升级历史格式。
     pub fn load<T>(
         &self,
         kind: &str,
@@ -235,6 +277,7 @@ impl<P: Provider> CredentialManager<P> {
     ) -> Result<T> {
         self.read_record(kind, id, false, decode)
     }
+    /// 在调用方提供的校验约束下读取记录。
     pub(super) fn read_record<T>(
         &self,
         kind: &str,
@@ -244,6 +287,7 @@ impl<P: Provider> CredentialManager<P> {
     ) -> Result<T> {
         self.measured_record(kind, id, manual, &mut None, decode)
     }
+    /// 同时报告读取及解锁耗时。
     pub(super) fn measured_record<T>(
         &self,
         kind: &str,
@@ -353,6 +397,7 @@ impl<P: Provider> CredentialManager<P> {
             cipher.write(db, "oauth", &id, &raw, false)
         })
     }
+    /// 清除本地记录及对应旧引用。
     pub fn remove(&self, kind: &str, id: &str) -> Result<()> {
         let _op = self.operation(kind)?;
         let mut state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;

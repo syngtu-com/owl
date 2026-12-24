@@ -1,18 +1,26 @@
 //! 本机诊断独立于邮件库。只允许固定事件、分类原因和数字编号进入日志。
+//! @author Andersen
 use super::*;
 use chrono::{DateTime, Local};
 use std::{io, time::Duration};
 
+/// 最多保留的诊断记录数。
 const LIMIT: i64 = 1000;
+/// 日志最长保留秒数。
 const PERIOD: i64 = 30 * 86400;
 
+/// 诊断事件的严重程度。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Level {
+    /// 操作已失败。
     Error,
+    /// 需要留意的异常。
     Warning,
+    /// 正常运行信息。
     Info,
 }
 impl Level {
+    /// 展示当前事件等级。
     pub fn label(self) -> &'static str {
         match self {
             Self::Error => "错误",
@@ -21,19 +29,30 @@ impl Level {
         }
     }
 }
+/// 记录运行异常的业务来源。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Module {
+    /// 应用生命周期。
     System,
+    /// 邮箱配置变更。
     Account,
+    /// 收信和同步。
     Sync,
+    /// 邮件投递。
     Send,
+    /// 服务器状态联动。
     Link,
+    /// 附件和文件访问。
     File,
+    /// 本地存储管理。
     Storage,
+    /// 模型调用。
     Ai,
+    /// 后台流程执行。
     Workflow,
 }
 impl Module {
+    /// 诊断筛选可用的模块顺序。
     pub const ALL: [Self; 9] = [
         Self::System,
         Self::Account,
@@ -45,6 +64,7 @@ impl Module {
         Self::Ai,
         Self::Workflow,
     ];
+    /// 显示事件所属功能。
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "应用",
@@ -59,21 +79,31 @@ impl Module {
         }
     }
 }
+/// 可安全展示的静态事件说明。
 pub struct Detail {
+    /// 可供排查的固定编号。
     pub code: &'static str,
+    /// 诊断严重程度。
     pub level: Level,
+    /// 事件的业务来源。
     pub module: Module,
+    /// 面向用户的事件名称。
     pub title: &'static str,
+    /// 推荐的排查方向。
     pub help: &'static str,
 }
+/// 让持久化编号、界面说明和解码逻辑共用一份事件定义。
 macro_rules! events {
     ($($name:ident, $code:literal, $level:ident, $module:ident, $title:literal, $help:literal;)+)=>{
+        /// 只允许登记预先声明的事件，避免写入未处理的外部文本。
         #[derive(Debug,Clone,Copy,PartialEq,Eq)]
         pub enum Event{$($name,)+}
         impl Event{
+            /// 查找事件对应的固定标题、等级和处理建议。
             pub fn detail(self)->Detail{
                 match self{$(Self::$name=>Detail{code:$code,level:Level::$level,module:Module::$module,title:$title,help:$help},)+}
             }
+            /// 从历史事件编号恢复已知类别，未知编号不作推断。
             fn decode(code:&str)->Option<Self>{match code{$($code=>Some(Self::$name),)+ _=>None}}
         }
     }
@@ -109,6 +139,7 @@ events! {
     Report,"AUTO-102",Error,Workflow,"邮件报告生成失败","检查报告规则、邮箱范围、模型和执行记录。";
 }
 
+/// 从异常提取允许记录的原因类别。
 pub(super) fn reason(err: &anyhow::Error) -> String {
     if let Some(rusqlite::Error::SqliteFailure(sql, _)) = err.downcast_ref::<rusqlite::Error>() {
         return format!("SQLite {:?} ({})", sql.code, sql.extended_code);
@@ -168,16 +199,25 @@ pub(super) fn reason(err: &anyhow::Error) -> String {
     }
     String::new()
 }
+/// 一条去除敏感信息的本机诊断。
 pub struct Entry {
+    /// 日志递增序号。
     pub id: i64,
+    /// 事件发生时间戳。
     pub at: i64,
+    /// 对应的静态事件类型。
     pub event: Event,
+    /// 归类后的失败原因。
     pub reason: String,
+    /// 去标识化的邮箱序号。
     pub mailbox: Option<usize>,
+    /// 事件发生时的软件版本。
     pub version: String,
+    /// 运行平台信息。
     pub system: String,
 }
 impl Entry {
+    /// 格式化本地事件时间。
     pub fn time(&self) -> String {
         DateTime::from_timestamp(self.at, 0)
             .map(|t| {
@@ -187,6 +227,7 @@ impl Entry {
             })
             .unwrap_or_default()
     }
+    /// 汇集不含敏感数据的运行上下文。
     pub fn context(&self) -> String {
         let mut fields = vec![];
         if let Some(n) = self.mailbox {
@@ -197,6 +238,7 @@ impl Entry {
         }
         fields.join(" · ")
     }
+    /// 生成可供用户复制的排错摘要。
     pub fn summary(&self) -> String {
         let d = self.event.detail();
         format!(
@@ -214,16 +256,25 @@ impl Entry {
         )
     }
 }
+/// 一次查询的诊断结果。
 pub struct Snapshot {
+    /// 返回的事件列表。
     pub rows: Vec<Entry>,
+    /// 是否正在使用内存日志。
     pub temporary: bool,
+    /// 是否存在记录失败。
     pub failed: bool,
 }
+/// 独立于邮件正文库的诊断存储。
 pub(super) struct Journal {
+    /// 当前日志数据库连接。
     db: Option<Connection>,
+    /// 当前日志是否仅在内存保留。
     pub(super) temporary: bool,
+    /// 最近一次写入失败状态。
     failed: bool,
 }
+/// 建立磁盘或内存日志数据库。
 fn init(path: Option<&Path>) -> Result<Connection> {
     let db = match path {
         Some(p) => {
@@ -236,6 +287,7 @@ fn init(path: Option<&Path>) -> Result<Connection> {
     configure(&db)?;
     Ok(db)
 }
+/// 配置诊断表和连接行为。
 pub(super) fn configure(db: &Connection) -> Result<()> {
     db.busy_timeout(Duration::from_millis(150))?;
     db.execute_batch("PRAGMA secure_delete=ON;
@@ -243,6 +295,7 @@ pub(super) fn configure(db: &Connection) -> Result<()> {
     Ok(())
 }
 impl Journal {
+    /// 磁盘日志不可用时降级为临时记录。
     pub(super) fn open(root: Option<&Path>) -> Self {
         let db = init(root).ok();
         let temporary = db.is_none() || root.is_none();
@@ -252,9 +305,11 @@ impl Journal {
             failed: false,
         }
     }
+    /// 提供当前可写的诊断连接。
     pub(super) fn connection(&mut self) -> Result<&mut Connection> {
         self.db.as_mut().context("运行日志不可用")
     }
+    /// 记录事件并控制保留上限。
     pub(super) fn write(&mut self, event: Event, reason: String, mailbox: Option<usize>, at: i64) {
         let result: Result<()> = (|| {
             let tx = self.connection()?.transaction()?;
@@ -278,6 +333,7 @@ impl Journal {
         })();
         self.failed |= result.is_err();
     }
+    /// 按显示顺序返回诊断快照。
     fn read(&mut self, clear: Option<i64>) -> Result<Snapshot> {
         let temporary = self.temporary;
         let db = self.connection()?;
@@ -315,6 +371,7 @@ impl Journal {
         })
     }
 }
+/// 主存储初始化失败时尝试记录固定事件。
 pub fn emergency(root: &Path, event: Event, err: Option<&anyhow::Error>) {
     let home = storage::migration::emergency_dir(root);
     let mut log = Journal::open(Some(home.as_deref().unwrap_or(root)));
@@ -326,12 +383,15 @@ pub fn emergency(root: &Path, event: Event, err: Option<&anyhow::Error>) {
     );
 }
 impl Store {
+    /// 记录无需异常对象的运行事件。
     pub fn note(&self, event: Event) {
         self.log_event(event, None, None);
     }
+    /// 记录经过分类的错误信息。
     pub fn error(&self, event: Event, e: &anyhow::Error) {
         self.log_event(event, Some(e), None);
     }
+    /// 将应用事件转交串行日志队列。
     pub fn log_event(&self, event: Event, error: Option<&anyhow::Error>, mailbox: Option<usize>) {
         let at = Local::now().timestamp();
         let reason = error.map(reason).unwrap_or_default();
@@ -353,6 +413,7 @@ impl Store {
 mod tests {
     use super::*;
 
+    /// 启动后仍可排查且不保存凭据。
     #[test]
     fn diagnostics_survive_restart_without_storing_credentials() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -393,6 +454,7 @@ mod tests {
         Ok(())
     }
 
+    /// 日志数量有界且清理不波及邮件。
     #[test]
     fn retention_is_bounded_and_clear_is_isolated() -> Result<()> {
         let mut log = Journal::open(None);
@@ -423,6 +485,7 @@ mod tests {
         );
         Ok(())
     }
+    /// 文件不可用时采用内存记录并保留故障提示。
     #[test]
     fn unavailable_file_uses_memory_and_failed_start_is_visible() -> Result<()> {
         let tmp = tempfile::tempdir()?;

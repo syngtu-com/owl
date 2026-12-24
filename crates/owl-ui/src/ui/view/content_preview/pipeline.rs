@@ -1,7 +1,9 @@
 //! 读缓存、同步索引、原信核对与下载分开。窗口线程只接收静态图片，不接触请求地址。
+//! @author Andersen
 use super::*;
 use crate::store::pictures::{Asset, Document, Pixels};
 
+/// 将已解码的图片按原信序号转换为界面资源。
 fn display(images: Pixels) -> Pictures {
     images
         .into_iter()
@@ -10,6 +12,7 @@ fn display(images: Pixels) -> Pictures {
 }
 
 impl Owl {
+    /// 核对当前授权后恢复本机可复用图片。
     pub(super) fn restore_pictures(
         &mut self,
         token: Uuid,
@@ -62,6 +65,7 @@ impl Owl {
         .detach();
     }
 
+    /// 按受信任来源批量加载并丢弃过期预览结果。
     pub(super) fn load_trusted(&mut self, token: Uuid, items: Vec<Item>, cx: &mut Context<Self>) {
         let p = self.content_preview.as_mut().unwrap();
         let Some(src) = p.sources.clone() else { return };

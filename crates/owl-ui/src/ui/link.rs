@@ -1,14 +1,19 @@
 //! 一个邮箱只有一个写回任务。不同邮箱互不等待，应用重启时由例行同步继续处理。
+//! @author Andersen
 use super::*;
 use owl_app::link::{LinkSettings, Operation};
 
+/// 每个账号独立的远程联动任务。
 #[derive(Default)]
 pub(super) struct Writer {
+    /// 结束当前账号联动的信号。
     pub stop: Arc<AtomicBool>,
+    /// 唤醒等待新任务的执行者。
     wake: bool,
 }
 
 impl Owl {
+    /// 持久化本地变化及授权的联动请求。
     pub(super) fn persist_action(&mut self, index: usize, op: Operation, cx: &mut Context<Self>) {
         let mail = &self.mails[index];
         let Some(account) = self.profiles.owner(mail).cloned() else {
@@ -40,6 +45,7 @@ impl Owl {
         .detach();
     }
 
+    /// 推进指定邮箱尚未完成的操作。
     pub(super) fn push_actions(&mut self, account: Account, cx: &mut Context<Self>) {
         let key = account.key();
         if protocol::simulated(&account)
@@ -121,6 +127,7 @@ impl Owl {
         .detach();
     }
 
+    /// 更新服务器联动选项。
     pub(super) fn link_action(&mut self, action: LinkAction, cx: &mut Context<Self>) -> Result<()> {
         match action {
             LinkAction::Show(i) => {
@@ -158,13 +165,18 @@ impl Owl {
         Ok(())
     }
 }
+/// 服务商联动配置动作。
 #[derive(Clone, Copy)]
 pub(super) enum LinkAction {
+    /// 打开指定账号的配置页。
     Show(usize),
+    /// 更新未保存的联动选项。
     Set(LinkSettings),
+    /// 确认并保存联动策略。
     Save,
 }
 
+/// 将已打开邮件标记为已读并按需同步。
 pub(super) fn mark_opened(mail: &mut Mail) -> Option<Operation> {
     std::mem::take(&mut mail.unread).then_some(Operation::Seen(true))
 }
@@ -198,6 +210,7 @@ pub(super) fn apply_manual(m: &mut Mail, action: Action) -> Option<Operation> {
 #[cfg(test)]
 mod tests {
     use super::{Action, Folder, Mail, Operation, apply_manual};
+    /// 未读列表保留当前行且只写入一次。
     #[test]
     fn reading_in_unread_keeps_only_current_row_and_writes_once() {
         use super::{list_matches, mark_opened};
@@ -222,6 +235,7 @@ mod tests {
             assert!(!list_matches(Folder::Unread, &mail, true));
         }
     }
+    /// 工具栏切换仅触发对应的服务商操作。
     #[test]
     fn toolbar_toggles_target_the_matching_provider_operation() {
         let mut m = Mail {

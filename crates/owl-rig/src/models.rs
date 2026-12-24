@@ -1,6 +1,8 @@
 //! OpenAI 兼容目录查询只读取供应商元数据，不提交邮件或推理请求。
+//! @author Andersen
 use super::*;
 
+/// 查询连接支持的模型目录。
 pub(super) async fn list(config: Config, key: Option<String>) -> Result<Vec<String>> {
     let url = config.validate_endpoint(key.is_some() || config.secret.is_some())?;
     let api = Api::connect(&config, key, url, None).await?;
@@ -40,6 +42,7 @@ pub(super) async fn list(config: Config, key: Option<String>) -> Result<Vec<Stri
     parse(&bytes, api.key.as_deref().map(String::as_str))
 }
 
+/// 兼容不同服务商的模型列表结构。
 fn parse(bytes: &[u8], key: Option<&str>) -> Result<Vec<String>> {
     let data: Value =
         serde_json::from_slice(bytes).map_err(|_| anyhow!("供应商未返回有效的模型列表"))?;
@@ -78,6 +81,7 @@ mod tests {
         net::TcpListener,
         thread,
     };
+    /// 验证目录格式兼容及异常响应处理。
     #[test]
     fn model_variants_and_invalid_responses() {
         assert_eq!(parse(br#"{"data":[{"id":"z"},{"id":"a"},{"id":"z"},{"id":"x\nz"},{"id":"private-key"}]}"#,Some("private-key")).unwrap(),["a","z"]);
@@ -88,6 +92,7 @@ mod tests {
         assert!(parse(br#"{"error":"key"}"#, None).is_err());
         assert!(parse(br#"{"data":[]}"#, None).is_err());
     }
+    /// 错误信息不回显正文且不跟随重定向。
     #[test]
     fn refusal_does_not_show_response_body_or_follow_redirect() {
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -109,6 +114,7 @@ mod tests {
             assert!(err.contains(hint) && !err.contains("private"), "{err}");
         }
     }
+    /// 未选择模型时也能查询已绑定端点。
     #[test]
     fn list_with_empty_model_and_bound_url() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();

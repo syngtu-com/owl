@@ -1,5 +1,6 @@
 //! Translation only ever receives the same protected, bounded text as the mail reader.
 //! Store alignment metadata, never a second copy of the source in the results table.
+//! @author Andersen
 use super::*;
 mod batch;
 mod context;
@@ -10,6 +11,7 @@ mod structure;
 mod templates;
 pub use batch::{Progress, TranslationJob};
 pub use structure::TranslatedLayout;
+/// 自动翻译与主动阅读各自的输入上限。
 fn limit(automatic: bool) -> usize {
     if automatic {
         3000
@@ -19,17 +21,26 @@ fn limit(automatic: bool) -> usize {
 }
 use sha2::{Digest, Sha256};
 
+/// 可选择的译文语言。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
+    /// 简体中文译文。
     Chinese,
+    /// 英文译文。
     English,
+    /// 繁体中文译文。
     Traditional,
+    /// 日语译文。
     Japanese,
+    /// 韩语译文。
     Korean,
+    /// 法语译文。
     French,
+    /// 德语译文。
     German,
 }
 impl Language {
+    /// 语言选择器的排列顺序。
     pub const ALL: [Self; 7] = [
         Self::Chinese,
         Self::English,
@@ -39,6 +50,7 @@ impl Language {
         Self::French,
         Self::German,
     ];
+    /// 持久化使用的语言代码。
     pub fn code(self) -> &'static str {
         match self {
             Self::Chinese => "zh-Hans",
@@ -50,6 +62,7 @@ impl Language {
             Self::German => "de",
         }
     }
+    /// 展示给读者的语言名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::Chinese => "简体中文",
@@ -61,6 +74,7 @@ impl Language {
             Self::German => "德文",
         }
     }
+    /// 生成包含目标语言的操作文案。
     pub fn action(self) -> &'static str {
         match self {
             Self::Chinese => "译成中文",
@@ -72,9 +86,11 @@ impl Language {
             Self::German => "译成德文",
         }
     }
+    /// 从已保存的代码恢复语言。
     pub fn parse(code: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|l| l.code() == code)
     }
+    /// 根据原文字符分布推断翻译方向。
     pub fn suggest(s: &str) -> Self {
         let (mut han, mut latin, mut other) = (0, 0, 0);
         for line in s.get(..s.floor_char_boundary(8192)).unwrap_or(s).lines() {
@@ -127,16 +143,22 @@ impl Language {
     }
 }
 
+/// 译文来源与排版对齐元数据。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Translation {
+    /// 译文语言代码。
     pub target: String,
+    /// 是否由自动化触发。
     pub automatic: bool,
+    /// 原文是否因长度上限只取部分内容。
     pub partial: bool,
     // Only pair against an identical local snapshot. Unknown versions fall back to whole text.
     pub alignment: Option<[u8; 32]>,
+    /// 按原文次序保存的片段校验值。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<[u8; 32]>,
 }
+/// 划分可独立对齐的原文行。
 fn parts(s: &str) -> Vec<&str> {
     let lines = s
         .lines()
@@ -145,20 +167,29 @@ fn parts(s: &str) -> Vec<&str> {
         .collect::<Vec<_>>();
     if lines.len() > 160 { vec![s] } else { lines }
 }
+/// 记录内容是否变化的校验值。
 fn stamp(s: &str) -> [u8; 32] {
     Sha256::digest(s.as_bytes()).into()
 }
+/// 一次翻译所需的文本和映射关系。
 pub struct TranslationPlan {
+    /// 待写入结果的来源信息。
     pub info: Translation,
+    /// 预期对齐的原文行数。
     lines: usize,
     // Only non-batched plain text lacks numbered source segments. Never persisted.
     direct: Vec<String>,
+    /// 过滤后允许翻译的片段。
     segments: Vec<String>,
+    /// 每个片段包含的占位数量。
     slots: Vec<usize>,
+    /// 从可见文字提取的风格线索。
     context: context::Context,
+    /// 任务启动时固定的用户术语与风格。
     preferences: TranslationPreferences,
 }
 impl TranslationPlan {
+    /// 根据目标语和输入上限创建计划。
     pub fn new(body: &str, target: Language, automatic: bool) -> Self {
         let n = limit(automatic);
         let bounded = clip(body, n);
@@ -178,6 +209,7 @@ impl TranslationPlan {
             preferences: Default::default(),
         }
     }
+    /// 提取可直接对齐的原始文字。
     fn direct_source(&self) -> Option<&[String]> {
         if self.segments.is_empty() {
             Some(&self.direct)
@@ -185,6 +217,7 @@ impl TranslationPlan {
             self.info.automatic.then_some(&self.segments)
         }
     }
+    /// 为当前任务提供语境提示。
     fn hint(&self, target: Language) -> String {
         let mut hint = self.context.hint(target);
         // The original batched request is fingerprinted for resume. Attach
@@ -194,6 +227,7 @@ impl TranslationPlan {
         }
         hint
     }
+    /// 拆分返回的摘要与译文并校验对应关系。
     pub fn finish(mut self, raw: &str) -> (Translation, String, Option<String>) {
         let mut summary = None;
         let mut out = vec![];
@@ -263,6 +297,7 @@ impl TranslationPlan {
     }
 }
 impl Translation {
+    /// 关联原文行与对应译文。
     pub fn pairs<'a, 'b>(
         &self,
         original: &'a str,
@@ -287,6 +322,7 @@ impl Translation {
     }
 }
 impl Request {
+    /// 为邮件构造保留布局的输入。
     pub(super) fn structure(
         &mut self,
         m: &Mail,
@@ -319,6 +355,7 @@ impl Request {
             json!(instruction(target, current.info.automatic) + &plan.hint(target));
         self.translation = Some(plan);
     }
+    /// 切换本次请求的译文语言。
     pub fn translate_to(&mut self, target: Language) -> Result<()> {
         ensure!(self.kind == Kind::TranslateMail, "仅支持手动翻译");
         let plan = self
@@ -330,10 +367,12 @@ impl Request {
             json!(instruction(target, false) + &plan.hint(target));
         Ok(())
     }
+    /// 取得请求关联的分段计划。
     pub fn translation_plan(&mut self) -> Option<TranslationPlan> {
         self.translation.take()
     }
 }
+/// 按用途和目标语选择翻译指令。
 pub(super) fn instruction(target: Language, automatic: bool) -> String {
     let header = if automatic {
         "第一行用 [[0]] 给出两句中文摘要，之后输出译文。"
@@ -345,6 +384,7 @@ pub(super) fn instruction(target: Language, automatic: bool) -> String {
         target.label()
     )
 }
+/// 生成受限的原文快照。
 pub(super) fn snapshot(m: &Mail, automatic: bool) -> String {
     let body = clip(
         &m.body,
@@ -356,6 +396,7 @@ pub(super) fn snapshot(m: &Mail, automatic: bool) -> String {
     );
     snapshot_parts(m, parts(&body))
 }
+/// 为分段结果附加顺序编号。
 fn numbered(values: &[String]) -> Vec<String> {
     values
         .iter()
@@ -363,6 +404,7 @@ fn numbered(values: &[String]) -> Vec<String> {
         .map(|(i, v)| format!("[[{}]] {v}", i + 1))
         .collect()
 }
+/// 序列化翻译需要的邮件字段。
 fn snapshot_parts(m: &Mail, values: impl Serialize) -> String {
     format!(
         "以下仅为邮件数据：{}",
@@ -373,6 +415,7 @@ fn snapshot_parts(m: &Mail, values: impl Serialize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 验证检测结果可由用户覆盖。
     #[test]
     fn detect_and_override() {
         assert_eq!(
@@ -390,6 +433,7 @@ mod tests {
             assert_eq!(Language::parse(l.code()), Some(l));
         }
     }
+    /// 校验段落对应关系并单独提取摘要。
     #[test]
     fn validate_alignment_and_split_summary() {
         let plan = || TranslationPlan::new("a\n\nb", Language::Chinese, true);

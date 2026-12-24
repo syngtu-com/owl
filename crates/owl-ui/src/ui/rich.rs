@@ -1,5 +1,6 @@
 //! 原生写信文档。文本使用 UTF-8 偏移，图片、表格和链接各占一个对象字符。
 //! 仅在对象表有对应条目时还原对象，纯文本粘贴不能伪造图片或超链接。
+//! @author Andersen
 use super::*;
 use model::reading::{Align, Block, Body, Font, ImageSource, Node, Run, Style, Width};
 use std::{collections::BTreeMap, ops::Range};
@@ -9,60 +10,102 @@ mod paper;
 pub(super) mod typeset;
 pub(super) use paper::TextBlock;
 
+/// 正文编辑器内的浮动面板。
 pub(super) enum Panel {
+    /// 修改链接名称和目标。
     Link(Field, Field),
+    /// 编辑表格单元格。
     Table(Vec<Vec<Field>>),
+    /// 管理签名或模板。
     Library(bool, Field, Option<i64>),
 }
 
+/// 当前段落的列表风格。
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub(super) enum List {
+    /// 不附加列表标记。
     #[default]
     None,
+    /// 使用项目符号。
     Bullet,
+    /// 自动连续编号。
     Number,
 }
+/// 单段文字的格式属性。
 #[derive(Default, Clone, Copy, Debug)]
 pub(super) struct Para {
+    /// 段落整体对齐方式。
     pub align: Align,
+    /// 当前列表编号模式。
     pub list: List,
 }
 
+/// 可供撤销与恢复的完整编辑内容。
 #[derive(Clone, Default)]
 pub(super) struct Document {
+    /// 是否按标记源码编辑。
     pub markdown: bool,
+    /// 使用字节偏移索引的正文缓冲区。
     pub text: String,
+    /// 占位位置对应的内嵌节点。
     pub objects: BTreeMap<usize, Node>,
+    /// 各文字区间的字体样式。
     spans: Vec<(Range<usize>, Font)>,
+    /// 按正文行号关联的段落属性。
     paras: Vec<Para>,
+    /// 选区固定端的字节位置。
     pub anchor: usize,
+    /// 当前插入点的字节位置。
     pub cursor: usize,
+    /// 后续输入字符采用的格式。
     pub typing: Font,
 }
 
+/// 富文本编辑的视图和交互状态。
 pub(super) struct Rich {
+    /// 正文编辑焦点。
     pub focus: FocusHandle,
+    /// 当前可编辑的内容快照。
     pub doc: Document,
+    /// 预览模式下用于排版的静态节点。
     pub preview: Option<Vec<Node>>,
+    /// 窄窗口下的预览选择。
     pub narrow_preview: bool,
+    /// 是否明确随信附带标记源码。
     pub attach_source: bool,
+    /// 切换编辑模式前保留的文档。
     alternate: Option<Document>,
+    /// 当前打开的编辑面板。
     pub panel: Option<Panel>,
+    /// 正在编辑的对象位置。
     pub editing: Option<usize>,
+    /// 单独维护的原信引用结构。
     pub quote: Option<Node>,
+    /// 正文引用的内嵌文件。
     pub images: Vec<File>,
+    /// 已解析可供绘制的图片。
     pub pictures: Vec<(usize, Arc<Image>)>,
+    /// 当前图片缩放的起始指针与尺寸。
     pub resize: Option<(usize, Pixels, f32, f32)>,
+    /// 正文滚动位置。
     pub scroll: ScrollHandle,
+    /// 是否需要让插入点保持可见。
     pub follow: std::cell::Cell<bool>,
+    /// 可插入的签名与模板目录。
     pub library: Vec<crate::store::stationery::Entry>,
+    /// 文字与对象的最近排版位置。
     pub layout: paper::Geometry,
+    /// 是否正在拖动选择文字。
     pub selecting: bool,
+    /// 输入法正在组合的字节区间。
     pub marked: Option<Range<usize>>,
+    /// 可回退的历史快照。
     undo: Vec<Document>,
+    /// 撤销后仍可重做的快照。
     redo: Vec<Document>,
 }
 
+/// 创建只含普通文字的正文行。
 pub(super) fn line(text: String) -> Node {
     Node::Line(vec![Run {
         anchor: None,
@@ -72,6 +115,7 @@ pub(super) fn line(text: String) -> Node {
     }])
 }
 
+/// 从单元格文字构造表格节点。
 pub(super) fn table(rows: Vec<Vec<String>>) -> Node {
     let rows = rows
         .into_iter()
@@ -107,6 +151,7 @@ pub(super) fn table(rows: Vec<Vec<String>>) -> Node {
     node
 }
 
+/// 提取可用于纯文本邮件的内容。
 fn plain(nodes: &[Node]) -> String {
     let mut out = String::new();
     for n in nodes {
@@ -176,6 +221,7 @@ fn collect(nodes: &mut [Node], src: &[File], dest: &mut Vec<File>) {
     }
 }
 
+/// 替换文字后调整受影响的样式范围。
 fn shift(spans: &mut Vec<(Range<usize>, Font)>, old: Range<usize>, end: usize, font: Font) {
     let mut updated: Vec<(Range<usize>, Font)> = Vec::new();
     let mut push = |r: Range<usize>, f: Font| {
@@ -204,17 +250,22 @@ fn shift(spans: &mut Vec<(Range<usize>, Font)>, old: Range<usize>, end: usize, f
     *spans = updated;
 }
 
+/// 用于内嵌对象定位的替代字符。
 const OBJECT: char = '\u{fffc}';
 impl Document {
+    /// 按正序返回当前字节选区。
     pub fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }
+    /// 查找字节位置对应的段落。
     pub fn row(&self, pos: usize) -> usize {
         self.text[..pos].matches('\n').count()
     }
+    /// 返回指定行的段落属性。
     pub fn para(&self, i: usize) -> Para {
         self.paras.get(i).copied().unwrap_or_default()
     }
+    /// 计算当前选择涉及的连续行范围。
     pub fn rows(&self) -> std::ops::RangeInclusive<usize> {
         let r = self.selection();
         let last = if !r.is_empty() && self.text[..r.end].ends_with('\n') {
@@ -224,6 +275,7 @@ impl Document {
         };
         self.row(r.start)..=self.row(last)
     }
+    /// 移动插入点或扩展已有选区。
     pub fn select(&mut self, pos: usize, extend: bool) {
         if !self.text.is_char_boundary(pos) {
             return;
@@ -238,6 +290,7 @@ impl Document {
             pos.saturating_sub(1)
         });
     }
+    /// 解析插入位置附近的字体样式。
     pub fn at(&self, offset: usize) -> Font {
         self.spans
             .iter()
@@ -245,6 +298,7 @@ impl Document {
             .map(|(_, f)| *f)
             .unwrap_or_default()
     }
+    /// 替换文字并同步对象、样式和行号。
     pub(super) fn replace(&mut self, r: Range<usize>, value: &str) {
         let start = r.start;
         let end = start + value.len();
@@ -267,11 +321,13 @@ impl Document {
         self.anchor = end;
         self.cursor = end;
     }
+    /// 在指定选区放置内嵌节点。
     fn object(&mut self, r: Range<usize>, node: Node) {
         let start = r.start;
         self.replace(r, "\u{fffc}");
         self.objects.insert(start, node);
     }
+    /// 把排版节点追加到编辑文档。
     fn append(&mut self, nodes: &[Node]) {
         for n in nodes {
             match n {
@@ -292,6 +348,7 @@ impl Document {
             }
         }
     }
+    /// 将已保存节点还原为可编辑内容。
     fn from_nodes(nodes: &[Node]) -> Self {
         let mut doc = Self {
             paras: vec![Para::default()],
@@ -322,6 +379,7 @@ impl Document {
         doc.select(0, false);
         doc
     }
+    /// 截取选区覆盖的样式分段。
     pub fn styles(&self, r: Range<usize>) -> Vec<(Range<usize>, Font)> {
         let mut result = vec![];
         let mut start = r.start;
@@ -344,6 +402,7 @@ impl Document {
         }
         result
     }
+    /// 将连续文字转换为带格式的片段。
     fn runs(&self, r: Range<usize>, out: &mut Vec<Run>) {
         for (range, font) in self.styles(r) {
             out.push(Run {
@@ -354,6 +413,7 @@ impl Document {
             });
         }
     }
+    /// 按选区生成段落与对象节点。
     pub fn nodes(&self, selection: Range<usize>) -> Vec<Node> {
         let mut nodes = vec![];
         let mut start = selection.start;
@@ -403,11 +463,13 @@ impl Document {
         }
         nodes
     }
+    /// 应用当前排版约定后导出选区。
     pub fn formatted(&self, selection: Range<usize>) -> Vec<Node> {
         let mut nodes = self.output(selection);
         typeset::body(&mut nodes);
         nodes
     }
+    /// 提取可复制的选中文字。
     pub fn selected_text(&self) -> String {
         let range = self.selection();
         if self.objects.range(range.clone()).next().is_none() {
@@ -415,6 +477,7 @@ impl Document {
         }
         plain(&self.nodes(range)).trim_end_matches('\n').into()
     }
+    /// 插入另一文档并修正对象偏移。
     fn splice(&mut self, at: usize, other: Self) {
         let row = self.row(at);
         let mut value = other.text;
@@ -446,6 +509,7 @@ impl Document {
 }
 
 impl Rich {
+    /// 从草稿恢复正文与独立引用。
     pub fn open(mail: &mut Mail, _w: &mut Window, cx: &mut Context<Owl>) -> Self {
         let mut images = vec![];
         let mut quote = None;
@@ -510,6 +574,7 @@ impl Rich {
             redo: vec![],
         }
     }
+    /// 在修改前保留可撤销状态。
     pub fn checkpoint(&mut self) {
         self.alternate = None;
         self.preview = None;
@@ -522,6 +587,7 @@ impl Rich {
             self.undo.remove(0);
         }
     }
+    /// 在撤销与重做之间转移文档快照。
     pub fn history(&mut self, redo: bool) {
         let (source, target) = if redo {
             (&mut self.redo, &mut self.undo)
@@ -536,12 +602,14 @@ impl Rich {
             self.follow.set(true);
         }
     }
+    /// 将字体变化应用到选择或后续输入。
     pub fn format(&mut self, change: impl Fn(&mut Font), w: &mut Window, cx: &mut Context<Owl>) {
         self.checkpoint();
         self.apply_format(self.doc.selection(), change);
         self.focus.focus(w, cx);
         cx.notify();
     }
+    /// 仅调整给定字节区间的样式。
     fn apply_format(&mut self, r: Range<usize>, change: impl Fn(&mut Font)) {
         if r.is_empty() {
             change(&mut self.doc.typing);
@@ -560,6 +628,7 @@ impl Rich {
             }
         }
     }
+    /// 按标题级别调整所选段落。
     pub fn heading(&mut self, size: u8, w: &mut Window, cx: &mut Context<Owl>) {
         let range = self.doc.selection();
         self.checkpoint();
@@ -582,6 +651,7 @@ impl Rich {
         self.focus.focus(w, cx);
         cx.notify();
     }
+    /// 统一修改选中各行的对齐或列表属性。
     pub fn paragraph(&mut self, align: Option<Align>, list: Option<List>) {
         self.checkpoint();
         let rows = self.doc.rows();
@@ -595,6 +665,7 @@ impl Rich {
             }
         }
     }
+    /// 在光标处加入指定结构节点。
     pub fn insert(&mut self, n: Node, w: &mut Window, cx: &mut Context<Owl>) {
         self.checkpoint();
         let range = self
@@ -613,6 +684,7 @@ impl Rich {
         self.focus.focus(w, cx);
         cx.notify()
     }
+    /// 将图片文件与占位节点同时加入正文。
     pub fn image(&mut self, file: File, w: &mut Window, cx: &mut Context<Owl>) {
         let index = self.images.len();
         let alt = file.name.clone();
@@ -635,6 +707,7 @@ impl Rich {
             cx,
         )
     }
+    /// 把仍在正文中使用的资源写回草稿。
     pub fn write(&self, m: &mut Mail, _cx: &App) {
         let mut nodes = if self.doc.text.is_empty() {
             vec![]
@@ -666,6 +739,7 @@ impl Rich {
     }
 }
 impl Rich {
+    /// 提取可供模板和签名重复使用的内容。
     pub fn reusable(&self, subject: String) -> crate::store::stationery::Content {
         let mut range = self.doc.selection();
         if range.is_empty() {
@@ -680,6 +754,7 @@ impl Rich {
             files,
         }
     }
+    /// 将已保存的素材插入当前编辑区。
     pub fn apply_content(
         &mut self,
         mut content: crate::store::stationery::Content,
@@ -715,6 +790,7 @@ impl Rich {
 #[cfg(test)]
 mod tests {
     use super::{Block, File, Font, ImageSource, Node, Run, Style, collect, plain, shift, table};
+    /// 构造绑定指定文件序号的图片。
     fn pic(index: usize) -> Node {
         Node::Image {
             source: ImageSource::Embedded,
@@ -724,6 +800,7 @@ mod tests {
             alt: "封面".into(),
         }
     }
+    /// 测试多字节编辑对样式区间的拆分与合并。
     #[test]
     fn utf8_edits_split_and_rejoin_styled_ranges() {
         let f = Font {
@@ -738,6 +815,7 @@ mod tests {
         shift(&mut spans, 0..6, 0, Font::default());
         assert!(spans.is_empty());
     }
+    /// 删除正文对象后不能残留对应附件。
     #[test]
     fn deleted_objects_never_turn_into_attachments() {
         let images = [
@@ -764,6 +842,7 @@ mod tests {
         collect(&mut nodes, &images, &mut removed);
         assert!(removed.is_empty());
     }
+    /// 纯文本副本保留链接、表格字段与图片说明。
     #[test]
     fn text_alternative_keeps_links_fields_and_image_description() {
         let s = plain(&[
@@ -781,6 +860,7 @@ mod tests {
         assert!(s.contains("[图片：封面]"));
     }
 
+    /// 重开草稿保留段落和对象布局。
     #[test]
     fn paragraphs_and_objects_reopen_without_losing_layout() {
         use super::{Align, Document, List, line};
@@ -804,6 +884,7 @@ mod tests {
             plain(&nodes)
         );
     }
+    /// 替换多字节文字后校正对象序号与段落数量。
     #[test]
     fn replacing_unicode_range_reindexes_objects_and_absorbs_only_deleted_rows() {
         use super::{Align, Document, OBJECT, line};
@@ -822,6 +903,7 @@ mod tests {
         assert!(d.objects.is_empty());
         assert_eq!(d.paras.len(), 1);
     }
+    /// 插入模板不改变相邻文字和图片顺序。
     #[test]
     fn inserting_template_preserves_adjacent_text_and_image_order() {
         use super::{Document, line};

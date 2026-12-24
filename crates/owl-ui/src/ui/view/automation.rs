@@ -1,13 +1,16 @@
 //! 按触发场景呈现自动化。各分组共用编辑状态和保存动作。
+//! @author Andersen
 use super::*;
 use crate::ai::{Capability, RuleId};
 use crate::ui::assistant::{AutomationForm, Section};
 use gpui_kit::component::switch::Switch;
 use owl_app::automation::incoming_enabled;
 
+/// 组织当前分区的规则列表。
 fn list() -> Div {
     surface().px_4()
 }
+/// 展示同类规则的分组标题。
 fn group_title(title: &'static str, detail: impl Into<SharedString>) -> Div {
     h_flex()
         .gap_2()
@@ -15,6 +18,7 @@ fn group_title(title: &'static str, detail: impl Into<SharedString>) -> Div {
         .child(spacer())
         .child(text(detail, 12., DIM))
 }
+/// 标识当前规则的启用或限制状态。
 fn badge(label: &'static str) -> Div {
     text(label, 11., SUB)
         .px(px(6.))
@@ -23,14 +27,21 @@ fn badge(label: &'static str) -> Div {
         .bg(rgb(HOVER))
         .flex_shrink_0()
 }
+/// 自动化规则的可见描述。
 struct Rule {
+    /// 对应的稳定规则编号。
     id: RuleId,
+    /// 规则行使用的图标。
     glyph: G,
+    /// 面向用户的规则名称。
     title: &'static str,
+    /// 对执行条件与影响的简述。
     detail: &'static str,
+    /// 当前规则的执行方式。
     mode: &'static str,
 }
 impl Owl {
+    /// 组合开关、授权提示和适用邮箱。
     fn rule(&self, f: &AutomationForm, r: Rule, cx: &Context<Self>) -> Div {
         let id = r.id;
         let on = f.rules.enabled.contains(&id);
@@ -327,6 +338,7 @@ impl Owl {
         group
     }
 
+    /// 编辑客户匹配范围。
     fn customers(&self, f: &AutomationForm) -> Div {
         v_flex()
             .gap_2()
@@ -336,6 +348,7 @@ impl Owl {
             .child(control(&f.customers).disabled(self.busy))
     }
 
+    /// 展示收件触发的处理规则。
     fn incoming_panel(&self, f: &AutomationForm, cx: &Context<Self>) -> Div {
         let rules = [
             Rule {
@@ -486,6 +499,7 @@ impl Owl {
         page
     }
 
+    /// 配置日报和周报的运行时刻。
     fn report_panel(&self, f: &AutomationForm, cx: &Context<Self>) -> Div {
         let card = list()
             .child(self.rule(
@@ -520,6 +534,7 @@ impl Owl {
             .child(hint_box("重复周期只影响执行日期。Owl 运行时可补做当天任务。每份向模型提供最近 50 封以内的时间、联系人、主题及正文片段，合计不超过 3,000 字。无匹配项时不生成。"))
     }
 
+    /// 展示自动化策略和执行范围。
     fn policy_panel(&self, f: &AutomationForm, cx: &Context<Self>) -> Div {
         v_flex().gap_3().child(group_title("后台任务的失败处理和人工确认",""))
             .child(list()
@@ -529,6 +544,7 @@ impl Owl {
             .child(hint_box("模型请求的每次尝试都单独记账。超时和认证失败不会自动重试。邮件始终需要你点击发送，自动化不会直接投递或重发。"))
     }
 
+    /// 组合自动化设置与分区切换。
     pub(super) fn automation_page(&self, f: &AutomationForm, cx: &Context<Self>) -> Div {
         let saved = &self.ai.settings;
         let changed = f.changed(saved, cx);

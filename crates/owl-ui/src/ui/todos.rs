@@ -1,3 +1,5 @@
+//! 协调待办编辑、四象限分类与到期提醒。
+//! @author Andersen
 use super::*;
 use crate::{
     store::todos::{Change, PlannerData},
@@ -7,70 +9,122 @@ use anyhow::{anyhow, ensure};
 use std::{collections::HashSet, time::Duration};
 use uuid::Uuid;
 
+/// 待办工作区的浏览方式。
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Mode {
+    /// 按筛选结果列出任务。
     #[default]
     List,
+    /// 按四象限展示任务。
     Matrix,
+    /// 展示邮件的四象限分类。
     Mail,
 }
+/// 待办面板发出的操作。
 #[derive(Clone, Copy)]
 pub(super) enum TaskAction {
+    /// 展开任务管理页。
     Open,
+    /// 切换四象限看板。
     Board(bool),
+    /// 查看尚未分类的邮件。
     Unassigned,
+    /// 更改任务浏览方式。
     Mode(Mode),
+    /// 选择当前任务范围。
     Filter(Filter),
+    /// 在指定象限创建任务。
     New(Quadrant),
+    /// 以原信作为待办来源。
     FromMail(usize),
+    /// 修改已保存的任务。
     Edit(Uuid),
+    /// 提交当前表单。
     Save,
+    /// 退出未保存的编辑。
     Cancel,
+    /// 请求移除任务。
     Delete,
+    /// 确认删除选定任务。
     ConfirmDelete,
+    /// 切换任务完成状态。
     Done(Uuid),
+    /// 确认模型给出的候选事项。
     Accept(Uuid),
+    /// 回到任务关联的原信。
     Source(Uuid),
+    /// 调整当前任务象限。
     Priority(Quadrant),
+    /// 设置截止时间。
     Time(i64),
+    /// 切换到期提醒。
     Remind,
+    /// 从现有任务中选择目标。
     Choose(Uuid),
+    /// 核对并修改候选内容。
     EditProposal(usize, usize),
+    /// 导入选定的待办建议。
     Import(usize),
+    /// 暂时忽略当前提示。
     Dismiss,
+    /// 展示需要处理的提醒。
     Alerts,
+    /// 定位当前邮件。
     Mail(usize),
+    /// 直接调整邮件所属象限。
     SetMail(usize, Quadrant),
 }
+/// 单项待办编辑表单。
 pub(super) struct EditTask {
+    /// 正在修改的任务快照。
     pub task: Todo,
+    /// 任务名称输入。
     pub title: Field,
+    /// 相关人员输入。
     pub person: Field,
+    /// 可选截止时间输入。
     pub due: Field,
+    /// 表单校验提示。
     pub error: String,
+    /// 是否等待删除确认。
     pub confirm: bool,
 }
+/// 本机待办的视图与编辑状态。
 #[derive(Default)]
 pub(super) struct Planner {
+    /// 四象限区域的滚动位置。
     pub matrix_scroll: ScrollHandle,
+    /// 各看板单元格独立的滚动状态。
     pub cell_scroll: [ScrollHandle; 8],
+    /// 已载入的任务和来源标记。
     pub data: PlannerData,
+    /// 是否打开任务面板。
     pub visible: bool,
+    /// 是否展示邮件分类看板。
     pub mail_board: bool,
+    /// 是否只查看待分类邮件。
     pub unassigned: bool,
+    /// 当前工作区的显示模式。
     pub mode: Mode,
+    /// 应用于任务列表的筛选条件。
     pub filter: Filter,
+    /// 尚未关闭的编辑表单。
     pub form: Option<EditTask>,
+    /// 本次会话中已忽略的提示。
     pub skipped: HashSet<Uuid>,
+    /// 正在等待用户查看的到期任务。
     pub alerts: Vec<Uuid>,
 }
 impl std::ops::Deref for Planner {
+    /// 供界面直接读取的任务数据类型。
     type Target = PlannerData;
+    /// 通过面板访问加载的任务集合。
     fn deref(&self) -> &PlannerData {
         &self.data
     }
 }
 impl Owl {
+    /// 判断当前筛选下是否显示任务。
     pub(super) fn task_visible(&self, t: &Todo) -> bool {
         t.source.as_ref().is_none_or(|s| {
             self.profiles
@@ -79,6 +133,7 @@ impl Owl {
                 .any(|a| a.key() == s.owner && self.profiles.includes(a))
         })
     }
+    /// 持久化任务及关联标记并刷新视图。
     pub(super) fn save_tasks(&mut self, change: Change, cx: &mut Context<Self>) {
         let rx = self.db.save_todos(change.clone());
         self.planner.data.apply(change);
@@ -92,6 +147,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 提交单项任务的新增或编辑。
     fn put_task(&mut self, task: Todo, cx: &mut Context<Self>) {
         self.planner.alerts.retain(|x| *x != task.id);
         if self
@@ -112,6 +168,7 @@ impl Owl {
             cx,
         )
     }
+    /// 启动周期性到期检查。
     pub(super) fn start_reminders(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -125,6 +182,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 找出尚未提示的到期任务。
     fn check_due(&mut self, cx: &mut Context<Self>) {
         let now = Local::now().timestamp();
         let mut due = vec![];
@@ -155,6 +213,7 @@ impl Owl {
             cx.notify();
         }
     }
+    /// 为新建或已有待办准备编辑表单。
     pub(super) fn edit_todo(&mut self, t: Todo, w: &mut Window, cx: &mut Context<Self>) {
         let name = field("需要做什么？", &t.title, w, cx);
         name.update(cx, |s, cx| s.focus(w, cx));
@@ -172,6 +231,7 @@ impl Owl {
             confirm: false,
         });
     }
+    /// 提取当前回答中的有效候选项。
     fn proposal_items(&self, index: usize) -> Result<&[Todo]> {
         self.ai
             .chat
@@ -181,6 +241,7 @@ impl Owl {
             .and_then(|t| t.proposals.as_deref())
             .ok_or_else(|| anyhow!("未找到待办建议"))
     }
+    /// 从任务定位仍可查看的原始来信。
     pub(super) fn view_original(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.planner.visible = false;
         self.planner.mail_board = false;
@@ -194,6 +255,7 @@ impl Owl {
             self.list_scroll.scroll_to_item(i, ScrollStrategy::Top);
         }
     }
+    /// 路由待办操作与提醒处理。
     pub(super) fn task_action(
         &mut self,
         op: TaskAction,
@@ -409,6 +471,7 @@ impl Owl {
 mod tests {
     use super::Planner;
     use crate::todo::{Source, proposals};
+    /// 修改已存在的候选任务后只确认一次。
     #[test]
     fn confirm_existing_suggestion_once_even_after_edit() -> anyhow::Result<()> {
         let mut planner = Planner::default();

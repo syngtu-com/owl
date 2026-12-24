@@ -1,20 +1,30 @@
 //! 签名和模板不存储收件人、授权凭据、原邮件引用或一般附件。
+//! @author Andersen
 use super::*;
 use owl_core::model::reading::Node;
 
+/// 模板或签名的列表索引。
 #[derive(Clone, Debug)]
 pub struct Entry {
+    /// 条目的唯一标识。
     pub id: i64,
+    /// 可选的专属发件账号。
     pub owner: String,
+    /// 在编辑器选择列表显示的名称。
     pub name: String,
 }
+/// 可重复插入的写信内容。
 pub struct Content {
+    /// 模板可选的预设主题。
     pub subject: String,
+    /// 包含格式的正文节点。
     pub nodes: Vec<Node>,
+    /// 引用的本机附件。
     pub files: Vec<File>,
 }
 
 impl Store {
+    /// 枚举当前范围可使用的模板与签名。
     pub fn stationery(&self, account: String) -> oneshot::Receiver<Result<Vec<Entry>>> {
         self.run(move |db| {
             let mut stmt = db.prepare(
@@ -31,6 +41,7 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?)
         })
     }
+    /// 一次性保存正文和相关资源。
     pub fn save_stationery(
         &self,
         owner: String,
@@ -73,6 +84,7 @@ impl Store {
             Ok(())
         })
     }
+    /// 恢复完整的可编辑内容。
     pub fn load_stationery(&self, id: i64, account: String) -> oneshot::Receiver<Result<Content>> {
         self.run(move |db| {
             let (subject, raw): (String, String) = db.query_row(
@@ -92,6 +104,7 @@ impl Store {
             })
         })
     }
+    /// 删除条目及对应的资源关联。
     pub fn remove_stationery(&self, id: i64, account: String) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
             anyhow::ensure!(
@@ -111,6 +124,7 @@ mod tests {
     use super::*;
     use owl_core::model::reading::{ImageSource, Width};
 
+    /// 构建带图片的写信样例。
     fn sample() -> Content {
         Content {
             subject: "活动主题".into(),
@@ -124,6 +138,7 @@ mod tests {
             files: vec![File::new("cover.png", b"\x89PNG\r\n\x1a\n".to_vec())],
         }
     }
+    /// 验证旧库升级保留账号签名和全局模板。
     #[test]
     fn upgrades_v10_and_preserves_account_bound_signatures_and_global_templates() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -190,6 +205,7 @@ mod tests {
         );
         Ok(())
     }
+    /// 图片缺失时回滚整项保存。
     #[test]
     fn missing_picture_rolls_back_entire_entry() -> Result<()> {
         let dir = tempfile::tempdir()?;

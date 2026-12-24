@@ -1,13 +1,19 @@
 //! 两个窗口共用 Owl 的会话、工具箱和任务状态。只在目标窗口构建输入控件。
+//! @author Andersen
 use super::*;
 use crate::layout;
 
+/// 与主窗口共享会话的独立助手窗口。
 struct AssistantWindow {
+    /// 系统标题使用的应用名称。
     name: &'static str,
+    /// 拥有助手状态的主窗口实体。
     owner: WeakEntity<Owl>,
+    /// 合并连续位置变化的保存任务。
     bounds_save: Option<gpui_kit::Task<()>>,
 }
 
+/// 计算当前显示器内的可用窗口区域。
 fn geometry(
     screen: Bounds<Pixels>,
     saved: Option<[f32; 4]>,
@@ -27,6 +33,7 @@ fn geometry(
 }
 
 impl Owl {
+    /// 持久化独立窗口与停靠偏好。
     pub(in crate::ui) fn save_layout(&self, cx: &mut Context<Self>) {
         let rx = self
             .db
@@ -42,12 +49,14 @@ impl Owl {
         .detach();
     }
 
+    /// 捕获窗口移动和尺寸变化。
     fn remember_bounds(&mut self, w: &Window, cx: &App) {
         let (display, bounds) = layout::snapshot(w, cx);
         self.ai.layout.bounds = Some(bounds);
         self.ai.layout.display = display;
     }
 
+    /// 关闭助手界面并同步主视图。
     pub(in crate::ui) fn dismiss_assistant(&mut self, cx: &mut Context<Self>) {
         if let Some(handle) = self.ai.window.take() {
             self.save_layout(cx);
@@ -58,6 +67,7 @@ impl Owl {
         self.ai.close_chat();
     }
 
+    /// 将停靠面板移入独立窗口。
     pub(in crate::ui) fn detach_assistant(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let layout = &self.ai.layout;
         let display = layout::display(cx, layout.display.as_deref())
@@ -138,6 +148,7 @@ impl Owl {
         });
     }
 
+    /// 在主窗口和独立窗口间转交操作。
     pub(in crate::ui) fn route_window_action(
         &mut self,
         action: A,
@@ -220,6 +231,7 @@ impl Owl {
 }
 
 impl AssistantWindow {
+    /// 关闭时记录最后的布局状态。
     fn close(owner: &WeakEntity<Owl>, w: &mut Window, cx: &mut App) -> bool {
         owner
             .update(cx, |owl, cx| {
@@ -245,6 +257,7 @@ impl AssistantWindow {
     }
 }
 impl Render for AssistantWindow {
+    /// 绘制独立助手的标题和内容。
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = self
             .owner
@@ -318,6 +331,7 @@ impl Render for AssistantWindow {
 #[cfg(test)]
 mod tests {
     use super::{Bounds, geometry, point, px, size};
+    /// 恢复位置时确保标题栏仍在可用屏幕内。
     #[test]
     fn restores_position_and_keeps_title_bar_on_available_display() {
         let screen = Bounds::new(point(px(-1440.), px(30.)), size(px(1440.), px(860.)));

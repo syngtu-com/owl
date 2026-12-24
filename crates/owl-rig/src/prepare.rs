@@ -1,10 +1,14 @@
 //! Only credentials and client construction are allowed on these workers.
 //! The caller retains the request, admission check and network dispatch.
+//! @author Andersen
 use super::*;
 use tokio::sync::{Semaphore, oneshot, watch};
 
+/// 准备阶段等待上限。
 pub(super) const LIMIT: Duration = Duration::from_secs(8);
+/// 凭据操作的独立并发名额。
 pub(super) static VAULT: Semaphore = Semaphore::const_new(1);
+/// 客户端准备的独立并发名额。
 pub(super) static CLIENT: Semaphore = Semaphore::const_new(1);
 
 // Mail sync can occupy the shared blocking pool. Dedicated short-lived workers
@@ -36,6 +40,7 @@ pub(super) async fn worker<T: Send + 'static>(
     Ok(receive)
 }
 
+/// 联合处理任务完成、超时与取消。
 pub(super) async fn wait<T>(
     mut stop: Option<watch::Receiver<bool>>,
     deadline: Instant,
@@ -72,6 +77,7 @@ pub(super) async fn wait<T>(
 mod tests {
     use super::*;
     use std::sync::mpsc;
+    /// 构建可模拟线程池饱和的测试环境。
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -79,6 +85,7 @@ mod tests {
             .build()
             .unwrap()
     }
+    /// 邮件任务占满线程池不能阻塞翻译准备。
     #[test]
     fn saturated_mail_pool_does_not_queue_translation_setup() {
         runtime().block_on(async {
@@ -106,6 +113,7 @@ mod tests {
         });
     }
 
+    /// 超时或取消后丢弃延迟返回的结果。
     #[test]
     fn expiry_and_cancel_can_never_dispatch_a_late_result() {
         runtime().block_on(async {
@@ -137,6 +145,7 @@ mod tests {
         });
     }
 
+    /// 凭据通道繁忙时到期不得继续提交。
     #[test]
     fn occupied_credential_lane_expires_before_dispatch() {
         runtime().block_on(async {
@@ -160,6 +169,7 @@ mod tests {
         })
     }
 
+    /// 过期或取消的翻译不发请求也不扣预算。
     #[test]
     fn expired_or_cancelled_translation_never_charges_or_contacts_server() {
         runtime().block_on(async {

@@ -1,43 +1,70 @@
 //! 用户选择的维护范围。任何自动策略都不能删除邮件、会话、授权、审批或关联中的附件。
+//! @author Andersen
 use super::*;
 use crate::{diagnostics::Journal, meter};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
+/// 维护策略的版本化偏好键。
 const POLICY: &str = "storage_maintenance_v1";
+/// 最近维护时间的记录键。
 const LAST: &str = "storage_last_run";
+/// 一天对应的秒数。
 const DAY: i64 = 86400;
+/// 找出不再由业务记录引用的附件。
 pub(super) const ORPHANS: &str = "id NOT IN (
     SELECT json_extract(f.value,'$.id') FROM messages m, json_each(m.payload,'$.files') f
     WHERE json_extract(f.value,'$.id') IS NOT NULL)";
+/// 可分开清理的数据类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
+    /// 失去引用的附件。
     Orphans,
+    /// 已缓存的图片。
     Pictures,
+    /// 助手对话历史。
     Chats,
+    /// 单封邮件分析。
     Analyses(i64),
+    /// 汇总报告。
     Reports(i64),
+    /// 模型调用明细。
     Calls,
+    /// 已结束的后台任务。
     Tasks,
+    /// 内容访问历史。
     Content(i64),
+    /// 本机运行日志。
     Runtime(i64),
 }
 
+/// 持久化的自动维护与容量约束。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Policy {
+    /// 是否启用定期维护。
     pub enabled: bool,
+    /// 运行日志保留天数，默认三十天。
     pub log_days: u16,
+    /// 运行日志容量上限，单位为 KiB，零表示不按容量裁剪。
     pub log_kib: u16,
+    /// 分析结果保留天数。
     pub analysis_days: u16,
+    /// 报告保留天数。
     pub report_days: u16,
+    /// 已完成任务保留天数。
     pub task_days: u16,
+    /// 内容历史保留天数。
     pub content_days: u16,
+    /// 是否回收无引用附件。
     pub orphans: bool,
+    /// 图片缓存保留天数。
     pub image_days: u16,
+    /// 图片缓存容量，单位为 MiB。
     pub image_mib: u16,
 }
 impl Default for Policy {
+    /// 默认关闭自动维护并限制缓存规模。
     fn default() -> Self {
         Self {
             enabled: false,
@@ -54,6 +81,7 @@ impl Default for Policy {
     }
 }
 impl Policy {
+    /// 拒绝界面支持范围之外的保留参数。
     fn validate(&self) -> Result<()> {
         ensure!(
             matches!(self.image_days, 1 | 7 | 14 | 30 | 90)
@@ -68,6 +96,7 @@ impl Policy {
         );
         Ok(())
     }
+    /// 恢复当前维护配置。
     pub(crate) fn load(db: &Connection) -> Result<Self> {
         let raw: Option<String> = db
             .query_row("SELECT value FROM preferences WHERE key=?", [POLICY], |r| {
@@ -82,6 +111,7 @@ impl Policy {
         Ok(p)
     }
 }
+/// 查询上次完成维护的时间。
 pub(super) fn last_run(db: &Connection) -> Result<i64> {
     Ok(db
         .query_row(
@@ -92,10 +122,12 @@ pub(super) fn last_run(db: &Connection) -> Result<i64> {
         .optional()?
         .unwrap_or_default())
 }
+/// 删除不再被邮件或素材引用的附件并返回删除数量。
 pub(super) fn orphans(db: &Connection) -> Result<usize> {
     Ok(db.execute(&format!("DELETE FROM files WHERE {ORPHANS}"), [])?)
 }
 
+/// 仅清理明确指定的数据类别。
 fn clear(db: &mut Connection, journal: &mut Journal, kind: Category) -> Result<String> {
     if let Category::Runtime(through) = kind {
         let log = journal.connection()?;
@@ -170,6 +202,7 @@ fn trim_runtime(db: &Connection, policy: Policy, now: i64) -> Result<()> {
     Ok(())
 }
 
+/// 根据保留设置执行到期维护。
 fn maintain(db: &mut Connection, journal: &mut Journal, now: i64, force: bool) -> Result<bool> {
     let policy = Policy::load(db)?;
     crate::pictures::trim(db, policy)?;
@@ -211,9 +244,11 @@ fn maintain(db: &mut Connection, journal: &mut Journal, now: i64, force: bool) -
     Ok(true)
 }
 impl Store {
+    /// 将单类清理提交给存储工作线程。
     pub fn clear_category(&self, category: Category) -> oneshot::Receiver<Result<String>> {
         self.with_journal(move |db, _, journal| clear(db, journal, category))
     }
+    /// 校验并持久化自动维护偏好。
     pub fn set_maintenance(&self, policy: Policy) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
             policy.validate()?;
@@ -228,6 +263,7 @@ impl Store {
             Ok(())
         })
     }
+    /// 请求执行当前存储维护策略。
     pub fn maintain_storage(&self, force: bool) -> oneshot::Receiver<Result<bool>> {
         self.with_journal(move |db, _, journal| {
             maintain(db, journal, chrono::Utc::now().timestamp(), force)

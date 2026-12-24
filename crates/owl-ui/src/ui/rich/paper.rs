@@ -1,19 +1,27 @@
 //! 在同一组塑形结果上绘制文字、命中选区和定位输入法候选窗。
 //! 表格与图片由相邻的原生元素绘制，两者共用文档偏移。
+//! @author Andersen
 use super::*;
 use crate::ui::document::family;
 use std::cell::RefCell;
 
+/// 正文命中测试使用的排版坐标。
 #[derive(Default)]
 pub(in crate::ui) struct Geometry(RefCell<Vec<Fragment>>);
+/// 由一段文字或内嵌对象构成的可绘制单元。
 #[derive(Clone)]
 pub(in crate::ui) struct Fragment {
+    /// 片段实际占用的像素区域。
     bounds: Bounds<Pixels>,
+    /// 已完成字形布局的文字行。
     line: ShapedLine,
+    /// 原文对应的字节范围。
     range: Range<usize>,
+    /// 可选的对象定位信息。
     object: bool,
 }
 impl Fragment {
+    /// 计算指定插入点的横坐标。
     fn x(&self, pos: usize) -> Pixels {
         if pos <= self.range.start {
             self.bounds.left()
@@ -23,6 +31,7 @@ impl Fragment {
             self.bounds.left() + self.line.x_for_index(pos - self.range.start)
         }
     }
+    /// 按水平位置反查文字偏移。
     fn pos(&self, p: Point<Pixels>) -> usize {
         if self.object {
             return if p.x > self.bounds.center().x {
@@ -36,9 +45,11 @@ impl Fragment {
     }
 }
 impl Geometry {
+    /// 重新排版前清除旧坐标。
     pub fn clear(&self) {
         self.0.borrow_mut().clear();
     }
+    /// 由指针位置定位文档字节位置。
     pub fn hit(&self, p: Point<Pixels>) -> Option<usize> {
         self.0
             .borrow()
@@ -54,6 +65,7 @@ impl Geometry {
             })
             .map(|f| f.pos(p))
     }
+    /// 查询当前位置对应的链接。
     pub fn link(&self, p: Point<Pixels>) -> Option<usize> {
         self.0
             .borrow()
@@ -61,6 +73,7 @@ impl Geometry {
             .find(|f| f.object && f.bounds.contains(&p))
             .map(|f| f.range.start)
     }
+    /// 为插入点生成光标边界。
     pub fn caret(&self, pos: usize) -> Option<Bounds<Pixels>> {
         self.0
             .borrow()
@@ -76,23 +89,36 @@ impl Geometry {
     }
 }
 
+/// 待参与行内排版的内容片段。
 #[derive(Clone)]
 struct Piece {
+    /// 实际显示的文字内容。
     value: String,
+    /// 片段使用的字体和样式。
     font: Font,
+    /// 所属文档的字节范围。
     range: Range<usize>,
+    /// 关联的非文字节点。
     object: bool,
 }
+/// 支持选择和输入的自定义正文元素。
 #[derive(Clone)]
 pub(in crate::ui) struct TextBlock {
+    /// 处理编辑事件的主窗口实体。
     owner: Entity<Owl>,
+    /// 同一块内待测量的文字和对象。
     pieces: Vec<Piece>,
+    /// 对应的原始文字。
     source: bool,
+    /// 段落的水平对齐方式。
     align: Align,
+    /// 文档中的起始位置。
     start: usize,
+    /// 文档中的结束位置。
     end: usize,
 }
 impl TextBlock {
+    /// 根据编辑文档建立待绘制段落。
     pub fn new(owner: Entity<Owl>, doc: &Document, range: Range<usize>, align: Align) -> Self {
         let mut pieces = vec![];
         let mut add = |r: Range<usize>| {
@@ -163,6 +189,7 @@ impl TextBlock {
             end: range.end,
         }
     }
+    /// 按容器宽度安排换行和对象位置。
     fn arrange(
         &self,
         origin: Point<Pixels>,
@@ -270,14 +297,19 @@ impl TextBlock {
     }
 }
 impl Element for TextBlock {
+    /// 布局请求阶段无需跨帧保留额外状态。
     type RequestLayoutState = ();
+    /// 预绘制后供实际绘制使用的片段。
     type PrepaintState = Vec<Fragment>;
+    /// 返回框架追踪元素的可选标识。
     fn id(&self) -> Option<ElementId> {
         None
     }
+    /// 提供调试布局时的源码位置。
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
     }
+    /// 向框架声明正文所需的空间。
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -301,6 +333,7 @@ impl Element for TextBlock {
             (),
         )
     }
+    /// 生成绘制片段和命中坐标。
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -338,6 +371,7 @@ impl Element for TextBlock {
         }
         items
     }
+    /// 绘制文字、选区与插入点。
     fn paint(
         &mut self,
         _: Option<&GlobalElementId>,

@@ -1,4 +1,5 @@
 //! 设置一级页。操作方案从不增加模型可访问的数据。
+//! @author Andersen
 use super::*;
 use crate::ai::{Capability, Decision, Preset, Resource};
 use crate::ui::{
@@ -7,9 +8,11 @@ use crate::ui::{
 };
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 
+/// 生成与当前授权操作关联的命令入口。
 fn action(op: Op) -> A {
     A::Ai(op)
 }
+/// 用紧凑标记显示当前判定。
 fn chip(d: Decision) -> Div {
     div()
         .size(px(7.))
@@ -22,6 +25,7 @@ fn chip(d: Decision) -> Div {
         }))
 }
 impl Owl {
+    /// 选择全局、邮箱或调用来源。
     fn scope_bar(&self, f: &Form, cx: &Context<Self>) -> Div {
         use AccessScope::*;
         let mut options = vec![(Global, "全局权限".to_owned())];
@@ -93,6 +97,7 @@ impl Owl {
                 )
             })
     }
+    /// 显示单个操作的有效授权和限制。
     fn permission_row(&self, f: &Form, c: Capability, cx: &Context<Self>) -> Div {
         let d = f.level(&self.profiles, c);
         let scoped = f.scope != AccessScope::Global;
@@ -184,6 +189,7 @@ impl Owl {
                 )
             })
     }
+    /// 按资源组织可以展开的控制项。
     fn resource_group(&self, f: &Form, r: Resource, cx: &Context<Self>) -> Div {
         let (title, g) = match r {
             Resource::Provider => ("服务商联动", G::RefreshCw),
@@ -247,6 +253,7 @@ impl Owl {
         }
         group
     }
+    /// 组合权限模板和独立操作设置。
     fn operation_settings(&self, f: &Form, cx: &Context<Self>) -> Div {
         let current = f.access.preset();
         let mut presets = h_flex().gap_1().flex_wrap();
@@ -310,6 +317,7 @@ impl Owl {
         }
         page.child(hint_box("服务商联动仅影响自动化，还需要开启对应邮箱的操作联动。手动操作的确认方式在邮箱管理中设置。"))
     }
+    /// 提供关联审批详情的入口。
     pub(super) fn approval_link(&self, disabled: bool, cx: &Context<Self>) -> Div {
         let n = self.ai.pending.len();
         h_flex().gap_2().flex_wrap().when(n > 0, |e| {
@@ -326,6 +334,7 @@ impl Owl {
             .child(text(format!("{n} 项等待决定"), 12., STAR))
         })
     }
+    /// 展示待用户答复的操作集合。
     fn approvals(&self, disabled: bool, cx: &Context<Self>) -> Div {
         let disabled = disabled || self.ai.resolving || self.busy;
         let selected = self.ai.checked.len();
@@ -487,6 +496,7 @@ impl Owl {
         }
         cards
     }
+    /// 说明本次会话请求涉及的邮件范围。
     pub(super) fn chat_confirmation(&self, r: &ChatReview, cx: &Context<Self>) -> impl IntoElement {
         let draft = r.draft.is_some();
         let access = self.ai.settings.access.scoped(
@@ -580,6 +590,7 @@ impl Owl {
                 ),
             )
     }
+    /// 查看本机保留的授权变更。
     fn access_history(&self, changed: bool, cx: &Context<Self>) -> Div {
         let mut log = surface().px_4();
         if self.ai.audit.is_empty() {
@@ -604,6 +615,7 @@ impl Owl {
         v_flex().gap_3().when(!self.ai.pending.is_empty(),|e|e.child(self.approvals(changed,cx)))
             .child(text("最近 200 条授权决策和设置变更，仅保存在本机。模型执行结果可在 AI 助手的调用日志查看。",12.,DIM)).child(log)
     }
+    /// 组合访问控制和审阅区域。
     pub(super) fn permission_page(&self, f: &Form, cx: &Context<Self>) -> Div {
         let changed = f.edited(&self.ai.settings, cx);
         let mut tabs = section_tabs();

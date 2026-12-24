@@ -1,11 +1,15 @@
+//! 展示会话历史及原信关联操作。
+//! @author Andersen
 use super::*;
 use crate::ui::sessions::{Chat, HistoryAction as H, Manage};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 
+/// 将用户选择绑定到指定历史会话。
 fn action(op: H) -> A {
     A::Ai(Op::History(op))
 }
 impl Owl {
+    /// 展示已保存对话及管理操作。
     pub(super) fn history_panel(&self, chat: &Chat, bottom: bool, cx: &Context<Self>) -> Div {
         let search = chat.search.read(cx).value().trim().to_lowercase();
         let mut items: Vec<_> = self

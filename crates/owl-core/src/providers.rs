@@ -1,5 +1,6 @@
 //! A provider is display metadata and a starting point for server settings.
 //! The actual IMAP/SMTP endpoints remain part of the account, never the badge.
+//! @author Andersen
 use crate::model::Account;
 use serde::{Deserialize, Serialize};
 
@@ -7,50 +8,81 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MailIcon {
+    /// 用户选择的邮箱图形。
     pub glyph: MailGlyph,
+    /// 图标配色。
     pub tone: MailTone,
 }
+/// 邮箱用途的可选标记。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MailGlyph {
+    /// 通用信封。
     Mail,
+    /// 工作邮箱。
     Work,
+    /// 个人家庭。
     Home,
+    /// 团队协作。
     Team,
+    /// 学习资料。
     Study,
+    /// 财务往来。
     Finance,
+    /// 客户支持。
     Support,
+    /// 技术开发。
     Code,
+    /// 国际通信。
     Globe,
+    /// 使用邮箱首字母。
     #[default]
     #[serde(other)]
     Initial,
 }
+/// 区分账号的图标色系。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MailTone {
+    /// 常规蓝色。
     Blue,
+    /// 深靛色。
     Indigo,
+    /// 紫色标记。
     Violet,
+    /// 粉色标记。
     Pink,
+    /// 红色标记。
     Red,
+    /// 橙色标记。
     Orange,
+    /// 绿色标记。
     Green,
+    /// 青绿色。
     Teal,
+    /// 青蓝色。
     Cyan,
+    /// 中性灰。
     #[default]
     #[serde(other)]
     Gray,
 }
 
+/// 邮箱服务商的连接预设。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MailProvider {
+    /// 配置保存使用的稳定代号。
     pub id: &'static str,
+    /// 账号表单显示的名称。
     pub name: &'static str,
+    /// 默认收件主机。
     pub imap: &'static str,
+    /// 默认发件主机。
     pub smtp: &'static str,
+    /// 针对该服务的登录提示。
     pub hint: &'static str,
 }
+/// 按邮箱信息匹配服务商。
 const fn preset(
     id: &'static str,
     name: &'static str,
@@ -66,7 +98,9 @@ const fn preset(
         hint,
     }
 }
+/// 网易系列预设标识。
 const NETEASE: &str = "在网页版邮箱的「设置 → POP3/SMTP/IMAP」开启 IMAP 服务，并生成客户端授权码。";
+/// 手动输入服务器的预设。
 pub const CUSTOM: MailProvider = preset(
     "custom",
     "其他邮箱",
@@ -74,6 +108,7 @@ pub const CUSTOM: MailProvider = preset(
     "",
     "请向服务商确认 IMAP 和 SMTP 服务器地址、端口及登录方式。",
 );
+/// 微软邮箱预设标识。
 pub const OUTLOOK: MailProvider = preset(
     "outlook",
     "Outlook.com",
@@ -81,6 +116,7 @@ pub const OUTLOOK: MailProvider = preset(
     "smtp-mail.outlook.com:587",
     "Outlook.com、Hotmail 和 Live 可使用 Microsoft 登录。请确认已开启 IMAP 访问。",
 );
+/// 账号添加界面的服务商列表。
 pub const PROVIDERS: [MailProvider; 12] = [
     preset(
         "qq",
@@ -156,11 +192,13 @@ pub const PROVIDERS: [MailProvider; 12] = [
     CUSTOM,
 ];
 impl MailProvider {
+    /// 根据保存的代号恢复预设。
     pub fn by_id(id: &str) -> Option<Self> {
         PROVIDERS.iter().copied().find(|p| p.id == id)
     }
     /// Older accounts have no explicit selection. Match both servers, never just an email suffix.
     pub fn detect(account: &Account) -> Self {
+        /// 提取供预设匹配的主机部分。
         fn host(s: &str) -> &str {
             s.split_once(':').map_or(s, |(h, _)| h).trim()
         }

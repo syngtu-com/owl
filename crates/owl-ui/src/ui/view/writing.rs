@@ -1,4 +1,5 @@
 //! 写信工具栏和单区原生富文本画布。
+//! @author Andersen
 mod library;
 mod markdown;
 pub(super) mod translate;
@@ -9,19 +10,30 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use model::reading::{Align, Family, Font, Node, Run, Width, web_link};
 use rich::{Panel, Rich};
 
+/// 富文本工具栏的格式命令。
 #[derive(Clone, Copy)]
 enum Format {
+    /// 设置段落标题级别。
     Heading(u8),
+    /// 选择可用字体系列。
     Family(Option<Family>),
+    /// 调整文字大小。
     Size(u8),
+    /// 修改选中文字颜色。
     Color(u32),
+    /// 切换加粗。
     Bold,
+    /// 切换斜体。
     Italic,
+    /// 切换下划线。
     Underline,
+    /// 切换删除线。
     Strike,
+    /// 还原默认文字样式。
     Clear,
 }
 impl Format {
+    /// 把当前命令应用到选区或后续输入。
     fn apply(self, f: &mut Font) {
         match self {
             Self::Heading(size) => {
@@ -39,6 +51,7 @@ impl Format {
         }
     }
 }
+/// 组织可选的字体与段落命令。
 fn menu(
     id: &'static str,
     label: String,
@@ -91,6 +104,7 @@ fn menu(
             menu
         })
 }
+/// 生成编辑器的工具按钮。
 fn tool(id: &'static str, g: G, disabled: bool, active: bool) -> Button {
     Button::new(id)
         .small()
@@ -103,6 +117,7 @@ fn tool(id: &'static str, g: G, disabled: bool, active: bool) -> Button {
         .when(active, |b| b.bg(rgb(SELECTED)).text_color(rgb(ACCENT)))
         .child(icon(g, 15.))
 }
+/// 编辑待插入的表格内容。
 fn table_panel(rows: Vec<Vec<String>>, w: &mut Window, cx: &mut Context<Owl>) -> Panel {
     Panel::Table(
         rows.into_iter()
@@ -110,6 +125,7 @@ fn table_panel(rows: Vec<Vec<String>>, w: &mut Window, cx: &mut Context<Owl>) ->
             .collect(),
     )
 }
+/// 提供链接或对象的编辑表单。
 fn edit_panel(r: &mut Rich, id: Option<usize>, link: bool, w: &mut Window, cx: &mut Context<Owl>) {
     let object = id.as_ref().and_then(|key| r.doc.objects.get(key));
     let panel = match object {
@@ -165,6 +181,7 @@ fn edit_panel(r: &mut Rich, id: Option<usize>, link: bool, w: &mut Window, cx: &
     cx.notify();
 }
 impl Owl {
+    /// 校验输入后插入正文节点。
     fn confirm_insert(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = &mut self.editor else {
             return;
@@ -203,6 +220,7 @@ impl Owl {
         self.status = "已更新正文 · 点击链接或表格可再次编辑".into();
     }
 
+    /// 展示当前激活的插入工具。
     fn insert_panel(&self, p: &Panel, editing: bool, cx: &Context<Self>) -> Div {
         let mut form = surface().p_3().gap_2();
         match p {
@@ -307,6 +325,7 @@ impl Owl {
         )
     }
 
+    /// 组合文字排版和插入控件。
     fn rich_tools(&self, r: &Rich, expanded: bool, frozen: bool, cx: &Context<Self>) -> Div {
         let range = r.doc.selection();
         let f = if range.is_empty() {
@@ -500,6 +519,7 @@ impl Owl {
         }
         tools
     }
+    /// 绘制当前正文编辑方式的工作区。
     pub(super) fn writing(&self, e: &Editor, width: f32, cx: &Context<Self>) -> Div {
         let r = &e.rich;
         let frozen = self.busy || r.panel.is_some();
@@ -597,6 +617,7 @@ impl Owl {
         area.child(self.paper(r, frozen, cx))
     }
 
+    /// 显示实际邮件内容的只读预览。
     fn mail_preview(&self, r: &Rich, nodes: &[Node], width: f32, cx: &Context<Self>) -> Div {
         let mut bar = h_flex()
             .w_full()
@@ -672,6 +693,7 @@ impl Owl {
     }
 }
 
+/// 提供常用的编辑和预览操作。
 fn toolbar(bar: Div) -> Div {
     bar.w_full()
         .min_w_0()
@@ -682,6 +704,7 @@ fn toolbar(bar: Div) -> Div {
         .border_1()
         .border_color(rgb(EDGE))
 }
+/// 构造具有可读栏宽的正文画布。
 fn sheet(narrow: bool) -> Div {
     v_flex()
         .w_full()
@@ -696,18 +719,22 @@ fn sheet(narrow: bool) -> Div {
         .overflow_hidden()
 }
 
+/// 分隔功能不同的工具组。
 fn separator() -> Div {
     div().h(px(17.)).w(px(1.)).mx_1().bg(rgb(EDGE))
 }
 
+/// 绑定目标图片的拖动缩放状态。
 struct ResizeImage;
 impl Render for ResizeImage {
+    /// 绘制拖动调整图片时的反馈。
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
 }
 
 impl Owl {
+    /// 依据指针变化更新图片显示尺寸。
     fn resize_image(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let Some(e) = &mut self.editor else {
             return;
@@ -726,6 +753,7 @@ impl Owl {
             cx.notify();
         }
     }
+    /// 绘制正文内可编辑的图像对象。
     fn media(&self, r: &Rich, pos: usize, n: &Node, cx: &Context<Self>) -> AnyElement {
         let selected = r.doc.selection().contains(&pos);
         let mut frame = div()
@@ -865,6 +893,7 @@ impl Owl {
             .into_any_element()
     }
 
+    /// 组合文字与非文字节点形成编辑画布。
     fn paper(&self, r: &Rich, frozen: bool, cx: &Context<Self>) -> Div {
         let owner = cx.entity();
         let focus = r.focus.clone();

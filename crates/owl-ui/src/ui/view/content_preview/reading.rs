@@ -1,4 +1,5 @@
 //! HTML 阅读只消费受限的排版树。控件和图片授权始终由 Owl 绘制。
+//! @author Andersen
 use super::*;
 mod flow;
 pub(super) mod kit;
@@ -10,6 +11,7 @@ use flow::Flow;
 use model::reading::{Align, Block, Body, Node, Run, Style as LayoutStyle, Width};
 use model::reading::{ImageSource, Placement};
 
+/// 把受限的布局属性应用到阅读容器。
 fn apply_layout(
     nodes: &mut [Node],
     style: &LayoutStyle,
@@ -32,6 +34,7 @@ fn apply_layout(
     }
 }
 
+/// 按阅读偏好调整可见文字大小。
 fn scale_text(nodes: &mut [Node], step: i8) {
     for node in nodes {
         match node {
@@ -47,6 +50,7 @@ fn scale_text(nodes: &mut [Node], step: i8) {
         }
     }
 }
+/// 组织一段可选择的原信文字。
 fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
     // GPUI 的单个 StyledText 共用字号。按显式换行拆分，让标题字号只影响所在行。
     if runs.windows(2).all(|w| w[0].font.size == w[1].font.size)
@@ -82,6 +86,7 @@ fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
     area.child(styled_line(&parts, style))
 }
 
+/// 按行内样式绘制文字与链接。
 fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
     let mut content = String::new();
     let mut highlights = vec![];
@@ -116,6 +121,7 @@ fn styled_line(runs: &[Run], style: &LayoutStyle) -> Div {
         )
 }
 
+/// 将原信对齐方式换算为弹性布局规则。
 fn flex_alignment(mut v: Div, l: &model::reading::Layout) -> Div {
     v = match l.items {
         Some(Placement::Center) => v.items_center(),
@@ -135,6 +141,7 @@ fn flex_alignment(mut v: Div, l: &model::reading::Layout) -> Div {
     }
 }
 
+/// 将同一结构中的节点组合到阅读区。
 fn group(kind: Block, s: &LayoutStyle, stretch: bool) -> Div {
     let mut view = if kind == Block::Row {
         h_flex().items_stretch()
@@ -222,6 +229,7 @@ fn group(kind: Block, s: &LayoutStyle, stretch: bool) -> Div {
         )
 }
 
+/// 在原生行内布局中呈现连续内容。
 fn span(node: &Node) -> usize {
     if let Node::Group(Block::Cell(n), _, _) = node {
         (*n).clamp(1, 32) as usize
@@ -230,6 +238,7 @@ fn span(node: &Node) -> usize {
     }
 }
 
+/// 展示已解析的图片或安全占位。
 pub(in crate::ui) fn picture(image: &Arc<Image>, width: Option<Width>, height: Option<u16>) -> Div {
     // 输入仅为受限解码并转码后的静态 PNG。按实际像素比例缩放，限制占用高度。
     let dimensions = dimensions(image);
@@ -259,6 +268,7 @@ pub(in crate::ui) fn picture(image: &Arc<Image>, width: Option<Width>, height: O
         )
 }
 
+/// 按原始比例与可用宽度推导图片尺寸。
 fn dimensions(image: &Image) -> (f32, f32) {
     image
         .bytes()
@@ -271,15 +281,24 @@ fn dimensions(image: &Image) -> (f32, f32) {
         .unwrap_or((600., 240.))
 }
 
+/// 当前排版过程可用的已授权资源。
 #[derive(Default)]
 struct Resources<'a> {
+    /// 按加载标识索引图片处理状态。
     loaders: std::collections::HashMap<String, (Uuid, WeakEntity<Owl>)>,
+    /// 区分不同的异步加载请求。
     load_id: usize,
+    /// 尚未完成解析或载入的资源。
     pending: bool,
+    /// 已获准访问的外部图片。
     images: &'a [(&'a Item, &'a Pictures)],
+    /// 内嵌在邮件中的本地图片。
     local: &'a [(usize, Arc<Image>)],
+    /// 为当前邮件提供可选中文本的阅读器。
     reader: Option<kit::Reader>,
+    /// 双语阅读用的对齐译文。
     bilingual: Option<crate::ai::TranslatedLayout>,
+    /// 缩放和段落操作偏好。
     options: translation::Options,
 }
 
@@ -386,6 +405,7 @@ fn paired_line(
     group
 }
 
+/// 按内容层次递归绘制静态节点。
 fn render_nodes(
     nodes: &[Node],
     style: &LayoutStyle,
@@ -904,6 +924,7 @@ fn render_nodes(
     parent
 }
 
+/// 恢复图片在正文中的显示位置。
 fn load_slots(
     db: Store,
     rt: &Runtime,
@@ -933,6 +954,7 @@ fn load_slots(
     })
 }
 
+/// 建立信内附件与图片槽位的对应关系。
 fn local_slots(nodes: &[Node], slots: &mut Vec<usize>) {
     for node in nodes {
         match node {
@@ -948,6 +970,7 @@ fn local_slots(nodes: &[Node], slots: &mut Vec<usize>) {
 }
 
 impl Owl {
+    /// 检查当前安全策略是否允许展示内嵌图像。
     fn local_images_allowed(&self, m: &Mail) -> bool {
         !m.restricted()
             && m.folder != Folder::Spam
@@ -959,6 +982,7 @@ impl Owl {
             })
     }
 
+    /// 异步解码获准的本地附件。
     pub(in crate::ui::view) fn prepare_embedded(&mut self, cx: &mut Context<Self>) {
         if self.prefer_plain
             || self.page.is_some()
@@ -1017,6 +1041,7 @@ impl Owl {
         .detach();
     }
 
+    /// 提供核验并查看原信的操作入口。
     fn read_original_button(
         &self,
         m: &Mail,
@@ -1054,6 +1079,7 @@ impl Owl {
             .tooltip("从邮箱只读获取原信，补齐排版和链接索引。图片仍按原有授权加载。")
     }
 
+    /// 切换纯文本和原始排版阅读。
     fn reading_switch(
         &self,
         m: &Mail,
@@ -1135,6 +1161,7 @@ impl Owl {
         bar
     }
 
+    /// 按可用宽度准备布局并兼容旧缓存。
     pub(in crate::ui::view) fn prepare_layout(&mut self) {
         if self.prefer_plain || self.selected_mail().is_none() {
             return;
@@ -1157,6 +1184,7 @@ impl Owl {
         }
     }
 
+    /// 选择正文显示方式并组合相关资源。
     pub(in crate::ui::view) fn reader_body(
         &self,
         m: &Mail,
@@ -1463,6 +1491,7 @@ pub(in crate::ui) fn preview_nodes(
     )
 }
 
+/// 只从已成功解析的图片准备引用副本。
 fn quote_images(
     nodes: &mut [Node],
     lookup: &impl Fn(&ImageSource, usize) -> Option<Arc<Image>>,
@@ -1517,6 +1546,7 @@ fn quote_images(
 }
 
 impl Owl {
+    /// 创建保留原信结构的回复或转发。
     pub(in crate::ui) fn respond_with_layout(
         &mut self,
         m: Mail,
@@ -1570,6 +1600,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 完成引用准备后进入写信状态。
     fn finish_response(
         &mut self,
         m: &Mail,
@@ -1588,6 +1619,7 @@ impl Owl {
             self.status = "部分原图未加载、受限或超出上限，将仅发送占位文字。".into();
         }
     }
+    /// 从已确认的原始内容构造引文。
     fn quote_original(&self, m: &Mail, draft: &mut Mail, local: &[(usize, Arc<Image>)]) -> bool {
         if m.restricted() || m.folder == Folder::Spam {
             return false;
@@ -1657,6 +1689,7 @@ impl Owl {
     }
 }
 
+/// 为排版回归构造可控的邮件内容。
 #[cfg(all(debug_assertions, feature = "visual-tests"))]
 pub fn visual_mail(
     html: &str,
@@ -1715,6 +1748,7 @@ pub fn visual_mail(
 #[cfg(test)]
 mod tests {
     use super::{Arc, File, HashMap, Image, ImageFormat, ImageSource, Node, quote_images};
+    /// 仅已解析的图片生成独立内嵌副本。
     #[test]
     fn only_resolved_images_become_unique_inline_copies() {
         let make = |index| Node::Image {

@@ -1,10 +1,12 @@
 //! 账号配置、单邮箱筛选和统一视图。凭据与邮件库分开保存。
+//! @author Andersen
 use super::Action as A;
 use super::*;
 use owl_app::accounts::{Change, Progress, Updated};
 
 use owl_app::oauth::{Flow, Provider};
 impl OAuthForm {
+    /// 根据现有账号或预设初始化编辑表单。
     fn new(
         p: model::MailProvider,
         password_mode: bool,
@@ -28,21 +30,35 @@ impl OAuthForm {
         })
     }
 }
+/// 主窗口可显示的设置及确认页。
 pub(super) enum Page {
+    /// 邮箱管理列表。
     Accounts,
+    /// 本机凭据安全概览。
     Credentials(super::credentials::Panel),
+    /// 模块注册的附加界面。
     Extension(usize, AnyView),
+    /// 运行与诊断记录。
     Logs(super::logs::LogPanel),
+    /// 邮件安全中心。
     Guard(super::guard::Guard),
+    /// 服务商联动设置。
     Link(usize, owl_app::link::LinkSettings),
+    /// 收件及报告自动化。
     Automation(super::assistant::AutomationForm),
+    /// 模型与访问设置。
     Ai(Box<super::assistant::Form>),
+    /// 本地存储管理。
     Storage(Option<super::storage::Pending>),
+    /// 客户端和许可信息。
     About,
+    /// 当前账号的编辑表单。
     Edit(Login),
+    /// 移除邮箱前的确认界面。
     Remove(usize),
 }
 impl Owl {
+    /// 解析目标操作的设置页路径。
     pub(super) fn settings_destination(&self, page: &Page) -> (A, Option<A>) {
         use assistant::{Section, Tab};
         match page {
@@ -69,11 +85,13 @@ impl Owl {
             _ => (A::Settings, None),
         }
     }
+    /// 判断当前目标是否都是离线模拟邮箱。
     pub(super) fn only_simulated(&self) -> bool {
         self.profiles.current().is_some()
             && self.profiles.enabled().all(|(_, a)| protocol::simulated(a))
     }
 
+    /// 生成与实际同步方式一致的邮箱提示。
     pub(super) fn mailbox_status(&self) -> String {
         let cadence = if self.only_simulated() {
             "离线模拟 · 仅本机"
@@ -108,6 +126,7 @@ impl Owl {
         }
     }
 
+    /// 为指定账号打开编辑器。
     pub(super) fn edit_account(
         &mut self,
         index: Option<usize>,
@@ -159,6 +178,7 @@ impl Owl {
         self.status = "选择邮箱服务商或手动配置收发服务器".into();
     }
 
+    /// 将表单操作转换为应用层变更。
     pub(super) fn account_action(
         &mut self,
         action: A,
@@ -395,6 +415,7 @@ impl Owl {
         Ok(())
     }
 
+    /// 应用已确认的账号变更并刷新关联视图。
     pub(super) fn update_accounts(
         &mut self,
         mut next: Profiles,

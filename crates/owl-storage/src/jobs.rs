@@ -1,18 +1,25 @@
 //! 队列只存邮件引用和授权范围，不保存邮件快照、正文、密钥或凭据索引。
+//! @author Andersen
 use super::*;
 use owl_ai::Settings;
 
+/// 后台队列中的邮件引用。
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct JobRef {
+    /// 邮件所属账号键。
     pub owner: String,
+    /// 账号内的目标邮件编号。
     pub id: String,
+    /// 是否仅执行垃圾邮件检查。
     pub spam_only: bool,
 }
 
+/// 绑定入队时授权和模型的范围标记。
 #[derive(Clone, PartialEq, Eq)]
 pub struct Scope(String);
 
 impl Scope {
+    /// 根据当前设置计算任务适用范围。
     pub fn of(settings: &Settings) -> Option<Self> {
         let c = settings.current();
         let p = settings.candidates(None);
@@ -57,6 +64,7 @@ impl Scope {
 }
 
 impl Store {
+    /// 批量登记待执行任务。
     pub fn queue_jobs(&self, jobs: Vec<JobRef>, scope: Scope) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
             let tx = db.transaction()?;
@@ -75,6 +83,7 @@ impl Store {
         })
     }
 
+    /// 读取重启后可恢复的任务。
     pub fn pending_jobs(&self, scope: Option<Scope>) -> oneshot::Receiver<Result<Vec<JobRef>>> {
         self.run(move |db| {
             let tx = db.transaction()?;
@@ -93,9 +102,11 @@ impl Store {
             Ok(jobs)
         })
     }
+    /// 原子认领单个排队任务。
     pub fn claim_job(&self, job: JobRef, scope: Scope) -> oneshot::Receiver<Result<bool>> {
         self.run(move |db| Ok(claim(db, job, scope)?.is_some()))
     }
+    /// 关联运行记录并认领任务。
     pub fn claim_tracked(
         &self,
         job: JobRef,
@@ -103,6 +114,7 @@ impl Store {
     ) -> oneshot::Receiver<Result<Option<String>>> {
         self.run(move |db| claim(db, job, scope))
     }
+    /// 作废指定范围内的排队项。
     pub fn cancel_jobs(&self) -> oneshot::Receiver<Result<()>> {
         self.run(|db| {
             db.execute("DELETE FROM skill_queue", [])?;
@@ -110,6 +122,7 @@ impl Store {
         })
     }
 }
+/// 在事务中检查任务是否仍可执行。
 fn claim(db: &mut Connection, job: JobRef, scope: Scope) -> Result<Option<String>> {
     let tx = db.transaction()?;
     let run: Option<String> = tx
@@ -126,6 +139,7 @@ fn claim(db: &mut Connection, job: JobRef, scope: Scope) -> Result<Option<String
     tx.commit()?;
     Ok(run)
 }
+/// 移除上下文已经变化的任务。
 pub(super) fn discard_stale(tx: &Connection, scope: Option<Scope>) -> Result<()> {
     tx.execute("DELETE FROM skill_queue WHERE scope IS NOT ?1 OR NOT EXISTS
                 (SELECT 1 FROM messages WHERE account=skill_queue.account AND id=skill_queue.mail_id)",
@@ -138,6 +152,7 @@ mod tests {
     use super::*;
     use owl_ai::{Access, Capability, Config, RuleId};
 
+    /// 构造可切换授权的测试配置。
     fn settings() -> Settings {
         let mut c = Config::preset(0);
         c.secret = Some("vault-test-index".into());
@@ -161,6 +176,7 @@ mod tests {
             },
         }
     }
+    /// 为目标邮箱建立任务样例。
     fn job(mail: &Mail) -> JobRef {
         JobRef {
             owner: mail.owner.clone(),
@@ -169,6 +185,7 @@ mod tests {
         }
     }
 
+    /// 旧库升级保留数据且不重领已启动任务。
     #[test]
     fn v3_upgrade_preserves_data_and_never_reclaims_started_jobs() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -250,6 +267,7 @@ mod tests {
         );
         Ok(())
     }
+    /// 拒绝直接降级较新格式的数据库。
     #[test]
     fn future_schema_is_rejected_without_downgrade() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -263,6 +281,7 @@ mod tests {
         );
         Ok(())
     }
+    /// 切换授权、密钥或端点后旧任务永久失效。
     #[test]
     fn switching_grants_key_or_endpoint_drops_pending_jobs_permanently() -> Result<()> {
         let (db, _, _) = Store::open(Path::new(":memory:"))?;
@@ -297,6 +316,7 @@ mod tests {
         }
         Ok(())
     }
+    /// 筛选视图不取消任务，停用只影响对应邮箱。
     #[test]
     fn filtering_keeps_background_work_disabling_only_removes_that_mailbox() -> Result<()> {
         let (db, mut profiles, _) = Store::open(Path::new(":memory:"))?;

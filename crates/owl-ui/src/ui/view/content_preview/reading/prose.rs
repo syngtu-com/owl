@@ -1,6 +1,8 @@
 //! 只调整收信的显示。保留缓存原文、链接文字及回复引用所依赖的排版树。
+//! @author Andersen
 use super::*;
 
+/// 综合字号和显式样式确定行高。
 pub(super) fn line_height(size: f32, style: &LayoutStyle) -> f32 {
     if style.line_height == 0 {
         size * 1.5
@@ -57,6 +59,7 @@ pub(super) fn inset(kind: Block, style: &LayoutStyle, width: f32) -> Option<f32>
     Some((width * 0.045).round().clamp(12., f32::from(left)))
 }
 
+/// 从文字前缀识别项目符号。
 fn marker(run: &Run) -> Option<&str> {
     if run.anchor.is_some() || run.href.is_some() {
         return None;
@@ -113,6 +116,7 @@ mod tests {
     use super::{Block, LayoutStyle, Node, Run, inset, marker, model, spacer, spacing};
     use model::reading::Font;
 
+    /// 构造测试用的文字片段。
     fn run(text: &str) -> Run {
         Run {
             text: text.into(),
@@ -122,6 +126,7 @@ mod tests {
         }
     }
 
+    /// 构建带正文的测试段落。
     fn paragraph(text: &str) -> Node {
         Node::Group(
             Block::Paragraph,
@@ -130,6 +135,7 @@ mod tests {
         )
     }
 
+    /// 只折叠两段有效内容之间的空白。
     #[test]
     fn spacer_paragraphs_collapse_only_between_content() {
         let nodes = [
@@ -152,6 +158,7 @@ mod tests {
         assert!(!spacer(&decorated));
     }
 
+    /// 占用同一片段的列表标记不得拆断链接。
     #[test]
     fn hanging_prefix_can_share_a_run_but_never_splits_a_link() {
         for (text, expected) in [("• 内容", "•"), ("1. ", "1."), ("12. 内容", "12.")] {
@@ -165,6 +172,7 @@ mod tests {
         assert_eq!(marker(&linked), None);
     }
 
+    /// 收窄正文留白时不更改表格或分栏。
     #[test]
     fn narrow_prose_reclaims_space_without_affecting_columns_or_tables() {
         let mut s = LayoutStyle {

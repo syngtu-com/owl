@@ -1,22 +1,33 @@
 //! 内容授权和脱敏操作记录。改变规则及其审计事件共用一个事务。
+//! @author Andersen
 use super::*;
 use owl_core::safety::content::{Kind, Rule, Scope};
 
+/// 受控内容的本地访问记录。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
+    /// 资源所属邮箱。
     pub owner: Option<String>,
+    /// 触发访问的邮件编号。
     pub mail_id: Option<String>,
+    /// 操作发生时间戳。
     pub at: i64,
+    /// 被处理的内容类型。
     pub kind: Kind,
+    /// 用户或策略采取的动作。
     pub action: String,
 }
 
+/// 持久化的内容规则和访问历史。
 #[derive(Default)]
 pub struct Book {
+    /// 按来源匹配的规则集合。
     pub rules: Vec<Rule>,
+    /// 可供复核的最近事件。
     pub events: Vec<Event>,
 }
 
+/// 兼容读取已有的规则与事件。
 fn read(db: &Connection) -> Result<Book> {
     let mut rules = vec![];
     let mut stmt = db.prepare("SELECT payload FROM content_rules ORDER BY id DESC")?;
@@ -42,6 +53,7 @@ fn read(db: &Connection) -> Result<Book> {
     Ok(Book { rules, events })
 }
 
+/// 写入单次内容处置结果。
 fn record(
     db: &Connection,
     owner: Option<&str>,
@@ -66,10 +78,12 @@ fn record(
 }
 
 impl Store {
+    /// 恢复当前内容安全设置和记录。
     pub fn content_book(&self) -> oneshot::Receiver<Result<Book>> {
         self.run(|db| read(db))
     }
 
+    /// 追加一条受控资源访问记录。
     pub fn content_event(
         &self,
         owner: String,
@@ -86,6 +100,7 @@ impl Store {
         })
     }
 
+    /// 原子调整指定范围的访问规则。
     pub fn set_content_rule(
         &self,
         previous: Option<Rule>,
@@ -147,6 +162,7 @@ mod tests {
     use super::*;
     use owl_core::safety::content::{Decision, Item, decide};
 
+    /// 从旧库升级并核验规则、历史与清理范围。
     #[test]
     fn upgrades_v9_and_scopes_rules_events_and_cleanup() -> Result<()> {
         let dir = tempfile::tempdir()?;

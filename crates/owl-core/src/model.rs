@@ -1,10 +1,14 @@
 //! 邮箱身份、邮件及本地视图规则。密码不属于可序列化的账号信息。
+//! @author Andersen
 /// 本次连接凭据。禁止序列化、打印或将令牌降级为密码登录。
 pub enum MailAuth {
+    /// 密码类认证材料。
     Password(String),
+    /// 短期访问令牌。
     Bearer(String),
 }
 impl Drop for MailAuth {
+    /// 离开使用范围后清理认证材料。
     fn drop(&mut self) {
         use zeroize::Zeroize;
         match self {
@@ -22,17 +26,23 @@ use std::{
     sync::Arc,
 };
 
+/// 唯一邮箱及其收发服务器。
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Account {
+    /// 账号登录地址。
     pub email: String,
+    /// 收信服务器主机。
     pub imap: String,
+    /// 发信服务器主机。
     pub smtp: String,
 }
 
 impl Account {
+    /// 返回用于显示的邮箱地址。
     pub fn address(&self) -> &str {
         &self.email
     }
+    /// 以地址和收信主机组合定位本地数据。
     pub fn key(&self) -> String {
         format!("{}|{}", self.email, self.imap)
     }
@@ -41,10 +51,14 @@ impl Account {
 /// 邮件缓存继续沿用首版的地址与 IMAP 主机组合键。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Profiles {
+    /// 按配置顺序保存的账号。
     pub accounts: Vec<Account>,
+    /// 当前账号的列表索引。
     pub active: usize,
+    /// 是否合并显示多个邮箱。
     #[serde(default = "default_unified")]
     pub unified: bool,
+    /// 已停用的邮箱键。
     #[serde(default)]
     disabled: HashSet<String>,
     /// 统一视图留空代表全部，否则只展示勾选的邮箱。独立于同步和发件权限。
@@ -53,19 +67,24 @@ pub struct Profiles {
     /// 只保存系统凭据的随机索引，不存储授权码。
     #[serde(default)]
     pub vault: HashMap<String, String>,
+    /// 各邮箱的服务商联动选项。
     #[serde(default)]
     pub links: HashMap<String, crate::link::LinkSettings>,
+    /// 绑定的服务商预设标识。
     #[serde(default)]
     providers: HashMap<String, String>,
+    /// 自定义账号的图标选择。
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     custom_icons: HashMap<String, MailIcon>,
 }
 
+/// 恢复缺省的合并显示偏好。
 fn default_unified() -> bool {
     true
 }
 
 impl Profiles {
+    /// 枚举仍可使用的账号及原始下标。
     pub fn enabled(&self) -> impl Iterator<Item = (usize, &Account)> {
         self.accounts
             .iter()
@@ -78,10 +97,12 @@ impl Profiles {
         self.enabled().any(|(_, a)| a.key() == owner)
     }
 
+    /// 判断当前是否选择全部启用邮箱。
     pub fn all_selected(&self) -> bool {
         self.unified && self.selection.is_empty()
     }
 
+    /// 统计筛选后可见的邮箱数量。
     pub fn visible_count(&self) -> usize {
         if self.all_selected() {
             self.enabled().count()
@@ -92,6 +113,7 @@ impl Profiles {
         }
     }
 
+    /// 恢复查看全部可用邮箱。
     pub fn all(&mut self) {
         self.selection.clear();
         let first = self.enabled().next().map(|(i, _)| i);
@@ -139,6 +161,7 @@ impl Profiles {
         }
     }
 
+    /// 切换统一视图中的单个账号。
     pub fn toggle_visible(&mut self, index: usize) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.enabled().any(|(i, _)| i == index),
@@ -160,6 +183,7 @@ impl Profiles {
         Ok(())
     }
 
+    /// 切换账号是否参与业务处理。
     pub fn toggle(&mut self, index: usize) -> anyhow::Result<()> {
         anyhow::ensure!(index < self.accounts.len(), "未找到邮箱");
         let key = self.accounts[index].key();
@@ -174,6 +198,7 @@ impl Profiles {
         Ok(())
     }
 
+    /// 判断邮箱是否属于当前视图。
     pub fn includes(&self, a: &Account) -> bool {
         if self.unified {
             (self.selection.is_empty() || self.selection.contains(&a.key()))
@@ -183,14 +208,17 @@ impl Profiles {
         }
     }
 
+    /// 按邮件归属找回对应账号。
     pub fn owner(&self, mail: &Mail) -> Option<&Account> {
         self.accounts.iter().find(|a| a.key() == mail.owner)
     }
 
+    /// 从允许的账号中选择发件身份。
     pub fn sender(&self, i: usize) -> Option<&Account> {
         self.enabled().find(|(j, _)| *j == i).map(|(_, a)| a)
     }
 
+    /// 将单邮箱设置升级到多账号格式。
     pub fn from_legacy(account: Account) -> Self {
         let accounts: Vec<_> = (!account.email.is_empty())
             .then_some(account)
@@ -209,18 +237,21 @@ impl Profiles {
         }
     }
 
+    /// 解析当前邮箱采用的服务商预设。
     pub fn provider(&self, account: &Account) -> MailProvider {
         self.providers
             .get(&account.key())
             .and_then(|id| MailProvider::by_id(id))
             .unwrap_or_else(|| MailProvider::detect(account))
     }
+    /// 读取自定义邮箱标识。
     pub fn custom_icon(&self, account: &Account) -> MailIcon {
         self.custom_icons
             .get(&account.key())
             .copied()
             .unwrap_or_default()
     }
+    /// 保留用户选择的服务商和图标。
     pub fn save_provider(
         &mut self,
         index: Option<usize>,
@@ -238,6 +269,7 @@ impl Profiles {
         self.providers.insert(key, p.id.into());
         Ok(i)
     }
+    /// 返回当前活动邮箱。
     pub fn current(&self) -> Option<&Account> {
         self.sender(self.active)
     }
@@ -259,6 +291,7 @@ impl Profiles {
         Ok(())
     }
 
+    /// 校验并调整当前选中的账号。
     pub fn select(&mut self, index: usize) -> anyhow::Result<()> {
         anyhow::ensure!(index < self.accounts.len(), "未找到该邮箱");
         anyhow::ensure!(self.enabled().any(|(i, _)| i == index), "该邮箱已停用");
@@ -303,6 +336,7 @@ impl Profiles {
         }
     }
 
+    /// 移除配置并修正剩余账号的选择状态。
     pub fn remove(&mut self, index: usize) -> anyhow::Result<()> {
         anyhow::ensure!(index < self.accounts.len(), "无法移除此邮箱");
         let old = self.accounts.remove(index);
@@ -322,21 +356,32 @@ impl Profiles {
     }
 }
 
+/// 实际邮件目录与聚合视图。
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Folder {
+    /// 接收的邮件。
     #[default]
     Inbox,
+    /// 未完成投递的草稿。
     Drafts,
+    /// 已成功发送的邮件。
     Sent,
+    /// 已归档的邮件。
     Archive,
+    /// 可恢复的已删除邮件。
     Trash,
+    /// 判定为垃圾的来信。
     Spam,
+    /// 聚合有星标的邮件。
     Starred,
+    /// 聚合尚未阅读的邮件。
     Unread,
+    /// 聚合带附件的邮件。
     Files,
 }
 
 impl Folder {
+    /// 显示目录名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::Inbox => "收件箱",
@@ -350,6 +395,7 @@ impl Folder {
             Self::Files => "带附件",
         }
     }
+    /// 判断邮件是否应出现在此视图。
     pub fn matches(self, m: &Mail) -> bool {
         if matches!(m.folder, Self::Trash | Self::Spam) {
             return self == m.folder;
@@ -363,16 +409,21 @@ impl Folder {
     }
 }
 
+/// 可延迟载入内容的本地附件。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct File {
+    /// 附件存储标识。
     pub id: String,
+    /// 对用户展示的安全文件名。
     pub name: String,
+    /// 附件长度，单位为字节。
     pub len: usize,
     /// 新文件在第一次落库后仅保留引用，列表不需要从 SQLite 读取二进制。
     #[serde(skip)]
     pub bytes: Option<Arc<Vec<u8>>>,
 }
 impl File {
+    /// 生成独立编号并清理文件名中的路径。
     pub fn new(name: &str, data: Vec<u8>) -> Self {
         let name = name
             .rsplit(['/', '\\'])
@@ -396,25 +447,40 @@ impl File {
     }
 }
 
+/// 邮件内容和本机处理状态。
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Mail {
     /// 邮件身份由所属邮箱缓存键与 id 共同确定，读取时从 SQLite 的 account 列恢复。
     #[serde(skip)]
     pub owner: String,
+    /// 邮箱内唯一的邮件编号。
     pub id: String,
+    /// 当前所在的实体目录。
     pub folder: Folder,
+    /// 恢复操作使用的原目录。
     pub previous: Option<Folder>,
+    /// 发件人显示名称。
     pub name: String,
+    /// 发件人地址。
     pub from: String,
+    /// 收件人列表。
     pub to: String,
+    /// 抄送地址。
     pub cc: String,
+    /// 邮件主题。
     pub subject: String,
+    /// 可用于阅读和检索的正文。
     pub body: String,
+    /// 邮件时间，单位为秒。
     pub time: i64,
+    /// 是否尚未阅读。
     pub unread: bool,
+    /// 是否加入星标视图。
     pub starred: bool,
+    /// 是否仍需用户确认。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_confirmation: bool,
+    /// 是否已经过垃圾邮件判定。
     #[serde(default)]
     pub spam_checked: bool,
     /// MIME 转纯文本后保留的结构特征。不保存 HTML、追踪地址或链接参数。
@@ -423,23 +489,32 @@ pub struct Mail {
     /// 仅供阅读。旧缓存为 None，回复、搜索和模型继续使用 body。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<Arc<reading::Body>>,
+    /// 缓存的原信排版内容。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<Arc<reading::WebDocument>>,
+    /// 解析缓存所用的布局格式版本。
     #[serde(default)]
     pub layout_version: u8,
     /// 仅本机草稿保留源文档。SMTP 编码只读取渲染结果和用户选择的附件。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markdown: Option<Arc<reading::MarkdownDraft>>,
+    /// 已保存的风险检测记录。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security: Option<crate::safety::Findings>,
+    /// 模型给出的垃圾邮件判断。
     #[serde(default)]
     pub ai_spam: bool,
+    /// 随信附件索引。
     pub files: Vec<File>,
+    /// 原始邮件头标识。
     pub message_id: String,
+    /// 回复时优先使用的地址。
     pub reply_to: String,
+    /// 所回复的原信标识。
     pub in_reply_to: String,
 }
 impl Mail {
+    /// 为当前发件账号创建独立草稿。
     pub fn draft(account: &Account) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
@@ -451,6 +526,7 @@ impl Mail {
             ..Self::default()
         }
     }
+    /// 提供缺少主题时的标题回退。
     pub fn title(&self) -> &str {
         if self.subject.trim().is_empty() {
             "(无主题)"
@@ -458,6 +534,7 @@ impl Mail {
             &self.subject
         }
     }
+    /// 形成发件人显示文本。
     pub fn sender(&self) -> &str {
         if self.name.is_empty() {
             &self.from
@@ -465,6 +542,7 @@ impl Mail {
             &self.name
         }
     }
+    /// 提取用于联系的发件信息。
     pub fn contact(&self) -> &str {
         if matches!(self.folder, Folder::Sent | Folder::Drafts) {
             if self.to.is_empty() {
@@ -476,6 +554,7 @@ impl Mail {
             self.sender()
         }
     }
+    /// 在可检索字段中查找关键词。
     pub fn contains(&self, query: &str) -> bool {
         query.is_empty()
             || [
@@ -490,12 +569,14 @@ impl Mail {
             .chain(self.files.iter().map(|f| &f.name))
             .any(|s| s.to_lowercase().contains(query))
     }
+    /// 判断邮件是否符合扫描条件。
     pub fn can_scan(&self) -> bool {
         self.folder == Folder::Inbox
             && !self.spam_checked
             && !self.restricted()
             && !self.security.as_ref().is_some_and(|s| s.trusted)
     }
+    /// 将识别结果应用到本地状态。
     pub fn apply_verdict(&mut self, spam: bool) {
         if !self.can_scan() {
             return;
@@ -506,6 +587,7 @@ impl Mail {
             self.ai_spam = true;
         }
     }
+    /// 切换垃圾邮件分类。
     pub fn toggle_spam(&mut self) {
         match self.folder {
             Folder::Inbox => self.folder = Folder::Spam,
@@ -515,6 +597,7 @@ impl Mail {
         self.spam_checked = true;
         self.ai_spam = false;
     }
+    /// 移入废纸篓或还原原目录。
     pub fn trash_or_restore(&mut self) {
         if self.folder == Folder::Trash {
             self.folder = self.previous.take().unwrap_or_default()
@@ -523,6 +606,7 @@ impl Mail {
             self.folder = Folder::Trash
         }
     }
+    /// 生成回复或转发草稿。
     pub fn response(&self, account: &Account, forward: bool) -> Self {
         let mut m = Self::draft(account);
         let prefix = if forward { "Fwd: " } else { "Re: " };
@@ -562,6 +646,7 @@ impl Mail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 删除后排除聚合视图并保持可恢复。
     #[test]
     fn trash_excluded_from_smart_views_and_restored_to_original() {
         let mut m = Mail {
@@ -580,6 +665,7 @@ mod tests {
         assert_eq!(m.folder, Folder::Archive);
         assert!(Folder::Starred.matches(&m));
     }
+    /// 回复和转发不能共用草稿编号。
     #[test]
     fn reply_and_forward_have_independent_draft_ids() {
         let mut m = crate::sample::letters().remove(0);
@@ -596,6 +682,7 @@ mod tests {
         assert!(f.contains("印刷时间表"));
         assert!(f.contains("csv"));
     }
+    /// 过滤附件名称中的不安全路径。
     #[test]
     fn unsafe_attachment_paths_are_stripped() {
         assert_eq!(File::new("../../dir\\name.bin", vec![]).name, "name.bin");

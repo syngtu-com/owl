@@ -1,7 +1,9 @@
 //! Local, bounded language hints. No message-derived instructions or history
 //! are inserted into the system prompt.
+//! @author Andersen
 use super::Language;
 
+/// 可见内容与写作风格的匹配规则。
 const STYLES: &[(&[&str], &str)] = &[
     (
         &[
@@ -43,6 +45,7 @@ const STYLES: &[(&[&str], &str)] = &[
         "商务往来，简洁礼貌，严格保留数量、币种和承诺",
     ),
 ];
+/// 固定术语及上下文提示。
 const TERMS: &[(&str, &str)] = &[
     ("云产品", "cloud products"),
     ("云服务", "cloud services"),
@@ -63,12 +66,16 @@ const TERMS: &[(&str, &str)] = &[
     ("发票", "invoice"),
 ];
 
+/// 仅由可见原文推断的翻译语境。
 #[derive(Default, Clone)]
 pub(super) struct Context {
+    /// 匹配到的文体提示。
     style: &'static str,
+    /// 当前正文相关的固定术语。
     terms: Vec<(&'static str, &'static str)>,
 }
 impl Context {
+    /// 从标题和受保护正文判断语境。
     pub fn detect(subject: &str, body: &str) -> Self {
         let text = format!("{subject}\n{body}").to_ascii_lowercase();
         let style = STYLES
@@ -83,6 +90,7 @@ impl Context {
             .collect();
         Self { style, terms }
     }
+    /// 应用当前语境对应的文本规则。
     pub(super) fn apply(&mut self, style: super::TranslationStyle) {
         use super::TranslationStyle::*;
         self.style = match style {
@@ -92,6 +100,7 @@ impl Context {
             Natural => "自然流畅，保留原文语气和正式程度",
         };
     }
+    /// 生成阅读区翻译引导内容。
     pub(super) fn reader_prompt(&self, target: Language, batch: &[String]) -> String {
         let slots = if batch.iter().any(|s| s.contains("{LINK")) {
             "{LINK1} 等占位原样保序，两侧须有译文。"
@@ -106,6 +115,7 @@ impl Context {
             self.style
         )
     }
+    /// 选择当前语境适用的术语。
     fn terminology(&self, target: Language) -> String {
         let pairs = self
             .terms
@@ -123,6 +133,7 @@ impl Context {
             format!("术语参考（按语境变形）{pairs}。")
         }
     }
+    /// 将已识别的固定线索交给翻译计划。
     pub fn hint(&self, target: Language) -> String {
         let terms = self.terminology(target);
         format!(
@@ -185,6 +196,7 @@ pub(super) fn polish(source: &str, value: &str, target: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 验证提示来自可见文字且不拼入隐藏数据。
     #[test]
     fn only_static_hints_from_visible_text() {
         for (body, style) in [
@@ -204,6 +216,7 @@ mod tests {
         assert!(!ctx.hint(Language::Japanese).contains("→"));
     }
 
+    /// 验证润色保留链接与词界。
     #[test]
     fn polish_respects_source_locale_links_and_word_boundaries() {
         let t = "Example Cloud cloud services";

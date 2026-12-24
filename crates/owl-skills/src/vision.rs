@@ -1,10 +1,13 @@
 //! 图片文字及二维码仅在本机内存中存在。无识别引擎时不把图片发给模型。
+//! @author Andersen
 use owl_core::{
     model::File,
     safety::{Findings, Risk},
 };
 
+/// 当前构建是否提供本机图像识别。
 pub const AVAILABLE: bool = cfg!(target_os = "macos");
+/// 按附件扩展名筛选可送入本机识别器的图片。
 pub fn supported(file: &File) -> bool {
     file.name.rsplit_once('.').is_some_and(|(_, ext)| {
         matches!(
@@ -14,16 +17,19 @@ pub fn supported(file: &File) -> bool {
     })
 }
 
+/// 调用本机框架识别图片中的文字和二维码。
 #[cfg(target_os = "macos")]
 fn recognize(bytes: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     unsafe extern "C" {
+        /// 同步读取 size 字节，最多写入 cap 字节的 JSON，失败时返回零。
         fn owl_vision(data: *const u8, size: usize, out: *mut u8, cap: usize) -> usize;
     }
     let mut out = vec![0u8; 65536];
-    // SAFETY: The native helper copies the input and writes at most cap bytes synchronously.
+    // SAFETY: 本机接口在调用期间复制输入，写入长度不超过输出缓冲区容量。
     let len = unsafe { owl_vision(bytes.as_ptr(), bytes.len(), out.as_mut_ptr(), out.len()) };
     serde_json::from_slice(out.get(..len)?).ok()
 }
+/// 不支持的平台返回空识别结果。
 #[cfg(not(target_os = "macos"))]
 fn recognize(_: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     None
@@ -43,6 +49,7 @@ pub fn preview_codes(bytes: &[u8]) -> Option<Vec<String>> {
     })
 }
 
+/// 对单张资源提取风险线索。
 pub fn inspect(bytes: &[u8]) -> Findings {
     let mut f = Findings::default();
     if let Some((codes, text)) = recognize(bytes) {
@@ -52,6 +59,7 @@ pub fn inspect(bytes: &[u8]) -> Findings {
     }
     f
 }
+/// 汇总图片检测信号且不保留原始识别文字。
 fn analyze(f: &mut Findings, codes: &[String], text: &str) {
     f.qr = !codes.is_empty();
     for code in codes {
@@ -90,6 +98,7 @@ fn analyze(f: &mut Findings, codes: &[String], text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 仅保存本地风险分类而不记录图片原文。
     #[test]
     fn local_image_evidence_is_classified_without_keeping_text() {
         let mut f = Findings::default();

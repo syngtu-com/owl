@@ -1,4 +1,5 @@
 //! 助手设置、请求与后台分类。会话切换和历史管理见 sessions。
+//! @author Andersen
 use super::permissions::{ChatReview, Panel as AccessPanel, Pending};
 use super::sessions::{AssistantTab, Chat, HistoryAction};
 use super::*;
@@ -11,116 +12,217 @@ use anyhow::{anyhow, ensure};
 use owl_app::automation::{Event, Run, Schedule};
 use uuid::Uuid;
 
+/// 模型与助手设置的子页。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
+    /// 模型连接列表与编辑。
     Model,
+    /// 翻译风格与个人词条。
     Translation,
+    /// 数据访问和授权范围。
     Permissions,
+    /// 分连接用量统计。
     Usage,
+    /// 历史数据保留范围。
     Retention,
+    /// 调用明细。
     Logs,
 }
+/// 助手面板与后台流程的交互命令。
 #[derive(Clone, Copy)]
 pub(super) enum Op {
+    /// 调整隐私或预算控制。
     Control(super::control::Pick),
+    /// 打开助手入口。
     Open,
+    /// 改用独立窗口。
     Detach,
+    /// 恢复停靠显示。
     Dock,
+    /// 打开助手设置。
     Settings,
+    /// 切换设置子页。
     Tab(Tab),
+    /// 添加新的模型连接。
     Add,
+    /// 编辑已有连接。
     Edit(usize),
+    /// 选用服务商预设。
     Provider(usize),
+    /// 读取服务商模型目录。
     FetchModels,
+    /// 显示或收起可选模型。
     BrowseModels(bool),
+    /// 切换模型列表页。
     ModelPage(usize),
+    /// 选择目录中的模型。
     PickModel(usize),
+    /// 返回前一层界面。
     Back,
+    /// 停用当前连接。
     Disable,
+    /// 保存并激活当前配置。
     SaveActive,
+    /// 取消尚未结束的连接测试。
     CancelTest,
+    /// 切换正在使用的密钥。
     Switch(usize),
+    /// 更新指定操作的授权等级。
     SetAccess(Capability, Decision),
+    /// 切换权限设置的作用范围。
     ScopeAccess(AccessScope),
+    /// 沿用上层授权设置。
     Inherit(Option<Capability>),
+    /// 勾选待确认的任务步骤。
     CheckStep(Uuid),
+    /// 对选中的步骤统一答复。
     AnswerSelected(bool),
+    /// 应用一组预设权限。
     Preset(Preset),
+    /// 选择权限详情区域。
     AccessPanel(AccessPanel),
+    /// 重新读取任务历史。
     RefreshRuns,
+    /// 切换运行记录筛选条件。
     RunFilter(usize),
+    /// 展开指定运行的详情。
     RunDetail(Uuid),
+    /// 处理服务器结果不明的提交。
     ResolveSubmission(Uuid, bool),
+    /// 继续加载历史任务。
     MoreRuns,
+    /// 展开或收起资源权限组。
     Group(Resource),
+    /// 查看授权变更历史。
     AuditPage,
+    /// 调整当前规则的权限范围。
     RuleAccess(RuleId),
+    /// 修改规则依赖的单项授权。
     RuleDecision(RuleId, Capability, Decision),
+    /// 展示可用的快捷操作。
     Shortcuts,
+    /// 处理单个工作流确认。
     AnswerStep(Uuid, bool),
+    /// 答复当前会话的数据请求。
     AnswerChat(Uuid, bool, bool),
+    /// 只对当前会话授予临时访问。
     AllowSession(Uuid),
+    /// 撤销本次会话的临时许可。
     RevokeSession,
+    /// 切换按需读取方式。
     OnDemand,
+    /// 恢复授权的初始设置。
     ResetAccess,
+    /// 切换单个自动化规则。
     ToggleRule(RuleId),
+    /// 展开对应规则的编辑区。
     Expand(RuleId),
+    /// 限定规则适用的邮箱。
     Scope(RuleId, Option<usize>),
+    /// 设置计划运行的星期。
     Days(usize, [bool; 7]),
+    /// 选择助手的功能页面。
     Panel(AssistantTab),
+    /// 隐藏助手并保留会话。
     Hide,
+    /// 主动生成指定报告。
     Report(owl_app::automation::ReportType),
+    /// 进入报告列表。
     Reports,
+    /// 编辑报告的运行计划。
     ReportSettings,
+    /// 保存当前表单。
     Save,
+    /// 发起模型连接测试。
     Test,
+    /// 选择需要移除的密钥。
     RemoveKey(usize),
+    /// 确认清除所选连接。
     ConfirmRemove,
+    /// 发起指定用途的助手请求。
     Ask(Kind),
+    /// 复制某一轮回答。
     Copy(usize),
+    /// 把回答放入回复草稿。
     Draft(usize),
+    /// 围绕所选邮件开始对话。
     MailChat,
+    /// 以选中的多封邮件作为上下文。
     Batch,
+    /// 管理历史会话。
     History(HistoryAction),
+    /// 打开邮件自动化配置。
     Automation,
+    /// 调整安全防护规则。
     Protection,
+    /// 选择自动化设置分组。
     Section(Section),
+    /// 查看权限设置页。
     PermissionsPage,
+    /// 放弃尚未提交的设置。
     DiscardChanges,
+    /// 查看待人工核对的回复。
     ReviewDrafts,
+    /// 设置记录保留期限。
     Retention,
+    /// 请求处理历史邮件。
     Backfill,
+    /// 预览单项历史技能的候选邮件。
     HistoryPreview(crate::ai::HistorySkill),
+    /// 开始已确认的历史处理。
     HistoryStart,
+    /// 取消当前历史批次。
     HistoryCancel,
+    /// 切换翻译风格。
     Style(crate::ai::TranslationStyle),
+    /// 开始扫描允许处理的邮件。
     Scan,
+    /// 停止正在进行的扫描。
     Stop,
 }
+/// 自动化设置的功能分区。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Section {
+    /// 收到邮件时执行的动作。
     Incoming,
+    /// 本机及增强安全防护。
     Protection,
+    /// 定期汇总邮件活动。
     Reports,
+    /// 适用范围与执行约束。
     Policy,
 }
+/// 选择重复计划时的编辑模式。
 #[derive(Clone, Copy)]
 pub(super) enum RepeatPanel {
+    /// 常用日期组合。
     Presets,
+    /// 按周一到周日分别选择。
     Custom([bool; 7]),
 }
+/// 自动化配置的临时编辑状态。
 pub(super) struct AutomationForm {
+    /// 返回安全中心时保留的原始页面。
     pub origin: Option<Box<guard::Guard>>,
+    /// 当前计划及日期选择方式。
     pub repeat: Option<(usize, RepeatPanel)>,
+    /// 正在查看的规则分区。
     pub section: Section,
 
+    /// 尚未提交的权限设置。
     pub access: Access,
+    /// 正在核对缺失授权的规则。
     pub grant: Option<RuleId>,
+    /// 启用状态和邮箱范围草案。
     pub rules: RuleSettings,
+    /// 当前展开的规则详情。
     pub expanded: Option<RuleId>,
+    /// 日报与周报的时间输入。
     pub times: [Field; 2],
+    /// 用于筛选客户来信的输入条件。
     pub customers: Field,
 }
+/// 汇总当前规则需要的独立操作权限。
 pub(super) fn rule_permissions(id: RuleId) -> Vec<Capability> {
     let mut caps = id.required().to_vec();
     if id == RuleId::Meeting {
@@ -130,6 +232,7 @@ pub(super) fn rule_permissions(id: RuleId) -> Vec<Capability> {
     caps
 }
 impl AutomationForm {
+    /// 判断临时设置是否偏离已保存内容。
     pub fn changed(&self, saved: &Settings, cx: &App) -> bool {
         self.access != saved.access
             || self.rules.enabled != saved.automation.enabled
@@ -140,6 +243,7 @@ impl AutomationForm {
             || self.times[1].read(cx).value().as_ref() != saved.automation.weekly.time()
             || self.customers.read(cx).value().trim() != saved.customers
     }
+    /// 根据当前配置初始化可编辑状态。
     fn new(settings: &Settings, section: Section, w: &mut Window, cx: &mut Context<Owl>) -> Self {
         let customers = field(
             "例如 client@example.com，多个地址用逗号分隔",
@@ -171,28 +275,45 @@ impl AutomationForm {
         }
     }
 }
+/// 助手设置的页面状态。
 pub(super) struct Form {
+    /// 翻译文体选项。
     pub style: crate::ai::TranslationStyle,
+    /// 可选的个人词表输入框。
     pub terms: Option<Field>,
+    /// 隐私与预算编辑状态。
     pub protect: super::control::Controls,
+    /// 当前助手设置子页。
     pub tab: Tab,
+    /// 正在编辑的连接参数。
     pub edit: Option<KeyForm>,
+    /// 尚未提交的访问偏好。
     pub access: Access,
+    /// 当前编辑的权限层级。
     pub scope: AccessScope,
+    /// 所选权限面板。
     pub panel: AccessPanel,
+    /// 已展开的资源组。
     pub expanded: Vec<Resource>,
 
+    /// 等待用户确认移除的配置编号。
     pub remove: Option<usize>,
 
+    /// 最近一次设置操作的反馈。
     pub message: String,
 }
+/// 修改权限时选择的作用对象。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AccessScope {
+    /// 所有任务共用的授权基础。
     Global,
+    /// 指定邮箱的附加限制。
     Mailbox(usize),
+    /// 指定触发途径的附加限制。
     Origin(crate::ai::Source),
 }
 impl Form {
+    /// 取得当前层级独有的约束。
     pub fn limits(&self, profiles: &Profiles) -> Option<&crate::ai::Limits> {
         match self.scope {
             AccessScope::Global => None,
@@ -200,12 +321,14 @@ impl Form {
             AccessScope::Origin(src) => self.access.sources.get(&src),
         }
     }
+    /// 合并上层限制后查询实际授权等级。
     pub fn level(&self, profiles: &Profiles, c: Capability) -> Decision {
         let base = self.access.decision(c);
         self.limits(profiles)
             .and_then(|l| l.get(&c))
             .map_or(base, |d| base.min(*d))
     }
+    /// 收紧当前层级的单项或整组访问范围。
     fn restrict(&mut self, profiles: &Profiles, c: Option<Capability>, d: Option<Decision>) {
         let mut limits = self.limits(profiles).cloned().unwrap_or_default();
         match (c, d) {
@@ -241,6 +364,7 @@ impl Form {
             }
         }
     }
+    /// 从已保存配置恢复表单和选择状态。
     pub(super) fn new(settings: &Settings) -> Self {
         Self {
             style: settings.translation.style,
@@ -259,20 +383,33 @@ impl Form {
         }
     }
 }
+/// 单个模型连接的编辑状态。
 pub(super) struct KeyForm {
+    /// 连接的原始配置快照。
     pub config: Config,
+    /// 供用户区分连接的名称。
     pub alias: Field,
+    /// 服务地址输入框。
     pub endpoint: Field,
+    /// 请求模型标识输入框。
     pub model: Field,
+    /// 新密钥输入框。
     pub key: Field,
+    /// 服务商返回的候选模型。
     pub models: Vec<String>,
+    /// 筛选模型名称的输入框。
     pub model_filter: Field,
+    /// 丢弃过期模型列表请求的标识。
     pub loading: Option<Uuid>,
+    /// 是否展示候选模型目录。
     pub browsing: bool,
+    /// 当前模型列表的起始位置。
     pub offset: usize,
+    /// 待保存配置关联的用量编号。
     pending_usage_id: Option<String>,
 }
 impl KeyForm {
+    /// 按已有连接或空白预设准备表单。
     fn new(config: Config, w: &mut Window, cx: &mut Context<Owl>) -> Self {
         let key = cx.new(|cx| {
             InputState::new(w, cx)
@@ -328,6 +465,7 @@ impl KeyForm {
             config,
         }
     }
+    /// 筛选可见的模型目录。
     fn catalog(&self, cx: &App) -> Result<(Config, Option<String>)> {
         let mut c = self.config.clone();
         c.endpoint = self
@@ -344,6 +482,7 @@ impl KeyForm {
         c.validate_endpoint(!key.is_empty() || c.secret.is_some())?;
         Ok((c, (!key.is_empty()).then_some(key)))
     }
+    /// 汇集当前输入作为待校验配置。
     fn snapshot(&mut self, settings: &Settings, cx: &App) -> Result<(Config, String)> {
         let read = |f: &Field| f.read(cx).value().trim().to_string();
         let mut c = self.config.clone();
@@ -383,41 +522,73 @@ impl KeyForm {
         Ok((c, key))
     }
 }
+/// 助手窗口与会话的运行状态。
 #[derive(Default)]
 pub(super) struct Assistant {
+    /// 停靠或独立窗口的布局偏好。
     pub layout: crate::store::layout::AssistantLayout,
+    /// 当前独立助手窗口的句柄。
     pub window: Option<AnyWindowHandle>,
+    /// 拖动面板时记录的位置和尺寸。
     pub drag_start: Option<(Point<Pixels>, f32)>,
+    /// 已生效的模型和自动化配置。
     pub settings: Settings,
+    /// 分密钥记录的调用统计。
     pub stats: Stats,
+    /// 独立于展示日志的预算累计值。
     pub ledger: crate::ai::Ledger,
+    /// 调用日志占用的字节数。
     pub log_bytes: i64,
+    /// 尚未答复的审批请求。
     pub pending: Vec<Pending>,
+    /// 最近查询的后台运行记录。
     pub runs: Vec<crate::store::tracking::TaskRun>,
+    /// 运行历史的筛选选项。
     pub run_filter: usize,
+    /// 正在查看的运行编号。
     pub run_detail: Option<Uuid>,
+    /// 继续加载历史时的数量增量。
     pub run_more: usize,
+    /// 已选的审批编号。
     pub checked: std::collections::HashSet<Uuid>,
+    /// 是否正在提交审批结果。
     pub resolving: bool,
+    /// 最近的授权决策记录。
     pub audit: Vec<AuditEntry>,
+    /// 尚未批准的会话请求。
     pub chat_review: Option<ChatReview>,
+    /// 仅对当前上下文有效的临时授权。
     pub grant: Option<super::permissions::SessionGrant>,
+    /// 当前打开的对话面板。
     pub chat: Option<Chat>,
+    /// 是否正在执行连接验证。
     pub testing: bool,
+    /// 用于排除旧测试回调的标识。
     test_id: u64,
+    /// 后台任务的调度状态。
     pub schedule: Schedule,
+    /// 用户确认前的历史候选集合。
     pub history_preview: Option<Vec<Pending>>,
+    /// 当前历史处理批次的标识。
     pub history_run: Option<Uuid>,
+    /// 历史处理的进度或结束说明。
     pub history_status: String,
+    /// 是否正在生成报告。
     pub reports_running: bool,
+    /// 最近一次报告操作的提示。
     pub report_message: String,
+    /// 使过期后台回调失效的代次。
     pub epoch: u64,
+    /// 可切换的会话列表。
     pub sessions: Vec<Session>,
+    /// 最近一次打开的会话标识。
     pub last: Option<Uuid>,
+    /// 下次展示时应恢复的会话。
     pub resume: Option<Uuid>,
 }
 
 impl Assistant {
+    /// 从本地存储载入助手状态。
     pub fn load(db: &Store) -> Result<Self> {
         let (settings, stats) = db.ai_preferences().blocking_recv()??;
 
@@ -437,10 +608,12 @@ impl Assistant {
             ..Self::default()
         })
     }
+    /// 取消旧连接测试并使对应回调失效。
     pub fn cancel_test(&mut self) {
         self.test_id += 1;
         self.testing = false;
     }
+    /// 关闭对话界面并收尾临时状态。
     pub fn close_chat(&mut self) {
         self.chat_review = None;
         self.grant = None;
@@ -453,6 +626,7 @@ impl Assistant {
 }
 
 impl Owl {
+    /// 在当前助手页面显示处理结果。
     pub(super) fn ai_message(&mut self, msg: String) {
         if let Some(Page::Ai(f)) = &mut self.page {
             f.message = msg.clone();
@@ -462,6 +636,7 @@ impl Owl {
         }
         self.status = msg;
     }
+    /// 提交更新后的调用统计。
     pub(super) fn persist_stats(&self, cx: &mut Context<Self>) {
         self.refresh_meter(cx);
         let rx = self.db.save_preference("ai_stats", self.ai.stats.clone());
@@ -475,6 +650,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 判断当前状态能否改变邮件读取方式。
     pub(super) fn can_change_read_mode(&self) -> bool {
         !self.busy
             && !self.ai.testing
@@ -484,6 +660,7 @@ impl Owl {
             && !matches!(self.page, Some(Page::Ai(_)))
     }
 
+    /// 统一处理助手动作和用户反馈。
     pub(super) fn ai_action(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.ai_handle(op, w, cx) {
             self.ai_message(e.to_string());
@@ -496,6 +673,7 @@ impl Owl {
             self.detach_assistant(w, cx);
         }
     }
+    /// 对照当前面板执行具体操作。
     fn ai_handle(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         use Op::*;
         if matches!(op, Hide) || (matches!(op, Open) && self.ai.chat.is_some()) {
@@ -1222,6 +1400,7 @@ impl Owl {
         Ok(())
     }
 
+    /// 协调连接验证、密钥保存和启用状态。
     fn commit_keys(
         &mut self,
         mut next: Settings,
@@ -1316,6 +1495,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 将选中回答放入可人工核对的草稿。
     fn place_draft(
         &mut self,
         i: usize,
@@ -1385,6 +1565,7 @@ impl Owl {
         self.start_edit(draft, w, cx);
         Ok(())
     }
+    /// 核验上下文授权后发起模型请求。
     fn ask(
         &mut self,
         k: Kind,
@@ -1639,17 +1820,26 @@ impl Owl {
     }
 }
 
+/// 汇总单轮后台扫描的实际结果。
 #[derive(Default)]
 pub(super) struct Report {
+    /// 生成的业务结果数量。
     produced: usize,
+    /// 已移动的邮件数。
     moved: usize,
+    /// 本批次已检查的邮件键。
     scanned: std::collections::HashSet<(String, String)>,
+    /// 未成功完成的检查数量。
     failed_checks: usize,
+    /// 被安全策略限制的项目数。
     restricted: usize,
+    /// 已更新的分类标签数。
     labeled: usize,
+    /// 新增的候选待办数。
     suggested: usize,
 }
 impl Owl {
+    /// 恢复仍满足执行条件的排队任务。
     pub(super) fn resume_scans(&mut self, cx: &mut Context<Self>) {
         match self.ai.schedule.restore(&self.db, &self.ai.settings) {
             Ok(Some(run)) => self.start_scan(run, cx),
@@ -1661,10 +1851,12 @@ impl Owl {
         }
     }
 
+    /// 为新到邮件安排扫描。
     pub(super) fn enqueue_scan(&mut self, items: Vec<(String, String)>, cx: &mut Context<Self>) {
         self.enqueue_jobs(items, false, cx)
     }
 
+    /// 将待处理引用写入相应批次。
     fn enqueue_jobs(
         &mut self,
         items: Vec<(String, String)>,
@@ -1680,6 +1872,7 @@ impl Owl {
         }
     }
 
+    /// 判断历史邮件是否符合选定技能的处理条件。
     fn history_ready(&self, mail: &Mail, skill: crate::ai::HistorySkill, s: &Settings) -> bool {
         !mail.restricted()
             && self.profiles.can_process(&mail.owner)
@@ -1697,6 +1890,7 @@ impl Owl {
             })
     }
 
+    /// 运行用户确认过的历史邮件批次。
     fn run_history(&mut self, cx: &mut Context<Self>) -> Result<()> {
         ensure!(
             self.ai.history_run.is_none() && !self.ai.schedule.running(),
@@ -1787,6 +1981,7 @@ impl Owl {
         .detach();
         Ok(())
     }
+    /// 根据批次有效性分派扫描事件。
     pub(super) fn scoped_scan_event(
         &mut self,
         current: bool,
@@ -1804,6 +1999,7 @@ impl Owl {
         }
         self.scan_event(current, event, report, cx)
     }
+    /// 将后台进度合并到界面状态。
     pub(super) fn scan_event(
         &mut self,
         current: bool,
@@ -1883,6 +2079,7 @@ impl Owl {
         current
     }
 
+    /// 使当前扫描停止并忽略后续旧结果。
     pub(super) fn cancel_scans(&mut self, cx: &mut Context<Self>) {
         self.ai.history_preview = None;
         self.ai.history_run = None;
@@ -1901,6 +2098,7 @@ impl Owl {
         .detach();
     }
 
+    /// 启动串行处理且保留批次身份。
     fn start_scan(&mut self, run: Run, cx: &mut Context<Self>) {
         let db = self.db.clone();
         let rt = self.runtime.clone();
@@ -1944,6 +2142,7 @@ impl Owl {
         }).detach();
     }
 }
+/// 按剩余可见邮件恢复阅读焦点。
 fn refresh_selection(
     selected: Option<usize>,
     index: usize,
@@ -1960,6 +2159,7 @@ fn refresh_selection(
 #[cfg(test)]
 mod tests {
     use super::{Folder, Mail, refresh_selection};
+    /// 打开首封垃圾邮件时不得覆盖其他有效选择。
     #[test]
     fn first_spam_opens_without_stealing_another_selection() {
         let mut m = Mail::default();
@@ -1974,6 +2174,7 @@ mod tests {
 #[cfg(test)]
 mod rule_tests {
     use super::{Capability, RuleId, rule_permissions};
+    /// 规则内授权仅限所需能力且不能放宽固定策略。
     #[test]
     fn inline_permissions_cover_only_the_rule_and_never_override_fixed_policy() {
         for id in RuleId::ALL {

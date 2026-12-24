@@ -1,13 +1,16 @@
 //! 业务判断和模型结果解释。只返回意图，不直接改邮箱。
+//! @author Andersen
 use anyhow::{Result, anyhow, ensure};
 use chrono::{FixedOffset, Local, NaiveDateTime, TimeZone, Utc};
 use owl_core::model::{File, Mail};
+/// 分离可用于匹配的邮箱地址。
 pub fn addresses(input: &str) -> impl Iterator<Item = &str> {
     input
         .split([',', '，', ';', '；', ' ', '\n'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
 }
+/// 核验客户列表的地址与域名格式。
 pub fn validate_customers(input: &str) -> Result<()> {
     ensure!(input.len() <= 4096, "客户名单过长");
     for address in addresses(input) {
@@ -24,9 +27,11 @@ pub fn validate_customers(input: &str) -> Result<()> {
     }
     Ok(())
 }
+/// 检查来信是否匹配客户范围。
 pub fn customer(list: &str, m: &Mail) -> bool {
     addresses(list).any(|s| s.eq_ignore_ascii_case(m.from.trim()))
 }
+/// 按正文中的英文字母比例筛选来信。
 pub fn english(m: &Mail) -> bool {
     let mut latin = 0;
     let mut letters = 0;
@@ -41,12 +46,14 @@ pub fn english(m: &Mail) -> bool {
     }
     latin >= 6 && latin * 5 >= letters * 4
 }
+/// 根据本地线索识别可能的发票。
 fn contains_invoice(s: &str) -> bool {
     let text = s.to_lowercase();
     ["发票", "invoice", "数电票", "dzfp_"]
         .iter()
         .any(|w| text.contains(w))
 }
+/// 形成待核对的发票候选项。
 pub fn invoice_candidate(m: &Mail, f: &File) -> bool {
     let name = f.name.to_ascii_lowercase();
     (contains_invoice(&name) || contains_invoice(&m.subject) || contains_invoice(&m.body))
@@ -75,6 +82,7 @@ pub fn is_invoice(m: &Mail, f: &File, bytes: &[u8]) -> bool {
             || head.contains("<fp")
             || head.contains("发票"))
 }
+/// 从邮件中识别有效会议邀请。
 pub fn invitation(m: &Mail) -> bool {
     let text = format!(
         "{} {}",
@@ -145,6 +153,7 @@ pub fn calendar_start(bytes: &[u8]) -> Option<i64> {
     }
     Some(Local.from_local_datetime(&dt).single()?.timestamp())
 }
+/// 提取可用于日程安排的开始时间。
 pub fn meeting_start(answer: &str) -> Result<Option<i64>> {
     let v: serde_json::Value =
         serde_json::from_str(answer).map_err(|_| anyhow!("会议时间格式无效"))?;

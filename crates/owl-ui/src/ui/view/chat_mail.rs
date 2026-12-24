@@ -1,4 +1,5 @@
 //! 邮件选择器仅查本机当前邮箱视图。选中顺序就是发送给模型的编号顺序。
+//! @author Andersen
 use super::*;
 use crate::{
     ai::{Kind, MAX_CHAT_MAILS},
@@ -7,10 +8,12 @@ use crate::{
 };
 use gpui_kit::component::switch::Switch;
 
+/// 将邮件选择操作转交会话处理。
 fn act(action: H) -> A {
     A::Ai(Op::History(action))
 }
 
+/// 以选中状态绘制复选标记。
 pub(super) fn check_mark(checked: bool) -> Div {
     h_flex()
         .justify_center()
@@ -26,6 +29,7 @@ pub(super) fn check_mark(checked: bool) -> Div {
 }
 
 impl Owl {
+    /// 按当前范围检索可附加邮件。
     pub(super) fn mail_picker(
         &self,
         chat: &Chat,
@@ -169,6 +173,7 @@ impl Owl {
             .child(list)
     }
 
+    /// 展示本轮会话关联的原信和移除入口。
     pub(super) fn mail_context(
         &self,
         session: &Session,

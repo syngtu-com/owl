@@ -1,19 +1,28 @@
 //! A reader action always uses one visible message with no chat context.
+//! @author Andersen
 use super::*;
 use crate::ai::{Capability, Decision, Kind as K, Source};
 use anyhow::{Result, anyhow, ensure};
 
+/// 阅读区快捷操作所处阶段。
 #[derive(Default)]
 pub(super) enum Quick {
+    /// 尚无活动请求。
     #[default]
     Idle,
+    /// 等待用户核对用途与授权。
     Review(K, u64, String),
+    /// 已提交的任务及其运行编号。
     Running(K, Uuid),
+    /// 当前任务失败的可见原因。
     Error(K, String),
+    /// 尚可复制或进一步处理的临时结果。
     Temporary(String, Option<Box<(crate::ai::Translation, String)>>),
+    /// 等待用户确认的候选待办。
     Proposals(Vec<crate::todo::Todo>),
 }
 impl Owl {
+    /// 检查当前授权后执行单次快捷请求。
     pub(super) fn run_quick(
         &mut self,
         k: K,
@@ -444,6 +453,7 @@ impl Owl {
         Ok(())
     }
 
+    /// 根据原信状态提供可用的分析操作。
     pub(in crate::ui::view) fn reader_actions(
         &self,
         m: &Mail,

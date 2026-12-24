@@ -1,14 +1,20 @@
 //! 邮件的静态样式子集。仅匹配当前元素及其真实祖先，不访问外部资源。
+//! @author Andersen
 use super::style::attr;
 use html5ever::tokenizer::Tag;
 
+/// 样式匹配所需的元素特征。
 #[derive(Default)]
 pub(super) struct Element {
+    /// 标签名称。
     name: String,
+    /// 元素声明的样式类。
     classes: Vec<String>,
+    /// 文档内的元素标识。
     id: String,
 }
 impl Element {
+    /// 从已解析属性提取选择器输入。
     pub fn new(tag: &Tag) -> Self {
         Self {
             name: tag.name.to_string(),
@@ -27,11 +33,15 @@ impl Element {
     }
 }
 
+/// 选择器路径中的单步匹配。
 struct Step {
+    /// 同步满足的简单条件。
     atoms: Vec<String>,
+    /// 是否要求直接父子关系。
     direct: bool,
 }
 impl Step {
+    /// 核对当前元素和祖先关系。
     fn matches(&self, e: &Element) -> bool {
         self.atoms.iter().all(|v| match v.as_bytes()[0] {
             b'#' => e.id == v[1..],
@@ -40,13 +50,18 @@ impl Step {
         })
     }
 }
+/// 带优先级的样式规则。
 pub(super) struct Rule {
+    /// 按层级匹配的选择器步骤。
     steps: Vec<Step>,
+    /// 层叠匹配的优先级。
     weight: (u8, u8, u8),
+    /// 可应用的样式声明。
     css: String,
 }
 
 impl Rule {
+    /// 解析支持的选择器形式。
     fn parse(selector: &str, body: &str) -> Option<Self> {
         if selector.len() > 160 {
             return None;
@@ -130,11 +145,13 @@ impl Rule {
         }
         true
     }
+    /// 提取属性和值的对应关系。
     pub fn declarations(&self) -> &str {
         &self.css
     }
 }
 
+/// 按可用宽度判断媒体条件。
 fn media(query: &str) -> Option<(u16, u16)> {
     let q = query.strip_prefix("@media")?.trim();
     let q = q.strip_prefix("only ").unwrap_or(q);
@@ -164,6 +181,7 @@ fn media(query: &str) -> Option<(u16, u16)> {
     Some(range)
 }
 
+/// 拆分嵌套样式块。
 pub(super) fn blocks(raw: &str, mut visit: impl FnMut(&str, &str)) {
     let mut clean = String::new();
     let mut rest = raw;
@@ -193,6 +211,7 @@ pub(super) fn blocks(raw: &str, mut visit: impl FnMut(&str, &str)) {
     }
 }
 
+/// 追加当前宽度下有效的规则。
 pub(super) fn extend(rules: &mut Vec<Rule>, raw: &str, width: Option<u16>) {
     let mut add = |selector: &str, body: &str| {
         if body.len() > 2048 || body.contains('{') {
@@ -221,6 +240,7 @@ pub(super) fn extend(rules: &mut Vec<Rule>, raw: &str, width: Option<u16>) {
     rules.sort_by_key(|r| r.weight);
 }
 
+/// 提取需要触发重排的宽度边界。
 pub(crate) fn breakpoints(markup: &str) -> Vec<u16> {
     let mut points = Vec::new();
     for css in markup.split("<style>").skip(1).take(32) {

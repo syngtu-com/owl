@@ -1,20 +1,29 @@
 //! 用户在邮件工作区执行的操作。后台分析、自动化和清理缓存不经过此入口。
+//! @author Andersen
 use crate::model::Account;
 use serde::{Deserialize, Serialize};
 
+/// 本机操作联动到服务商的可选范围。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkSettings {
+    /// 是否允许同步本地变更。
     pub enabled: bool,
+    /// 星标联动开关。
     pub star: bool,
+    /// 已读状态联动开关。
     pub seen: bool,
+    /// 归档联动开关。
     pub archive: bool,
+    /// 移入废纸篓联动开关。
     pub trash: bool,
+    /// 垃圾邮件联动开关。
     pub junk: bool,
     /// 手动操作是否需要先确认，顺序对应 Operation::slot。
     pub confirm: [bool; 5],
 }
 impl Default for LinkSettings {
+    /// 初始化各项联动偏好。
     fn default() -> Self {
         Self {
             enabled: false,
@@ -27,15 +36,22 @@ impl Default for LinkSettings {
         }
     }
 }
+/// 待同步到邮箱服务商的动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Operation {
+    /// 修改星标状态。
     Star(bool),
+    /// 修改已读状态。
     Seen(bool),
+    /// 移到归档目录。
     Archive(bool),
+    /// 移入或恢复废纸篓。
     Trash(bool),
+    /// 调整垃圾邮件标记。
     Junk(bool),
 }
 impl Operation {
+    /// 定位操作在配置中的固定位置。
     pub fn slot(self) -> usize {
         match self {
             Self::Star(_) => 0,
@@ -45,6 +61,7 @@ impl Operation {
             Self::Trash(_) => 4,
         }
     }
+    /// 描述本次联动动作。
     pub fn label(self) -> &'static str {
         match self {
             Self::Star(true) => "添加星标",
@@ -58,6 +75,7 @@ impl Operation {
             Self::Trash(false) => "恢复到原文件夹",
         }
     }
+    /// 说明对服务器邮件的影响。
     pub fn impact(self) -> &'static str {
         match self {
             Self::Star(_) | Self::Seen(_) => "只更新标记，可撤销",
@@ -67,6 +85,7 @@ impl Operation {
     }
 }
 impl LinkSettings {
+    /// 同时核对总开关和动作开关。
     pub fn allows(self, op: Operation) -> bool {
         self.enabled
             && match op {
@@ -82,12 +101,17 @@ impl LinkSettings {
 /// 本地邮件 ID 永久不变。移动后服务端会重新分配 UID，另外保存新定位。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Location {
+    /// 服务器文件夹名称。
     pub folder: String,
+    /// 服务器邮箱的标识有效期代号。
     pub validity: u32,
+    /// 文件夹内的唯一邮件编号。
     pub uid: u32,
+    /// 删除前的原始位置。
     pub before_trash: Option<String>,
 }
 impl Location {
+    /// 从下载编号恢复服务器位置。
     pub fn original(id: &str) -> Option<Self> {
         let (prefix, uid) = id.rsplit_once('-')?;
         let (prefix, validity) = prefix.rsplit_once('-')?;
@@ -108,6 +132,7 @@ impl Location {
             before_trash: None,
         })
     }
+    /// 根据原始位置重建本地缓存编号。
     pub fn download_id(&self) -> String {
         let prefix = if self.folder.eq_ignore_ascii_case("INBOX") {
             "imap".into()
@@ -118,17 +143,25 @@ impl Location {
     }
 }
 
+/// 等待执行的联动任务。
 pub struct Pending {
+    /// 排队次序标识。
     pub seq: i64,
+    /// 任务绑定的邮箱。
     pub account: Account,
+    /// 本机邮件编号。
     pub mail_id: String,
+    /// 当前服务器位置。
     pub location: Location,
+    /// 需要同步的操作。
     pub operation: Operation,
+    /// 账号的凭据引用。
     pub credential: String,
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 仅解析远程编号且保留已发送目录名称。
     #[test]
     fn accepts_only_remote_ids_and_preserves_sent_names() {
         for id in ["imap-23-45", "sent-Sent-Items-14-67"] {

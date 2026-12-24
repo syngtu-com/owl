@@ -1,13 +1,16 @@
 //! The layout supplies boundaries only. Every outgoing character is taken from
 //! the already protected, size-limited text. Never serialize the reading tree.
+//! @author Andersen
 use super::*;
 use owl_core::model::reading::{Body, Node, Run, Style, navigation_labels, visible_urls};
 use std::collections::{HashMap, HashSet};
 
+/// 统一比较段落时的空白形式。
 fn normalized(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// 识别可独立翻译的短标签。
 fn label(s: &str) -> bool {
     let s = s.trim();
     let core = s.strip_suffix(['。', '.']).unwrap_or(s);
@@ -19,6 +22,7 @@ fn label(s: &str) -> bool {
         ])
         && !s.split(|c: char| !c.is_numeric()).any(|n| n.len() >= 7)
 }
+/// 结合链接属性定位原文块。
 pub(super) fn block_key(s: &str, anchor: bool) -> [u8; 32] {
     if anchor {
         stamp(&format!("link-label\0{s}"))
@@ -26,6 +30,7 @@ pub(super) fn block_key(s: &str, anchor: bool) -> [u8; 32] {
         stamp(s)
     }
 }
+/// 划分可译文字与受保护范围。
 fn spans(run: &Run, mut accept: impl FnMut(std::ops::Range<usize>)) {
     if run.anchor.is_some() || run.href.is_some() {
         return;
@@ -121,9 +126,11 @@ fn visit(nodes: &[Node], style: &Style, f: &mut impl FnMut(&[&str], bool)) {
     }
 }
 
+/// 为受保护的内容生成占位符。
 fn slot(index: usize) -> String {
     format!("{{LINK{index}}}")
 }
+/// 验证并还原片段中的占位。
 pub(super) fn expand(value: &str, count: usize) -> Option<Vec<&str>> {
     let mut rest = value;
     let mut pieces = Vec::new();
@@ -140,6 +147,7 @@ pub(super) fn expand(value: &str, count: usize) -> Option<Vec<&str>> {
 }
 
 impl TranslationPlan {
+    /// 根据邮件布局与受保护正文规划翻译。
     pub fn for_mail(m: &Mail, protected: &str, target: Language, automatic: bool) -> Self {
         let mut plan = Self::new(protected, target, automatic);
         let Some(Body::Html(nodes)) = m.reading.as_deref() else {
@@ -201,9 +209,11 @@ impl TranslationPlan {
     }
 }
 
+/// 原文块到译文的只读映射。
 #[derive(Default, Clone)]
 pub struct TranslatedLayout(std::sync::Arc<HashMap<[u8; 32], String>>);
 impl TranslatedLayout {
+    /// 按原文译文对建立查找关系。
     pub fn new<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         Self(
             pairs
@@ -214,6 +224,7 @@ impl TranslatedLayout {
                 .into(),
         )
     }
+    /// 核对当前布局是否仍匹配译文。
     pub fn matches(&self, nodes: &[Node]) -> bool {
         let mut matched = false;
         visit(nodes, &Style::default(), &mut |s, anchor| {
@@ -225,6 +236,7 @@ impl TranslatedLayout {
         });
         matched
     }
+    /// 在保留链接目标的前提下替换文字。
     pub fn apply(&self, runs: &mut [Run]) -> bool {
         let mut changed = false;
         for run in runs.iter_mut() {
@@ -282,6 +294,7 @@ impl TranslatedLayout {
         changed
     }
 }
+/// 排除不适合回填的内容。
 pub(super) fn safe(s: &str) -> bool {
     !s.trim().is_empty()
         && !s.contains(['\n', '\r', '<', '>'])
@@ -296,6 +309,7 @@ pub(super) fn safe(s: &str) -> bool {
             .any(|c| matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 impl Translation {
+    /// 核对原文后构造译文布局。
     pub fn layout(&self, original: &str, output: &str) -> Option<TranslatedLayout> {
         if self.blocks.is_empty()
             || self.alignment? != stamp(&clip(original, limit(self.automatic)))
@@ -305,6 +319,7 @@ impl Translation {
         }
         Some(self.mapped(output))
     }
+    /// 按已验证的顺序映射输出片段。
     pub(super) fn mapped(&self, output: &str) -> TranslatedLayout {
         TranslatedLayout(
             self.blocks
@@ -320,6 +335,7 @@ impl Translation {
 }
 
 impl TranslatedLayout {
+    /// 收集选定段落对应的校验值。
     pub fn paragraph(&self, runs: &[Run]) -> Vec<[u8; 32]> {
         let mut keys = Vec::new();
         for run in runs {
@@ -393,6 +409,7 @@ impl Request {
 }
 
 impl Translation {
+    /// 用局部重译结果更新匹配段落。
     pub fn revised(&self, body: &str, update: &Translation, patch: &str) -> Result<String> {
         ensure!(
             self.alignment.is_some()
@@ -421,6 +438,7 @@ impl Translation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 验证标点和词间空白不改变链接目标。
     #[test]
     fn link_punctuation_and_word_spacing_keep_source_identity() {
         assert!(label("管理订阅。") && label("Subscription settings."));

@@ -1,3 +1,5 @@
+//! 组织风险邮件、受控资源和发件人规则的审阅页面。
+//! @author Andersen
 use super::*;
 use crate::ui::guard::MailKey;
 use crate::ui::guard::{Guard, GuardAction as Act, Tab};
@@ -8,12 +10,17 @@ use owl_app::{
     ai::RuleId,
     safety::{RiskReview, SenderRule, Stage},
 };
+/// 需要注意的风险标识色。
 const ALERT: u32 = 0xffac80;
+/// 已完成复核的正向提示色。
 const OK: u32 = 0x80d3ac;
+/// 常规安全信息的提示色。
 const BLUE: u32 = 0x92c4fa;
+/// 将审阅命令绑定到交互控件。
 fn action(a: Act) -> A {
     A::Guard(a)
 }
+/// 统一安全中心的内容分组样式。
 fn card(title: &'static str, value: usize, c: u32) -> Div {
     surface()
         .flex_1()
@@ -30,6 +37,7 @@ fn card(title: &'static str, value: usize, c: u32) -> Div {
         .child(text(value.to_string(), 22., c).font_weight(FontWeight::SEMIBOLD))
 }
 impl Owl {
+    /// 提供仅确认提醒的操作。
     pub(super) fn acknowledge_button(
         &self,
         id: impl Into<ElementId>,
@@ -65,6 +73,7 @@ impl Owl {
             .on_click(cx.listener(move |this, _, _, cx| this.save_review(&owner, &key, change, cx)))
     }
 
+    /// 处理当前选择范围的批量确认。
     fn batch_bar(&self, p: &Guard, scope: Vec<MailKey>, cx: &Context<Self>) -> Div {
         let count = scope.iter().filter(|key| p.selected.contains(*key)).count();
         let total = scope.len();
@@ -122,6 +131,7 @@ impl Owl {
             )
     }
 
+    /// 设置安全记录的搜索与过滤条件。
     fn guard_filter(&self, p: &Guard, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         let selected = p.filter;
@@ -162,6 +172,7 @@ impl Owl {
                 menu
             })
     }
+    /// 组合邮件风险、受控内容和审阅历史。
     pub(super) fn security_center(&self, p: &Guard, cx: &Context<Self>) -> Div {
         let owner = p
             .filter
@@ -689,6 +700,7 @@ impl Owl {
             DIM,
         ))
     }
+    /// 管理发件人信任和阻止条目。
     fn sender_lists(&self, p: &Guard, cx: &Context<Self>) -> Div {
         let mut panel=v_flex().gap_3()
             .child(hint_box("名单对开启「邮件安全检测」的所有邮箱生效。按完整地址或域名精确匹配，不含子域名。黑名单优先。白名单只跳过垃圾邮件分类，仍检查链接、图片和诈骗风险。"))

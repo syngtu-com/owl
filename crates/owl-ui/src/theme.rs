@@ -1,23 +1,40 @@
 //! 深灰色分栏和白色操作层级。避免将选中、焦点或未读状态仅编码为色相。
+//! @author Andersen
 use gpui_kit::{
     component::{Theme, ThemeMode},
     *,
 };
+/// 当前选中行的背景色。
 pub const SELECTED: u32 = 0x23364b;
+/// 交互重点的强调色。
 pub const ACCENT: u32 = 0x94c9ff;
+/// 已加星邮件的图标色。
 pub const STAR: u32 = 0xffcc4d;
+/// 未读邮件的标识色。
 pub const UNREAD: u32 = 0x61b5ff;
+/// 标题与工具栏底色。
 pub const BAR: u32 = 0x101114;
+/// 侧栏背景。
 pub const SIDE: u32 = 0x141619;
+/// 邮件列表底色。
 pub const LIST: u32 = 0x191b1f;
+/// 主内容区域底色。
 pub const PAGE: u32 = 0x1d2025;
+/// 面板边界与分隔线颜色。
 pub const EDGE: u32 = 0x30343b;
+/// 鼠标悬停反馈色。
 pub const HOVER: u32 = 0x252930;
+/// 可编辑区域背景。
 pub const FIELD: u32 = 0x24282e;
+/// 激活控件的填充色。
 pub const ACTIVE: u32 = 0x313740;
+/// 主要正文颜色。
 pub const TEXT: u32 = 0xf4f6f9;
+/// 辅助信息颜色。
 pub const SUB: u32 = 0xc8cdd6;
+/// 次要说明文字颜色。
 pub const DIM: u32 = 0x9fa8b7;
+/// 将应用配色应用到桌面组件。
 pub fn apply(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {

@@ -1,9 +1,11 @@
 //! 工作流只向窗口交付已提交的产物。待发送内容保留在草稿箱，沿用人工发信路径。
+//! @author Andersen
 use super::*;
 use owl_app::automation::{self, Action as Step, Event, Product, ReportType, ReportWindow};
 use std::time::Duration;
 
 impl Owl {
+    /// 把已经提交的流程产物同步到界面。
     pub(super) fn workflow_product(&mut self, source: &Mail, action: Step, product: Product) {
         match product {
             Product::Empty => {}
@@ -41,6 +43,7 @@ impl Owl {
         }
     }
 
+    /// 安排下一次报告调度检查。
     pub(super) fn schedule_reports(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -55,6 +58,7 @@ impl Owl {
         .detach();
     }
 
+    /// 执行已到达计划时间的报告。
     fn run_reports(&mut self, cx: &mut Context<Self>) {
         if self.busy
             || self.ai.reports_running
@@ -78,6 +82,7 @@ impl Owl {
         self.generate_reports(windows, accounts, self.ai.settings.clone(), false, cx);
     }
 
+    /// 判断邮箱未进入报告范围的原因。
     pub(super) fn report_exclusion(&self, a: &Account, ty: ReportType) -> Option<&'static str> {
         if !self.profiles.includes(a) {
             return Some("不在当前视图");
@@ -104,6 +109,7 @@ impl Owl {
         }
         None
     }
+    /// 从当前选择发起一次性报告。
     pub(super) fn manual_report(&mut self, ty: ReportType, cx: &mut Context<Self>) -> Result<()> {
         anyhow::ensure!(!self.ai.reports_running, "已有报告正在生成");
         let missing = ty.rule().missing(&self.ai.settings.access);
@@ -135,6 +141,7 @@ impl Owl {
         Ok(())
     }
 
+    /// 协调统计范围、生成过程与结果展示。
     fn generate_reports(
         &mut self,
         windows: Vec<ReportWindow>,

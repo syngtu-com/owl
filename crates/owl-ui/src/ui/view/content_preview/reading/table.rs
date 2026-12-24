@@ -1,6 +1,8 @@
 //! 同表各行共用一组列宽。只接收结构一致的行，异形布局保留逐行排版。
+//! @author Andersen
 use super::{Block, Node, Width, span};
 
+/// 计算所有行共用的列边界。
 pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
     let [Node::Group(Block::Row, _, first), _, ..] = rows else {
         return vec![];
@@ -39,6 +41,7 @@ pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
     normalize(widths)
 }
 
+/// 将表格行转换为可对齐的网格。
 fn normalize(mut widths: Vec<f32>) -> Vec<f32> {
     let count = widths.len();
     let specified = widths.iter().sum::<f32>();
@@ -59,17 +62,28 @@ fn normalize(mut widths: Vec<f32>) -> Vec<f32> {
     widths
 }
 
+/// 一个单元格占用的行列区域。
 struct Slot<'a> {
+    /// 起始行序号。
     row: usize,
+    /// 起始列序号。
     col: usize,
+    /// 纵向跨越的行数。
     rows: usize,
+    /// 横向合并的列数。
     cols: usize,
+    /// 单元格自身的排版属性。
     style: &'a super::LayoutStyle,
+    /// 所属行的继承属性。
     row_style: &'a super::LayoutStyle,
+    /// 在单元格内排列的子节点。
     children: &'a [Node],
 }
+/// 表格共享的几何与内容信息。
 pub(super) struct Grid<'a> {
+    /// 已定位的所有单元格。
     cells: Vec<Slot<'a>>,
+    /// 共享列边界的位置。
     edges: Vec<i16>,
 }
 
@@ -141,6 +155,7 @@ pub(super) fn merged(rows: &[Node], width: f32) -> Option<Grid<'_>> {
 }
 
 impl Grid<'_> {
+    /// 在可用宽度内按统一列位置绘制内容。
     pub(super) fn render(
         self,
         res: &mut super::Resources,
@@ -185,6 +200,7 @@ mod tests {
     use super::{Block, Node, Width, tracks};
     use crate::model::reading::Style;
 
+    /// 创建指定跨度的测试单元格。
     fn cell(n: u8, width: Option<Width>) -> Node {
         Node::Group(
             Block::Cell(n),
@@ -195,10 +211,12 @@ mod tests {
             vec![],
         )
     }
+    /// 构造测试用的表格行。
     fn row(cells: Vec<Node>) -> Node {
         Node::Group(Block::Row, Style::default(), cells)
     }
 
+    /// 合并单元格只占用实际跨越的行。
     #[test]
     fn merged_cells_reserve_tracks_only_for_their_own_rows() {
         let mut merged = cell(1, Some(Width::Percent(30)));
@@ -219,6 +237,7 @@ mod tests {
         assert!(super::merged(&[row(vec![cell(1, None)])], 300.).is_none());
     }
 
+    /// 表头、明细和合计行应共用列位置。
     #[test]
     fn header_detail_and_merged_total_share_tracks() {
         let table = [
@@ -236,6 +255,7 @@ mod tests {
         }
     }
 
+    /// 固定列按比例分配空间且异常结构可降级。
     #[test]
     fn fixed_widths_share_space_and_irregular_rows_fall_back() {
         let mut rows = [

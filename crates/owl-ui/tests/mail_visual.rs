@@ -1,8 +1,10 @@
 //! 用真实 GPUI 后端和匿名原信生成截图。仅在人工核对新图时显式更新基准。
+//! @author Andersen
 #[cfg(not(debug_assertions))]
 fn main() {
     panic!("Mail visual tests require a debug build");
 }
+/// 组织邮件模板在不同阅读宽度下的视觉回归。
 #[cfg(debug_assertions)]
 fn main() {
     regression::run();
@@ -19,8 +21,10 @@ mod regression {
         },
     };
 
+    /// 测试面板依次绑定样例 HTML、栏宽（像素）和共享点击计数。
     struct Panel(&'static str, f32, Arc<AtomicUsize>);
     impl Render for Panel {
+        /// 绘制指定模板并记录交互结果。
         fn render(&mut self, w: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             if self.0.is_empty() {
                 return div().size_full().child(owl_ui::visual_bilingual(self.1));
@@ -33,6 +37,7 @@ mod regression {
         }
     }
 
+    /// 在测试窗口中逐项执行视觉检查。
     pub(super) fn run() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let out = dir.join("../../target/mail-visual");

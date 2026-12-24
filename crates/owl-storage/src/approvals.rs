@@ -1,46 +1,72 @@
 //! 等待点与排队任务分开。后台不持有接收端，重启后由用户显式领取一次。
+//! @author Andersen
 use super::*;
 use chrono::Utc;
 use owl_ai::{RuleId, Settings, Source};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// 本次报告审核绑定的时间窗口。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Window {
+    /// 统计起点时间戳。
     pub start: i64,
+    /// 统计终点时间戳。
     pub end: i64,
+    /// 用于标记报告日期的本地日期。
     pub date: String,
 }
+/// 等待批准的服务商联动。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Remote {
+    /// 需要在服务器执行的动作。
     pub op: owl_core::link::Operation,
+    /// 是否由后台规则发起。
     pub automatic: bool,
 }
+/// 可跨重启恢复的单次审批。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ticket {
+    /// 仅允许执行的历史处理技能。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<owl_ai::HistorySkill>,
+    /// 原执行流程的关联标识。
     pub run: String,
+    /// 可选的服务商联动请求。
     #[serde(default)]
     pub remote: Option<Remote>,
+    /// 防止重复消费的审批编号。
     pub id: Uuid,
+    /// 审批所属的邮箱。
     pub owner: String,
+    /// 触发处理的来源标识。
     pub source: String,
+    /// 是否只执行垃圾邮件复核。
     pub spam_only: bool,
+    /// 本次申请对应的目标。
     pub target: String,
+    /// 原始自动化规则。
     pub rule: Option<RuleId>,
+    /// 需要用户确认的操作描述。
     pub requested: String,
+    /// 是否需要将内容交给模型。
     pub uses_model: bool,
+    /// 本次报告的统计区间。
     pub report: Option<Window>,
+    /// 审批失效时间戳。
     pub expires: i64,
+    /// 审批时固定的目标集合。
     pub targets: Vec<String>,
+    /// 绑定授权状态的范围校验值。
     scope: String,
 }
 impl Ticket {
+    /// 续建审批时更新有效信息。
     pub fn renew(&mut self) {
         self.id = Uuid::new_v4();
         self.expires = Utc::now().timestamp() + 7 * 86400;
     }
+    /// 为单封收件任务建立审批。
     pub fn mail(job: &jobs::JobRef, settings: &Settings) -> Self {
         let mut t = Self {
             run: Uuid::new_v4().to_string(),
@@ -62,12 +88,14 @@ impl Ticket {
         t.scope = t.signature(settings);
         t
     }
+    /// 限定为一次历史技能处理的审批。
     pub fn history(job: &jobs::JobRef, s: &Settings, skill: owl_ai::HistorySkill) -> Self {
         let mut t = Self::mail(job, s);
         t.history = Some(skill);
         t.scope = t.signature(s);
         t
     }
+    /// 为指定统计窗口建立报告审批。
     pub fn timed(
         owner: String,
         source: String,
@@ -88,6 +116,7 @@ impl Ticket {
         t.scope = t.signature(settings);
         t
     }
+    /// 还原用于权限判断的请求来源。
     pub fn origin(&self) -> Source {
         if self.report.is_none() {
             Source::Incoming
@@ -97,6 +126,7 @@ impl Ticket {
             Source::Scheduled
         }
     }
+    /// 展示当前待确认的业务动作。
     pub fn label(&self) -> &'static str {
         if let Some(r) = &self.remote {
             return r.op.label();
@@ -109,6 +139,7 @@ impl Ticket {
             RuleId::label,
         )
     }
+    /// 区分持久化审批的业务类别。
     fn kind(&self) -> &'static str {
         match (&self.report, self.rule) {
             (None, _) => "mail",
@@ -116,6 +147,7 @@ impl Ticket {
             _ => "weekly",
         }
     }
+    /// 根据有效设置构造审批范围标记。
     fn signature(&self, s: &Settings) -> String {
         let mut access = s.access.scoped([self.owner.as_str()], self.origin());
         access.controls.days = 0;
@@ -162,12 +194,14 @@ impl Ticket {
             None => base,
         }
     }
+    /// 判断配置变更后审批是否仍可使用。
     pub fn valid(&self, s: &Settings) -> bool {
         self.expires > Utc::now().timestamp()
             && (self.remote.as_ref().is_some_and(|r| !r.automatic)
                 || self.scope == self.signature(s))
     }
 }
+/// 读取当前库的待处理请求。
 fn read_all(db: &Connection) -> Result<Vec<Ticket>> {
     let rows = db
         .prepare("SELECT payload FROM approvals ORDER BY rowid")?
@@ -177,6 +211,7 @@ fn read_all(db: &Connection) -> Result<Vec<Ticket>> {
         .map(|raw| Ok(serde_json::from_str(&raw)?))
         .collect()
 }
+/// 移除不再有效的审批。
 pub(super) fn prune(db: &Connection, settings: &Settings) -> Result<Vec<Ticket>> {
     let mut pending = vec![];
     for t in read_all(db)? {
@@ -188,6 +223,7 @@ pub(super) fn prune(db: &Connection, settings: &Settings) -> Result<Vec<Ticket>>
     }
     Ok(pending)
 }
+/// 核对审批仍关联可处理的目标。
 fn active(db: &Connection, t: &Ticket) -> Result<bool> {
     let raw: String = db.query_row(
         "SELECT value FROM preferences WHERE key='profiles'",
@@ -204,9 +240,11 @@ fn active(db: &Connection, t: &Ticket) -> Result<bool> {
     Ok(db.prepare("SELECT 1 FROM messages WHERE account=? AND id=? AND json_extract(payload,'$.folder')='Inbox'")?.exists(params![t.owner,t.source])?)
 }
 impl Store {
+    /// 返回当前配置下可继续的确认项。
     pub fn waiting(&self, settings: Settings) -> oneshot::Receiver<Result<Vec<Ticket>>> {
         self.run(move |db| prune(db, &settings))
     }
+    /// 保存待确认步骤并让出执行队列。
     pub fn park(
         &self,
         mut t: Ticket,
@@ -236,6 +274,7 @@ impl Store {
             Ok(Some(t))
         })
     }
+    /// 取出并消费对应的单次授权。
     pub fn take_approval(
         &self,
         id: Uuid,

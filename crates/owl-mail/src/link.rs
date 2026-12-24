@@ -1,4 +1,5 @@
 //! 手动操作写回。只修改指定 UID 的单个标志，或用原子 MOVE 移动，不使用永久删除。
+//! @author Andersen
 use super::*;
 use imap::types::{Flag, Name, NameAttribute};
 use owl_core::link::{Location, Operation, Pending};
@@ -8,6 +9,7 @@ use std::{
     rc::Rc,
 };
 
+/// 按明确的联动操作更新服务器状态。
 pub fn apply(
     job: &Pending,
     password: &MailAuth,
@@ -21,6 +23,7 @@ pub fn apply(
     execute(connect_imap(&job.account)?, job, password, stop, before)
 }
 
+/// 确定移动操作对应的目标目录。
 fn destination(names: &[Name], op: Operation) -> Result<String> {
     let (role, aliases): (&str, &[&str]) = match op {
         Operation::Archive(true) => (
@@ -118,6 +121,7 @@ fn destination(names: &[Name], op: Operation) -> Result<String> {
     }
 }
 
+/// 核对身份和能力后执行单个联动动作。
 fn execute(
     stream: impl Read + Write,
     job: &Pending,
@@ -225,12 +229,17 @@ fn execute(
 // 只检查有限长度的响应行；不记录发往服务器的登录信息，也不读取邮件正文。
 #[derive(Default)]
 struct Receipt {
+    /// 尚未解析完的服务器响应行。
     line: Vec<u8>,
+    /// 是否正在等待移动结果。
     moving: Option<u32>,
+    /// 会话是否只允许读取。
     read_only: bool,
+    /// 服务器返回的新邮件编号。
     new_id: Option<(u32, u32)>,
 }
 impl Receipt {
+    /// 逐段收集并解析操作回执。
     fn read(&mut self, data: &[u8]) {
         for &byte in data {
             if byte == b'\n' {
@@ -269,8 +278,10 @@ impl Receipt {
         }
     }
 }
+/// 首项转发协议读写，第二项与调用方共享服务器回执。
 struct Observe<S>(S, Rc<RefCell<Receipt>>);
 impl<S: Read> Read for Observe<S> {
+    /// 封装读取并同步记录响应。
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.0.read(buf)?;
         self.1.borrow_mut().read(&buf[..n]);
@@ -278,9 +289,11 @@ impl<S: Read> Read for Observe<S> {
     }
 }
 impl<S: Write> Write for Observe<S> {
+    /// 转发客户端写入操作。
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         self.0.write(data)
     }
+    /// 确保待发送的命令写入底层流。
     fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
     }
@@ -289,8 +302,10 @@ impl<S: Write> Write for Observe<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 联动测试按顺序读取预设响应，将发出的命令写入第二个缓冲区。
     struct Script<'a>(&'a [u8], &'a mut Vec<u8>);
     impl Read for Script<'_> {
+        /// 依次返回预设服务器数据。
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let len = buf.len().min(
                 self.0
@@ -302,13 +317,16 @@ mod tests {
         }
     }
     impl Write for Script<'_> {
+        /// 捕获客户端发出的命令。
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             self.1.write(buf)
         }
+        /// 模拟客户端提交命令。
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
     }
+    /// 在模拟会话中执行联动请求。
     fn run(
         op: Operation,
         loc: Location,
@@ -337,10 +355,13 @@ mod tests {
         );
         (outcome, String::from_utf8(commands).unwrap())
     }
+    /// 构造具备原始服务器位置的测试邮件。
     fn original() -> Location {
         Location::original("imap-12-34").unwrap()
     }
+    /// 模拟会话的初始服务器响应。
     const PRE: &str = "* 1 EXISTS\r\n* OK [UIDVALIDITY 12] ok\r\na2 OK [READ-WRITE] select\r\n* 1 FETCH (UID 34 FLAGS ())\r\na3 OK fetch\r\n";
+    /// 仅写入请求中的标志并检查回执。
     #[test]
     fn writes_only_requested_flags_and_checks_reply() {
         for (op, flag, add) in [
@@ -373,6 +394,7 @@ mod tests {
                 .is_err()
         );
     }
+    /// 移动和还原跟随新编号且不清空目录。
     #[test]
     fn move_and_restore_follow_new_uids_without_expunge() {
         for (op, role) in [
@@ -407,6 +429,7 @@ mod tests {
             );
         }
     }
+    /// 过期、只读、取消或不支持时禁止移动。
     #[test]
     fn refuses_stale_identity_read_only_cancelled_and_unsupported_moves() {
         let op = Operation::Trash(true);

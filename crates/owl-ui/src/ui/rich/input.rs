@@ -1,6 +1,8 @@
 //! 窗口输入法使用 UTF-16，文档内部和 GPUI 字形使用 UTF-8。
+//! @author Andersen
 use super::*;
 
+/// 将系统字符偏移换算为安全的字节边界。
 fn byte(text: &str, offset: usize) -> usize {
     let mut utf16 = 0;
     for (i, c) in text.char_indices() {
@@ -11,14 +13,17 @@ fn byte(text: &str, offset: usize) -> usize {
     }
     text.len()
 }
+/// 将系统选区换算为内部字节范围。
 fn bytes(text: &str, r: Range<usize>) -> Range<usize> {
     byte(text, r.start)..byte(text, r.end.max(r.start))
 }
+/// 将字节范围还原为系统字符单元。
 fn units(text: &str, r: Range<usize>) -> Range<usize> {
     let a = text[..r.start].encode_utf16().count();
     a..a + text[r].encode_utf16().count()
 }
 impl Rich {
+    /// 输入变更时维护选区和可撤销快照。
     fn input(
         &mut self,
         r: Option<Range<usize>>,
@@ -44,6 +49,7 @@ impl Rich {
             self.doc.cursor = start + local.end;
         }
     }
+    /// 生成当前选择对应的剪贴板内容。
     pub fn copy_item(&self) -> ClipboardItem {
         let r = self.doc.selection();
         if r.len() == OBJECT.len_utf8()
@@ -54,6 +60,7 @@ impl Rich {
         }
         ClipboardItem::new_string(self.doc.selected_text())
     }
+    /// 处理键盘移动、编辑及快捷操作。
     pub fn key(&mut self, k: &KeyDownEvent, w: &mut Window, cx: &mut Context<Owl>) {
         if self.marked.is_some() {
             return;
@@ -175,6 +182,7 @@ impl Rich {
     }
 }
 impl EntityInputHandler for Owl {
+    /// 返回系统输入服务请求区间内的文字。
     fn text_for_range(
         &mut self,
         r: Range<usize>,
@@ -187,9 +195,11 @@ impl EntityInputHandler for Owl {
         *adjusted = Some(units(text, r.clone()));
         Some(text[r].into())
     }
+    /// 以十六位编码单元统计文字长度。
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         Some(self.editor.as_ref()?.rich.doc.text.encode_utf16().count())
     }
+    /// 向系统报告当前选择及方向。
     fn selected_text_range(
         &mut self,
         _: bool,
@@ -202,6 +212,7 @@ impl EntityInputHandler for Owl {
             reversed: d.anchor > d.cursor,
         })
     }
+    /// 接收系统选区并更新插入点。
     fn set_selected_text_range(&mut self, r: Range<usize>, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(e) = &mut self.editor {
             let d = &mut e.rich.doc;
@@ -212,10 +223,12 @@ impl EntityInputHandler for Owl {
             cx.notify();
         }
     }
+    /// 查询输入法尚未提交的组合范围。
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let r = &self.editor.as_ref()?.rich;
         Some(units(&r.doc.text, r.marked.clone()?))
     }
+    /// 结束当前输入法组合状态。
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(e) = &mut self.editor {
             e.rich.marked = None;
@@ -223,6 +236,7 @@ impl EntityInputHandler for Owl {
             cx.notify();
         }
     }
+    /// 提交替换文字并清理组合标记。
     fn replace_text_in_range(
         &mut self,
         r: Option<Range<usize>>,
@@ -240,6 +254,7 @@ impl EntityInputHandler for Owl {
             cx.notify();
         }
     }
+    /// 更新候选文字及组合区内的选区。
     fn replace_and_mark_text_in_range(
         &mut self,
         r: Option<Range<usize>>,
@@ -258,6 +273,7 @@ impl EntityInputHandler for Owl {
             cx.notify();
         }
     }
+    /// 区分剪贴板中的图片和文字。
     fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy
             || self
@@ -281,6 +297,7 @@ impl EntityInputHandler for Owl {
             self.replace_text_in_range(None, &text, w, cx);
         }
     }
+    /// 为系统候选框定位屏幕坐标。
     fn bounds_for_range(
         &mut self,
         r: Range<usize>,
@@ -291,6 +308,7 @@ impl EntityInputHandler for Owl {
         let rich = &self.editor.as_ref()?.rich;
         rich.layout.caret(byte(&rich.doc.text, r.start))
     }
+    /// 将屏幕命中位置转换为字符下标。
     fn character_index_for_point(
         &mut self,
         p: Point<Pixels>,
@@ -306,6 +324,7 @@ impl EntityInputHandler for Owl {
 #[cfg(test)]
 mod tests {
     use super::{byte, bytes, units};
+    /// 汉字和补充平面字符不应造成选择错位。
     #[test]
     fn chinese_and_surrogate_pairs_preserve_selection() {
         let s = "一句🦉话";

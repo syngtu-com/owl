@@ -1,4 +1,5 @@
 //! 通用模型执行边界。每次重试前检查授权、邮箱和邮件是否仍有效。
+//! @author Andersen
 use super::*;
 use owl_ai::Capability;
 use owl_core::model::Account;
@@ -7,17 +8,27 @@ use owl_storage::workflows::{Action, Origin, Product};
 use owl_tools as tools;
 use std::time::Duration;
 
+/// 一次工作流中各步骤共用的受控环境。
 pub(super) struct Runner<'a, D> {
+    /// 本次执行的关联标识。
     pub run: &'a str,
+    /// 需要汇总的原始邮件集合。
     pub report: Option<&'a [Mail]>,
+    /// 启动当前操作的来源。
     pub source: owl_ai::Source,
+    /// 保存进度和结果的串行存储。
     pub db: &'a Store,
+    /// 承载异步工作的运行时。
     pub rt: &'a Runtime,
+    /// 由宿主注入的模型请求接口。
     pub service: &'a D,
+    /// 本次操作采用的有效授权。
     pub settings: &'a Settings,
+    /// 各步骤共用的取消状态。
     pub cancelled: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
+/// 在读取原信前再次核对邮箱权限。
 pub(super) async fn read(
     settings: &Settings,
     db: &Store,
@@ -35,6 +46,7 @@ pub(super) async fn read(
 }
 
 impl<D: Dispatcher> Runner<'_, D> {
+    /// 继承执行上下文并应用更具体的权限。
     pub(super) fn with_settings<'a>(&'a self, settings: &'a Settings) -> Runner<'a, D> {
         Runner {
             settings,
@@ -47,6 +59,7 @@ impl<D: Dispatcher> Runner<'_, D> {
             cancelled: self.cancelled.clone(),
         }
     }
+    /// 请求模型前核对来源、授权与有效状态。
     pub(super) async fn model(
         &self,
         mail: &Mail,
@@ -151,6 +164,7 @@ impl<D: Dispatcher> Runner<'_, D> {
         }
         unreachable!()
     }
+    /// 按收件动作处理符合条件的邮件。
     pub(super) async fn incoming(
         &self,
         mail: &Mail,
@@ -260,6 +274,7 @@ impl<D: Dispatcher> Runner<'_, D> {
         }
         Ok(())
     }
+    /// 创建经核对后可由宿主提交的流程产物。
     async fn create(
         &self,
         account: &Account,

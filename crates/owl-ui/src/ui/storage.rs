@@ -1,45 +1,75 @@
 //! 本地存储面板。只在二次确认后才提交迁移和清理。
+//! @author Andersen
 use super::*;
 use crate::store::storage::{Category, Cleanup, Policy};
 use std::{path::PathBuf, time::Duration};
 
+/// 存储管理设置的分区。
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
+    /// 本机占用概览。
     #[default]
     Overview,
+    /// 按账号查看用量。
     Mailboxes,
+    /// 自动维护配置。
     Automatic,
+    /// 存储路径与迁移。
     Location,
 }
 
+/// 存储设置的用户操作。
 #[derive(Clone, Copy)]
 pub(super) enum StorageAction {
+    /// 展示当前使用量。
     Show,
+    /// 切换存储面板。
     Tab(Tab),
+    /// 编辑维护策略。
     Edit(Policy),
+    /// 保存保留期限及上限。
     Save,
+    /// 指定要清理的记录类别。
     Category(Category),
+    /// 立即执行维护。
     Run,
+    /// 打开当前数据位置。
     Open,
+    /// 选择新的存储目录。
     Choose,
+    /// 合并存放邮件与运行日志。
     Join,
+    /// 请求恢复默认目录。
     DefaultDir,
+    /// 回收数据库闲置空间。
     Compact,
+    /// 清除服务器缓存。
     Cache,
+    /// 只清除指定邮箱缓存。
     Mailbox(usize),
+    /// 清理指定邮箱的图片。
     Pictures(usize),
+    /// 清空全部本地邮件。
     ClearAll,
+    /// 确认所选存储操作。
     Confirm,
 }
+/// 需要人工确认的待执行变更。
 pub(super) enum Pending {
+    /// 待切换到的目标目录。
     Move(PathBuf),
+    /// 待清理图片的邮箱键。
     Pictures(String),
+    /// 按指定范围整理邮件数据。
     Clean(Cleanup),
+    /// 清理单独的记录类别。
     Category(Category),
+    /// 按当前策略执行维护。
     Run,
 }
 
 impl Owl {
+    /// 处理目录选择、维护及清理确认。
     pub(super) fn storage_action(
         &mut self,
         action: StorageAction,
@@ -225,6 +255,7 @@ impl Owl {
         }
     }
 
+    /// 提交指定类别的维护任务。
     fn maintain_category(&mut self, op: Pending, cx: &mut Context<Self>) {
         let category = if let Pending::Category(c) = op {
             Some(c)
@@ -350,6 +381,7 @@ impl Owl {
         .detach();
     }
 
+    /// 获取操作后的实际容量快照。
     fn refresh_usage(&mut self, initial: bool, cx: &mut Context<Self>) {
         self.busy = true;
         self.usage = None;

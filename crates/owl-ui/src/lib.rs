@@ -1,4 +1,5 @@
 //! GPUI 窗口、视图及交互适配。服务从应用入口注入。
+//! @author Andersen
 pub mod layout;
 pub mod theme;
 mod ui;
@@ -11,13 +12,20 @@ pub use ui::{Owl, menus};
 
 /// 仅在用户进入页面时创建独立 GPUI 视图。未注册页面的产品不增加导航项。
 pub type PageFactory = dyn Fn(ModulePreferences, &mut Window, &mut App) -> AnyView;
+/// 受信任模块提供的设置页声明。
 pub struct SettingsPage {
+    /// 设置导航栏显示的名称。
     pub label: &'static str,
+    /// 用户打开时才创建页面。
     pub open: Box<PageFactory>,
 }
+/// 带有模块身份的已注册设置入口。
 pub struct SettingsEntry {
+    /// 注册时校验过的模块标识。
     pub id: &'static str,
+    /// 负责构造页面的声明。
     pub page: SettingsPage,
+    /// 仅供本模块使用的偏好存储。
     pub preferences: ModulePreferences,
 }
 

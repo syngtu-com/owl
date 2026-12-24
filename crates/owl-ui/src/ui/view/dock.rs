@@ -1,12 +1,17 @@
 //! 助手与邮件工作区共享窗口，保留足够的阅读宽度。两个方向分别记忆拖动尺寸。
+//! @author Andersen
 use super::*;
 
+/// 助手相对邮件工作区的停靠方式。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Dock {
+    /// 在阅读区域右侧显示。
     Right(f32),
+    /// 在正文下方显示。
     Bottom(f32),
 }
 impl Dock {
+    /// 根据当前窗口限制可拖动范围。
     pub fn fit(
         width: f32,
         height: f32,
@@ -26,12 +31,14 @@ impl Dock {
             Self::Bottom(bottom.unwrap_or(height * 0.34).clamp(190_f32.min(max), max))
         }
     }
+    /// 计算底部停靠实际占用的高度。
     pub fn occupied_height(self) -> f32 {
         match self {
             Self::Bottom(height) => height,
             Self::Right(_) => 0.,
         }
     }
+    /// 计算右侧停靠实际占用的宽度。
     pub fn occupied_width(self) -> f32 {
         match self {
             Self::Right(width) => width,
@@ -40,14 +47,17 @@ impl Dock {
     }
 }
 
+/// 拖动助手分隔线的交互标记。
 struct DragDock;
 impl Render for DragDock {
+    /// 提供拖动助手时的视觉反馈。
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
 }
 
 impl Owl {
+    /// 组装停靠助手和尺寸调整入口。
     pub(super) fn dock_panel(
         &self,
         dock: Dock,
@@ -159,14 +169,17 @@ impl Owl {
     }
 }
 
+/// 拖动邮件列表边界的交互标记。
 struct DragList;
 impl Render for DragList {
+    /// 绘制当前拖动状态的反馈。
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
 }
 
 impl Owl {
+    /// 处理邮件列表与正文之间的分隔边界。
     pub(super) fn list_edge(
         &self,
         width: f32,
@@ -241,6 +254,7 @@ impl Owl {
 #[cfg(test)]
 mod tests {
     use super::Dock;
+    /// 限制拖动尺寸以保留最小可读区域。
     #[test]
     fn dock_protects_reader_and_clamps_drag_sizes() {
         for compact in [true, false] {

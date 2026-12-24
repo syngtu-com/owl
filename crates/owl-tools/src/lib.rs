@@ -1,22 +1,28 @@
 //! 受限的邮件工具。没有模型、数据库、文件系统或 SMTP 句柄。
+//! @author Andersen
 use anyhow::Result;
 use owl_core::model::{Folder, Mail};
 use serde_json::json;
 use std::{sync::Mutex, time::Duration};
+/// 读取邮件前可再次核验的授权对象。
 pub type MailCheck = tokio::sync::oneshot::Sender<tokio::sync::oneshot::Sender<bool>>;
 
 /// 对话工具没有任何可供模型填写的邮箱、查询或路径参数。即便拒绝也消耗本次许可。
 pub struct CurrentMail {
+    /// 取得授权时绑定的内容快照。
     snapshot: String,
+    /// 访问前重新执行的检查函数。
     check: Mutex<Option<MailCheck>>,
 }
 impl CurrentMail {
+    /// 将允许访问的内容绑定到检查回调。
     pub fn new(snapshot: String, check: Option<MailCheck>) -> Self {
         Self {
             snapshot,
             check: Mutex::new(check),
         }
     }
+    /// 授权仍有效时才返回目标内容。
     pub async fn read(&self) -> std::io::Result<String> {
         let (reply, result) = tokio::sync::oneshot::channel();
         let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
@@ -48,7 +54,9 @@ pub async fn read_mail(
         .filter(|m| m.owner == owner && m.id == id && m.folder == Folder::Inbox))
 }
 
+/// 单次对话可关联的最大邮件数。
 pub const MAX_CHAT_MAILS: usize = 20;
+/// 对话输入允许的正文长度。
 pub const CHAT_BODY_LIMIT: usize = 12_000;
 
 /// 多封邮件共用正文额度，短邮件未用完的份额分给较长的邮件。
@@ -81,6 +89,7 @@ pub fn conversation_snapshot(mails: &[&Mail]) -> Result<String> {
     ))
 }
 
+/// 在安全的字符边界截短输入。
 fn clip(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }

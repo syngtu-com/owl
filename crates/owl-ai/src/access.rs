@@ -1,4 +1,5 @@
 //! 全局能力、规则开关和邮箱范围分别存储。进入任务队列和模型前解析出有效权限。
+//! @author Andersen
 use super::{Access, Automation, Capability, Decision, Kind, Permissions, RuleId, Settings};
 impl Kind {
     // A conversation may still summarize when local persistence is forbidden.
@@ -15,6 +16,7 @@ impl Kind {
             self.conversation_needs()
         }
     }
+    /// 会话请求依赖的最小授权集。
     pub fn conversation_needs(self) -> &'static [Capability] {
         use Capability::*;
         match self {
@@ -25,6 +27,7 @@ impl Kind {
     }
 }
 impl RuleId {
+    /// 设置页中规则的排列顺序。
     pub const ALL: [Self; 14] = [
         Self::Security,
         Self::ImageSafety,
@@ -41,6 +44,7 @@ impl RuleId {
         Self::Retry,
         Self::Confirm,
     ];
+    /// 运行规则的基础权限。
     pub fn required(self) -> &'static [Capability] {
         use Capability::*;
         match self {
@@ -57,6 +61,7 @@ impl RuleId {
             Self::Retry | Self::Confirm => &[],
         }
     }
+    /// 按日历处理方式补充所需权限。
     pub fn needs(self, calendar: bool) -> &'static [Capability] {
         use Capability::*;
         match self {
@@ -65,6 +70,7 @@ impl RuleId {
             _ => self.required(),
         }
     }
+    /// 用户可见的规则名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::Security => "邮件安全检测",
@@ -83,6 +89,7 @@ impl RuleId {
             Self::Confirm => "发送确认",
         }
     }
+    /// 汇总尚未获准的操作名。
     pub fn missing(self, access: &Access) -> Vec<&'static str> {
         let mut missing: Vec<_> = self
             .required()
@@ -98,12 +105,14 @@ impl RuleId {
         }
         missing
     }
+    /// 判断是否涉及模型调用。
     pub fn uses_model(self) -> bool {
         self.required().contains(&Capability::Analyze)
     }
 }
 
 impl Automation {
+    /// 只切换规则开关，保留授权范围。
     pub fn toggle(&mut self, id: RuleId) {
         if !self.enabled.remove(&id) {
             self.enabled.insert(id);
@@ -112,6 +121,7 @@ impl Automation {
 }
 
 impl Settings {
+    /// 限制到指定邮箱和调用来源。
     pub fn scoped<'a>(
         &self,
         owners: impl IntoIterator<Item = &'a str>,
@@ -160,9 +170,11 @@ impl Settings {
             }
         }
     }
+    /// 解析当前有效的用途权限。
     pub fn effective(&self) -> Permissions {
         self.resolve_grants(None, false)
     }
+    /// 按邮箱排除未启用的规则。
     pub fn grants_for(&self, owner: &str) -> Permissions {
         self.resolve_grants(Some(owner), false)
     }
@@ -170,6 +182,7 @@ impl Settings {
     pub fn candidates(&self, owner: Option<&str>) -> Permissions {
         self.resolve_grants(owner, true)
     }
+    /// 判断请求能否直接执行。
     pub fn available(&self, k: Kind) -> bool {
         self.current().is_some() && self.candidates(None).permits(k)
     }
@@ -185,6 +198,7 @@ impl Settings {
         }
         Some(copy)
     }
+    /// 区分规划阶段的候选权限和执行授权。
     fn resolve_grants(&self, owner: Option<&str>, planning: bool) -> Permissions {
         let scoped = owner.map(|key| self.access.scoped([key], super::Source::Incoming));
         let access = scoped.as_ref().unwrap_or(&self.access);
@@ -223,6 +237,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 验证保存单封邮件还需写入授权。
     #[test]
     fn single_message_saving_respects_the_separate_write_decision() {
         use Capability::*;
@@ -240,6 +255,7 @@ mod tests {
             assert!(Kind::Chat.assistant_needs(0, &access).is_empty());
         }
     }
+    /// 旧规则迁移不得扩大会话读取范围。
     #[test]
     fn legacy_rules_migrate_without_turning_on_conversation_access() {
         let mut s = Settings::decode(
@@ -255,6 +271,7 @@ mod tests {
         assert_eq!(RuleId::Spam.missing(&roundtrip.access), vec!["移动邮件"]);
     }
 
+    /// 同时检查规则开关和用户授权。
     #[test]
     fn every_rule_needs_both_its_switch_and_access() {
         let mut s = Settings::default();

@@ -1,18 +1,27 @@
 //! 工作流产物和完成标记一起提交。仅更新原信的星标位，保留其它并发修改。
+//! @author Andersen
 use super::*;
 use owl_core::model::Folder;
 use owl_tasks::Todo;
 
+/// 用于流程结果去重的业务动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// 自动翻译来信。
     Translate,
+    /// 提取发票信息。
     Invoice,
+    /// 识别会议安排。
     Meeting,
+    /// 生成客户回复建议。
     Client,
+    /// 生成日报。
     Daily,
+    /// 生成周报。
     Weekly,
 }
 impl Action {
+    /// 返回持久化使用的操作编号。
     pub fn id(self) -> &'static str {
         match self {
             Self::Translate => "translate",
@@ -23,31 +32,46 @@ impl Action {
             Self::Weekly => "weekly",
         }
     }
+    /// 判断是否由报告计划触发。
     pub fn timed(self) -> bool {
         matches!(self, Self::Daily | Self::Weekly)
     }
 }
+/// 定位一次处理来源的复合标识。
 #[derive(Clone)]
 pub struct Origin {
+    /// 关联的邮箱范围。
     pub owner: String,
+    /// 邮件编号或报告周期标识。
     pub source: String,
+    /// 已执行的业务动作。
     pub action: Action,
 }
+/// 待提交的工作流产物。
 pub enum Product {
+    /// 邮件分析或报告。
     Result(Box<results::Artifact>),
+    /// 新建的本地邮件。
     Mail(Box<Mail>),
+    /// 待办提醒。
     Reminder(Box<Todo>),
+    /// 无需增加可见内容的完成标记。
     Empty,
 }
 /// 同一封信可同时匹配多个规则。业务层先判断已有分类和待办，数据库核对其他完成记录。
 pub struct Candidate {
+    /// 待补处理的邮箱键。
     pub owner: String,
+    /// 待处理邮件标识。
     pub source: String,
+    /// 是否仍需运行收件技能。
     pub needs_skill: bool,
+    /// 尚未完成的操作集合。
     pub actions: Vec<Action>,
 }
 
 impl Store {
+    /// 只返回当前仍启用的邮箱。
     pub fn enabled_account(&self, owner: String) -> oneshot::Receiver<Result<Option<Account>>> {
         self.run(move |db| {
             let raw: String = db.query_row(
@@ -62,6 +86,7 @@ impl Store {
                 .cloned())
         })
     }
+    /// 查询尚未处理的邮件与动作。
     pub fn unprocessed(
         &self,
         items: Vec<Candidate>,
@@ -102,6 +127,7 @@ impl Store {
             Ok(pending)
         })
     }
+    /// 检查同一来源是否已有完成记录。
     pub fn completed(&self, origin: Origin) -> oneshot::Receiver<Result<bool>> {
         self.run(move |db| {
             Ok(db.query_row(
@@ -120,6 +146,7 @@ impl Store {
         })
     }
 
+    /// 提交产物并登记幂等标识。
     pub fn publish(
         &self,
         origin: Origin,
@@ -127,6 +154,7 @@ impl Store {
     ) -> oneshot::Receiver<Result<Option<Product>>> {
         self.publish_tracked(origin, product, None)
     }
+    /// 同步保存运行轨迹和本次产物。
     pub fn publish_tracked(
         &self,
         origin: Origin,

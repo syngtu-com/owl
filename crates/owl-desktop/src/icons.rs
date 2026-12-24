@@ -1,21 +1,31 @@
 //! 图标首次使用时解压所在组。返回静态切片，后续渲染无需再次解压或复制 SVG。
+//! @author Andersen
 use flate2::read::DeflateDecoder;
 use gpui_kit::SharedString;
 use std::{borrow::Cow, io::Read, ops::Range, sync::OnceLock};
 
+/// 内嵌图标的查找记录。
 struct Entry {
+    /// 资源路径键。
     name: &'static str,
+    /// 所属压缩块序号。
     group: usize,
+    /// 解压后占用的字节区间。
     range: Range<usize>,
 }
+/// 可按需展开的图标分组。
 struct Block {
+    /// 压缩后的资源字节。
     packed: &'static [u8],
+    /// 预期展开长度，单位为字节。
     size: usize,
+    /// 首次访问后复用的展开结果。
     data: OnceLock<std::io::Result<Vec<u8>>>,
 }
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
+/// 只解压目标路径所在的分组。
 pub(super) fn load(path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
     if path.is_empty() {
         return Ok(None);
@@ -40,6 +50,7 @@ pub(super) fn load(path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
     Ok(Some(Cow::Borrowed(svg)))
 }
 
+/// 按资源前缀列举图标。
 pub(super) fn list(prefix: &str) -> Vec<SharedString> {
     ICONS
         .iter()
@@ -53,6 +64,7 @@ mod tests {
     use super::*;
     use gpui_kit::{AssetSource, assets::AllAssets};
 
+    /// 验证索引覆盖上游完整图标集。
     #[test]
     fn catalog_matches_complete_gpui_assets() {
         assert!(load("").unwrap().is_none());

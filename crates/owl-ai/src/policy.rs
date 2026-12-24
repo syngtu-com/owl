@@ -1,23 +1,31 @@
 //! 权限目录。能力是受支持的资源和操作组合，模型数据出口按用途单独授权。
+//! @author Andersen
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// 操作来源，决定额外的权限限制。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
+    /// 用户在助手中发起的请求。
     Assistant,
+    /// 收件事件触发的规则。
     Incoming,
+    /// 用户主动生成的报告。
     ManualReport,
+    /// 定时调度的任务。
     Scheduled,
 }
 
 impl Source {
+    /// 供权限设置枚举全部来源。
     pub const ALL: [Self; 4] = [
         Self::Assistant,
         Self::Incoming,
         Self::ManualReport,
         Self::Scheduled,
     ];
+    /// 显示授权所针对的触发入口。
     pub fn label(self) -> &'static str {
         match self {
             Self::Assistant => "助手对话",
@@ -27,39 +35,63 @@ impl Source {
         }
     }
 }
+/// 各操作可施加的限制集合。
 pub type Limits = BTreeMap<Capability, Decision>;
 
+/// 按受保护对象划分的授权组。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resource {
+    /// 邮箱服务商联动。
     Provider,
+    /// 邮件内容及本地状态。
     Mail,
+    /// 邮件所附文件。
     Attachment,
+    /// 本地任务数据。
     Todo,
+    /// 外部或本地模型。
     Model,
 }
 
+/// 可独立授权的最小操作。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
+    /// 同步星标到服务商。
     ProviderStar,
+    /// 同步垃圾邮件判定。
     ProviderJunk,
+    /// 读取邮件数据。
     MailRead,
+    /// 准备邮件回复。
     Reply,
+    /// 整理邮件状态。
     Organize,
+    /// 移动邮件到指定文件夹。
     Move,
+    /// 归档邮件。
     Archive,
+    /// 向外部地址发信。
     Send,
+    /// 删除邮件。
     Delete,
+    /// 永久清理内容。
     Purge,
+    /// 读取附件内容。
     Attachments,
+    /// 将文件保存到本机。
     SaveFile,
+    /// 管理待办事项。
     Tasks,
+    /// 向模型提供可读内容。
     Read,
+    /// 使用模型进行分析。
     Analyze,
 }
 use Capability::*;
 
 impl Capability {
+    /// 列出资源包含的授权项。
     pub fn group(r: Resource) -> &'static [Self] {
         match r {
             Resource::Mail => &[
@@ -71,6 +103,7 @@ impl Capability {
             Resource::Model => &[Read, Analyze],
         }
     }
+    /// 授权设置中的操作名称。
     pub fn label(self) -> &'static str {
         match self {
             ProviderStar => "同步星标",
@@ -90,6 +123,7 @@ impl Capability {
             Analyze => "自动化与报告数据",
         }
     }
+    /// 说明授权产生的具体影响。
     pub fn detail(self) -> &'static str {
         match self {
             ProviderStar => "重要客户规则在本机加星后，同步到邮箱服务商。",
@@ -111,6 +145,7 @@ impl Capability {
             }
         }
     }
+    /// 返回不可由用户配置放宽的判定。
     pub fn fixed(self) -> Option<Decision> {
         match self {
             Send => Some(Decision::Ask),
@@ -119,14 +154,19 @@ impl Capability {
         }
     }
 }
+/// 单次权限检查的结论。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
+    /// 无条件拒绝。
     Deny,
+    /// 需要用户明确确认。
     Ask,
+    /// 允许进入下一层检查。
     Allow,
 }
 impl Decision {
+    /// 展示当前权限等级。
     pub fn label(self) -> &'static str {
         match self {
             Self::Deny => "禁止",
@@ -135,15 +175,22 @@ impl Decision {
         }
     }
 }
+/// 一组可直接套用的授权范围。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
+    /// 关闭可选权限。
     Off,
+    /// 只开放查看能力。
     View,
+    /// 辅助用户交互操作。
     Assist,
+    /// 允许部分自动化处理。
     Auto,
 }
 impl Preset {
+    /// 权限模板的显示顺序。
     pub const ALL: [Self; 4] = [Self::Off, Self::View, Self::Assist, Self::Auto];
+    /// 显示预设名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "全部关闭",
@@ -152,6 +199,7 @@ impl Preset {
             Self::Auto => "自动处理",
         }
     }
+    /// 查询模板为指定操作分配的等级。
     fn level(self, c: Capability) -> Decision {
         use Decision::*;
         match self {
@@ -175,27 +223,42 @@ impl Preset {
     }
 }
 
+/// 全局授权及来源和邮箱限制。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(from = "SavedAccess")]
 pub struct Access {
+    /// 隐私与用量控制项。
     pub controls: super::Controls,
+    /// 可以直接请求的操作。
     pub allowed: BTreeSet<Capability>,
+    /// 需逐次确认的操作。
     pub ask: BTreeSet<Capability>,
+    /// 是否按需提供邮件内容。
     pub on_demand: bool,
+    /// 按邮箱键追加的限制。
     pub mailboxes: BTreeMap<String, Limits>,
+    /// 按触发途径追加的限制。
     pub sources: BTreeMap<Source, Limits>,
 }
+/// 用于旧设置兼容的存储格式。
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct SavedAccess {
+    /// 已保存的隐私与预算规则。
     controls: super::Controls,
+    /// 明确放行的操作。
     allowed: BTreeSet<Capability>,
+    /// 明确要求确认的操作。
     ask: Option<BTreeSet<Capability>>,
+    /// 持久化的按需读取选项。
     on_demand: bool,
+    /// 按邮箱保存的附加限制。
     mailboxes: BTreeMap<String, Limits>,
+    /// 按调用来源保存的附加限制。
     sources: BTreeMap<Source, Limits>,
 }
 impl From<SavedAccess> for Access {
+    /// 将持久化配置恢复为有效授权。
     fn from(old: SavedAccess) -> Self {
         let mut allowed = old.allowed;
         // 旧版七项权限没有 ask 字段。拆分时保留模型用途，禁止在后续读档时复活被撤销的权限。
@@ -255,6 +318,7 @@ impl Access {
         access
     }
 
+    /// 结合固定限制确定操作等级。
     pub fn decision(&self, c: Capability) -> Decision {
         c.fixed().unwrap_or_else(|| {
             if self.ask.contains(&c) {
@@ -266,6 +330,7 @@ impl Access {
             }
         })
     }
+    /// 改变指定权限并移除冲突配置。
     pub fn set(&mut self, c: Capability, d: Decision) {
         if c.fixed().is_some() {
             return;
@@ -282,12 +347,15 @@ impl Access {
             Decision::Deny => {}
         }
     }
+    /// 是否无需确认即可继续。
     pub fn allows(&self, c: Capability) -> bool {
         self.decision(c) == Decision::Allow
     }
+    /// 是否可以向用户申请授权。
     pub fn can_request(&self, c: Capability) -> bool {
         self.decision(c) != Decision::Deny
     }
+    /// 合并所需操作并取最严格结论。
     pub fn check(&self, needs: &[Capability]) -> Decision {
         needs
             .iter()
@@ -295,6 +363,7 @@ impl Access {
             .min()
             .unwrap_or(Decision::Allow)
     }
+    /// 将预设权限应用到当前设置。
     pub fn apply(&mut self, preset: Preset) {
         for r in [Resource::Mail, Resource::Attachment, Resource::Todo] {
             for &c in Capability::group(r) {
@@ -310,6 +379,7 @@ impl Access {
             }
         }
     }
+    /// 识别当前配置对应的模板。
     pub fn preset(&self) -> Option<Preset> {
         Preset::ALL.into_iter().find(|&p| {
             let mut copy = self.clone();
@@ -317,6 +387,7 @@ impl Access {
             &copy == self
         })
     }
+    /// 生成待确认操作的说明。
     pub fn requested(&self, needs: &[Capability]) -> String {
         needs
             .iter()
@@ -327,10 +398,14 @@ impl Access {
     }
 }
 
+/// 供用户复核的权限变更记录。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AuditEntry {
+    /// 发生时间戳。
     pub time: i64,
+    /// 本次授权操作的摘要。
     pub action: String,
+    /// 处理后的可见结论。
     pub result: String,
 }
 
@@ -339,6 +414,7 @@ mod tests {
     use super::*;
     use crate::{Kind, RuleId, Settings};
 
+    /// 应用模板不得开启共享或高风险操作。
     #[test]
     fn templates_never_enable_sharing_or_high_risk_tools() {
         let mut a = Access::default();
@@ -360,6 +436,7 @@ mod tests {
         a.apply(Preset::Off);
         assert_eq!(a, Access::default());
     }
+    /// 兼容迁移不得恢复已撤回权限。
     #[test]
     fn migration_keeps_old_purposes_and_never_restores_a_revoked_grant() {
         let mut s = Settings::decode(
@@ -380,6 +457,7 @@ mod tests {
         );
     }
 
+    /// 待确认不等于允许，拒绝优先。
     #[test]
     fn ask_does_not_grant_and_deny_wins() {
         let mut s = Settings::default();

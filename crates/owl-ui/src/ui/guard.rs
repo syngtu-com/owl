@@ -1,53 +1,84 @@
+//! 安全中心的筛选、名单管理与批量复核提交。
+//! @author Andersen
 use super::*;
 use owl_app::safety::content::{Decision, Kind};
 use owl_app::safety::{RiskReview, SenderRule, SenderRules};
 use std::collections::HashSet;
 
+/// 安全中心的审阅范围。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
+    /// 仍待用户处理的风险。
     Risk,
+    /// 已确认提醒的邮件。
     Acknowledged,
+    /// 已经手动放行的邮件。
     Restored,
+    /// 受控内容与访问规则。
     Content,
+    /// 安全处置历史。
     History,
+    /// 发件人信任和阻止名单。
     Lists,
+    /// 本机安全统计。
     Stats,
 }
 impl Tab {
+    /// 判断页面是否按风险邮件展示。
     pub fn risk(self) -> bool {
         matches!(self, Self::Risk | Self::Acknowledged | Self::Restored)
     }
 }
+/// 安全中心的用户操作。
 #[derive(Clone, Copy)]
 pub(super) enum GuardAction {
+    /// 打开安全中心。
     Open,
+    /// 切换当前复核范围。
     Tab(Tab),
+    /// 继续显示更多匹配项。
     More,
+    /// 按资源类型筛选。
     Kind(Option<Kind>),
+    /// 按访问结论筛选。
     State(Option<Decision>),
+    /// 显示已保存的内容授权。
     Grants(bool),
+    /// 查看访问记录。
     Events(bool),
+    /// 展开指定邮件的受限内容。
     Details(usize),
+    /// 查看对应原信。
     View(usize),
+    /// 对指定风险执行复核。
     Review(usize),
+    /// 确认当前待提交变更。
     Confirm,
+    /// 放弃本次确认。
     Cancel,
+    /// 添加发件人规则。
     Add(SenderRule),
+    /// 移除所选名单条目。
     Remove(usize),
+    /// 用原信填充发件人输入。
     Prefill(usize),
+    /// 按账号过滤风险列表。
     Filter(Option<usize>),
 }
 
+/// 同时区分邮箱与邮件编号的复核键。
 pub(super) type MailKey = (String, String);
 /// 只防止同封邮件重复提交。这里不使用窗口的 busy，避免本地写入让整页控件闪灰。
 #[derive(Default)]
 pub(super) struct ReviewWrites(HashSet<MailKey>);
 
 impl ReviewWrites {
+    /// 判断是否仍有尚未完成的复核写入。
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    /// 仅在批次完全不冲突时占用目标键。
     fn begin(&mut self, keys: &HashSet<MailKey>) -> bool {
         if keys.is_empty() || !keys.is_disjoint(&self.0) {
             return false;
@@ -56,6 +87,7 @@ impl ReviewWrites {
         true
     }
 
+    /// 释放本次提交占用的邮件键。
     fn finish(&mut self, keys: &HashSet<MailKey>) {
         for key in keys {
             self.0.remove(key);
@@ -63,22 +95,37 @@ impl ReviewWrites {
     }
 }
 
+/// 安全中心当前的查询与复核状态。
 pub(super) struct Guard {
+    /// 勾选的原信集合。
     pub selected: HashSet<MailKey>,
+    /// 已打开的安全栏目。
     pub tab: Tab,
+    /// 当前资源类型筛选。
     pub kind: Option<Kind>,
+    /// 当前访问状态筛选。
     pub state: Option<Decision>,
+    /// 是否展示授权规则。
     pub grants: bool,
+    /// 是否展示访问事件。
     pub events: bool,
+    /// 添加发件人规则时的地址输入。
     pub input: Field,
+    /// 当前风险搜索框。
     pub query: Field,
+    /// 已载入的发件人名单。
     pub rules: Option<SenderRules>,
+    /// 待确认的规则或复核目标。
     pub pending: Option<(String, String, bool)>,
+    /// 当前选中的邮箱范围。
     pub filter: Option<usize>,
+    /// 本次显示的最大记录数。
     pub limit: usize,
+    /// 操作结束后的结果提示。
     pub message: String,
 }
 impl Guard {
+    /// 筛选变化时重置当前结果范围。
     pub fn reset_scope(&mut self) {
         self.selected.clear();
         self.pending = None;
@@ -88,6 +135,7 @@ impl Guard {
 }
 
 impl Owl {
+    /// 对给定邮件集合统一调整勾选状态。
     pub(super) fn select_risks(&mut self, keys: &[MailKey], on: bool, cx: &mut Context<Self>) {
         if !self.busy
             && let Some(Page::Guard(p)) = &mut self.page
@@ -105,6 +153,7 @@ impl Owl {
         }
     }
 
+    /// 只提交当前范围内选中的邮件。
     pub(super) fn save_selected_risks(&mut self, scope: &[MailKey], cx: &mut Context<Self>) {
         let Some(Page::Guard(p)) = &mut self.page else {
             return;
@@ -122,6 +171,7 @@ impl Owl {
         self.submit_review(selected, action, cx);
     }
 
+    /// 保存针对单封邮件的复核动作。
     pub(super) fn save_review(
         &mut self,
         owner: &str,
@@ -136,6 +186,7 @@ impl Owl {
         );
     }
 
+    /// 登记写入范围并在异步完成后释放。
     fn submit_review(
         &mut self,
         keys: HashSet<MailKey>,
@@ -230,6 +281,7 @@ impl Owl {
         .detach();
     }
 
+    /// 处理安全页路由、筛选和复核命令。
     pub(super) fn guard_action(&mut self, op: GuardAction, w: &mut Window, cx: &mut Context<Self>) {
         use GuardAction as G;
         if matches!(op, G::Open) {
@@ -434,6 +486,7 @@ impl Owl {
 mod tests {
     use super::{HashSet, ReviewWrites};
 
+    /// 冲突只阻止重叠邮件且不可拆分批量提交。
     #[test]
     fn pending_reviews_block_only_overlapping_mail_and_never_split_a_batch() {
         let first = ("work".to_owned(), "42".to_owned());

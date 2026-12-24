@@ -1,4 +1,5 @@
 //! 按本地日历切分窗口，避免使用固定 24 小时跨越夏令时。
+//! @author Andersen
 use super::*;
 use chrono::{DateTime, Datelike, Days, Local, TimeZone};
 use owl_ai::RuleId;
@@ -6,33 +7,46 @@ use owl_core::model::Account;
 use owl_skills::flows::addresses;
 use owl_storage::workflows::Origin;
 
+/// 与报告生成绑定的本地日历范围。
 #[derive(Clone)]
 pub struct ReportWindow {
+    /// 报告对应的持久化动作。
     pub action: Action,
+    /// 统计起点时间戳。
     pub start: i64,
+    /// 统计终点时间戳。
     pub end: i64,
+    /// 本地日历上的报告标识。
     pub date: String,
+    /// 用于防止重复生成的占位键。
     reservation: String,
+    /// 挂起审批及其恢复答复。
     resume: Option<(Ticket, bool)>,
 }
+/// 支持的邮件汇总周期。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportType {
+    /// 本地日历中的昨日。
     Yesterday,
+    /// 当周的邮件汇总。
     ThisWeek,
 }
 impl ReportType {
+    /// 选择对应周期的自动化规则。
     pub fn rule(self) -> RuleId {
         match self {
             Self::Yesterday => RuleId::Daily,
             Self::ThisWeek => RuleId::Weekly,
         }
     }
+    /// 选择日报或周报的模型请求。
     pub fn kind(self) -> Kind {
         match self {
             Self::Yesterday => Kind::Daily,
             Self::ThisWeek => Kind::Weekly,
         }
     }
+    /// 依照本地日期计算窗口边界。
     fn window(self, now: DateTime<Local>) -> Option<ReportWindow> {
         let today = now.date_naive();
         let midnight = |days| {
@@ -81,6 +95,7 @@ impl ReportType {
         Some((window, settings))
     }
 }
+/// 核对指定报告计划是否已到期。
 pub fn due(now: DateTime<Local>, settings: &Settings) -> Vec<ReportWindow> {
     [
         (ReportType::Yesterday, settings.automation.daily),
@@ -92,6 +107,7 @@ pub fn due(now: DateTime<Local>, settings: &Settings) -> Vec<ReportWindow> {
     .collect()
 }
 impl ReportWindow {
+    /// 由待处理审批恢复原来的统计范围。
     pub(super) fn resume(ticket: Ticket, yes: bool) -> Result<Self> {
         let Some(w) = &ticket.report else {
             anyhow::bail!("缺少报告范围")
@@ -110,6 +126,7 @@ impl ReportWindow {
             resume: Some((ticket, yes)),
         })
     }
+    /// 仅对已确认的邮箱和邮件集合形成报告。
     pub async fn generate(
         &self,
         db: &Store,

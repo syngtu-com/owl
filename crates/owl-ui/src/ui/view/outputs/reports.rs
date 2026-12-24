@@ -1,5 +1,8 @@
+//! 选择报告范围并定位新生成的报告。
+//! @author Andersen
 use super::*;
 impl Outputs {
+    /// 在当前结果页定位新生成的报告。
     pub(in crate::ui) fn show_generated(&mut self) {
         self.plan = None;
         self.selected = self.generated.first().copied();
@@ -9,6 +12,7 @@ impl Outputs {
     }
 }
 impl Owl {
+    /// 按报告类型准备可选邮箱集合。
     pub(super) fn plan_report(&mut self, ty: ReportType) {
         if self.ai.reports_running {
             return;
@@ -27,6 +31,7 @@ impl Owl {
         self.outputs.list_scroll.set_offset(Default::default());
         self.outputs.detail_scroll.set_offset(Default::default());
     }
+    /// 在生成前展示时间范围与账号选择。
     pub(super) fn report_form(&self, ty: ReportType, cx: &Context<Self>) -> Div {
         let busy = self.busy || self.ai.reports_running || self.ai.testing;
         let mut row = h_flex().gap_2().flex_wrap();

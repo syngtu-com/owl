@@ -1,12 +1,17 @@
 //! 主窗口和助手独立存储布局。损坏或缺失的偏好按首次启动处理。
+//! @author Andersen
 use super::*;
 use serde::{Deserialize, Serialize};
 
+/// 主窗口的跨启动布局偏好。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MainLayout {
+    /// 上一次使用的显示器。
     pub display: Option<String>,
+    /// 窗口在屏幕中的位置与大小。
     pub bounds: Option<[f32; 4]>,
+    /// 是否以上次最大化状态打开。
     pub maximized: bool,
     /// 未手动切换过时，侧栏随可用空间自动适配。
     pub sidebar_collapsed: Option<bool>,
@@ -18,14 +23,20 @@ pub struct MainLayout {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AssistantLayout {
+    /// 助手是否使用独立窗口。
     pub detached: bool,
+    /// 独立助手所在显示器。
     pub display: Option<String>,
+    /// 助手窗口上次的位置与大小。
     pub bounds: Option<[f32; 4]>,
+    /// 停靠区宽度。
     pub dock_width: Option<f32>,
+    /// 停靠区高度。
     pub dock_height: Option<f32>,
 }
 
 impl Store {
+    /// 读取可恢复的窗口偏好。
     fn read_layout<T: serde::de::DeserializeOwned + Default + Send + 'static>(
         &self,
         key: &'static str,
@@ -42,14 +53,17 @@ impl Store {
         })
     }
 
+    /// 查询主窗口上次布局。
     pub fn main_layout(&self) -> oneshot::Receiver<Result<MainLayout>> {
         self.read_layout("main_layout")
     }
+    /// 查询与会话独立的助手布局。
     pub fn assistant_layout(&self) -> oneshot::Receiver<Result<AssistantLayout>> {
         self.read_layout("assistant_layout")
     }
 }
 
+/// 主窗口布局可恢复且忽略无效值。
 #[test]
 fn main_layout_survives_restart_and_ignores_invalid_data() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -91,6 +105,7 @@ fn main_layout_survives_restart_and_ignores_invalid_data() -> Result<()> {
     Ok(())
 }
 
+/// 助手默认停靠，布局与对话分别保存。
 #[test]
 fn layout_defaults_to_dock_and_round_trips_independently_of_sessions() {
     let (db, _, _) = Store::open(Path::new(":memory:")).unwrap();

@@ -1,15 +1,19 @@
 //! 重复周期的临时编辑只存在于弹出菜单。点击完成后才更新表单，沿用页面的统一保存操作。
+//! @author Andersen
 use super::*;
 use crate::ui::assistant::{AutomationForm, RepeatPanel};
 use gpui_kit::component::popover::Popover;
 
+/// 从周一开始的日历顺序。
 const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+/// 常用的周内重复组合。
 const PRESETS: [(&str, [bool; 7]); 3] = [
     ("每天", [true; 7]),
     ("工作日", [true, true, true, true, true, false, false]),
     ("周末", [false, false, false, false, false, true, true]),
 ];
 
+/// 检查当前日期组合是否命中预设。
 fn preset(days: [bool; 7]) -> Option<&'static str> {
     PRESETS
         .iter()
@@ -17,6 +21,7 @@ fn preset(days: [bool; 7]) -> Option<&'static str> {
         .map(|(label, _)| *label)
 }
 
+/// 将选中日期压缩为可读说明。
 fn repeat_label(days: [bool; 7]) -> String {
     if let Some(name) = preset(days) {
         return name.into();
@@ -33,6 +38,7 @@ fn repeat_label(days: [bool; 7]) -> String {
 }
 
 impl Owl {
+    /// 选择预设或自定义重复日期。
     fn repeat_panel(&mut self, i: usize, panel: Option<RepeatPanel>, cx: &mut Context<Self>) {
         if let Some(Page::Automation(f)) = &mut self.page
             && (panel.is_some() || f.repeat.is_some_and(|(open, _)| open == i))
@@ -42,6 +48,7 @@ impl Owl {
         }
     }
 
+    /// 展示常用重复方式。
     fn presets(&self, i: usize, days: [bool; 7], cx: &Context<Self>) -> Div {
         let mut rows = v_flex().gap_1();
         for (index, (name, value)) in PRESETS.into_iter().enumerate() {
@@ -94,6 +101,7 @@ impl Owl {
         )
     }
 
+    /// 逐日调整每周执行安排。
     fn weekdays(&self, i: usize, draft: [bool; 7], cx: &Context<Self>) -> Div {
         let mut choices = h_flex().justify_between().w_full();
         for (j, label) in WEEK.into_iter().enumerate() {
@@ -169,6 +177,7 @@ impl Owl {
             )
     }
 
+    /// 组合报告的时刻与重复设置。
     pub(super) fn timing(&self, f: &AutomationForm, i: usize, cx: &Context<Self>) -> Div {
         let days = if i == 0 {
             f.rules.daily.days
@@ -233,6 +242,7 @@ impl Owl {
 #[cfg(test)]
 mod tests {
     use super::{PRESETS, repeat_label};
+    /// 以日历顺序显示预设与自定义日期。
     #[test]
     fn summarizes_presets_and_custom_days_in_calendar_order() {
         for (name, days) in PRESETS {

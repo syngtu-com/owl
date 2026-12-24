@@ -1,22 +1,28 @@
 //! 两个 SQLite 快照都就绪后才发布位置。旧版自定义目录的日志留在默认目录，直到用户确认迁移。
+//! @author Andersen
 use super::*;
 use crate::diagnostics::Journal;
 use rusqlite::OpenFlags;
 
+/// 本机诊断数据库名称。
 pub(super) const LOG: &str = "runtime.sqlite";
+/// 诊断库及附属事务文件。
 pub(super) const LOG_FILES: [&str; 4] = [
     LOG,
     "runtime.sqlite-wal",
     "runtime.sqlite-shm",
     "runtime.sqlite-journal",
 ];
+/// 记录日志是否随邮件迁移的标记。
 const MARK: &str = "storage_runtime_local";
 
+/// 检查诊断库是否已随主库迁移。
 fn marked(db: &Connection) -> Result<bool> {
     Ok(db
         .prepare("SELECT 1 FROM preferences WHERE key=? AND value='true'")?
         .exists([MARK])?)
 }
+/// 写入诊断目录已迁移的状态。
 fn mark(db: &Connection) -> Result<()> {
     db.execute(
         "INSERT OR REPLACE INTO preferences VALUES(?, 'true')",
@@ -24,6 +30,7 @@ fn mark(db: &Connection) -> Result<()> {
     )?;
     Ok(())
 }
+/// 启动失败时定位仍可使用的日志目录。
 pub(crate) fn emergency_dir(root: &Path) -> Option<PathBuf> {
     let home: PathBuf = serde_json::from_slice(&fs::read(root.join(CONFIG)).ok()?).ok()?;
     if !home.is_absolute() || !home.join(LOG).is_file() {
@@ -33,6 +40,7 @@ pub(crate) fn emergency_dir(root: &Path) -> Option<PathBuf> {
     marked(&db).ok()?.then_some(home)
 }
 
+/// 避免迁移覆盖目标目录中已有的数据文件。
 fn vacant(dir: &Path, names: &[&str]) -> Result<()> {
     for name in names {
         ensure!(
@@ -47,10 +55,13 @@ fn vacant(dir: &Path, names: &[&str]) -> Result<()> {
 
 // 只回滚本次通过 persist_noclobber 新建的文件，不删除目录或其他文件。
 struct Staged {
+    /// 迁移期间的数据库快照句柄。
     db: Option<Connection>,
+    /// 尚未正式切换的目标位置。
     path: PathBuf,
 }
 impl Drop for Staged {
+    /// 失败时回收尚未交付的快照。
     fn drop(&mut self) {
         if let Some(db) = self.db.take() {
             drop(db);
@@ -59,6 +70,7 @@ impl Drop for Staged {
     }
 }
 impl Staged {
+    /// 在目标目录准备独立数据库副本。
     fn new(source: &Connection, dir: &Path, name: &str) -> Result<Self> {
         let temp = NamedTempFile::new_in(dir)?.into_temp_path();
         source
@@ -96,12 +108,14 @@ impl Staged {
         })?;
         Ok(Self { db: Some(db), path })
     }
+    /// 将验证后的快照切换到正式位置。
     fn publish(mut self) -> Connection {
         self.db.take().unwrap()
     }
 }
 
 impl Location {
+    /// 兼容早期日志仍保存在初始目录的布局。
     pub(crate) fn journal_dir(&self, db: &Connection) -> Result<&Path> {
         Ok(if self.home == self.root || marked(db)? {
             &self.home
@@ -109,6 +123,7 @@ impl Location {
             &self.root
         })
     }
+    /// 校验文件冲突并原子切换实际存储目录。
     pub(super) fn relocate(
         &mut self,
         db: &mut Connection,

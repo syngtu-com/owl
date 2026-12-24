@@ -1,4 +1,5 @@
 //! 按邮件聚合，筛选只决定列表范围，详情和授权始终绑定真实邮箱与邮件。
+//! @author Andersen
 use super::*;
 use crate::ui::guard::{Guard, GuardAction as Act};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -7,9 +8,11 @@ use owl_app::{
     safety::content::{Decision, Item, Kind, Rule, Scope, decide, inventory},
 };
 
+/// 供安全中心展示的受控资源记录。
 type Rows = Vec<(usize, Vec<Item>)>;
 
 impl Owl {
+    /// 生成内容类型与授权状态选项。
     pub(super) fn guard_choices(
         &self,
         id: &'static str,
@@ -32,6 +35,7 @@ impl Owl {
         }
         row
     }
+    /// 按当前邮件和策略判断可访问程度。
     pub(super) fn content_decision(&self, m: &Mail, item: &Item) -> Decision {
         let Some(book) = &self.content_book else {
             return Decision::Locked;
@@ -45,6 +49,7 @@ impl Owl {
                 .is_some_and(|p| p.blocks_content(item.kind)),
         )
     }
+    /// 收集符合当前条件的内容条目。
     pub(super) fn content_rows(&self, owner: Option<&str>) -> Rows {
         self.mails
             .iter()
@@ -57,6 +62,7 @@ impl Owl {
             .collect()
     }
 
+    /// 构造有效访问状态的筛选入口。
     fn state_filter(&self, p: &Guard, cx: &Context<Self>) -> impl IntoElement + use<> {
         let states = [
             None,
@@ -92,6 +98,7 @@ impl Owl {
             })
     }
 
+    /// 列出按来源分组的资源与操作。
     pub(super) fn content_list(&self, p: &Guard, mut rows: Rows, cx: &Context<Self>) -> Div {
         let q = p.query.read(cx).value().trim().to_lowercase();
         let mut choices = vec![("全部".into(), p.kind.is_none(), Act::Kind(None))];
@@ -226,6 +233,7 @@ impl Owl {
             DIM,
         ))
     }
+    /// 显示规则所属邮箱。
     fn owner_label(&self, owner: Option<&str>) -> String {
         owner.map_or_else(
             || "全部邮箱".into(),
@@ -241,6 +249,7 @@ impl Owl {
             },
         )
     }
+    /// 描述规则允许作用的对象。
     pub(super) fn scope_label(&self, r: &Rule) -> String {
         let who = match &r.scope {
             Scope::Domain => "域名".into(),
@@ -265,6 +274,7 @@ impl Owl {
             self.owner_label(r.owner.as_deref())
         )
     }
+    /// 管理已经保存的访问授权。
     pub(super) fn content_rules(&self, p: &Guard, cx: &Context<Self>) -> Div {
         let mut page=v_flex().gap_3().child(hint_box("阅读邮件时自动加载已允许的普通图片，可能暴露 IP 和阅读时间。疑似追踪需另行确认。发件人规则仅匹配完整地址，指定域名不含子域名。阻止优先，暂停后沿用其他匹配规则。"))
             .child(control(&p.query));
@@ -358,6 +368,7 @@ impl Owl {
             ))
         })
     }
+    /// 展示受控内容的处理历史。
     pub(super) fn content_history(
         &self,
         p: &Guard,

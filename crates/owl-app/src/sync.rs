@@ -1,4 +1,5 @@
 //! 各邮箱独立同步。取消后不会提交新批次，也不会覆盖其他邮箱的状态。
+//! @author Andersen
 use crate::{
     model::{Account, Mail},
     protocol,
@@ -16,22 +17,27 @@ use tokio::runtime::Runtime;
 
 // Diagnostic snapshot only. No account identifiers or task handles leave sync.
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 追踪正在进行的同步任务。
 struct Active;
 impl Active {
+    /// 登记一次活跃同步。
     fn enter() -> Self {
         ACTIVE.fetch_add(1, Ordering::Relaxed);
         Self
     }
 }
 impl Drop for Active {
+    /// 退出或中断时释放活跃计数。
     fn drop(&mut self) {
         ACTIVE.fetch_sub(1, Ordering::Relaxed);
     }
 }
+/// 判断当前是否正执行同步。
 pub(crate) fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed) != 0
 }
 
+/// 协调多个邮箱的收信任务。
 pub async fn receive(
     db: Store,
     rt: Arc<Runtime>,
@@ -51,6 +57,7 @@ pub async fn receive(
     )
     .await
 }
+/// 拉取单个邮箱的增量数据。
 async fn fetch_one(
     db: Store,
     runtime: Arc<Runtime>,
@@ -141,6 +148,7 @@ mod tests {
     };
     use tokio::runtime::Runtime;
 
+    /// 单个邮箱失败或取消不影响其他任务。
     #[test]
     fn parallel_fetch_isolates_failure_and_cancellation() -> anyhow::Result<()> {
         let (db, _, _) = Store::open(Path::new(":memory:"))?;

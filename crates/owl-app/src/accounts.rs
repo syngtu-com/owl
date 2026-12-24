@@ -1,4 +1,5 @@
 //! 邮箱验证、配置提交与凭据替换。先保存新凭据，提交数据库后再回收旧凭据。
+//! @author Andersen
 use crate::{
     model::{Account, Mail, Profiles},
     protocol,
@@ -14,29 +15,48 @@ use std::{
     },
 };
 use tokio::runtime::Runtime;
+/// 需要串行提交的邮箱变更。
 pub enum Change {
+    /// 保存新增或编辑的账号。
     Save {
+        /// 待验证的连接配置。
         account: Account,
+        /// 本次替换的认证材料。
         secret: String,
+        /// 浏览器授权结果。
         oauth: Option<Arc<crate::oauth::Authorized>>,
+        /// 保存前是否验证连接。
         connect: bool,
     },
+    /// 移除邮箱配置并保留已下载的本地邮件。
     Forget,
+    /// 切换活动邮箱。
     Switch,
+    /// 切换邮箱启用状态。
     Toggle,
+    /// 调整服务器联动范围。
     Link(usize),
+    /// 清除登录凭据，保留邮箱和邮件。
     Clear,
 }
 
+/// 邮箱变更的提交阶段。
 pub enum Progress<'a> {
+    /// 参数检查完成，尚可取消。
     Validated,
+    /// 即将提交持久化更改。
     Committing(&'a Profiles, &'a HashMap<String, String>),
 }
+/// 提交后交给界面的状态快照。
 pub struct Updated {
+    /// 变更后可见的本机邮件。
     pub mails: Vec<Mail>,
+    /// 需要提示用户的补充信息。
     pub info: Option<String>,
+    /// 待后续扫描的邮件引用。
     pub scan: Vec<(String, String)>,
 }
+/// 协调连接验证、凭据交接和配置提交。
 pub async fn update(
     db: &Store,
     rt: &Runtime,

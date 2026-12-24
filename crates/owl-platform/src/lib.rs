@@ -1,9 +1,11 @@
 //! 桌面平台的窗口尺寸与启动提示，不持有应用业务数据。
+//! @author Andersen
 
 use gpui_kit::{Bounds, Pixels, Size, point, px, size};
 
 /// 每边预留 16 个逻辑像素，在主屏或扩展屏的可见区域内居中。
 pub fn window_geometry(visible: Bounds<Pixels>) -> (Bounds<Pixels>, Size<Pixels>) {
+    /// 在可用范围内计算单轴尺寸和居中位置。
     fn axis(
         start: Pixels,
         available: Pixels,
@@ -32,6 +34,7 @@ pub fn startup_notice(message: &str, error: bool) {
     let _ = error;
 }
 
+/// 清理系统对话框不接受的字符。
 #[cfg(any(windows, test))]
 fn dialog_text(message: &str) -> Vec<u16> {
     message
@@ -41,6 +44,7 @@ fn dialog_text(message: &str) -> Vec<u16> {
         .collect()
 }
 
+/// 在窗口尚未建立时显示系统提示。
 #[cfg(windows)]
 fn show_dialog(message: &str, error: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -96,6 +100,7 @@ pub fn observe_screen_lock(changed: fn(bool)) {
 mod tests {
     use super::*;
 
+    /// 保留多语言字符并替换内嵌空字符。
     #[test]
     fn startup_dialog_preserves_unicode_and_replaces_embedded_nul() {
         let text = dialog_text("启动\0🦉");
@@ -107,6 +112,7 @@ mod tests {
         assert_eq!(dialog_text(""), [0]);
     }
 
+    /// 小屏幕按可用空间限制最小窗口。
     #[test]
     fn window_centers_each_axis_and_caps_the_minimum() {
         for (w, h, x, y, width, height, mw, mh) in [

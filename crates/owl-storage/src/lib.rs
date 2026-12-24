@@ -1,4 +1,5 @@
 //! 串行 SQLite 工作队列。网络连接与文件选择不占用数据库线程。
+//! @author Andersen
 use anyhow::{Context, Result, anyhow};
 use owl_core::model::{Account, File, Mail, Profiles};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -24,11 +25,14 @@ pub mod todos;
 pub mod tracking;
 pub mod workflows;
 use storage::Location;
+/// 交给数据库工作线程的一次操作。
 type Job = Box<dyn FnOnce(&mut Connection, &mut Option<Location>, &mut Journal) + Send>;
+/// 可在线程间共享的存储队列入口。
 #[derive(Clone)]
 pub struct Store(mpsc::Sender<Job>);
 
 impl Store {
+    /// 解析目录指针并获取实例锁后打开邮件库。
     pub fn open_managed(root: &Path) -> Result<(Self, Profiles, Vec<Mail>)> {
         (|| {
             let location = Location::open(root)?;
@@ -41,10 +45,12 @@ impl Store {
         .inspect_err(|e| diagnostics::emergency(root, LogEvent::Startup, Some(e)))
     }
 
+    /// 从给定数据库路径初始化非托管存储。
     pub fn open(path: &Path) -> Result<(Self, Profiles, Vec<Mail>)> {
         Self::start(path, None, None)
     }
 
+    /// 执行增量迁移并启动串行工作线程。
     fn start(
         path: &Path,
         mut location: Option<Location>,
@@ -123,18 +129,21 @@ impl Store {
             })?;
         Ok((Self(tx), profiles, mails))
     }
+    /// 排队执行需要数据库连接的闭包。
     fn run<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     ) -> oneshot::Receiver<Result<T>> {
         self.dispatch(move |db, _| f(db))
     }
+    /// 将带返回值的操作交给工作线程。
     fn dispatch<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Connection, &mut Option<Location>) -> Result<T> + Send + 'static,
     ) -> oneshot::Receiver<Result<T>> {
         self.with_journal(move |db, location, _| f(db, location))
     }
+    /// 执行同时需要诊断存储的操作。
     fn with_journal<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Connection, &mut Option<Location>, &mut Journal) -> Result<T>
@@ -206,6 +215,7 @@ impl Store {
         })
     }
 
+    /// 写入指定邮箱的一封邮件。
     pub fn put(&self, a: &Account, m: &Mail) -> oneshot::Receiver<Result<()>> {
         let (a, m) = (a.clone(), m.clone());
         self.run(move |db| {
@@ -278,6 +288,7 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?)
         })
     }
+    /// 切换账号配置并同步持久化关联变化。
     pub fn activate(
         &self,
         profiles: Profiles,
@@ -299,6 +310,7 @@ impl Store {
             Ok(mails)
         })
     }
+    /// 按附件索引加载原始内容。
     pub fn data(&self, file: File) -> oneshot::Receiver<Result<Vec<u8>>> {
         self.run(move |db| match file.bytes {
             Some(data) => Ok((*data).clone()),
@@ -309,6 +321,7 @@ impl Store {
                 .context("附件读取失败"),
         })
     }
+    /// 查询本机保存的授权变更记录。
     pub fn permission_history(&self) -> oneshot::Receiver<Result<Vec<owl_ai::AuditEntry>>> {
         self.run(|db| {
             let raw: Option<String> = db
@@ -324,8 +337,10 @@ impl Store {
                 .unwrap_or_default())
         })
     }
+    /// 恢复模型配置与用量统计。
     pub fn ai_preferences(&self) -> oneshot::Receiver<Result<(owl_ai::Settings, owl_ai::Stats)>> {
         self.run(|db| {
+            /// 读取指定偏好，缺失时使用类型默认值。
             fn load<T: serde::de::DeserializeOwned + Default>(
                 db: &Connection,
                 key: &str,
@@ -354,6 +369,7 @@ impl Store {
             Ok((settings, load(db, "ai_stats")?))
         })
     }
+    /// 按偏好键保存序列化配置。
     pub fn save_preference(
         &self,
         key: &'static str,
@@ -387,6 +403,7 @@ impl Store {
     ) -> oneshot::Receiver<Result<bool>> {
         self.record_spam(owner, id, spam, None)
     }
+    /// 将垃圾邮件复核结果限定到对应原信。
     pub fn record_spam(
         &self,
         owner: String,
@@ -441,6 +458,7 @@ impl Store {
             "SELECT coalesce(nullif(json_extract(payload,'$.subject'),''),'无主题') FROM messages WHERE account=? AND id=? AND json_extract(payload,'$.folder')='Inbox'",
             params![owner,id],|row|row.get(0)).optional()?))
     }
+    /// 仅定位仍在收件箱中的目标。
     pub fn inbox_mail(
         &self,
         spam_only: bool,
@@ -464,6 +482,7 @@ impl Store {
             )
         })
     }
+    /// 等待先前排队的存储操作完成。
     pub fn flush(&self) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         self.0
@@ -475,6 +494,7 @@ impl Store {
         Ok(())
     }
 }
+/// 恢复邮箱范围内的本地邮件。
 fn read(db: &Connection, profiles: &Profiles) -> Result<Vec<Mail>> {
     let mut stmt = db.prepare("SELECT payload FROM messages WHERE account=?")?;
     let mut list = vec![];
@@ -539,6 +559,7 @@ fn persist_profiles(tx: &Connection, profiles: &Profiles) -> Result<()> {
     Ok(())
 }
 
+/// 按邮箱和邮件编号持久化内容。
 fn write(tx: &Connection, a: &Account, mails: &[Mail], sync: bool) -> Result<usize> {
     let mut added = 0;
     for m in mails {
@@ -571,6 +592,7 @@ fn write(tx: &Connection, a: &Account, mails: &[Mail], sync: bool) -> Result<usi
 mod tests {
     use super::*;
     use owl_core::model::Folder;
+    /// 全部停用或只有旧占位账号时不可发信。
     #[test]
     fn no_sender_when_all_disabled_or_only_legacy_placeholder_remains() -> Result<()> {
         let mut p: Profiles = serde_json::from_value(serde_json::json!({
@@ -595,6 +617,7 @@ mod tests {
         Ok(())
     }
 
+    /// 首次使用保持空白，升级移除占位身份并保留历史数据。
     #[test]
     fn first_run_is_empty_and_legacy_placeholder_is_retired_without_deleting_data() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -644,6 +667,7 @@ mod tests {
         Ok(())
     }
 
+    /// 邮件编号只能在所属邮箱内去重。
     #[test]
     fn account_isolation_and_uid_deduplication() -> Result<()> {
         let (store, empty, initial) = Store::open(Path::new(":memory:"))?;
@@ -676,6 +700,7 @@ mod tests {
         );
         Ok(())
     }
+    /// 排版缓存往返不能覆盖纯文本。
     #[test]
     fn reading_layout_round_trips_without_replacing_plain_text() -> Result<()> {
         use owl_core::model::reading::{Body, Node, Run};
@@ -738,6 +763,7 @@ mod tests {
         Ok(())
     }
 
+    /// 更新布局时保留邮件状态并拒绝已替换的内容。
     #[test]
     fn conditional_layout_upgrade_preserves_mail_state_and_refuses_replaced_content() -> Result<()>
     {
@@ -792,6 +818,7 @@ mod tests {
         Ok(())
     }
 
+    /// 草稿重开后保留内嵌索引、格式和链接。
     #[test]
     fn composed_draft_keeps_inline_index_style_and_link_on_restart() -> Result<()> {
         use owl_core::model::reading::{Body, Font, ImageSource, Node, Run};
@@ -845,6 +872,7 @@ mod tests {
         Ok(())
     }
 
+    /// 草稿附件跨重启可用。
     #[test]
     fn draft_attachments_survive_restart() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -874,6 +902,7 @@ mod tests {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+    /// 构造具有独立身份的测试邮箱。
     fn account(name: &str) -> Account {
         Account {
             email: format!("{name}@example.com"),
@@ -882,6 +911,7 @@ mod profile_tests {
         }
     }
 
+    /// 升级保留旧账号与邮件。
     #[test]
     fn legacy_account_and_mail_survive_upgrade() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -908,6 +938,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 断网时允许切换、编辑和移除账号。
     #[test]
     fn offline_switch_restart_edit_and_remove() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -956,6 +987,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 聚合视图区分相同编号并恢复启用状态。
     #[test]
     fn unified_inbox_scopes_duplicate_uids_and_remembers_enabled_accounts() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -1008,6 +1040,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 局部筛选跨重启且不影响其他邮箱同步。
     #[test]
     fn subset_survives_restart_and_does_not_disable_other_accounts() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -1056,6 +1089,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 账号编辑、停用和删除时更新筛选范围。
     #[test]
     fn partial_selection_follows_edit_disable_and_remove() -> Result<()> {
         let mut p = Profiles::from_legacy(Account::default());
@@ -1074,6 +1108,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 切换发件账号时携带草稿及附件。
     #[test]
     fn switching_sender_moves_draft_and_preserves_attachment() -> Result<()> {
         let (db, mut p, _) = Store::open(Path::new(":memory:"))?;
@@ -1104,6 +1139,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 自定义图标可恢复且不改变凭据。
     #[test]
     fn custom_icons_survive_restart_and_never_change_credentials() -> Result<()> {
         use owl_core::model::{CUSTOM, MailGlyph, MailIcon, MailProvider, MailTone};
@@ -1144,6 +1180,7 @@ mod profile_tests {
         assert_eq!(p.custom_icon(&b), MailIcon::default());
         Ok(())
     }
+    /// 编辑主机后保留服务商设置。
     #[test]
     fn provider_follows_account_after_restart_and_custom_host_edit() -> Result<()> {
         use owl_core::model::{CUSTOM, MailProvider};
@@ -1169,6 +1206,7 @@ mod profile_tests {
         assert_eq!(restored.provider(&a), CUSTOM);
         Ok(())
     }
+    /// 旧配置通过两个主机识别服务商且不改凭据。
     #[test]
     fn old_accounts_detect_provider_from_both_hosts_without_changing_credentials() -> Result<()> {
         use owl_core::model::CUSTOM;
@@ -1186,6 +1224,7 @@ mod profile_tests {
         assert_eq!(profiles.provider(&a), CUSTOM);
         Ok(())
     }
+    /// 旧版缺省选择全部账号且不生成凭据。
     #[test]
     fn previous_profiles_default_to_all_without_credentials() -> Result<()> {
         let legacy = serde_json::json!({"accounts":[Account::default(),account("a"),account("b")],"active":1});
@@ -1197,6 +1236,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 阻止重复账号并允许编辑首个配置。
     #[test]
     fn duplicate_guard_and_first_account_is_editable() -> Result<()> {
         let mut profiles = Profiles::from_legacy(account("first"));
@@ -1209,6 +1249,7 @@ mod profile_tests {
         Ok(())
     }
 
+    /// 切换失败保留已存身份。
     #[test]
     fn failed_switch_does_not_change_saved_identity() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -1228,6 +1269,7 @@ mod profile_tests {
     }
 }
 
+/// 为存储测试准备独立数据库。
 #[cfg(test)]
 fn fixture_store(path: &Path) -> Result<(Store, Profiles, Vec<Mail>)> {
     let (db, mut p, _) = Store::open(path)?;

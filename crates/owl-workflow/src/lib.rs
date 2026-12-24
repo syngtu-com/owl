@@ -1,4 +1,5 @@
 //! 后台处理流程。UI 以事件响应实时授权、用量和显示变化，不直接执行模型或调度重试。
+//! @author Andersen
 mod permission;
 mod reports;
 pub use owl_storage::approvals::Ticket;
@@ -22,20 +23,27 @@ pub trait EnterpriseProtection: Send + Sync {
     fn blocks_content(&self, _kind: owl_core::safety::content::Kind) -> bool {
         false
     }
+    /// 基于已提取的信号追加组织风险限制。
     fn restrict(&self, findings: &owl_core::safety::Findings) -> bool;
 }
 /// 仅接收规则与触发来源，不能授予用户未开放的权限，也不接触邮件内容。
 pub trait RuleGuard: Send + Sync {
+    /// 判断规则能否由指定来源触发。
     fn permits(&self, rule: owl_ai::RuleId, source: owl_ai::Source) -> bool;
 }
+/// 工作流与实际模型服务之间的能力边界。
 pub trait Dispatcher {
+    /// 检查规则来源，可由宿主追加限制。
     fn permits_rule(&self, _rule: owl_ai::RuleId, _source: owl_ai::Source) -> bool {
         true
     }
+    /// 取得当前已获准的组织检查接口。
     fn enterprise_protection(&self) -> Option<&dyn EnterpriseProtection> {
         None
     }
+    /// 查询模型任务是否在开放范围内。
     fn allows(&self, kind: Kind) -> bool;
+    /// 将已核验的请求交给宿主。
     fn dispatch(&self, request: Request) -> ResponseFuture;
 }
 use anyhow::Result;
@@ -43,32 +51,41 @@ use owl_runtime::Queue;
 pub use owl_runtime::Run;
 use tokio::{runtime::Runtime, sync::oneshot};
 
+/// 收件流程的串行调度状态。
 #[derive(Default)]
 pub struct Schedule {
+    /// 按邮件引用去重的任务队列。
     queue: Queue<JobRef>,
+    /// 正在等待落盘的入队结果。
     writes: Vec<oneshot::Receiver<Result<()>>>,
 }
 
 impl Schedule {
+    /// 检查当前是否已有运行批次。
     pub fn running(&self) -> bool {
         self.queue.running()
     }
+    /// 查询仍需处理的任务数量。
     pub fn waiting(&self) -> usize {
         self.queue.waiting()
     }
+    /// 检查完成回调是否属于活跃批次。
     pub fn current(&self, run: Run) -> bool {
         self.queue.current(run)
     }
+    /// 收尾当前批次并释放运行状态。
     pub fn finish(&mut self) {
         self.queue.cancel();
         self.writes.clear();
     }
+    /// 取消内存和持久化的待执行任务。
     pub fn cancel(&mut self, db: &Store) -> oneshot::Receiver<Result<()>> {
         self.queue.cancel();
         self.writes.clear();
         // 和后续批次走同一个串行写队列，取消不会误删新任务。
         db.cancel_jobs()
     }
+    /// 先登记需要处理的任务再启动执行。
     pub fn enqueue(
         &mut self,
         db: &Store,
@@ -103,6 +120,7 @@ impl Schedule {
         self.queue.start()
     }
 
+    /// 重启后恢复仍符合范围的未认领任务。
     pub fn restore(&mut self, db: &Store, settings: &Settings) -> Result<Option<Run>> {
         for job in db.pending_jobs(Scope::of(settings)).blocking_recv()?? {
             self.queue.push(job);
@@ -110,6 +128,7 @@ impl Schedule {
         Ok(self.queue.start())
     }
 
+    /// 为当前批次选取下一个可认领目标。
     pub fn next(&mut self, run: Run, db: &Store, settings: &Settings) -> Option<Work> {
         let job = self.queue.advance(run)?;
         let claim = db.claim_tracked(job.clone(), Scope::of(settings)?);
@@ -121,26 +140,41 @@ impl Schedule {
     }
 }
 
+/// 执行期间需要宿主响应的业务事件。
 pub enum Event<'a> {
+    /// 需要立即由用户答复的授权。
     Permission(Review),
+    /// 已转为等待状态的审批请求。
     Waiting(Box<Ticket>),
+    /// 重新核对邮箱是否仍可用。
     Access(&'a str),
+    /// 通知已产生的业务结果。
     Produced(&'a Mail, Action, Product),
+    /// 执行技能之前核对原信和配置。
     Check(&'a Mail, Skill),
+    /// 提交本次调用的计量明细。
     Usage(Vec<Log>),
+    /// 同步当前邮件的风险状态。
     Security(&'a Mail),
+    /// 安全检查未成功完成。
     SecurityFailed,
+    /// 返回针对原信的垃圾判断。
     Verdict(&'a Mail, bool),
+    /// 交由宿主核对并提交候选变化。
     Analysis(&'a Mail, Effect, &'a mut Option<owl_tasks::Change>),
 }
 
 /// 在 UI 线程领取，事务提交后才可交给后台模型。只有尚未领取的任务能跨启动恢复。
 pub struct Work {
+    /// 当前待执行的邮件引用。
     job: JobRef,
+    /// 数据库对任务归属的确认结果。
     claim: oneshot::Receiver<Result<Option<String>>>,
+    /// 执行依赖的在途持久化操作。
     writes: Vec<oneshot::Receiver<Result<()>>>,
 }
 impl Work {
+    /// 等待认领成功后处理单封邮件。
     pub async fn process(
         self,
         db: &Store,
@@ -264,6 +298,7 @@ pub async fn history(
     .await
 }
 
+/// 在统一执行边界内运行选定任务。
 async fn execute(
     step: Step<'_>,
     rt: &Runtime,
@@ -285,6 +320,7 @@ async fn execute(
     db.end_run(&id, result.is_err()).await??;
     result
 }
+/// 按授权、安全判断和技能顺序处理来信。
 async fn process_mail(
     step: Step<'_>,
     rt: &Runtime,
@@ -448,9 +484,11 @@ async fn process_mail(
     Ok(())
 }
 
+/// 检查当前是否启用任何收件流程。
 pub fn incoming_enabled(settings: &Settings) -> bool {
     can_receive(settings, settings.candidates(None))
 }
+/// 判断现有用途授权能否支持收件处理。
 fn can_receive(settings: &Settings, p: owl_ai::Permissions) -> bool {
     p.security
         || p.images

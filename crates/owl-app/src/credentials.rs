@@ -1,22 +1,32 @@
 //! Inventory is scoped to saved settings, independent of enabled/active filters.
+//! @author Andersen
 use crate::{ai::Config, model::Profiles};
 pub use owl_security::inventory::Status;
 use owl_security::inventory::{self, Reference};
 
+/// 凭据安全页的来源分类。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// 邮箱密码或授权码。
     Password,
+    /// 浏览器授权令牌。
     OAuth,
+    /// 模型连接密钥。
     ApiKey,
 }
 
+/// 不包含敏感明文的凭据索引。
 #[derive(Clone, PartialEq, Eq)]
 pub struct Item {
+    /// 凭据所属的业务类别。
     pub kind: Kind,
+    /// 在对应配置列表中的位置。
     pub position: usize,
+    /// 本机存储引用。
     reference: Reference,
 }
 
+/// 收集所有已绑定的凭据引用。
 pub fn items(profiles: &Profiles, keys: &[Config]) -> Vec<Item> {
     let mut items = Vec::new();
     for (position, account) in profiles.accounts.iter().enumerate() {
@@ -44,6 +54,7 @@ pub fn items(profiles: &Profiles, keys: &[Config]) -> Vec<Item> {
     items
 }
 
+/// 只检查本机凭据状态。
 pub fn inspect(items: &[Item]) -> anyhow::Result<Vec<Status>> {
     inventory::inspect(
         &items
@@ -54,6 +65,7 @@ pub fn inspect(items: &[Item]) -> anyhow::Result<Vec<Status>> {
 }
 
 impl Item {
+    /// 按选定引用迁移历史凭据。
     pub fn migrate(&self) -> anyhow::Result<()> {
         self.reference.migrate()
     }
@@ -64,6 +76,7 @@ mod tests {
     use super::*;
     use crate::model::Account;
 
+    /// 包含停用配置并跳过未绑定项。
     #[test]
     fn includes_disabled_accounts_and_inactive_keys_but_skips_empty_slots() {
         let a = Account {

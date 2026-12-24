@@ -1,4 +1,5 @@
 //! 多字体段落按真实可用宽度布局。测量、绘制、链接和选区都引用同一段文字。
+//! @author Andersen
 use super::{
     wrap::{self, Unit},
     *,
@@ -9,14 +10,20 @@ use gpui_kit::base::{
 use std::{ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 
+/// 参与混排的同样式文字或图像。
 #[derive(Clone)]
 pub(super) struct Part {
+    /// 显示与复制共用的原文。
     text: SharedString,
+    /// 片段使用的字体属性。
     font: Font,
+    /// 点击时交给宿主核对的目标。
     link: Option<Rc<Target>>,
+    /// 行内图像及显示宽高。
     image: Option<(Arc<Image>, f32, f32)>,
 }
 impl Part {
+    /// 创建占用明确尺寸的内联图标块。
     pub(super) fn icon(image: Arc<Image>, width: f32, height: f32) -> Self {
         Self {
             text: "".into(),
@@ -25,6 +32,7 @@ impl Part {
             image: Some((image, width, height)),
         }
     }
+    /// 追加具有共同样式的显示内容。
     pub(super) fn append(parts: &mut Vec<Self>, r: &Run, value: &str) {
         segments(value, r.anchor, r.href.as_deref(), |label, target| {
             if label.is_empty() {
@@ -46,6 +54,7 @@ impl Part {
         });
     }
 }
+/// 判断段落是否需要逐片段测量。
 pub(super) fn needs(runs: &[Run]) -> bool {
     runs.windows(2).any(|r| r[0].font != r[1].font)
         || runs.iter().any(|r| {
@@ -56,18 +65,29 @@ pub(super) fn needs(runs: &[Run]) -> bool {
         })
 }
 
+/// 已确定几何位置的内容项。
 struct BoxItem {
+    /// 对应的原始片段。
     part: usize,
+    /// 在容器内的像素边界。
     bounds: Bounds<Pixels>,
+    /// 参与绘制的实际内容。
     value: SharedString,
 }
+/// 字形塑形和断行共用的输入缓存。
 struct Shaping {
+    /// 原始行内片段。
     parts: Vec<Part>,
+    /// 可安全换行的最小单位。
     units: Vec<Unit>,
+    /// 各片段的文字测量指标。
     metrics: Vec<(f32, f32)>,
+    /// 默认正文尺寸。
     base: TextStyle,
+    /// 当前段落的对齐方式。
     align: Align,
 }
+/// 根据字体属性生成对应的文字排版参数。
 fn run(base: &TextStyle, font: Font, len: usize) -> TextRun {
     let mut style = base.clone().highlight(document::highlight(font));
     if let Some(f) = font.family {
@@ -75,9 +95,11 @@ fn run(base: &TextStyle, font: Font, len: usize) -> TextRun {
     }
     style.to_run(len)
 }
+/// 计算实际像素字号。
 fn size_px(f: Font) -> Pixels {
     px(f32::from(f.size.clamp(10, 42)))
 }
+/// 用当前窗口的字形系统测量内容。
 pub(super) fn measure(system: &WindowTextSystem, base: &TextStyle, r: &Run) -> f32 {
     let text = r.text.trim().replace(['\r', '\n'], " ");
     system
@@ -92,6 +114,7 @@ pub(super) fn measure(system: &WindowTextSystem, base: &TextStyle, r: &Run) -> f
 }
 
 impl Shaping {
+    /// 初始化连续段落的塑形数据。
     fn new(parts: Vec<Part>, style: &LayoutStyle, w: &Window) -> Self {
         let mut units = Vec::new();
         let mut metrics = Vec::new();
@@ -156,6 +179,7 @@ impl Shaping {
             align: style.align,
         }
     }
+    /// 在实际可用宽度下计算片段位置。
     fn arrange(&self, width: f32, collect: bool) -> (Pixels, Vec<BoxItem>) {
         let mut boxes = Vec::new();
         let mut y = 0.;
@@ -203,30 +227,47 @@ impl Shaping {
     }
 }
 
+/// 支持跨行选择的混排段落元素。
 struct ParagraphBox {
+    /// 追踪段落交互的稳定元素标识。
     id: SharedString,
+    /// 链接命中后的宿主回调。
     activate: Activate,
+    /// 即将参加测量的内容片段。
     parts: Vec<Part>,
+    /// 当前段落的布局约束。
     style: LayoutStyle,
 }
+/// 维护跨区域文字选择的注册状态。
 struct Selection {
+    /// 供框架读取选区的句柄。
     handle: TextSelectionHandle,
+    /// 保持选区刷新订阅有效。
     _refresh: Subscription,
 }
+/// 预绘制后交给绘制阶段的数据。
 struct Painted {
+    /// 已排列的子元素。
     child: AnyElement,
+    /// 接收指针事件的有效区域。
     hitbox: Hitbox,
+    /// 可复制的文字和对应排版信息。
     runs: Vec<(SharedString, TextLayout)>,
 }
 impl Element for ParagraphBox {
+    /// 布局请求到预绘制之间共用的测量结果。
     type RequestLayoutState = (Rc<Shaping>, TextSelectionHandle);
+    /// 绘制前已确定的内容与命中区域。
     type PrepaintState = Painted;
+    /// 向框架返回当前段落标识。
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone().into())
     }
+    /// 提供元素调试时的声明位置。
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
     }
+    /// 通过字形测量向父容器申请空间。
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -265,6 +306,7 @@ impl Element for ParagraphBox {
             (shape, handle),
         )
     }
+    /// 根据最终边界准备子元素与选区。
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -350,6 +392,7 @@ impl Element for ParagraphBox {
             runs,
         }
     }
+    /// 绘制实际片段并登记链接响应。
     fn paint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -393,6 +436,7 @@ impl Element for ParagraphBox {
 }
 
 impl Reader {
+    /// 为需要精确测量的段落选择原生元素。
     pub(super) fn measured(&mut self, parts: Vec<Part>, style: &LayoutStyle) -> Div {
         self.seq += 1;
         let id = SharedString::from(format!(

@@ -1,19 +1,27 @@
 //! Reader-only batching. Each part goes through the same delivery check,
 //! budget reservation and usage log as an ordinary model request.
+//! @author Andersen
 use super::*;
 use tokio::sync::watch;
 
+/// 分批翻译可恢复的进度记录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Progress {
+    /// 绑定输入和模型配置的校验值。
     revision: [u8; 32],
+    /// 已验证的连续译文片段。
     values: Vec<String>,
+    /// 原文片段总数。
     total: usize,
+    /// 当前任务的目标语言。
     pub target: String,
 }
 impl Progress {
+    /// 返回已完成和预期片段数。
     pub fn counts(&self) -> (usize, usize) {
         (self.values.len(), self.total)
     }
+    /// 仅展示已完成且占位一致的译文。
     pub fn preview(&self, plan: &TranslationPlan) -> TranslatedLayout {
         if self.total != plan.segments.len() {
             return TranslatedLayout::default();
@@ -34,20 +42,33 @@ impl Progress {
     }
 }
 
+/// 可暂停的阅读区翻译任务。
 pub struct TranslationJob {
+    /// 每批沿用的请求约束。
     base: Request,
+    /// 最近一次可恢复状态。
     progress: Progress,
+    /// 按正文顺序保存的待译内容。
     segments: Vec<String>,
+    /// 每段需保留的占位数量。
     slots: Vec<usize>,
+    /// 可以直接复用的本地译文。
     local: Vec<Option<String>>,
+    /// 跨批次共用的上下文。
     context: context::Context,
+    /// 任务绑定的术语和风格。
     preferences: TranslationPreferences,
+    /// 是否按完整内容处理。
     whole: bool,
+    /// 长段拆分后用于还原的分块信息。
     chunks: Vec<usize>,
+    /// 复用的请求外层结构。
     envelope: Value,
+    /// 当前批次的结束位置。
     end: usize,
 }
 impl TranslationJob {
+    /// 验证历史进度后决定恢复或重新开始。
     pub fn begin(r: &Request, saved: Option<Progress>) -> Option<Self> {
         let plan = r.translation.as_ref()?;
         if r.kind != Kind::TranslateMail || plan.segments.is_empty() {
@@ -184,9 +205,11 @@ impl TranslationJob {
             envelope,
         })
     }
+    /// 复制可供持久化的进度。
     pub fn progress(&self) -> Progress {
         self.progress.clone()
     }
+    /// 为尚未完成的片段生成请求。
     pub fn next_batch(&mut self) -> Request {
         let base = &self.base;
         let start = self.progress.values.len();
@@ -240,6 +263,7 @@ impl TranslationJob {
             cancel: base.cancel.clone(),
         }
     }
+    /// 校验本批结果，完成后合并为完整译文。
     pub fn append(&mut self, raw: &str) -> Result<Option<String>> {
         let start = self.progress.values.len();
         let mut values = vec![];
@@ -334,6 +358,7 @@ impl TranslationJob {
     }
 }
 impl Request {
+    /// 连接当前请求的取消信号。
     pub fn cancellation(&mut self) -> watch::Sender<bool> {
         let (tx, rx) = watch::channel(false);
         self.cancel = Some(rx);
@@ -341,6 +366,7 @@ impl Request {
     }
 }
 
+/// 检查单段译文和占位是否有效。
 fn valid(value: &str, count: Option<&usize>) -> bool {
     !value.trim().is_empty()
         && !value.contains(['\n', '\r'])
@@ -349,7 +375,9 @@ fn valid(value: &str, count: Option<&usize>) -> bool {
         && count.is_none_or(|n| structure::expand(value, *n).is_some())
 }
 
+/// 按输入权重规划首屏预览的结束位置。
 fn first_screen(weights: &[usize]) -> usize {
+    /// 估算剩余片段的请求批数。
     fn batches(weights: &[usize]) -> usize {
         let (mut n, mut size, mut rows) = (0, 0, 0);
         for &len in weights {
@@ -379,6 +407,7 @@ fn first_screen(weights: &[usize]) -> usize {
     }
     32
 }
+/// 验证优先显示首屏不增加调用次数。
 #[test]
 fn earlier_preview_without_an_extra_request() {
     assert_eq!(first_screen(&[300; 8]), 2);

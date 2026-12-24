@@ -1,4 +1,5 @@
 //! OpenAI 兼容的对话接口。对话只可按授权读取对话邮件，不提供发信或附件工具。
+//! @author Andersen
 mod access;
 mod translation;
 pub use translation::{
@@ -23,7 +24,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use url::Url;
 
+/// 旧版配置迁移使用的服务商名称。
 const OLD_OPENAI: &str = "OpenAI · GPT";
+/// 当前界面使用的服务商名称。
 const OPENAI: &str = "OpenAI";
 
 // 仅迁移供应商字段，密钥别名和模型 ID 由用户决定。
@@ -36,45 +39,71 @@ fn read_provider<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::E
     })
 }
 
+/// 一条模型连接配置。
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
+    /// 配置的稳定标识。
     #[serde(default)]
     pub id: String,
     // 记录 ID 用于选中和编辑。更换密钥时单独更新统计 ID，不存储密钥指纹。
     #[serde(default)]
     pub usage_id: Option<String>,
+    /// 用户为连接设置的名称。
     #[serde(default)]
     pub name: String,
+    /// 服务商预设名称。
     #[serde(deserialize_with = "read_provider")]
     pub provider: String,
+    /// 模型服务地址。
     pub endpoint: String,
+    /// 目标模型标识。
     pub model: String,
+    /// 本机凭据引用，避免在设置中保存密钥明文。
     pub secret: Option<String>,
 }
 
+/// 旧版用途开关与运行时有效授权。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Permissions {
+    /// 能否读取邮件内容。
     pub read: bool,
+    /// 是否只在请求时读取。
     pub on_demand: bool,
+    /// 起草回复的权限。
     pub reply: bool,
+    /// 本机风险检查开关。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub security: bool,
+    /// 图片检测开关。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub images: bool,
+    /// 威胁分析开关。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub threat: bool,
+    /// 垃圾邮件分类开关。
     pub spam: bool,
+    /// 四象限分析开关。
     pub prioritize: bool,
+    /// 自动提取任务开关。
     pub extract: bool,
+    /// 收件翻译开关。
     pub translate: bool,
+    /// 发票处理开关。
     pub invoice: bool,
+    /// 会议识别开关。
     pub meeting: bool,
+    /// 日历内容处理开关。
     pub calendar: bool,
+    /// 客户邮件回复开关。
     pub client: bool,
+    /// 日报生成开关。
     pub daily: bool,
+    /// 周报生成开关。
     pub weekly: bool,
+    /// 是否重试可恢复的失败。
     pub retry: bool,
+    /// 是否要求确认发送。
     pub confirm_send: bool,
 }
 /// 供应商是新建配置的模板，永远不持有用户密钥或启用状态。
@@ -95,6 +124,7 @@ pub const PRESETS: &[(&str, &str, &str)] = &[
 ];
 
 impl Config {
+    /// 按服务商预设初始化配置。
     pub fn preset(index: usize) -> Self {
         let (provider, endpoint, model) = PRESETS[index];
         Self {
@@ -108,51 +138,74 @@ impl Config {
         }
     }
 
+    /// 为计量记录提供稳定关联键。
     pub fn usage_id(&self) -> &str {
         self.usage_id.as_deref().unwrap_or(&self.id)
     }
 
+    /// 构造无需邮件内容的连接测试请求。
     pub fn test_request(&self) -> Result<Request> {
         self.request(Permissions::default(), Kind::Test, None, &[], "")
     }
 }
 
+/// 模型、自动化和用户授权的当前配置。
 #[derive(Default, Clone, Serialize)]
 pub struct Settings {
+    /// 翻译风格及个人术语。
     #[serde(skip_serializing_if = "TranslationPreferences::is_default")]
     pub translation: TranslationPreferences,
+    /// 邮件规则与调度范围。
     pub automation: Automation,
+    /// 识别客户来信的条件。
     pub customers: String,
+    /// 当前选中的连接。
     pub active: Option<String>,
+    /// 已登记的模型连接。
     pub keys: Vec<Config>,
+    /// 供不同来源共同遵守的访问策略。
     pub access: Access,
 }
 impl Settings {
     /// 旧数据可能按供应商或密钥保存权限。只继承所有已配置密钥共同拥有的权限。
     pub fn decode(raw: &str) -> Result<Self> {
+        /// 兼容旧格式的持久化密钥条目。
         #[derive(Deserialize)]
         struct SavedKey {
+            /// 包含凭据引用的模型配置。
             #[serde(flatten)]
             config: Config,
+            /// 旧版按密钥保存的授权。
             #[serde(flatten)]
             grants: Permissions,
         }
+        /// 可反序列化的新旧设置格式。
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Saved {
+            /// 多密钥设置存档。
             Keys {
+                /// 保存的翻译偏好。
                 #[serde(default)]
                 translation: TranslationPreferences,
+                /// 保存的规则计划。
                 #[serde(default)]
                 automation: Automation,
+                /// 保存的客户匹配范围。
                 #[serde(default)]
                 customers: String,
+                /// 上次选择的连接。
                 active: Option<String>,
+                /// 已保存的连接条目。
                 keys: Vec<SavedKey>,
+                /// 供旧格式迁移的用途授权。
                 permissions: Option<Permissions>,
+                /// 统一的资源访问策略。
                 access: Option<Box<Access>>,
             },
+            /// 旧版服务商列表。
             Legacy {
+                /// 旧格式中的连接配置。
                 providers: Vec<SavedKey>,
             },
         }
@@ -249,13 +302,16 @@ impl Settings {
         }
         Ok(settings)
     }
+    /// 定位当前启用的模型配置。
     pub fn current(&self) -> Option<&Config> {
         let id = self.active.as_ref()?;
         self.keys.iter().find(|k| k.id == *id)
     }
+    /// 检查操作的有效用途授权。
     pub fn permits(&self, k: Kind) -> bool {
         self.current().is_some() && self.effective().permits(k)
     }
+    /// 组装指定用途的请求。
     pub fn request(
         &self,
         kind: Kind,
@@ -311,6 +367,7 @@ impl Settings {
         );
         Ok(r)
     }
+    /// 按会话范围准备可传输的邮件上下文。
     pub fn conversation_request(
         &self,
         kind: Kind,
@@ -368,9 +425,11 @@ impl Settings {
         );
         Ok(request)
     }
+    /// 比较稳定编号，判断连接是否为当前配置。
     pub fn selected(&self, c: &Config) -> bool {
         self.active.as_ref() == Some(&c.id)
     }
+    /// 为新增连接建议可区分的名称。
     pub fn suggest_name(&self, provider: &str) -> String {
         let mut n = 1;
         loop {
@@ -381,6 +440,7 @@ impl Settings {
             n += 1;
         }
     }
+    /// 按身份更新或添加配置。
     pub fn upsert(&mut self, key: Config) -> Result<()> {
         ensure!(
             !key.name.is_empty()
@@ -402,12 +462,14 @@ impl Settings {
         }
         Ok(())
     }
+    /// 移除配置并校正当前选择。
     pub fn remove(&mut self, i: usize) {
         if self.selected(&self.keys[i]) {
             self.active = None;
         }
         self.keys.remove(i);
     }
+    /// 仅激活已通过验证的连接。
     pub fn activate_verified(&mut self, id: &str, response: Result<String>) -> Result<()> {
         response?;
         ensure!(self.keys.iter().any(|k| k.id == id), "未找到该 API Key");
@@ -415,25 +477,42 @@ impl Settings {
         Ok(())
     }
 }
+/// 模型请求的用途分类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// 连接可用性测试。
     Test,
+    /// 多轮助手对话。
     Chat,
+    /// 邮件内容概括。
     Summary,
+    /// 阅读区按需翻译。
     TranslateMail,
+    /// 提取候选任务。
     Tasks,
+    /// 生成回复草稿。
     Reply,
+    /// 可疑来信风险分析。
     Threat,
+    /// 垃圾邮件判断。
     Spam,
+    /// 待办紧急程度评估。
     Prioritize,
+    /// 自动识别来信任务。
     AutoTasks,
+    /// 收件规则触发的翻译。
     Translate,
+    /// 提取会议事项。
     Meeting,
+    /// 客户回复建议。
     ClientReply,
+    /// 生成当天报告。
     Daily,
+    /// 生成每周报告。
     Weekly,
 }
 impl Kind {
+    /// 返回用量记录中的任务名。
     pub fn label(self) -> &'static str {
         match self {
             Self::Translate => "英文邮件翻译与总结",
@@ -453,6 +532,7 @@ impl Kind {
             Self::AutoTasks => "自动提取待办",
         }
     }
+    /// 为固定任务选择模型指令。
     fn instruction(self) -> &'static str {
         match self {
             Self::Translate => "按指定格式输出中文摘要与译文。",
@@ -492,6 +572,7 @@ impl Kind {
 }
 
 impl Config {
+    /// 解析模型服务端点。
     pub fn url(&self) -> Result<Url> {
         ensure!(
             !self.model.trim().is_empty()
@@ -527,12 +608,15 @@ impl Config {
         u.set_path(&path);
         Ok(u)
     }
+    /// 检查模型配置能否用于请求。
     pub fn validate(&self, has_key: bool) -> Result<Url> {
         Self::check_key(self.url()?, has_key)
     }
+    /// 限制外部地址与本地传输协议。
     pub fn validate_endpoint(&self, has_key: bool) -> Result<Url> {
         Self::check_key(self.chat_url()?, has_key)
     }
+    /// 检查密钥格式是否有效。
     fn check_key(url: Url, has_key: bool) -> Result<Url> {
         ensure!(
             has_key || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")),
@@ -542,6 +626,7 @@ impl Config {
     }
 }
 impl Permissions {
+    /// 核对指定用途的操作开关。
     pub fn permits(&self, k: Kind) -> bool {
         match k {
             Kind::Test => true,
@@ -562,17 +647,27 @@ impl Permissions {
 }
 /// 请求构造时一并确定权限、模型与记账密钥，切换密钥不会改变在途请求的归属。
 pub struct Request {
+    /// 通知运行中的请求终止。
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    /// 阅读区翻译分段和对齐信息。
     translation: Option<TranslationPlan>,
+    /// 用于计量与审批追踪的调用元数据。
     pub trace: Trace,
+    /// 本次请求是否依赖当前来信。
     reads_current_mail: bool,
+    /// 请求绑定的模型配置。
     config: Config,
+    /// 决定授权和提示内容的任务类型。
     kind: Kind,
+    /// 经过范围限制的请求正文。
     body: Value,
+    /// 仅供已授权工具读取的邮件。
     tool_mail: Option<String>,
+    /// 执行时重新检查授权的入口。
     recheck: Option<MailCheck>,
 }
 impl Config {
+    /// 基于当前设置发起指定任务。
     fn request(
         &self,
         permissions: Permissions,
@@ -584,6 +679,7 @@ impl Config {
         self.build_request(permissions, k, mail.as_slice(), history, prompt)
     }
 
+    /// 汇集调用参数和授权上下文。
     fn build_request(
         &self,
         permissions: Permissions,
@@ -723,30 +819,45 @@ impl Config {
     }
 }
 
+/// 在字符边界截取受限输入。
 fn clip(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
+/// 一轮可恢复的助手交互。
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Turn {
+    /// 关联的来源邮件。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<(String, String)>,
+    /// 用户触发的操作。
     #[serde(default)]
     pub action: String,
+    /// 会话所用的上下文范围。
     #[serde(default)]
     pub context: String,
+    /// 待用户核对的操作建议。
     #[serde(default)]
     pub proposals: Option<Vec<owl_tasks::Todo>>,
+    /// 交互发生的时间戳。
     pub time: i64,
+    /// 记录时的配置名。
     pub key_name: String,
+    /// 关联用量的稳定配置编号。
     pub key_id: String,
+    /// 实际使用的模型。
     pub model: String,
+    /// 本轮是否使用邮件上下文。
     pub used_mail: bool,
+    /// 本轮调用的失败说明。
     pub error: Option<String>,
+    /// 用户本轮提交的问题。
     pub ask: String,
+    /// 可展示的模型回复。
     pub answer: String,
 }
 
 impl Turn {
+    /// 判断历史轮次能否复用到当前会话。
     pub fn compatible(&self, config: &Config, attached: bool) -> bool {
         self.key_id == config.usage_id() && self.model == config.model && self.used_mail == attached
     }
@@ -754,18 +865,25 @@ impl Turn {
 
 mod usage;
 pub use usage::*;
+/// 垃圾邮件分类结果。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Verdict {
+    /// 模型是否判为垃圾邮件。
     spam: bool,
+    /// 分类置信程度。
     confidence: u8,
 }
+/// 严格解析威胁评估响应。
 pub fn threat(text: &str) -> Result<(Option<owl_core::safety::Risk>, u8)> {
     use owl_core::safety::Risk;
+    /// 风险判定所需的结构化字段。
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Answer {
+        /// 检测出的风险类型。
         risk: String,
+        /// 风险判断置信程度。
         confidence: u8,
     }
     let v: Answer = serde_json::from_str(text).map_err(|_| anyhow!("安全检测返回格式无效"))?;
@@ -779,6 +897,7 @@ pub fn threat(text: &str) -> Result<(Option<owl_core::safety::Risk>, u8)> {
     };
     Ok((risk.filter(|_| v.confidence >= 85), v.confidence))
 }
+/// 将结构化响应转换为保守的分类结论。
 pub fn classify(text: &str) -> Result<bool> {
     let v: Verdict = serde_json::from_str(text).map_err(|_| anyhow!("分类格式无效，已保留邮件"))?;
     ensure!(v.confidence <= 100, "分类置信度无效，已保留邮件");
@@ -789,50 +908,72 @@ pub fn classify(text: &str) -> Result<bool> {
 #[derive(Debug)]
 pub struct Retryable(pub String);
 impl std::fmt::Display for Retryable {
+    /// 按调用约定格式化失败信息。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 impl std::error::Error for Retryable {}
+/// 一次调用的结果及相关计量记录。
 pub struct Outcome {
+    /// 返回内容或失败原因。
     pub result: Result<String>,
+    /// 涵盖每次实际尝试的用量记录。
     pub logs: Vec<Log>,
 }
 pub use owl_tools::{MAX_CHAT_MAILS, MailCheck};
 /// 只有经过权限和上下文过滤的请求才能拆解为后端输入。
 pub struct Input {
+    /// 请求取消信号。
     pub cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    /// 可选的用量持久化入口。
     pub meter: Option<std::sync::Arc<dyn Meter>>,
+    /// 已通过检查的连接配置。
     pub config: Config,
+    /// 模型应执行的任务。
     pub kind: Kind,
+    /// 允许传给适配器的正文。
     pub body: Value,
+    /// 工具可以读取的邮件集合。
     pub tool_mail: Option<String>,
+    /// 派发前复核授权的回调。
     pub recheck: Option<MailCheck>,
+    /// 本次尝试的初始日志。
     pub log: Log,
 }
+/// 异步返回内容和计量结果的调用。
 pub type ResponseFuture = std::pin::Pin<Box<dyn Future<Output = Outcome> + Send>>;
+/// 异步查询模型列表的调用。
 pub type ModelsFuture = std::pin::Pin<Box<dyn Future<Output = Result<Vec<String>>> + Send>>;
+/// 模型适配器对宿主提供的统一接口。
 pub trait Backend: Send + Sync {
+    /// 从指定连接发现可用模型。
     fn models(&self, _config: Config, _key: Option<String>) -> ModelsFuture {
         Box::pin(async {
             Err(anyhow!("供应商不支持模型列表，请手动填写模型 ID"))
         })
     }
+    /// 执行已获授权的请求。
     fn execute(&self, request: Input, override_key: Option<String>) -> ResponseFuture;
 }
 impl Request {
+    /// 查询请求绑定的连接。
     pub fn config(&self) -> &Config {
         &self.config
     }
+    /// 返回请求的用途标识。
     pub fn kind(&self) -> Kind {
         self.kind
     }
+    /// 判断是否涉及当前邮件内容。
     pub fn reads_current_mail(&self) -> bool {
         self.reads_current_mail
     }
+    /// 判断本轮是否会读取工具上下文。
     pub fn uses_tool(&self) -> bool {
         self.tool_mail.is_some()
     }
+    /// 转移已检查的参数给适配器。
     pub fn into_input(self) -> Input {
         let log = self.log();
         Input {
@@ -846,6 +987,7 @@ impl Request {
             log,
         }
     }
+    /// 核对当前邮件能否作为模型输入。
     pub fn mail_check(
         &mut self,
     ) -> Option<tokio::sync::oneshot::Receiver<tokio::sync::oneshot::Sender<bool>>> {
@@ -855,6 +997,7 @@ impl Request {
         Some(rx)
     }
 
+    /// 准备独立的尝试记录。
     pub fn log(&self) -> Log {
         Log {
             trace: self.trace.clone(),
@@ -874,6 +1017,7 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 批量对话遵守条数和授权范围。
     #[test]
     fn batch_mail_is_bounded_scoped_and_available_on_demand() -> Result<()> {
         let mut s = Settings::default();
@@ -931,6 +1075,7 @@ mod tests {
         Ok(())
     }
 
+    /// 服务商改名保留凭据并合并用量。
     #[test]
     fn openai_rename_preserves_key_and_combines_usage() -> Result<()> {
         let mut key = Config::preset(0);
@@ -965,6 +1110,7 @@ mod tests {
         Ok(())
     }
 
+    /// 迁移旧预设时取授权交集。
     #[test]
     fn legacy_presets_are_skipped_and_permissions_are_intersected() -> Result<()> {
         let legacy = json!({"active":1,"providers":[
@@ -1002,6 +1148,7 @@ mod tests {
         Ok(())
     }
 
+    /// 无密钥时仍可保留统一权限。
     #[test]
     fn shared_permissions_survive_without_keys_and_migrate_safely() -> Result<()> {
         let old = json!({"active":"a","keys":[
@@ -1028,6 +1175,7 @@ mod tests {
         Ok(())
     }
 
+    /// 区分密钥更名、轮换及清理后的历史统计。
     #[test]
     fn usage_keeps_legacy_separate_across_rename_rotation_and_log_clear() -> Result<()> {
         let mut stats: Stats = serde_json::from_value(json!({
@@ -1064,6 +1212,7 @@ mod tests {
         Ok(())
     }
 
+    /// 检查权限和会话输入的边界。
     #[test]
     fn permission_and_context_boundaries() -> Result<()> {
         let mut cfg = Permissions::default();
@@ -1136,6 +1285,7 @@ mod tests {
         Ok(())
     }
 
+    /// 检查端点限制和保守的垃圾邮件判定。
     #[test]
     fn validate_urls_and_conservative_spam_decisions() -> Result<()> {
         let mut c = Config::preset(0);

@@ -1,10 +1,13 @@
 //! 每个邮箱独立拉取并提交，网络等待期间可以继续读写邮件。
+//! @author Andersen
 use super::*;
 use std::time::Duration;
 
+/// 正常后台同步间隔，每五分钟一轮。
 const INTERVAL: Duration = Duration::from_secs(300);
 
 impl Owl {
+    /// 空闲且凭据可用时调度下一轮同步。
     pub(super) fn schedule(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -23,6 +26,7 @@ impl Owl {
         .detach();
     }
 
+    /// 通知各账号停止尚未完成的同步。
     pub(super) fn cancel_all(&mut self) {
         for writer in self.writers.values() {
             writer.stop.store(true, Ordering::Relaxed);
@@ -32,6 +36,7 @@ impl Owl {
         }
     }
 
+    /// 仅为当前启用的邮箱启动独立拉取。
     pub(super) fn sync_enabled(&mut self, manual: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;

@@ -1,9 +1,12 @@
+//! 核对浏览器登录、授权刷新和短期令牌的失效条件。
+//! @author Andersen
 use super::*;
 use std::{
     io::{Read, Write},
     net::TcpStream,
     thread,
 };
+/// 构造绑定预设主机的测试账号。
 fn account(p: Provider) -> Account {
     Account {
         email: "demo@example.com".into(),
@@ -12,6 +15,7 @@ fn account(p: Provider) -> Account {
     }
 }
 
+/// 验证桌面授权地址与本机回调。
 #[test]
 fn desktop_authorization_and_loopback() -> Result<()> {
     for provider in [Provider::Google, Provider::Microsoft] {
@@ -75,6 +79,7 @@ fn desktop_authorization_and_loopback() -> Result<()> {
     }
     Ok(())
 }
+/// 短期令牌与轮换凭据分开处理。
 #[test]
 fn access_and_rotated_grants_are_separate() -> Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
@@ -125,6 +130,7 @@ fn access_and_rotated_grants_are_separate() -> Result<()> {
     Ok(())
 }
 
+/// 账号、代次或有效期不符时禁止复用。
 #[test]
 fn token_requires_matching_account_epoch_and_expiration() -> Result<()> {
     let mut cached = Cached {

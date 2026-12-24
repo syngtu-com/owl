@@ -1,26 +1,43 @@
 //! 按运行编号保存状态和事件。只记录固定的操作说明，网络返回及邮件内容不写入日志。
+//! @author Andersen
 use super::*;
 use approvals::Ticket;
+/// 用于运行历史展示的一次任务。
 #[derive(Debug)]
 pub struct TaskRun {
+    /// 执行实例唯一标识。
     pub id: String,
+    /// 任务关联的邮箱。
     pub account: String,
+    /// 来源目标的显示标题。
     pub title: String,
+    /// 任务类别的可见名称。
     pub label: String,
+    /// 当前执行阶段或结束状态。
     pub state: String,
+    /// 可向用户说明的处理结果。
     pub detail: String,
+    /// 最近一次更新时间戳。
     pub updated: i64,
+    /// 是否涉及服务商联动。
     pub remote: bool,
+    /// 所属的上级运行记录。
     pub parent: Option<String>,
+    /// 按执行顺序保存的步骤历史。
     pub events: Vec<Event>,
 }
+/// 一次执行状态变化。
 #[derive(Debug)]
 pub struct Event {
+    /// 变化发生的时间戳。
     pub at: i64,
+    /// 当前步骤的结果状态。
     pub state: String,
+    /// 解释状态变化的说明。
     pub detail: String,
 }
 
+/// 写入任务状态及对应的步骤事件。
 pub(super) fn mark(db: &Connection, id: &str, state: &str, detail: &str) -> Result<()> {
     db.execute(
         "UPDATE task_runs SET state=?,detail=? WHERE id=?",
@@ -28,6 +45,7 @@ pub(super) fn mark(db: &Connection, id: &str, state: &str, detail: &str) -> Resu
     )?;
     Ok(())
 }
+/// 启动时处理被意外中断的任务。
 pub(super) fn recover(db: &Connection) -> Result<()> {
     db.execute("UPDATE task_runs SET state='uncertain',detail='上次提交中断，请先在服务商处核对，未自动重放' WHERE state='submitting'",[])?;
     db.execute("UPDATE task_runs SET state='interrupted',detail='应用退出时执行未结束，请先核对已有结果' WHERE state IN ('running','retrying') OR (state='approved' AND kind!='provider')",[])?;
@@ -39,6 +57,7 @@ pub(super) fn recover(db: &Connection) -> Result<()> {
     Ok(())
 }
 impl Store {
+    /// 登记等待审批的报告。
     pub fn report_waiting(
         &self,
         owner: String,
@@ -47,6 +66,7 @@ impl Store {
     ) -> oneshot::Receiver<Result<bool>> {
         self.run(move|db|Ok(db.prepare("SELECT 1 FROM approvals WHERE account=? AND source=? AND kind=? AND json_extract(payload,'$.expires')>unixepoch()")?.exists(params![owner,source,kind])?))
     }
+    /// 开始跟踪指定的历史处理批次。
     pub fn start_history(&self, t: &Ticket) -> oneshot::Receiver<Result<bool>> {
         let t = t.clone();
         self.run(move|db|{
@@ -58,6 +78,7 @@ impl Store {
                 params![t.run,t.owner,t.source,t.label()])?>0)
         })
     }
+    /// 为报告生成建立运行记录。
     pub fn start_report(&self, t: &Ticket) -> oneshot::Receiver<Result<()>> {
         let t = t.clone();
         self.run(move|db|{
@@ -65,6 +86,7 @@ impl Store {
             Ok(())
         })
     }
+    /// 追加可追溯的执行步骤。
     pub fn trace(
         &self,
         run: &str,
@@ -74,6 +96,7 @@ impl Store {
         let (id, detail) = (run.to_string(), detail.into());
         self.run(move |db| mark(db, &id, state, &detail))
     }
+    /// 将运行标记为已结束。
     pub fn end_run(&self, run: &str, failed: bool) -> oneshot::Receiver<Result<()>> {
         let id = run.to_string();
         self.run(move|db|{
@@ -83,6 +106,7 @@ impl Store {
             Ok(())
         })
     }
+    /// 按筛选条件读取任务历史。
     pub fn task_runs(&self) -> oneshot::Receiver<Result<Vec<TaskRun>>> {
         self.run(move|db|{
             let mut stmt=db.prepare("SELECT t.id,t.account,coalesce(json_extract(m.payload,'$.subject'),''),t.label,t.state,t.detail,t.updated,t.kind='provider',t.parent

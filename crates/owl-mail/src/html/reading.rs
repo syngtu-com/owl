@@ -1,4 +1,5 @@
 //! 基于与安全检测相同的分词结果构建静态排版，不保留原始标签。
+//! @author Andersen
 use super::css::{self, Element, Rule};
 use super::style::{Format, attr};
 use crate::remote::Sources;
@@ -6,30 +7,49 @@ use html5ever::tokenizer::Tag;
 use owl_core::model::reading::ImageSource;
 use owl_core::model::reading::{Block, Body, Node, Run, Width};
 
+/// 正在解析且尚未闭合的布局层。
 #[derive(Default)]
 struct Frame {
+    /// 当前元素的匹配信息。
     element: Element,
+    /// 关联链接的稳定序号。
     anchor: Option<u8>,
+    /// 用于闭合匹配的标签名。
     name: String,
+    /// 继承后的文字与块样式。
     format: Format,
+    /// 所属的块结构。
     block: Option<Block>,
+    /// 已完成的子节点。
     children: Vec<Node>,
+    /// 列表项序号。
     number: usize,
+    /// 表格单元格的内容间距。
     cell_padding: Option<u8>,
 }
 
+/// 将解析事件转换为原生节点。
 #[derive(Default)]
 pub(super) struct Builder {
+    /// 已完成的顶层内容。
     root: Vec<Node>,
+    /// 正在处理的嵌套元素栈。
     stack: Vec<Frame>,
+    /// 当前文档可用的样式规则。
     rules: Vec<Rule>,
+    /// 排版参照宽度，单位为像素。
     pub(super) width: Option<u16>,
+    /// 待解析的样式文字。
     css: String,
+    /// 已处理的内容规模。
     count: usize,
+    /// 是否已超过解析边界。
     failed: bool,
+    /// 是否存在可供展示的内容。
     has_content: bool,
 }
 
+/// 根据标签选择布局结构。
 fn block(tag: &Tag) -> Option<Block> {
     Some(match tag.name.as_ref() {
         "body" | "article" | "main" | "div" | "section" | "header" | "footer" | "address"
@@ -52,9 +72,11 @@ fn block(tag: &Tag) -> Option<Block> {
 }
 
 impl Builder {
+    /// 判断当前分支是否应跳过。
     pub fn hidden(&self) -> bool {
         self.failed || self.stack.last().is_some_and(|f| f.format.hidden)
     }
+    /// 定位接收下一节点的子列表。
     fn children(&mut self) -> &mut Vec<Node> {
         self.stack
             .iter_mut()
@@ -62,6 +84,7 @@ impl Builder {
             .find(|f| f.block.is_some())
             .map_or(&mut self.root, |f| &mut f.children)
     }
+    /// 收起当前层并并入父节点。
     fn pop(&mut self) {
         let Some(f) = self.stack.pop() else { return };
         if f.name == "style" {
@@ -76,6 +99,7 @@ impl Builder {
                 .push(Node::Group(k, f.format.style, f.children));
         }
     }
+    /// 处理显式闭合标记。
     pub fn end(&mut self, name: &str) {
         if let Some(i) = self.stack.iter().rposition(|f| f.name == name) {
             while self.stack.len() > i {
@@ -83,6 +107,7 @@ impl Builder {
             }
         }
     }
+    /// 自动闭合不允许彼此嵌套的同级元素。
     fn close_peer(&mut self, peers: &[&str], parents: &[&str]) {
         if let Some(i) = self
             .stack
@@ -95,6 +120,7 @@ impl Builder {
             }
         }
     }
+    /// 取得当前继承的文本样式。
     fn format(&self, parent: &Format, tag: &Tag, element: &Element) -> Format {
         let parents: Vec<_> = self.stack.iter().map(|f| &f.element).collect();
         Format::child(
@@ -106,6 +132,7 @@ impl Builder {
                 .map(Rule::declarations),
         )
     }
+    /// 按标签及属性开始新的结构层。
     pub fn open(&mut self, tag: &Tag) -> bool {
         let name = tag.name.as_ref();
         if self.failed || self.count >= 2400 || self.stack.len() >= 24 {
@@ -217,12 +244,14 @@ impl Builder {
         hidden
     }
 
+    /// 关联已核验的链接槽位。
     pub fn set_anchor(&mut self, index: u8) {
         if let Some(frame) = self.stack.last_mut().filter(|f| f.name == "a") {
             frame.anchor = Some(index);
         }
     }
 
+    /// 合并相邻的可见文字。
     pub fn text(&mut self, s: &str, force: bool) {
         let top = self.stack.last();
         if top.is_some_and(|f| f.name == "style") && self.css.len() + s.len() <= 32768 {
@@ -287,6 +316,7 @@ impl Builder {
             }]))
         }
     }
+    /// 将图片占位写入阅读布局。
     pub fn picture(&mut self, source: ImageSource, mark: usize, tag: &Tag) {
         if self.hidden() {
             return;
@@ -308,16 +338,19 @@ impl Builder {
             alt,
         });
     }
+    /// 完成当前内容片段的整理。
     pub fn finish_part(&mut self) {
         while !self.stack.is_empty() {
             self.pop()
         }
         self.rules.clear();
     }
+    /// 恢复可复用的已解析内容。
     pub(super) fn cached(mut self) -> Option<Vec<Node>> {
         self.finish_part();
         (!self.failed && !self.root.is_empty()).then_some(self.root)
     }
+    /// 校验并收回最终正文节点。
     pub fn finish(mut self, src: &Sources, html: bool) -> Body {
         if !html {
             return Body::Plain;

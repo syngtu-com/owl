@@ -1,4 +1,5 @@
 //! 仅保留已核对、仍获持续授权的普通图片和排版位置。没有原始 URL、访问令牌或一次授权。
+//! @author Andersen
 use super::*;
 use model::reading::WebDocument;
 use std::{
@@ -6,20 +7,31 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// 内存图片缓存的总字节上限。
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// 自首次保存起计算的有效期限。
 const TTL: Duration = Duration::from_secs(30 * 60);
 
+/// 与同一原信绑定的缓存条目。
 struct Entry {
+    /// 邮箱与邮件编号的联合键。
     key: MailKey,
+    /// 原信消息头标识。
     mid: String,
+    /// 指向已核对文档的弱引用。
     document: Weak<WebDocument>,
+    /// 当前可以持续复用的图片。
     images: Vec<(Item, Pictures)>,
+    /// 版面与图片位置的映射。
     slots: Option<Vec<(usize, String, usize)>>,
+    /// 本条目占用的字节数。
     bytes: usize,
+    /// 首次入缓存的单调时间。
     created: Instant,
 }
 
 impl Entry {
+    /// 核对文档身份与缓存有效期。
     fn matches(&self, m: &Mail) -> bool {
         self.key.0 == m.owner
             && self.key.1 == m.id
@@ -30,17 +42,24 @@ impl Entry {
     }
 }
 
+/// 首项缓存已获持续授权的普通图片，第二项记录近期核对过的原信来源。
 #[derive(Default)]
 pub(in crate::ui) struct PictureCache(Vec<Entry>, Vec<Recent>);
 
+/// 近期已核对的原信来源。
 struct Recent {
+    /// 近期阅读的邮箱和邮件编号。
     key: MailKey,
+    /// 关联的原始消息标识。
     mid: String,
+    /// 可供本次预览复用的来源集合。
     source: Arc<Sources>,
+    /// 获取来源时的时刻。
     time: Instant,
 }
 
 impl PictureCache {
+    /// 根据同步结果调整可复用内容。
     pub(in crate::ui) fn synced(&mut self, mail: &Mail, source: Sources) {
         if mail.restricted()
             || mail.folder != Folder::Inbox
@@ -60,6 +79,7 @@ impl PictureCache {
             time: Instant::now(),
         });
     }
+    /// 查询仍在有效期内的来源。
     pub(super) fn recent(&mut self, m: &Mail) -> Option<Arc<Sources>> {
         self.1.retain(|r| r.time.elapsed() < TTL);
         self.1
@@ -77,6 +97,7 @@ impl PictureCache {
             .map(|r| r.source.clone())
     }
 
+    /// 记录符合持续授权条件的图片和位置。
     pub(super) fn remember(&mut self, m: &Mail, p: &Preview, decide: impl Fn(&Item) -> Decision) {
         let Some(doc) = &m.web else { return };
         if !p.reader
@@ -130,6 +151,7 @@ impl PictureCache {
         });
     }
 
+    /// 复用前再次检查原信和当前规则。
     pub(super) fn restore(&mut self, m: &Mail, allowed: &[Item], p: &mut Preview) {
         self.0
             .retain(|e| e.created.elapsed() < TTL && e.document.strong_count() > 0);
@@ -161,6 +183,7 @@ mod tests {
         Sources, TTL, WebDocument,
     };
 
+    /// 准备带来源的测试文档。
     fn example() -> (Mail, Preview, Item) {
         let m = Mail {
             owner: "test".into(),
@@ -180,6 +203,7 @@ mod tests {
         (m, p, item)
     }
 
+    /// 仅恢复当前仍获授权的已核验内容。
     #[test]
     fn only_restores_the_verified_document_under_current_authorization() {
         let (mut m, original, item) = example();
@@ -213,6 +237,7 @@ mod tests {
         assert!(cache.0.is_empty());
     }
 
+    /// 临时图片、未授权来源和追踪资源不得留存。
     #[test]
     fn never_keeps_temporary_unapproved_or_tracking_images() {
         let (m, mut p, item) = example();

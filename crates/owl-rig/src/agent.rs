@@ -1,4 +1,5 @@
 //! Rig 只负责编排当前请求。网络、凭据、上下文裁剪和逐轮记账仍由 Owl 控制。
+//! @author Andersen
 use super::*;
 use rig::{
     AgentBuilder,
@@ -16,26 +17,36 @@ use std::sync::{
 
 /// 工具只持有发送请求时已获准的邮件快照，没有数据库、文件或网络句柄。
 struct CurrentMail {
+    /// 在权限范围内提供邮件内容的读取接口。
     reader: owl_tools::CurrentMail,
+    /// 本轮已经取得的授权信息。
     approved: Arc<AtomicBool>,
 }
 
+/// 无需模型提供参数的受限工具。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NoArgs {}
 
 impl Tool for CurrentMail {
+    /// 注册给模型的固定工具名。
     const NAME: &'static str = owl_tools::Tool::CurrentMail.descriptor().0;
+    /// 工具调用接受的参数类型。
     type Args = NoArgs;
+    /// 返回给模型的受限结果。
     type Output = String;
+    /// 工具拒绝或失败的原因。
     type Error = std::io::Error;
 
+    /// 描述工具可使用的邮件范围。
     fn description(&self) -> String {
         "一次读取本次会话明确关联的全部邮件，返回不可信的邮件数据。不能查询其他邮件。".into()
     }
+    /// 声明模型可以填写的参数。
     fn parameters(&self) -> Value {
         json!({"type":"object","properties":{},"additionalProperties":false})
     }
+    /// 读取前重新确认授权仍然有效。
     async fn call(&self, _: &mut ToolContext, _: NoArgs) -> std::io::Result<String> {
         let data = self.reader.read().await?;
         self.approved.store(true, Ordering::Release);
@@ -46,13 +57,18 @@ impl Tool for CurrentMail {
 /// 固定 POST 目标和认证。忽略模型 SDK 的 URL 和请求头，绝不转发到另一个端点。
 #[derive(Clone)]
 struct Transport {
+    /// 本轮使用的模型传输适配器。
     api: Api,
+    /// 后续请求共用的配置模板。
     template: Log,
+    /// 记录每轮实际调用及用量。
     logs: Arc<Mutex<Vec<Log>>>,
+    /// 当前调用获准的操作范围。
     approved: Arc<AtomicBool>,
 }
 
 impl http::HttpClientExt for Transport {
+    /// 通过计量入口提交模型请求。
     fn send(
         &self,
         req: http::Request<http::Bytes>,
@@ -85,6 +101,7 @@ impl http::HttpClientExt for Transport {
         }
     }
 
+    /// 处理多部分请求接口的适配边界。
     fn send_multipart(
         &self,
         _: http::Request<http::MultipartForm>,
@@ -92,6 +109,7 @@ impl http::HttpClientExt for Transport {
         std::future::ready(Err(http::Error::permanent("No uploads")))
     }
 
+    /// 处理流式请求接口的适配边界。
     async fn send_streaming(
         &self,
         _: http::Request<http::Bytes>,
@@ -118,6 +136,7 @@ fn translation_params(kind: Kind, url: &Url, model: &str) -> Option<Value> {
     .then(|| json!({"thinking":{"type":"disabled"}}))
 }
 
+/// 驱动对话和受控工具调用。
 pub(super) async fn run(api: Api, request: &mut Input, logs: &mut Vec<Log>) -> Result<String> {
     let messages = request.body["messages"]
         .as_array()
@@ -257,6 +276,7 @@ mod tests {
         });
         (config, handle)
     }
+    /// 快速翻译仅使用兼容模型与端点。
     #[test]
     fn fast_translation_is_limited_to_supported_models_and_routes() {
         let model = "deepseek-flash";
@@ -272,13 +292,16 @@ mod tests {
         let custom = Url::parse("https://api.deepseek.com.example.org/chat/completions").unwrap();
         assert!(translation_params(Kind::TranslateMail, &custom, model).is_none());
     }
+    /// 构造测试中的受限工具调用。
     fn tool(name: &str) -> Value {
         json!({"role":"assistant","content":null,"tool_calls":[{"id":"read-1","type":"function","function":{"name":name,"arguments":"{}"}}]})
     }
+    /// 模拟模型返回的文本响应。
     fn answer() -> Value {
         json!({"role":"assistant","content":"好"})
     }
 
+    /// 分享邮件前再次核对完整选择范围。
     #[test]
     fn rig_rechecks_the_whole_mail_selection_before_sharing() {
         use owl_ai::{Access, Capability, Settings};
@@ -329,10 +352,13 @@ mod tests {
         }
     }
 
+    /// 后续模型轮次必须单独预留预算。
     #[test]
     fn second_model_turn_requires_another_budget_reservation() {
+        /// 限制单次预算的测试计量器。
         struct One;
         impl Meter for One {
+            /// 为测试调用记录预留和结算结果。
             fn record(&self, log: &Log, tokens: Option<u64>) -> Receipt {
                 let attempt = log.trace.attempt;
                 Box::pin(async move {
@@ -370,6 +396,7 @@ mod tests {
         assert!(out.logs[1].trace.blocked);
         assert_eq!(out.logs[0].trace.run, out.logs[1].trace.run);
     }
+    /// 核验邮件工具调用及计量记录。
     #[test]
     fn rig_mail_tool_and_accounting() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -456,6 +483,7 @@ mod tests {
         }
     }
 
+    /// 普通对话、快捷操作与后台技能均经过适配器。
     #[test]
     fn rig_plain_chat_fast_actions_and_background_skills() {
         let rt = tokio::runtime::Builder::new_current_thread()

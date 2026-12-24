@@ -1,11 +1,16 @@
 //! 自写正文共用的排版。只在生成预览、模板和发信节点时调用，不覆盖来信和原信引用。
+//! @author Andersen
 use super::{Align, Block, Font, Node, Style};
 use crate::model::reading::Family;
 
+/// 邮件正文默认墨色。
 const INK: u32 = 0x243550;
+/// 链接和强调文字的显示色。
 const BLUE: u32 = 0x3667b3;
+/// 正文参考栏宽，单位为像素。
 pub(in crate::ui) const COLUMN: f32 = 780.;
 
+/// 根据文字大小选择阅读行高。
 pub(in crate::ui) fn leading(size: u8) -> u8 {
     match size {
         0..=16 => (size as f32 * 1.73).round() as u8,
@@ -14,6 +19,7 @@ pub(in crate::ui) fn leading(size: u8) -> u8 {
     }
 }
 
+/// 按字号、位置和列表状态安排段间距。
 pub(in crate::ui) fn spacing(size: u8, first: bool, listed: bool) -> (u8, u8) {
     if listed {
         return (2, 2);
@@ -25,6 +31,7 @@ pub(in crate::ui) fn spacing(size: u8, first: bool, listed: bool) -> (u8, u8) {
     }
 }
 
+/// 为图片与表格选择独立留白。
 pub(in crate::ui) fn object_spacing(node: &Node) -> Option<(u8, u8)> {
     match node {
         Node::Group(Block::Table, _, _) => Some((4, 10)),
@@ -34,6 +41,7 @@ pub(in crate::ui) fn object_spacing(node: &Node) -> Option<(u8, u8)> {
     }
 }
 
+/// 推断内容使用的代表字号。
 fn text_size(nodes: &[Node]) -> u8 {
     nodes
         .iter()
@@ -45,6 +53,7 @@ fn text_size(nodes: &[Node]) -> u8 {
         .unwrap_or(15)
 }
 
+/// 统一表格的边界和单元格间距。
 fn table(rows: &mut [Node]) {
     for (i, row) in rows.iter_mut().enumerate() {
         let Node::Group(Block::Row, _, cells) = row else {
@@ -83,6 +92,7 @@ fn table(rows: &mut [Node]) {
     }
 }
 
+/// 按正文节点类型整理排版层级。
 pub(in crate::ui) fn arrange(nodes: &mut [Node]) {
     for (index, node) in nodes.iter_mut().enumerate() {
         let Node::Group(kind, style, children) = node else {
@@ -135,6 +145,7 @@ pub(in crate::ui) fn arrange(nodes: &mut [Node]) {
     }
 }
 
+/// 为待投递内容应用整体版式。
 pub(super) fn body(nodes: &mut [Node]) {
     arrange(nodes);
     // Markdown 的独立表格没有富文本编辑器的外层段落。

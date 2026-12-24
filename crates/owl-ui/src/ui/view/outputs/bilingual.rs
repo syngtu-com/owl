@@ -1,9 +1,12 @@
+//! 根据原文对齐信息组织双语阅读和纯文本回退。
+//! @author Andersen
 use super::*;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use model::reading::Body;
 use std::collections::HashMap;
 
 impl Owl {
+    /// 提供译文目标语选择。
     pub(super) fn language_selector(
         &self,
         lang: Language,
@@ -93,11 +96,13 @@ impl Owl {
             .child(selector)
     }
 
+    /// 校验译文与原文是否仍可对齐。
     fn aligned<'a>(&self, r: &'a Artifact) -> Option<Vec<(&str, &'a str)>> {
         let info = r.translation.as_ref()?;
         let source = self.outputs.source.as_deref()?;
         info.pairs(source, &r.body)
     }
+    /// 选择适合当前布局的双语阅读方式。
     pub(in crate::ui::view) fn reading_translation(
         &self,
     ) -> Option<(crate::ai::TranslatedLayout, bool)> {
@@ -136,9 +141,11 @@ impl Owl {
             .insert(item.id, mapped.clone());
         mapped.map(|layout| (layout, self.outputs.mode == Mode::Both))
     }
+    /// 对缺少排版信息的译文提供文字回退。
     pub(in crate::ui::view) fn text_translation_only(&self) -> bool {
         self.outputs.translation_only() && self.reading_translation().is_none()
     }
+    /// 在原信布局中呈现已核对的译文。
     pub(super) fn translated_body(&self, mut panel: Div, r: &Artifact, width: f32) -> Div {
         let Some(info) = &r.translation else {
             panel = panel.child(text("旧版译文与摘要 · 未记录目标语言", 12., SUB));
@@ -211,6 +218,7 @@ impl Owl {
         panel.child(para(&display, TEXT))
     }
 }
+/// 按来源顺序绘制段落对照。
 pub(super) fn paired_rows(
     mut panel: Div,
     pairs: &[(&str, &str)],
@@ -271,6 +279,7 @@ pub(super) fn paired_rows(
 
     panel
 }
+/// 生成双语阅读视觉回归样例。
 #[cfg(all(debug_assertions, feature = "visual-tests"))]
 pub fn visual_bilingual(width: f32) -> Div {
     let pairs = [

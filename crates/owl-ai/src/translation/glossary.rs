@@ -1,13 +1,20 @@
 //! Reviewed bilingual terms. Only fixed names with explicit aliases may be
 //! edited locally. Technical nouns are guidance only (inflection matters).
+//! @author Andersen
 use super::{Language, structure};
 
+/// 一组跨语言的规范用词。
 struct Term {
+    /// 推荐中文写法。
     zh: &'static str,
+    /// 推荐英文写法。
     en: &'static str,
+    /// 可识别的中文别称。
     zh_aliases: &'static [&'static str],
+    /// 可识别的英文别称。
     en_aliases: &'static [&'static str],
 }
+/// 生成目标语言的用词提示。
 const fn hint(zh: &'static str, en: &'static str) -> Term {
     Term {
         zh,
@@ -16,6 +23,7 @@ const fn hint(zh: &'static str, en: &'static str) -> Term {
         en_aliases: &[],
     }
 }
+/// 内置产品与业务词表。
 const TERMS: &[Term] = &[
     Term {
         zh_aliases: &["证书产品控制台"],
@@ -81,6 +89,7 @@ const TERMS: &[Term] = &[
     hint("账单周期", "billing cycle"),
 ];
 
+/// 按单词边界定位英文片段。
 fn english_spans<'a>(
     lower: &'a str,
     needle: &'a str,
@@ -118,6 +127,7 @@ impl Term {
     }
 }
 
+/// 为命中词条提供译法约束。
 pub(super) fn guidance(source: &str, target: Language, existing: &str) -> String {
     let lower = source.to_ascii_lowercase();
     let pairs = TERMS
@@ -139,6 +149,7 @@ pub(super) fn guidance(source: &str, target: Language, existing: &str) -> String
     text
 }
 
+/// 按规范写法统一译文术语。
 pub(super) fn normalize(source: &str, value: &str, target: &str) -> String {
     let Some(lang @ (Language::Chinese | Language::English)) = Language::parse(target) else {
         return value.into();
@@ -218,6 +229,7 @@ pub(super) fn normalize(source: &str, value: &str, target: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 保持动作方向和功能名大小写。
     #[test]
     fn preserve_action_direction_and_feature_case() {
         let input = "You can filter out important messages that need attention.";
@@ -235,6 +247,7 @@ mod tests {
             "Mail Assistant"
         );
     }
+    /// 专名替换不越过链接与标识符边界。
     #[test]
     fn fixed_names_respect_scope_links_and_identifiers() {
         for value in [

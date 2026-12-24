@@ -1,8 +1,10 @@
 //! 签名以发件账户为边界，模板不绑定收件人。插入前重新检查身份和图片限额。
+//! @author Andersen
 use super::*;
 use crate::store::stationery::Content;
 
 impl Owl {
+    /// 打开当前发件身份可用的素材库。
     pub(super) fn open_library(&mut self, sig: bool, w: &mut Window, cx: &mut Context<Owl>) {
         let Some(e) = &mut self.editor else {
             return;
@@ -36,6 +38,7 @@ impl Owl {
         }).detach();
         cx.notify();
     }
+    /// 编辑保存到本机的签名或模板。
     fn edit_library(&mut self, remove: Option<i64>, w: &mut Window, cx: &mut Context<Owl>) {
         let Some(e) = &self.editor else {
             return;
@@ -95,6 +98,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 读取用户所选条目并准备插入。
     fn insert_saved(&mut self, id: i64, sig: bool, w: &mut Window, cx: &mut Context<Owl>) {
         let Some(e) = &self.editor else {
             return;
@@ -126,6 +130,7 @@ impl Owl {
         })
         .detach();
     }
+    /// 将已加载的模板内容应用到当前草稿。
     fn apply_saved(&mut self, content: Content, sig: bool, w: &mut Window, cx: &mut Context<Owl>) {
         let Some(e) = &mut self.editor else {
             return;
@@ -159,6 +164,7 @@ impl Owl {
         cx.notify();
     }
 
+    /// 展示可保存、使用和移除的素材。
     pub(super) fn library_panel(
         &self,
         e: &Editor,

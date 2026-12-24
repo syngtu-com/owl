@@ -1,47 +1,87 @@
 //! 总量按两库及各自 SQLite 辅助文件实际字节数统计。分类只认领一次有效内容，差额为结构、索引、配置及运行文件。
+//! @author Andersen
 use super::*;
 use crate::{diagnostics::Journal, meter};
 use migration::LOG_FILES;
 
+/// 存储设置页的一致性统计快照。
 pub struct Usage {
+    /// 各邮箱的独立使用量。
     pub mailboxes: Vec<MailboxUsage>,
+    /// 邮件数据的实际存放目录。
     pub home: PathBuf,
+    /// 初次定位配置的根目录。
     pub root: PathBuf,
+    /// 当前运行日志所在目录。
     pub log_home: PathBuf,
+    /// 文件实际占用字节数。
     pub disk: u64,
+    /// 本机邮件总数。
     pub messages: u64,
+    /// 邮件记录字节数。
     pub message_bytes: u64,
+    /// 图片缓存字节数。
     pub image_bytes: u64,
+    /// 图片缓存数量。
     pub images: u64,
+    /// 可删除的服务器缓存数。
     pub cached: u64,
+    /// 邮件关联的附件数。
     pub attachments: u64,
+    /// 附件内容总字节数。
     pub attachment_bytes: u64,
+    /// 数据库空闲页的字节数。
     pub unused_bytes: u64,
+    /// 无引用附件占用的字节数。
     pub orphan_bytes: u64,
+    /// 可回收的无引用附件数。
     pub orphans: u64,
+    /// 会话记录占用的字节数。
     pub chat_bytes: u64,
+    /// 存储的会话数量。
     pub chats: u64,
+    /// 邮件分析结果数量。
     pub analyses: u64,
+    /// 邮件分析占用字节数。
     pub analysis_bytes: u64,
+    /// 已保存的报告份数。
     pub reports: u64,
+    /// 报告占用字节数。
     pub report_bytes: u64,
+    /// 快照对应的最新结果序号。
     pub result_seq: i64,
+    /// 调用记录占用字节数。
     pub call_bytes: u64,
+    /// 模型调用明细数量。
     pub calls: u64,
+    /// 后台任务记录字节数。
     pub task_bytes: u64,
+    /// 已结束的任务数量。
     pub finished: u64,
+    /// 内容访问记录字节数。
     pub content_bytes: u64,
+    /// 内容访问事件数。
     pub events: u64,
+    /// 当前快照可清理的事件上界。
     pub event_id: i64,
+    /// 其他业务记录占用的字节数。
     pub work_bytes: u64,
+    /// 运行日志占用字节数。
     pub runtime_bytes: u64,
+    /// 日志事件总数。
     pub runtime_count: u64,
+    /// 统计时最后一条日志的序号。
     pub runtime_id: i64,
+    /// 是否使用临时日志存储。
     pub temporary: bool,
+    /// 系统记录占用字节数。
     pub system_bytes: u64,
+    /// 当前生效的维护规则。
     pub policy: Policy,
+    /// 最近维护时间戳。
     pub last_run: i64,
 }
+/// 统计文件占用的字节数。
 fn bytes(dir: &Path, names: [&str; 4]) -> Result<u64> {
     let mut total = 0;
     for (i, name) in names.iter().enumerate() {
@@ -54,9 +94,11 @@ fn bytes(dir: &Path, names: [&str; 4]) -> Result<u64> {
     }
     Ok(total)
 }
+/// 读取单值统计结果。
 fn number(row: &rusqlite::Row, index: usize) -> rusqlite::Result<u64> {
     row.get::<_, i64>(index).map(|n| n as u64)
 }
+/// 按相同存储位置汇集数据库和磁盘用量。
 pub(super) fn measure(db: &Connection, loc: &Location, journal: &mut Journal) -> Result<Usage> {
     let mailboxes = mailbox_usage(db)?;
     let messages = mailboxes.iter().map(|m| m.messages).sum();

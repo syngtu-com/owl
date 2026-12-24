@@ -1,17 +1,24 @@
 //! 仅重建白名单标签和排版声明。地址、事件、任意属性和活动内容均不进入阅读缓存。
+//! @author Andersen
 use super::{Sources, Tag, style::attr};
 use crate::compose::escape;
 use owl_core::model::reading::{ImageSource, WebDocument, visible_urls};
 use std::fmt::Write;
 
+/// 生成只含安全标记与资源占位的文档。
 #[derive(Default)]
 pub(super) struct Builder {
+    /// 正在组装的缓存文档。
     doc: WebDocument,
+    /// 已收集的布局样式。
     css: Option<String>,
+    /// 是否需放弃当前重建结果。
     invalid: bool,
+    /// 当前链接位置。
     anchor: bool,
 }
 
+/// 过滤不支持的标签。
 fn safe_tag(name: &str) -> bool {
     matches!(
         name,
@@ -182,6 +189,7 @@ fn declarations(raw: &str) -> String {
     out
 }
 
+/// 仅保留允许的样式规则。
 fn stylesheet(raw: &str, media: bool) -> String {
     let mut out = String::new();
     super::css::blocks(raw, |selector, body| {
@@ -212,10 +220,12 @@ fn stylesheet(raw: &str, media: bool) -> String {
 }
 
 impl Builder {
+    /// 判断文档是否达到容量上限。
     fn full(&mut self) -> bool {
         self.invalid |= self.doc.markup.len() > 768 * 1024 || self.doc.images.len() > 128;
         self.invalid
     }
+    /// 筛选可安全保留的标签属性。
     fn attributes(&mut self, tag: &Tag) {
         let out = &mut self.doc.markup;
         for a in tag.attrs.iter().take(48) {
@@ -253,6 +263,7 @@ impl Builder {
             }
         }
     }
+    /// 写入允许的起始标签。
     pub fn open(&mut self, tag: &Tag, hidden: bool) {
         if self.full() {
             return;
@@ -271,6 +282,7 @@ impl Builder {
         self.attributes(tag);
         self.doc.markup.push('>');
     }
+    /// 收尾当前结构。
     pub fn end(&mut self, name: &str, hidden: bool) {
         if self.full() {
             return;
@@ -289,6 +301,7 @@ impl Builder {
             let _ = write!(self.doc.markup, "</{tagname}>");
         }
     }
+    /// 转义并记录可见文字。
     pub fn text(&mut self, text: &str, hidden: bool) {
         if self.full() {
             return;
@@ -312,6 +325,7 @@ impl Builder {
         }
         self.doc.markup.push_str(&escape(&text[start..]));
     }
+    /// 用槽位代替外部图片地址。
     pub fn image(&mut self, tag: &Tag, source: ImageSource, index: usize) {
         if self.full() || tag.name.as_ref() != "img" {
             return;
@@ -324,6 +338,7 @@ impl Builder {
         }
         self.doc.markup.push('>');
     }
+    /// 校验后返回可复用的静态文档。
     pub fn finish(mut self, src: &Sources) -> Option<WebDocument> {
         if self.full() || self.doc.markup.is_empty() {
             return None;

@@ -1,8 +1,10 @@
 //! 检测结果、复核记录随邮件缓存清理。名单独立存储，不包含邮件内容。
+//! @author Andersen
 use super::*;
 use owl_core::safety::{Findings, RiskReview, SenderRules};
 
 impl Store {
+    /// 读取本机发件人规则。
     pub fn sender_rules(&self) -> oneshot::Receiver<Result<SenderRules>> {
         self.run(|db| {
             let value: Option<String> = db
@@ -19,6 +21,7 @@ impl Store {
         })
     }
 
+    /// 保存单封邮件的安全检查状态。
     pub fn record_security(
         &self,
         mail: &Mail,
@@ -66,6 +69,7 @@ impl Store {
         })
     }
 
+    /// 提交指定邮件的人工复核操作。
     pub fn review_security(
         &self,
         mail: &Mail,
@@ -108,8 +112,10 @@ impl Store {
     }
 }
 
+/// 批量复核后可用于更新界面的结果集。
 type ReviewResults = std::collections::HashMap<(String, String), Findings>;
 
+/// 在当前事务内应用复核决定。
 fn apply_review(
     tx: &rusqlite::Transaction<'_>,
     owner: &str,
@@ -126,6 +132,7 @@ fn apply_review(
     Ok(result)
 }
 
+/// 重新读取目标邮件的最新安全状态。
 fn current(
     db: &Connection,
     owner: &str,
@@ -137,6 +144,7 @@ fn current(
         .map(|s| s.map(|s| serde_json::from_str(&s)).transpose())
         .transpose()?)
 }
+/// 将复核后的状态写回原有记录。
 fn persist(db: &Connection, owner: &str, id: &str, f: &Findings) -> Result<()> {
     db.execute("UPDATE messages SET payload=json_set(payload,'$.security',json(?3)) WHERE account=?1 AND id=?2",params![owner,id,serde_json::to_string(f)?])?;
     Ok(())
@@ -147,6 +155,7 @@ mod tests {
     use super::*;
     use owl_core::safety::{Risk, Stage};
 
+    /// 仅确认当前邮件且重启后仍保持已阅。
     #[test]
     fn acknowledgement_is_local_to_one_mail_and_survives_restart() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -223,6 +232,7 @@ mod tests {
         Ok(())
     }
 
+    /// 跨邮箱和分页的批量复核必须原子提交。
     #[test]
     fn batch_review_is_atomic_across_accounts_and_pages() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -295,6 +305,7 @@ mod tests {
         Ok(())
     }
 
+    /// 旧风险需要复核且恢复限制后重新提醒。
     #[test]
     fn legacy_risks_need_review_and_reinstatement_prompts_again() -> Result<()> {
         let mut f: Findings =

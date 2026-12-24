@@ -1,3 +1,5 @@
+//! 展示本机使用量、保留策略和存储路径。
+//! @author Andersen
 use super::*;
 use crate::{
     store::storage::{Category, Cleanup, Policy, Usage},
@@ -8,6 +10,7 @@ use gpui_kit::component::{
     menu::{DropdownMenu, PopupMenuItem},
     switch::Switch,
 };
+/// 切换本机维护选项。
 fn policy_toggle(
     id: &'static str,
     label: &'static str,
@@ -20,6 +23,7 @@ fn policy_toggle(
         .accessibility_label(label)
         .on_change(cx.listener(move |this, _, w, cx| this.act(A::Storage(S::Edit(next)), w, cx)))
 }
+/// 为保留策略提供受支持的选值。
 fn policy_menu(
     id: &'static str,
     title: &'static str,
@@ -70,6 +74,7 @@ fn policy_menu(
         )
 }
 
+/// 将字节数量换算为可读容量。
 fn size_label(n: u64) -> String {
     let mut value = n as f64;
     for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
@@ -84,14 +89,17 @@ fn size_label(n: u64) -> String {
     }
     unreachable!()
 }
+/// 展示一类存储统计与操作。
 fn card() -> Div {
     surface().p_4().gap_3()
 }
+/// 格式化存储项目的说明文字。
 fn label(value: &'static str) -> Div {
     text(value, 14., TEXT).font_weight(FontWeight::MEDIUM)
 }
 
 impl Owl {
+    /// 组织占用概览、账号和迁移入口。
     pub(super) fn storage_page(&self, pending: Option<&Pending>, cx: &Context<Self>) -> Div {
         let mut page = v_flex().gap_4();
         let Some(u) = &self.usage else {
@@ -337,6 +345,7 @@ impl Owl {
         }
         page.child(self.mailbox_storage(u, cx)).child(tools)
     }
+    /// 按内容类别显示实际占用。
     fn breakdown(&self, u: &Usage, cx: &Context<Self>) -> Div {
         let rows = [
             (
@@ -521,6 +530,7 @@ impl Owl {
             .child(text("按邮件库与日志库文件总大小统计。清理后的空闲页可复用，整理后才可能缩小文件。同一邮箱内相同的图片只计一次。",12.,DIM))
     }
 
+    /// 编辑自动维护的范围和保留期限。
     fn automatic_storage(&self, u: &Usage, cx: &Context<Self>) -> Div {
         let p = self.maintenance;
         let dirty = p != u.policy;
@@ -636,6 +646,7 @@ impl Owl {
                 .child(spacer()).child(text(if dirty{"尚未保存".into()}else if u.last_run>0{format!("上次执行 · {}",date(u.last_run,true))}else if p.enabled{"等待首次执行".into()}else{"已关闭".into()},12.,DIM)));
         form
     }
+    /// 展示各邮箱独立的占用及清理操作。
     fn mailbox_storage(&self, u: &Usage, cx: &Context<Self>) -> Div {
         let mut section = card().child(
             h_flex()

@@ -1,4 +1,5 @@
 //! 按邮箱、原信身份、清洗文档与当前规则绑定。存储线程永远不接触远程地址。
+//! @author Andersen
 use super::*;
 use owl_core::{
     model::{Folder, reading::WebDocument},
@@ -8,16 +9,24 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use storage::Policy;
 
+/// 原信图片槽位与已解码内容的对应表。
 pub type Pixels = Vec<(usize, Vec<u8>)>;
+/// 可选的静态资源复用标识。
 pub type Asset = Option<[u8; 32]>;
+/// 缓存图片所绑定的原信身份。
 #[derive(Clone)]
 pub struct Document {
+    /// 原信所属邮箱。
     owner: String,
+    /// 本地邮件编号。
     id: String,
+    /// 邮件头中的原始标识。
     mid: String,
+    /// 原信的静态文档关联信息。
     web: Arc<WebDocument>,
 }
 impl Document {
+    /// 从目标邮件建立缓存上下文。
     pub fn new(m: &Mail) -> Option<Self> {
         if m.restricted()
             || matches!(m.folder, Folder::Drafts | Folder::Spam)
@@ -32,6 +41,7 @@ impl Document {
             web: m.web.clone()?,
         })
     }
+    /// 确认缓存仍指向相同原信。
     fn verify(
         &self,
         db: &Connection,
@@ -78,6 +88,7 @@ fn scope(
     ))
 }
 
+/// 根据时效与容量限制回收图片。
 pub(crate) fn trim(db: &Connection, p: Policy) -> Result<()> {
     if p.image_mib == 0 {
         db.execute("DELETE FROM image_slots", [])?;
@@ -105,6 +116,7 @@ pub(crate) fn trim(db: &Connection, p: Policy) -> Result<()> {
     }
     Ok(())
 }
+/// 检查当前内容规则是否仍允许复用。
 fn allowed(m: &Mail, rules: &[owl_core::safety::content::Rule], item: &Item) -> bool {
     item.kind == Kind::Image
         && !item.host.is_empty()
@@ -113,18 +125,21 @@ fn allowed(m: &Mail, rules: &[owl_core::safety::content::Rule], item: &Item) -> 
 }
 
 impl Store {
+    /// 删除已选择范围的图片缓存。
     pub fn clear_pictures(&self, owner: String) -> oneshot::Receiver<Result<String>> {
         self.run(move |db| {
             db.execute("DELETE FROM image_slots WHERE account=?", [owner])?;
             Ok("已清除该邮箱的图片缓存，空闲页可通过整理回收".into())
         })
     }
+    /// 仅恢复身份、权限和时效均符合要求的图片。
     pub fn cached_pictures(
         &self,
         doc: Document,
         items: Vec<(Item, Vec<Asset>)>,
     ) -> oneshot::Receiver<Result<Vec<(Item, Pixels)>>> {
         self.run(move |db| {
+            /// 查询图片位置和相应内容记录。
             const FIND: &str="SELECT s.total,b.data,b.digest,s.created,
                     (s.mail=?4 AND s.document=?5 AND s.slot=?6) AS exact
                 FROM image_slots s JOIN image_blobs b ON b.account=s.account AND b.digest=s.digest
@@ -168,6 +183,7 @@ impl Store {
             Ok(out)
         })
     }
+    /// 保存已验证的图片与原信位置。
     pub fn put_pictures(
         &self,
         doc: Document,
@@ -229,6 +245,7 @@ mod tests {
     use super::*;
     use owl_core::safety::content::Rule;
 
+    /// 构造带图片的测试邮件。
     fn mail(email: &str) -> (Account, Mail) {
         let a = Account {
             email: email.into(),
@@ -244,11 +261,13 @@ mod tests {
         };
         (a, m)
     }
+    /// 创建可核对的测试图像数据。
     fn pixels() -> Pixels {
         let mut b = b"\x89PNG\r\n\x1a\n".to_vec();
         b.resize(64, 1);
         vec![(0, b)]
     }
+    /// 升级和读取时重新检查授权与过期时间。
     #[test]
     fn upgrades_and_rechecks_rule_identity_and_expiry() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -308,6 +327,7 @@ mod tests {
         );
         Ok(())
     }
+    /// 图片仅在账号内去重且可独立清理。
     #[test]
     fn deduplicates_within_each_account_and_clears_independently() -> Result<()> {
         let dir = tempfile::tempdir()?;

@@ -1,4 +1,5 @@
 //! 按用户所选域名临时读取图片。原始地址不参与序列化、日志和模型调用。
+//! @author Andersen
 use super::{Account, MAX_BYTES, MailAuth, connect_imap, html, login};
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, Limits};
@@ -13,22 +14,34 @@ use tokio::time::timeout;
 
 mod layout;
 
+/// 单次允许加载的图片数量上限。
 const MAX_IMAGES: usize = 12;
+/// 每张图片允许读取的最大字节数。
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
+/// 调试时按完整地址查找本地图片。
 #[cfg(debug_assertions)]
 pub type LocalImage = fn(&str) -> Option<&'static [u8]>;
 
+/// 单封邮件的受控图片与链接索引。
 #[derive(Default)]
 pub struct Sources {
+    /// 离线模式专用的本机解析入口。
     #[cfg(debug_assertions)]
     local: Option<LocalImage>,
+    /// 原文可见文字与资源的对应关系。
     layout: layout::Layout,
+    /// 经限制的网页文档。
     pub web: Option<std::sync::Arc<owl_core::model::reading::WebDocument>>,
+    /// 原生静态阅读结构。
     pub reading: owl_core::model::reading::Body,
+    /// 按类别与来源登记的目标地址。
     urls: BTreeMap<(Kind, String), Vec<Url>>,
+    /// 已提取的原信链接。
     pub links: Vec<Link>,
+    /// 已发现的资源总数。
     total: usize,
+    /// 因限制未保留的资源数量。
     pub omitted: bool,
 }
 
@@ -48,6 +61,7 @@ impl Sources {
         Ok(sources)
     }
 
+    /// 判断是否必须使用离线资源。
     pub fn is_local(&self) -> bool {
         #[cfg(debug_assertions)]
         {
@@ -59,9 +73,11 @@ impl Sources {
         }
     }
 
+    /// 返回可定位的图像标记数量。
     pub(super) fn mark_count(&self) -> usize {
         self.layout.marks.len()
     }
+    /// 根据原文位置找回图片来源与序号。
     pub(super) fn picture(&self, mark: usize) -> Option<(&str, usize)> {
         let (url, _) = self.layout.marks.get(mark)?;
         let host = url.domain()?;
@@ -72,6 +88,7 @@ impl Sources {
             .position(|u| u == url)?;
         Some((host, index))
     }
+    /// 登记允许识别的资源地址。
     pub(super) fn add(&mut self, kind: Kind, raw: &str) {
         if raw.len() > 4096 {
             self.omitted = true;
@@ -146,6 +163,7 @@ impl Sources {
         }
     }
 
+    /// 按指定类别列出主机和出现次数。
     pub fn domains(&self, kind: Kind) -> impl Iterator<Item = (&str, usize)> {
         self.urls
             .iter()
@@ -203,6 +221,7 @@ impl Sources {
             .await?;
         }
         let client = timeout(Duration::from_secs(5), client_for(domain)).await??;
+        /// 限制进程内并发下载的数量。
         static GLOBAL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
         let mut pictures = Vec::new();
         let limit = tokio::time::Instant::now() + Duration::from_secs(25);
@@ -249,6 +268,7 @@ impl Sources {
     }
 }
 
+/// 核对原信后重建访问来源。
 pub fn read_sources(
     account: &Account,
     auth: &MailAuth,
@@ -258,6 +278,7 @@ pub fn read_sources(
     read(connect_imap(account)?, account, auth, location, message_id)
 }
 
+/// 从原始邮件提取可访问的资源。
 pub(super) fn read(
     stream: impl std::io::Read + std::io::Write,
     account: &Account,
@@ -300,6 +321,7 @@ pub(super) fn read(
     Ok(sources)
 }
 
+/// 排除不允许直接访问的地址范围。
 fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
@@ -324,6 +346,7 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// 为指定来源建立受约束的请求客户端。
 async fn client_for(domain: &str) -> Result<Client> {
     let addresses = tokio::net::lookup_host((domain, 443))
         .await?
@@ -342,6 +365,7 @@ async fn client_for(domain: &str) -> Result<Client> {
         .build()?)
 }
 
+/// 在大小和传输限制内获取图片。
 async fn download(client: &Client, url: &Url) -> Result<Vec<u8>> {
     let mut response = client.get(url.clone()).send().await?;
     ensure!(
@@ -390,6 +414,7 @@ pub fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 离线原信不匹配时不得回退联网。
     #[cfg(debug_assertions)]
     #[test]
     fn offline_sources_require_matching_original_and_never_fall_back() {
@@ -404,6 +429,7 @@ mod tests {
         assert_eq!(result.unwrap_err().to_string(), "没有对应的离线图片");
     }
 
+    /// 带查询参数或动态路径的资源不参与静态复用。
     #[test]
     fn static_resources_exclude_queries_and_dynamic_paths() {
         let mut src = Sources::default();
@@ -415,6 +441,7 @@ mod tests {
             [Some(_), None, None]
         ));
     }
+    /// 仅允许显式的安全公开地址。
     #[test]
     fn only_explicit_public_https_sources_are_eligible() {
         let mut sources = Sources::default();
@@ -460,6 +487,7 @@ mod tests {
         assert!(sources.omitted);
     }
 
+    /// 展示前必须完成图片解码校验。
     #[test]
     fn images_are_decoded_before_display() {
         assert!(normalize(b"<svg></svg>").is_err());

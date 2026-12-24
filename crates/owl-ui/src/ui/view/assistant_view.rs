@@ -1,3 +1,5 @@
+//! 组织模型配置、用量统计与助手对话界面。
+//! @author Andersen
 use super::*;
 pub(super) mod answer;
 use crate::{
@@ -7,13 +9,16 @@ use crate::{
 };
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 
+/// 构造助手面板的统一容器。
 fn panel() -> Div {
     surface().p_4().gap_3()
 }
+/// 提供分组标题和补充说明。
 fn subtitle(label: impl Into<SharedString>) -> Div {
     text(label, 14., TEXT).font_weight(FontWeight::MEDIUM)
 }
 
+/// 按模型服务商选择图标。
 fn provider_icon(provider: &str, size: f32) -> Icon {
     let svg: &[u8] = match provider {
         "OpenAI" => include_bytes!("../../../../../assets/providers/openai.svg"),
@@ -25,6 +30,7 @@ fn provider_icon(provider: &str, size: f32) -> Icon {
     Icon::default().data(svg).size(px(size))
 }
 
+/// 显示单个连接的计量摘要。
 fn usage_row(name: &str, provider: &str, active: bool, totals: &Totals) -> Div {
     h_flex()
         .gap_3()
@@ -75,6 +81,7 @@ fn usage_row(name: &str, provider: &str, active: bool, totals: &Totals) -> Div {
 }
 
 impl Owl {
+    /// 列出已配置的模型连接。
     fn key_list(&self, f: &Form, cx: &Context<Self>) -> Div {
         let keys = &self.ai.settings.keys;
         let locked = self.busy || self.ai.testing;
@@ -242,7 +249,9 @@ impl Owl {
             DIM,
         ))
     }
+    /// 展示模型检索与选择列表。
     fn models_panel(&self, edit: &KeyForm, cx: &Context<Self>) -> Div {
+        /// 每页展示的模型数量。
         const SIZE: usize = 5;
         let query = edit.model_filter.read(cx).value().trim().to_lowercase();
         let items: Vec<_> = edit
@@ -316,6 +325,7 @@ impl Owl {
             DIM,
         ))
     }
+    /// 编辑服务地址、模型与认证参数。
     fn key_editor(&self, edit: &KeyForm, cx: &Context<Self>) -> Div {
         let c = &edit.config;
         let exists = self.ai.settings.keys.iter().any(|p| p.id == c.id);
@@ -478,6 +488,7 @@ impl Owl {
                     ),
             )
     }
+    /// 按连接展示调用及令牌统计。
     fn usage_panel(&self) -> Div {
         let settings = &self.ai.settings;
         let stats = &self.ai.stats;
@@ -542,6 +553,7 @@ impl Owl {
         page
     }
 
+    /// 组装助手设置及各个子页面。
     pub(super) fn ai_settings(&self, f: &Form, cx: &Context<Self>) -> Div {
         let active = self.ai.settings.current();
         let mut tabs = section_tabs();
@@ -786,6 +798,7 @@ impl Owl {
         }
         page
     }
+    /// 提供按授权可用的快捷入口。
     fn toolbox(&self, cx: &Context<Self>) -> impl IntoElement {
         let mut body = v_flex()
             .id("toolbox")
@@ -928,6 +941,7 @@ impl Owl {
         }
         body.child(history).child(self.approval_link(false, cx))
     }
+    /// 组合对话内容、邮件上下文和输入区。
     pub(super) fn chat_panel(&self, chat: &Chat, bottom: bool, cx: &Context<Self>) -> Div {
         let settings = &self.ai.settings;
         let active = settings.current();

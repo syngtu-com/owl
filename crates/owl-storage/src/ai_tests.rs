@@ -1,8 +1,11 @@
+//! 检查重启、清理与授权变更后的计量和任务状态。
+//! @author Andersen
 use super::Store;
 use anyhow::{Result, anyhow};
 use owl_ai::*;
 use owl_core::model::{Account, Folder, Mail, Profiles};
 use std::path::Path;
+/// 同一服务商下的密钥共享授权但各自统计用量。
 #[test]
 fn same_provider_keys_share_permissions_but_keep_separate_usage() -> Result<()> {
     let (db, _, _) = Store::open(Path::new(":memory:"))?;
@@ -77,6 +80,7 @@ fn same_provider_keys_share_permissions_but_keep_separate_usage() -> Result<()> 
     Ok(())
 }
 
+/// 垃圾判定只影响目标邮件且不能撤销用户还原或归档。
 #[test]
 fn spam_updates_one_mail_and_never_undoes_restore_or_archive() -> Result<()> {
     let (db, _, _) = Store::open(Path::new(":memory:"))?;
@@ -143,6 +147,7 @@ fn spam_updates_one_mail_and_never_undoes_restore_or_archive() -> Result<()> {
     Ok(())
 }
 
+/// 清理与重启后仍须计入预算预留。
 #[test]
 fn meter_reservations_survive_cleanup_and_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -196,6 +201,7 @@ fn meter_reservations_survive_cleanup_and_restart() -> Result<()> {
     );
     Ok(())
 }
+/// 隐去策略内容并按邮箱判断策略是否失效。
 #[test]
 fn policy_revision_is_redacted_and_invalidated_per_owner() {
     let mut s = Settings {
@@ -232,6 +238,7 @@ fn policy_revision_is_redacted_and_invalidated_per_owner() {
     assert!(!t.valid(&s));
 }
 
+/// 后续模型交互仍需核对审批后的存储范围。
 #[test]
 fn second_exchange_rechecks_the_saved_scope_after_approval() -> Result<()> {
     let (db, _, mails) = crate::fixture_store(Path::new(":memory:"))?;
@@ -271,6 +278,7 @@ fn second_exchange_rechecks_the_saved_scope_after_approval() -> Result<()> {
     );
     Ok(())
 }
+/// 保留策略只清理已经到期的记录。
 #[test]
 fn retention_removes_only_old_entries() -> Result<()> {
     let (db, _, _) = Store::open(Path::new(":memory:"))?;

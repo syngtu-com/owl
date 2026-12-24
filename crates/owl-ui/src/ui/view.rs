@@ -1,4 +1,5 @@
 //! 三栏邮箱与独立的写信、账号表单。窄窗口将文件夹收为图标栏。
+//! @author Andersen
 mod assistant_view;
 mod assistant_window;
 mod automation;
@@ -34,28 +35,38 @@ use chrono::{DateTime, Days};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::menu::ContextMenuExt;
 
+/// 根据共用标签区计算邮件行高。
 fn message_row_height(unified: bool, tagged: bool) -> Pixels {
     // 两侧内边距 + 下边框 + 发件人 + 主题 + 摘要 + 间隔，可选一行标签。
     let base = 2. * 9. + 1. + 18. + 18. + 16. + 2. * 2.;
     px(base + if unified || tagged { 16. + 2. } else { 0. })
 }
 
+/// 按统一样式生成界面图标。
 fn icon(g: G, size: f32) -> Icon {
     Icon::new(g).size(px(size))
 }
+/// 构造指定字号与颜色的文本元素。
 fn text(value: impl Into<SharedString>, size: f32, color: u32) -> Div {
     div()
         .text_size(px(size))
         .text_color(rgb(color))
         .child(value.into())
 }
+/// 工具按钮占用的像素高度。
 const ACTION_HEIGHT: f32 = 30.;
+/// 标题区域预留的像素高度。
 const TITLE_HEIGHT: f32 = 42.;
+/// 工具栏占用的像素高度。
 const BAR_HEIGHT: f32 = 46.;
+/// 提示条占用的像素高度。
 const ALERT_HEIGHT: f32 = 46.;
+/// 表单标签的统一宽度。
 const FORM_LABEL: f32 = 95.;
+/// 表单各列的默认间距。
 const FORM_GAP: f32 = 12.;
 
+/// 对齐表单标题和输入组件。
 fn form_row(label: &'static str, label_width: f32, value: impl IntoElement) -> Div {
     h_flex()
         .gap(px(FORM_GAP))
@@ -64,6 +75,7 @@ fn form_row(label: &'static str, label_width: f32, value: impl IntoElement) -> D
         .child(text(label, 13., SUB).w(px(label_width)).flex_shrink_0())
         .child(div().flex_1().min_w_0().child(value))
 }
+/// 统一交互控件的可点击区域。
 fn control(field: &Field) -> Input {
     // Input::h 只作用于多行编辑器，单行输入框要设置外框样式。
     Styled::h(Input::new(field), px(ACTION_HEIGHT))
@@ -71,6 +83,7 @@ fn control(field: &Field) -> Input {
         .bg(rgb(FIELD))
 }
 
+/// 应用面板背景与边界样式。
 fn surface() -> Div {
     v_flex()
         .rounded(px(8.))
@@ -79,6 +92,7 @@ fn surface() -> Div {
         .border_color(rgb(EDGE))
 }
 
+/// 展示操作提示和补充说明。
 fn hint_box(message: impl Into<SharedString>) -> Div {
     h_flex()
         .items_start()
@@ -104,16 +118,21 @@ fn action_cell(button: Button, width: f32) -> Button {
         .px_1()
 }
 
+/// 按折叠状态确定侧栏所占宽度。
 fn sidebar_width(compact: bool) -> f32 {
     if compact { 55. } else { 188. }
 }
 
+/// 邮件工作区的栏宽分配。
 struct MailPanes {
+    /// 邮件列表可用宽度。
     list: f32,
+    /// 阅读正文可用宽度。
     reader: f32,
 }
 
 impl MailPanes {
+    /// 按窗口可用空间约束列表与阅读区。
     fn fit(work_width: f32, compact: bool, preferred: Option<f32>) -> Self {
         let available = work_width - sidebar_width(compact);
         let auto = (work_width * 0.25).clamp(264., 360.);
@@ -128,6 +147,7 @@ impl MailPanes {
     }
 }
 
+/// 生成同一页面的分区导航。
 fn section_tabs() -> Div {
     h_flex()
         .gap_1()
@@ -136,12 +156,15 @@ fn section_tabs() -> Div {
         .border_color(rgb(EDGE))
         .pb_2()
 }
+/// 占用剩余空间以分隔两侧操作。
 fn spacer() -> Div {
     div().flex_1().min_w_0()
 }
+/// 应用页面标题层级样式。
 fn heading(label: &str) -> Div {
     text(label.to_string(), 16., TEXT).font_weight(FontWeight::SEMIBOLD)
 }
+/// 构造带统一高度的工具栏。
 fn bar() -> Div {
     h_flex()
         .h(px(BAR_HEIGHT))
@@ -152,9 +175,11 @@ fn bar() -> Div {
         .border_b_1()
         .border_color(rgb(EDGE))
 }
+/// 绘制内容分隔线。
 fn line() -> Div {
     div().h(px(1.)).bg(rgb(EDGE)).flex_shrink_0()
 }
+/// 按邮件时间生成列表日期。
 fn date(time: i64, full: bool) -> String {
     let Some(date) = DateTime::from_timestamp(time, 0).map(|t| t.with_timezone(&Local)) else {
         return String::new();
@@ -171,6 +196,7 @@ fn date(time: i64, full: bool) -> String {
         date.format("%m/%d").to_string()
     }
 }
+/// 展示邮箱服务商标识。
 fn provider_badge(p: model::MailProvider, size: f32) -> Div {
     div()
         .size(px(size))
@@ -178,9 +204,11 @@ fn provider_badge(p: model::MailProvider, size: f32) -> Div {
         .child(img(SharedString::from(format!("mail/{}.svg", p.id))).size(px(size)))
 }
 impl Owl {
+    /// 按账号偏好选择头像。
     fn mailbox_avatar(&self, a: &Account, size: f32) -> Div {
         self.badge(a).render(a.address(), size)
     }
+    /// 展示当前邮箱可识别的名称。
     fn mailbox_label(&self, m: &Mail, label: &str, size: f32) -> Div {
         let mut row = h_flex().gap_1().min_w_0();
         if let Some(a) = self.profiles.owner(m) {
@@ -198,6 +226,7 @@ impl Owl {
         row
     }
 }
+/// 生成邮件列表中的发件人标记。
 fn avatar(name: &str, size: f32) -> Div {
     let initial = name
         .chars()
@@ -220,6 +249,7 @@ fn avatar(name: &str, size: f32) -> Div {
         .bg(rgb(tone))
         .child(text(initial, size * 0.44, ink).font_weight(FontWeight::MEDIUM))
 }
+/// 按文件夹类型选择图形。
 fn folder_icon(f: Folder) -> G {
     match f {
         Folder::Inbox => G::Inbox,
@@ -234,6 +264,7 @@ fn folder_icon(f: Folder) -> G {
     }
 }
 impl Owl {
+    /// 构造绑定窗口命令的按钮。
     fn button(
         &self,
         id: impl Into<ElementId>,
@@ -253,6 +284,7 @@ impl Owl {
             .disabled(self.busy)
             .on_click(cx.listener(move |this, _, w, cx| this.act(a, w, cx)))
     }
+    /// 生成带提示的工具操作。
     fn tool(
         &self,
         id: impl Into<ElementId>,
@@ -273,6 +305,7 @@ impl Owl {
             .disabled(self.busy)
             .on_click(cx.listener(move |this, _, w, cx| this.act(a, w, cx)))
     }
+    /// 构建应用标题及主要操作区。
     fn title(&self, width: f32, cx: &Context<Self>) -> TitleBar {
         let editing = self.editor.is_some() || self.page.is_some();
         let keys = if cfg!(target_os = "macos") {
@@ -364,6 +397,7 @@ impl Owl {
                     }),
             )
     }
+    /// 展示账号切换与邮件目录。
     fn sidebar(&self, compact: bool, short: bool, cx: &Context<Self>) -> Div {
         let folders = [
             Folder::Inbox,
@@ -521,6 +555,7 @@ impl Owl {
                     .child(self.switcher(compact, cx)),
             )
     }
+    /// 判断所选邮件是否支持任务操作。
     fn has_task_actions(&self, m: &Mail) -> bool {
         self.checked.is_none()
             && !m.restricted()
@@ -528,6 +563,7 @@ impl Owl {
             && self.ai.settings.available(crate::ai::Kind::Summary)
             && self.ai.settings.available(crate::ai::Kind::Tasks)
     }
+    /// 构造当前邮件可用的待办菜单。
     fn task_menu(&self, i: usize, m: &Mail, extract: bool, cx: &Context<Self>) -> impl IntoElement {
         use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
         let entries = self
@@ -587,9 +623,11 @@ impl Owl {
                 menu
             })
     }
+    /// 判断列表行是否需要标出所属账号。
     fn show_account(&self) -> bool {
         self.profiles.unified && self.profiles.visible_count() > 1
     }
+    /// 生成指定邮件的列表行。
     fn message_row(&self, i: usize, cx: &Context<Self>) -> AnyElement {
         let m = &self.mails[i];
         let choosing = self.checked.is_some();
@@ -760,6 +798,7 @@ impl Owl {
             .into_any_element()
     }
 
+    /// 只渲染当前可见的邮件范围。
     fn list(&self, width: f32, ids: &[usize], cx: &Context<Self>) -> Div {
         let count = if self.folder == Folder::Unread {
             ids.iter().filter(|&&i| self.mails[i].unread).count()
@@ -857,6 +896,7 @@ impl Owl {
             })
             .child(list)
     }
+    /// 展示原信附件与下载操作。
     fn attachments(&self, files: &[File], draft: bool, cx: &Context<Self>) -> Div {
         let mut box_ = h_flex().gap_2().flex_wrap();
         for (i, f) in files.iter().enumerate() {
@@ -901,6 +941,7 @@ impl Owl {
         }
         box_
     }
+    /// 组合原信信息、阅读区和安全提示。
     fn reader(
         &self,
         ids: &[usize],
@@ -1263,9 +1304,11 @@ impl Owl {
                     .child(content),
             )
     }
+    /// 标准表单文本输入行。
     fn input_row(&self, label: &'static str, field: &Field) -> Div {
         form_row(label, FORM_LABEL, control(field).disabled(self.busy))
     }
+    /// 构造写信地址输入区。
     fn address_row(&self, label: &'static str, field: &Field, subject: bool) -> Div {
         let input = Styled::h(
             Input::new(field).appearance(false).disabled(self.busy),
@@ -1277,6 +1320,7 @@ impl Owl {
         });
         form_row(label, 58., input)
     }
+    /// 组合收件人、正文和发送操作。
     fn compose(&self, editor: &Editor, width: f32, cx: &Context<Self>) -> Div {
         v_flex()
             .size_full()
@@ -1374,6 +1418,7 @@ impl Owl {
     }
 }
 impl Render for Owl {
+    /// 根据主窗口状态绘制当前页面。
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.retain_content_preview();
         self.load_outputs(cx);
@@ -1585,6 +1630,7 @@ impl Render for Owl {
 mod tests {
     use super::{Dock, MailPanes, sidebar_width};
 
+    /// 多个邮件标签共用一行且不引起跳动。
     #[test]
     fn message_rows_use_one_shared_tag_line() {
         use super::{message_row_height, px};
@@ -1594,6 +1640,7 @@ mod tests {
         }
     }
 
+    /// 窄窗口保留正文与工具栏必需空间。
     #[test]
     fn mail_layout_reserves_reader_and_action_space() {
         for width in [800., 920., 1024., 1080., 1200., 1240., 1380., 1920.] {

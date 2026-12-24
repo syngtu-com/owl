@@ -1,6 +1,9 @@
+//! 仅在本机回环地址接收当前浏览器登录的回调。
+//! @author Andersen
 use super::*;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
+/// 对照预期授权状态解析回调。
 fn parse(request: &str, state: &str, host: &str) -> Option<Result<String>> {
     let mut lines = request.lines();
     let mut first = lines.next()?.split_whitespace();
@@ -42,6 +45,7 @@ fn parse(request: &str, state: &str, host: &str) -> Option<Result<String>> {
     }
     Some(Ok(code.filter(|c| !c.is_empty())?.into_owned()))
 }
+/// 读取受限长度的本机请求。
 fn read_request(conn: &mut TcpStream, state: &str, host: &str) -> Option<Result<String>> {
     conn.set_nonblocking(false).ok()?;
     conn.set_read_timeout(Some(Duration::from_millis(800)))
@@ -62,6 +66,7 @@ fn read_request(conn: &mut TcpStream, state: &str, host: &str) -> Option<Result<
     }
     None
 }
+/// 等待匹配当前登录流程的回调。
 pub(super) fn wait(
     listener: &TcpListener,
     state: &str,
@@ -103,6 +108,7 @@ pub(super) fn wait(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 拒绝状态不符或用户取消的回调。
     #[test]
     fn reject_mismatched_callback_and_denial() {
         let check = |target: &str| {

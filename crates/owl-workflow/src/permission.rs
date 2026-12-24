@@ -1,38 +1,58 @@
 //! 请求在当前轮询中得到决定或持久化。等待用户期间不占用执行队列。
+//! @author Andersen
 use super::*;
 use owl_ai::{Decision, RuleId};
 use std::borrow::Cow;
 
+/// 只能消费一次的审批答复通道。
 pub struct Reply(oneshot::Sender<Option<bool>>);
 impl Reply {
+    /// 传回用户的同意或拒绝。
     pub fn send(self, allow: bool) -> Result<(), bool> {
         self.0.send(Some(allow)).map_err(|_| allow)
     }
+    /// 暂不作出结论并保留处理现场。
     pub fn defer(self) {
         let _ = self.0.send(None);
     }
 }
+/// 向宿主展示的操作确认请求。
 pub struct Review {
+    /// 操作所属邮箱。
     pub owner: String,
+    /// 即将访问或修改的目标。
     pub target: String,
+    /// 原始规则标识。
     pub rule: Option<RuleId>,
+    /// 需要用户核对的操作说明。
     pub requested: String,
+    /// 本次是否涉及模型传输。
     pub uses_model: bool,
+    /// 可延后或提交的答复入口。
     pub reply: Option<Reply>,
 }
 impl Review {
+    /// 当前确认请求的用户可见名称。
     pub fn label(&self) -> &'static str {
         self.rule.map_or("读取收件并匹配规则", RuleId::label)
     }
 }
+/// 工作流中正在核验的单个步骤。
 pub(super) struct Step<'a> {
+    /// 保存或恢复审批的本地存储。
     pub db: &'a Store,
+    /// 绑定当前目标及授权范围的票据。
     pub ticket: Ticket,
+    /// 从已保存审批恢复的用户选择。
     pub answer: Option<bool>,
 }
+/// 当前步骤的授权去向。
 pub(super) enum Gate<'a> {
+    /// 使用本次核准的设置继续。
     Approved(Box<Cow<'a, Settings>>),
+    /// 用户拒绝或策略阻止执行。
     Denied,
+    /// 等待后续明确答复。
     Waiting,
 }
 impl Step<'_> {
@@ -57,6 +77,7 @@ impl Step<'_> {
                 .rule
                 .is_some_and(|cursor| rank(rule) < rank(cursor))
     }
+    /// 综合固定约束、现有权限和单次审批决定是否继续。
     pub async fn authorize<'a>(
         &self,
         service: &impl Dispatcher,

@@ -1,11 +1,17 @@
+//! 展示本机凭据状态和用户主动触发的迁移进度。
+//! @author Andersen
 use super::*;
 use crate::ui::credentials::{Operation, Panel};
 use owl_app::credentials::{Kind, Status};
 
+/// 凭据行操作区预留宽度。
 const ACTION_WIDTH: f32 = 100.;
+/// 分类图标使用的固定尺寸。
 const SYMBOL: f32 = 32.;
+/// 凭据类型列的参考宽度。
 const CATEGORY_WIDTH: f32 = 106.;
 
+/// 按认证用途区分记录类别。
 fn category(kind: Kind) -> (&'static str, G, &'static str) {
     match kind {
         Kind::Password => ("邮箱授权码", G::Mail, "mail"),
@@ -14,12 +20,14 @@ fn category(kind: Kind) -> (&'static str, G, &'static str) {
     }
 }
 
+/// 生成不包含密钥明文的项目标题。
 fn title(value: impl Into<SharedString>) -> Div {
     text(value, 14., TEXT)
         .font_weight(FontWeight::SEMIBOLD)
         .line_height(px(20.))
 }
 
+/// 为凭据类别选择可辨认的图形。
 fn symbol(g: G, color: u32, background: u32) -> Div {
     h_flex()
         .size(px(SYMBOL))
@@ -30,6 +38,7 @@ fn symbol(g: G, color: u32, background: u32) -> Div {
         .child(icon(g, 16.).text_color(rgb(color)))
 }
 
+/// 展示单个凭据的状态和可用操作。
 fn row() -> Div {
     h_flex()
         .w_full()
@@ -39,10 +48,12 @@ fn row() -> Div {
         .flex_shrink_0()
 }
 
+/// 说明当前凭据使用方式。
 fn caption(value: impl Into<SharedString>) -> Div {
     text(value, 12.5, DIM).line_height(px(19.))
 }
 
+/// 根据检查结果显示状态标记。
 fn badge(value: impl Into<SharedString>, color: u32, background: u32) -> Div {
     h_flex()
         .flex_shrink_0()
@@ -60,6 +71,7 @@ fn badge(value: impl Into<SharedString>, color: u32, background: u32) -> Div {
 }
 
 impl Owl {
+    /// 给出凭据存储与迁移的注意事项。
     fn credential_notes(&self) -> Div {
         let topics = [
             (
@@ -147,6 +159,7 @@ impl Owl {
         )
     }
 
+    /// 合计不同类型的本地凭据状态。
     fn credential_overview(&self, p: &Panel, cx: &Context<Self>) -> Div {
         let system = if cfg!(target_os = "macos") {
             "macOS 钥匙串"
@@ -258,6 +271,7 @@ impl Owl {
         card
     }
 
+    /// 展示仍可迁移或需要重试的条目。
     fn migration_card(&self, p: &Panel, remaining: usize, cx: &Context<Self>) -> Div {
         let locked = self.busy || p.current.is_some();
         let cleanup_only = !p.states.contains(&Status::Pending);
@@ -379,6 +393,7 @@ impl Owl {
         )
     }
 
+    /// 组合安全概览、迁移进度与常驻说明。
     pub(super) fn credential_page(&self, p: &Panel, cx: &Context<Self>) -> Div {
         let mut page = v_flex().gap_4().child(
             h_flex().child(heading("凭据安全")).child(spacer()).child(

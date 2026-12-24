@@ -1,8 +1,10 @@
 //! 仅从结构化排版生成 MIME。原信 HTML、远程地址、任意样式都不会透传。
+//! @author Andersen
 use super::*;
 use owl_core::model::reading::*;
 use std::{collections::BTreeMap, fmt::Write};
 
+/// 转义将写入邮件标记的文字。
 pub(crate) fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -11,6 +13,7 @@ pub(crate) fn escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// 将字体类别映射为兼容样式。
 fn family(f: Family) -> &'static str {
     match f {
         Family::Sans => "Arial,sans-serif",
@@ -24,6 +27,7 @@ fn family(f: Family) -> &'static str {
     }
 }
 
+/// 输出安全链接与行内字体格式。
 fn span(html: &mut String, run: &Run) -> Result<()> {
     let f = run.font;
     if let Some(link) = &run.href {
@@ -68,6 +72,7 @@ fn span(html: &mut String, run: &Run) -> Result<()> {
     Ok(())
 }
 
+/// 写入带正确单位的宽度。
 fn width(html: &mut String, w: Option<Width>) -> Result<()> {
     match w {
         Some(Width::Px(n)) => write!(html, "width:{n}px;")?,
@@ -77,13 +82,16 @@ fn width(html: &mut String, w: Option<Width>) -> Result<()> {
     Ok(())
 }
 
+/// 图片槽位与正文引用的对应关系。
 type Images = BTreeMap<usize, String>;
+/// 判断相邻条目能否沿用同一列表。
 fn same_list(node: Option<&Node>, ordinal: u32) -> bool {
     matches!(node, Some(Node::Group(Block::ListItem(n), _, _)) if (*n == 0) == (ordinal == 0))
 }
 
 // 旧版引用缺失 display 信息。仅对含图且宽度互补的两个分区推断横排。
 fn paired_sections(nodes: &[Node]) -> bool {
+    /// 检查排版中是否引用图片。
     fn has_image(node: &Node) -> bool {
         match node {
             Node::Image { .. } => true,
@@ -110,6 +118,7 @@ fn paired_sections(nodes: &[Node]) -> bool {
         && nodes.iter().any(has_image)
 }
 
+/// 递归输出受支持的正文结构。
 fn render(
     html: &mut String,
     nodes: &[Node],
@@ -270,6 +279,7 @@ fn render(
     Ok(())
 }
 
+/// 拼装可发送的完整富文本文档。
 fn document(nodes: &[Node], images: &mut Images) -> Result<String> {
     let mut html = String::from(
         "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"background-color:#ffffff;color:#202124;white-space:pre-wrap;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere;\">",
@@ -286,6 +296,7 @@ pub fn preview_html(
     quote: Option<&Node>,
     mut resolve: impl FnMut(&ImageSource, usize) -> Option<usize>,
 ) -> Result<String> {
+    /// 在预览前将关联资源换成可用的本地图片槽位。
     fn prepare(nodes: &mut [Node], resolve: &mut impl FnMut(&ImageSource, usize) -> Option<usize>) {
         for node in nodes {
             match node {
@@ -333,6 +344,7 @@ pub fn preview_html(
     Ok(html)
 }
 
+/// 输出邮件客户端可识别的布局样式。
 fn layout_css(html: &mut String, style: &Style) -> Result<()> {
     let Some(l) = style.layout.as_deref() else {
         return Ok(());
@@ -378,6 +390,7 @@ fn layout_css(html: &mut String, style: &Style) -> Result<()> {
     Ok(())
 }
 
+/// 组合纯文本、富文本和关联附件。
 pub(super) fn parts(m: &Mail) -> Result<MultiPart> {
     let mut images = Images::new();
     let plain = SinglePart::plain(m.body.clone());
@@ -420,6 +433,7 @@ pub(super) fn parts(m: &Mail) -> Result<MultiPart> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 构造富文本测试草稿。
     fn draft(nodes: Vec<Node>) -> Mail {
         let mut m = Mail::draft(&Account {
             email: "sender@example.invalid".into(),
@@ -430,6 +444,7 @@ mod tests {
         m.reading = Some(Body::Html(nodes).into());
         m
     }
+    /// 构造带目标的行内文字。
     fn link(url: &str) -> Node {
         Node::Line(vec![Run {
             anchor: None,
@@ -444,6 +459,7 @@ mod tests {
             },
         }])
     }
+    /// 构造带尺寸的图片节点。
     fn picture(source: ImageSource) -> Node {
         Node::Image {
             source,
@@ -453,6 +469,7 @@ mod tests {
             alt: "\"><script>".into(),
         }
     }
+    /// 验证多种正文、内嵌图片与附件往返一致。
     #[test]
     fn rich_alternatives_cid_and_attachment_roundtrip() {
         let mut m = draft(vec![
@@ -514,6 +531,7 @@ mod tests {
         assert!(matches!(parsed.reading.as_deref(), Some(Body::Html(_))));
         assert!(format!("{:?}", parsed.reading).contains("source: Embedded, index: 0"));
     }
+    /// 拒绝不安全链接和不完整的内嵌资源。
     #[test]
     fn rejects_unsafe_links_remote_resources_and_broken_inline_files() {
         for url in [
@@ -529,6 +547,7 @@ mod tests {
         assert!(build(&draft(vec![picture(ImageSource::Embedded)])).is_err());
     }
 
+    /// 列表、对齐与缩放尺寸应编码到富文本。
     #[test]
     fn lists_alignment_and_resized_image_are_encoded_as_html() {
         let mut n = picture(ImageSource::Embedded);
@@ -582,6 +601,7 @@ mod tests {
         }
     }
 
+    /// 历史引文保留双栏和内嵌图片。
     #[test]
     fn legacy_quote_keeps_paired_columns_and_inline_pictures() {
         let section = |n, children| {
@@ -616,6 +636,7 @@ mod tests {
         assert_eq!(html.matches("max-width:49%").count(), 2);
     }
 
+    /// 引用导航保留标签间距。
     #[test]
     fn quote_navigation_keeps_label_spacing() {
         let runs = ["主页", " ", "帮助", " ", "关于"]
@@ -647,6 +668,7 @@ mod tests {
         assert_eq!(html.matches("<span").count(), 3);
     }
 
+    /// 预览仅解析本地槽位并去除跳转目标。
     #[test]
     fn web_preview_resolves_only_local_slots_and_never_preserves_targets() {
         let nodes = [
@@ -675,6 +697,7 @@ mod tests {
         }
     }
 
+    /// 写入行内样式以兼容邮件客户端。
     #[test]
     fn preview_styles_are_inlined_for_email_clients() {
         let m = draft(vec![
@@ -713,6 +736,7 @@ mod tests {
             assert!(html.contains(rule), "{html}");
         }
     }
+    /// 仅在用户选择时附加标记源码。
     #[test]
     fn markdown_source_only_travels_as_an_explicit_attachment() {
         use std::sync::Arc;

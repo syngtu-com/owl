@@ -1,5 +1,6 @@
 //! Independent of mail.sqlite. The application holds the initial directory's
 //! exclusive instance lock, even when the mail store moves.
+//! @author Andersen
 use super::platform::Provider;
 use anyhow::{Result, anyhow, ensure};
 use chacha20poly1305::{
@@ -11,6 +12,7 @@ use std::path::Path;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// 规范化并核对凭据数据库文件位置。
 fn canonical_file(path: &Path) -> Result<std::path::PathBuf> {
     // macOS exposes the temporary directory through /var -> /private/var.
     // Resolve the parent only, keeping NOFOLLOW for the credential file.
@@ -54,6 +56,7 @@ pub(super) fn inspect(path: &Path) -> Result<Option<Connection>> {
     Ok(Some(db))
 }
 
+/// 打开专用数据库并验证结构。
 pub(super) fn open(path: &Path) -> Result<Connection> {
     let path = canonical_file(path)?;
     let mut opts = std::fs::OpenOptions::new();
@@ -84,11 +87,15 @@ pub(super) fn open(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
+/// 负责本机记录的加密读写。
 pub(super) struct Encryptor {
+    /// 已解锁的加密实例。
     cipher: XChaCha20Poly1305,
+    /// 记录所属的应用上下文。
     context: String,
 }
 impl Encryptor {
+    /// 通过系统提供的主密钥准备读写。
     pub fn unlock(db: &Connection, provider: &dyn Provider, domain: &str) -> Result<Self> {
         let info = db
             .query_row(
@@ -140,9 +147,11 @@ impl Encryptor {
         this.decrypt("proof", "", &proof)?;
         Ok(this)
     }
+    /// 绑定服务域、记录类型和标识。
     fn aad(&self, kind: &str, id: &str) -> String {
         format!("{}/record-v1/{kind}/{id}", self.context)
     }
+    /// 将凭据内容封装为密文记录。
     fn encrypt(&self, kind: &str, id: &str, msg: &[u8]) -> Result<Vec<u8>> {
         let mut nonce = XNonce::default();
         getrandom::fill(&mut nonce).map_err(|_| anyhow!("无法生成凭据随机数"))?;
@@ -160,6 +169,7 @@ impl Encryptor {
         out.extend(data);
         Ok(out)
     }
+    /// 仅对绑定信息一致的记录恢复内容。
     fn decrypt(&self, kind: &str, id: &str, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
         let (nonce, msg) = bytes
             .split_first_chunk::<24>()
@@ -175,6 +185,7 @@ impl Encryptor {
             .map(Zeroizing::new)
             .map_err(|_| anyhow!("本机凭据校验失败，已保留原始记录"))
     }
+    /// 读取并校验指定凭据。
     pub fn read(
         &self,
         db: &Connection,
@@ -199,6 +210,7 @@ impl Encryptor {
         })
         .transpose()
     }
+    /// 写入持久化的加密记录。
     pub fn write(
         &self,
         db: &mut Connection,

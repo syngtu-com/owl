@@ -1,14 +1,19 @@
 //! 原信的 HTML 和阅读区纯文本可能是两份 MIME 内容。只用图片前后的
 //! 可见文字定位，不渲染 HTML，也不把 URL、锚点或正文副本写入数据库。
+//! @author Andersen
 use super::{Kind, Sources, Url};
 
+/// 可见正文和图片位置的关联信息。
 #[derive(Default)]
 pub(super) struct Layout {
+    /// 用于定位的可读文字。
     pub text: String,
+    /// 图片在正文中的位置标记。
     pub marks: Vec<(Url, usize)>,
 }
 
 impl Sources {
+    /// 从排版结构提取可见内容。
     pub(crate) fn visible_text(&mut self, s: &str) {
         self.layout
             .text
@@ -59,6 +64,7 @@ impl Sources {
     }
 }
 
+/// 将图片标记关联到当前正文位置。
 fn locate(html: &str, at: usize, plain: &str, start: usize) -> usize {
     if html.is_empty() {
         return plain.len();

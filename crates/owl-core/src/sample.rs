@@ -1,6 +1,8 @@
 //! 仅供自动化测试使用的最小邮件夹具。
+//! @author Andersen
 use crate::model::{File, Mail};
 
+/// 提供带本地附件的固定测试邮件集合。
 pub fn letters() -> Vec<Mail> {
     let mut mails: Vec<_> = (0..3)
         .map(|i| Mail {

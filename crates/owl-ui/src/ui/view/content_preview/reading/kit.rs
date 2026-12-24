@@ -1,4 +1,5 @@
 //! 只向 GPUI Kit 提交由排版树生成的文本标记。地址不进入组件，图片由宿主单独绘制。
+//! @author Andersen
 use super::*;
 mod measured;
 mod wrap;
@@ -8,20 +9,29 @@ use model::reading::Font;
 use std::fmt::Write;
 use std::rc::Rc;
 
+/// 点击文字后需要核验的链接类型。
 #[derive(Clone, Debug)]
 enum Target {
+    /// 可见文字本身包含的网址。
     Visible(String),
+    /// 以原始槽位和标签查找真实目标。
     Original(u8, String),
 }
 
+/// 提交给只读组件的段落内容。
 #[derive(Default)]
 struct Paragraph {
+    /// 由受控片段生成的显示标记。
     html: String,
+    /// 相邻文字的间隔。
     gap: f32,
+    /// 可选的正文默认色。
     ink: Option<u32>,
+    /// 每个可点击位置对应的待核验目标。
     targets: Vec<Target>,
 }
 
+/// 将连续文字划分为普通内容和链接片段。
 fn segments(
     text: &str,
     anchor: Option<u8>,
@@ -50,6 +60,7 @@ fn segments(
 }
 
 impl Paragraph {
+    /// 追加指定前缀以后的行内片段。
     fn runs(&mut self, runs: &[Run], prefix: usize) {
         for (i, r) in runs.iter().enumerate() {
             let text = if i == 0 { &r.text[prefix..] } else { &r.text };
@@ -59,12 +70,14 @@ impl Paragraph {
         }
     }
 
+    /// 按顺序合并一段原信文字。
     fn paragraph(&mut self, runs: &[Run]) {
         self.html.push_str("<p>");
         self.runs(runs, 0);
         self.html.push_str("</p>");
     }
 
+    /// 转义禁止解释为布局标记的字符。
     fn escape(&mut self, value: &str) {
         for ch in value.chars() {
             match ch {
@@ -78,6 +91,7 @@ impl Paragraph {
         }
     }
 
+    /// 仅以内部编号关联链接标签与目标。
     fn link(&mut self, label: &str, target: Target) {
         let _ = write!(self.html, "<a href=\"{}\">", self.targets.len());
         self.targets.push(target);
@@ -85,6 +99,7 @@ impl Paragraph {
         self.html.push_str("</a>");
     }
 
+    /// 添加文字及必要的字形和链接信息。
     fn append(&mut self, text: &str, font: Font, anchor: Option<u8>, href: Option<&str>) {
         let tags = [
             (font.bold, "b"),
@@ -131,6 +146,7 @@ fn different_lines(runs: &[Run]) -> bool {
             <= 48
 }
 
+/// 选出决定主要排版尺寸的代表字体。
 fn representative(runs: &[Run]) -> Font {
     runs.iter()
         .filter(|r| r.anchor.is_none())
@@ -163,6 +179,7 @@ fn prose(node: &Node) -> Option<(Block, &LayoutStyle, &[Run])> {
     .then_some((*kind, s, runs))
 }
 
+/// 合并可连续选择的相邻段落。
 fn continuous(nodes: &[Node]) -> Option<(usize, Paragraph, Font, &LayoutStyle)> {
     let (kind, style, first) = prose(nodes.first()?)?;
     let font = representative(first);
@@ -194,9 +211,11 @@ fn continuous(nodes: &[Node]) -> Option<(usize, Paragraph, Font, &LayoutStyle)> 
     Some((count, p, font, style))
 }
 
+/// 阅读器按所属账号、本地邮件标识和邮件头 Message-ID 核对原信。
 #[derive(Clone)]
 struct Message(String, String, String);
 impl Message {
+    /// 确认阅读器仍指向同一邮件。
     fn current<'a>(&self, owl: &'a Owl) -> Option<&'a Mail> {
         owl.selected_mail().filter(|m| {
             m.owner == self.0
@@ -206,6 +225,7 @@ impl Message {
                 && m.folder != Folder::Spam
         })
     }
+    /// 复核链接当前是否允许访问。
     fn allowed(&self, owl: &Owl, l: &Link) -> bool {
         l.visit
             && self.current(owl).is_some_and(|m| {
@@ -217,11 +237,17 @@ impl Message {
     }
 }
 
+/// 点击时交给宿主执行核验的回调。
 type Activate = Arc<dyn Fn(&Target, &mut Window, &mut App) + Send + Sync>;
+/// 为单封邮件组织可选择的正文与链接。
 pub(in super::super) struct Reader {
+    /// 通过宿主处理真实链接目标。
     activate: Activate,
+    /// 当前窗口的文本测量上下文。
     system: Option<(Rc<WindowTextSystem>, TextStyle)>,
+    /// 防止切换邮件后执行旧点击的身份键。
     key: Arc<Message>,
+    /// 为同一原信中的文字区域分配独立序号。
     seq: usize,
 }
 
@@ -281,6 +307,7 @@ pub(super) fn mixed(
 }
 
 impl Reader {
+    /// 绑定原信身份及点击处理入口。
     pub(in super::super) fn new(m: &Mail, cx: &Context<Owl>) -> Self {
         let owner = cx.weak_entity();
         let key = Arc::new(Message(m.owner.clone(), m.id.clone(), m.message_id.clone()));
@@ -296,6 +323,7 @@ impl Reader {
         }
     }
 
+    /// 为原始链接提供已核验的译文标签。
     pub(super) fn with_labels(
         mut self,
         labels: std::collections::HashMap<(u8, String), String>,
@@ -315,10 +343,12 @@ impl Reader {
         });
         self
     }
+    /// 接入当前窗口的文本系统。
     pub(super) fn with_window(mut self, w: &Window) -> Self {
         self.system = Some((w.text_system().clone(), w.text_style()));
         self
     }
+    /// 测量单个导航标签的实际显示宽度。
     pub(super) fn label_width(&self, r: &Run) -> f32 {
         let (sys, base) = self
             .system
@@ -326,6 +356,7 @@ impl Reader {
             .expect("navigation is part of HTML reading");
         measured::measure(sys, base, r).ceil() + 2.
     }
+    /// 为视觉回归提供受控的点击计数入口。
     #[cfg(all(feature = "visual-tests", debug_assertions))]
     pub(super) fn fixture(w: &Window, click: Arc<std::sync::atomic::AtomicUsize>) -> Self {
         Self {
@@ -339,6 +370,7 @@ impl Reader {
         }
         .with_window(w)
     }
+    /// 将纯文本组织为可选择的阅读区。
     pub(in super::super) fn plain(&mut self, s: &str, zoom: i8) -> Div {
         let mut p = Paragraph::default();
         let font = Font {
@@ -358,12 +390,14 @@ impl Reader {
             None,
         )
     }
+    /// 绘制独立可核验的导航标签。
     pub(super) fn nav_item(&mut self, run: &Run, style: &LayoutStyle) -> Div {
         let mut p = Paragraph::default();
         p.append(&run.text, run.font, run.anchor, run.href.as_deref());
         self.view(p, run.font, style, false, Some(run.font.color))
     }
 
+    /// 合并适合连续阅读的原信段落。
     pub(super) fn paragraphs(&mut self, nodes: &[Node]) -> Option<(usize, Div)> {
         let (count, p, font, style) = continuous(nodes)?;
         let padded = p.gap > 0.;
@@ -373,6 +407,7 @@ impl Reader {
         Some((count, view))
     }
 
+    /// 跳过已单独绘制的行首标记。
     pub(super) fn line_after(&mut self, runs: &[Run], style: &LayoutStyle, prefix: usize) -> Div {
         if (style.align != Align::Left || measured::needs(runs))
             && runs.iter().map(|r| r.text.len()).sum::<usize>() <= 32768
@@ -443,6 +478,7 @@ impl Reader {
         self.view(p, representative(runs), style, false, None)
     }
 
+    /// 构造具有稳定身份和交互回调的只读视图。
     fn view(
         &mut self,
         p: Paragraph,
@@ -483,7 +519,9 @@ impl Reader {
     }
 }
 
+/// 根据原始编号和可见文字定位真实链接。
 fn original(src: &Sources, index: u8, label: &str) -> Option<Link> {
+    /// 递归检查编号与标签确实来自原信。
     fn contains(nodes: &[Node], index: u8, label: &str) -> bool {
         nodes.iter().any(|n| match n {
             Node::Line(runs) => runs
@@ -502,6 +540,7 @@ fn original(src: &Sources, index: u8, label: &str) -> Option<Link> {
     src.links.get(index as usize).cloned()
 }
 impl Owl {
+    /// 在当前授权范围下准备打开外部链接。
     fn follow_mail_link(
         &mut self,
         key: Arc<Message>,
@@ -588,6 +627,7 @@ impl Owl {
         .detach();
     }
 
+    /// 用户确认后再次核对目标再交给系统。
     fn confirm_mail_link(
         &mut self,
         key: Arc<Message>,
@@ -638,6 +678,7 @@ impl Owl {
 #[cfg(test)]
 mod tests {
     use super::{Body, Font, Link, Node, Paragraph, Run, Sources, Target, original};
+    /// 链接样式不得改动校验使用的标签。
     #[test]
     fn links_use_kit_decoration_without_changing_the_verification_label() {
         let mut p = Paragraph::default();
@@ -651,6 +692,7 @@ mod tests {
         assert!(matches!(&p.targets[0], Target::Original(3, label) if label == "查看详情"));
     }
 
+    /// 隐藏目标的链接须同时匹配文字和槽位。
     #[test]
     fn hidden_links_require_matching_label_and_slot() {
         let mut src = Sources::default();
@@ -666,6 +708,7 @@ mod tests {
         assert!(original(&src, 0, "其他内容").is_none());
         assert!(original(&src, 1, "详情").is_none());
     }
+    /// 原始不可信标记与网址不得直接传给组件。
     #[test]
     fn kit_never_receives_untrusted_tags_or_urls_as_destinations() {
         let mut p = Paragraph::default();
@@ -689,6 +732,7 @@ mod tests {
 mod document_tests {
     use super::{Block, Font, LayoutStyle, Node, Run, Target, continuous};
 
+    /// 构造用于选区和链接测试的段落。
     fn paragraph(text: &str, anchor: Option<u8>) -> Node {
         Node::Group(
             Block::Paragraph,
@@ -702,6 +746,7 @@ mod document_tests {
         )
     }
 
+    /// 同一文档的各段链接必须有独立核验位置。
     #[test]
     fn one_kit_document_uses_distinct_verified_slots_across_paragraphs() {
         let nodes = [
@@ -724,6 +769,7 @@ mod document_tests {
         assert_eq!(p.gap, 0.5);
     }
 
+    /// 合并文档时保留间距、字形和容器边界。
     #[test]
     fn spacing_typography_and_box_boundaries_are_not_flattened() {
         let first = paragraph("甲", None);

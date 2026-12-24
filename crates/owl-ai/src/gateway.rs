@@ -1,12 +1,18 @@
 //! Built-in tools are closed over this list. An untrusted identifier never becomes a callable.
+//! @author Andersen
 use super::*;
 use Capability::*;
 
+/// 权限判断规则的版本。
 pub const POLICY_VERSION: u16 = 3;
+/// 数据处理约定的版本。
 pub const DATA_VERSION: u16 = 1;
+/// 流程执行语义版本。
 pub const WORKFLOW_VERSION: u16 = 1;
+/// 技能处理语义版本。
 pub const SKILL_VERSION: u16 = 1;
 
+/// 计算可比较的授权上下文标识。
 pub fn revision(value: impl Serialize) -> String {
     let bytes = serde_json::to_vec(&(
         POLICY_VERSION,
@@ -31,18 +37,27 @@ pub fn revision(value: impl Serialize) -> String {
 }
 
 pub use owl_tools::{Destination, Effect, TOOL_VERSION, Tool};
+/// 工具的执行契约。
 #[derive(Clone, Copy, Debug)]
 pub struct Manifest {
+    /// 供调用方引用的稳定名称。
     pub id: &'static str,
+    /// 校验调用是否兼容的版本。
     pub version: u16,
+    /// 执行所需的授权。
     pub permission: Capability,
+    /// 数据允许流向的位置。
     pub destination: Destination,
+    /// 执行产生的可见影响。
     pub effect: Effect,
+    /// 失败后能否安全重试。
     pub retryable: bool,
+    /// 用户设置不能放宽的限制。
     pub fixed: Option<Decision>,
 }
 
 impl Capability {
+    /// 按工具类型查找执行约定。
     pub fn manifest(self) -> Manifest {
         describe(match self {
             Self::MailRead => Tool::MailRead,
@@ -63,6 +78,7 @@ impl Capability {
         })
     }
 }
+/// 描述工具的权限与数据去向。
 fn describe(tool: Tool) -> Manifest {
     let permission = match tool {
         Tool::MailRead => Capability::MailRead,
@@ -95,18 +111,23 @@ fn describe(tool: Tool) -> Manifest {
         fixed: permission.fixed(),
     }
 }
+/// 按名称和版本定位可用工具。
 pub fn resolve_tool(id: &str, version: u16) -> Option<Manifest> {
     Tool::ALL
         .into_iter()
         .map(describe)
         .find(|m| m.id == id && m.version == version)
 }
+/// 供模拟与正式执行使用的检查结论。
 #[derive(Clone, Debug)]
 pub struct Evaluation {
+    /// 最终授权等级。
     pub decision: Decision,
+    /// 形成结论的限制条件。
     pub reasons: Vec<String>,
 }
 impl Evaluation {
+    /// 合并限制时取更严格的结论。
     pub fn restrict(&mut self, d: Decision, reason: impl Into<String>) {
         self.decision = self.decision.min(d);
         self.reasons.push(reason.into());
@@ -156,6 +177,7 @@ impl Settings {
         }
         result
     }
+    /// 在执行前评估规则的授权范围。
     pub fn evaluate_rule(&self, owner: &str, rule: RuleId, calendar: bool) -> Evaluation {
         let mut r = self.evaluate(rule.needs(calendar));
         if !self.automation.enabled.contains(&rule) {
@@ -172,10 +194,12 @@ impl Settings {
         let spec = cap.manifest();
         self.execute_versioned(spec.id, spec.version, run)
     }
+    /// 从受控入口调用单个工具。
     pub fn run_tool<T>(&self, tool: Tool, run: impl FnOnce() -> T) -> Result<T> {
         let (id, v, _, _) = tool.descriptor();
         self.execute_versioned(id, v, run)
     }
+    /// 版本不符时拒绝执行。
     pub fn execute_versioned<T>(
         &self,
         id: &str,
@@ -193,6 +217,7 @@ impl Settings {
     }
 }
 impl RuleId {
+    /// 关联工作流步骤的稳定标识。
     pub fn step_id(self) -> &'static str {
         match self {
             Self::Security => "security",
@@ -211,6 +236,7 @@ impl RuleId {
             Self::Confirm => "confirm",
         }
     }
+    /// 枚举宿主支持的操作声明。
     pub fn declarations(self, calendar: bool) -> impl Iterator<Item = Manifest> {
         self.needs(calendar).iter().map(move |c| match (self, c) {
             (Self::Client, Capability::Organize) => describe(Tool::Star),
