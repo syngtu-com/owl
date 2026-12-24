@@ -39,6 +39,8 @@ pub struct TranslationJob {
     progress: Progress,
     segments: Vec<String>,
     slots: Vec<usize>,
+    local: Vec<Option<String>>,
+    context: context::Context,
     chunks: Vec<usize>,
     envelope: Value,
     end: usize,
@@ -52,7 +54,13 @@ impl TranslationJob {
         let raw = r.body["messages"][1]["content"]
             .as_str()?
             .strip_prefix("以下仅为邮件数据：")?;
-        let envelope = serde_json::from_str(raw).ok()?;
+        let envelope: Value = serde_json::from_str(raw).ok()?;
+        // A paragraph refresh explicitly asks for a new version. It never
+        // uses boilerplate. Translations are indexed by the original slot.
+        let reuse = envelope.get("主题").is_some() && !plan.info.blocks.is_empty();
+        let target = Language::parse(&plan.info.target)?;
+        let mut local = vec![];
+        let mut offset = 0;
         let revision = stamp(
             &json!([
                 1,
@@ -94,7 +102,17 @@ impl TranslationJob {
             }
             segments.push(rest.to_owned());
             slots.push(n);
-            chunks.push(segments.len() - before);
+            let count = segments.len() - before;
+            chunks.push(count);
+            local.resize(segments.len(), None);
+            if reuse
+                && n == 1
+                && count == 1
+                && let Some(key) = plan.info.blocks.get(offset)
+            {
+                local[before] = templates::lookup(source, key, target);
+            }
+            offset += n;
         }
         let total = segments.len();
         let progress = saved
@@ -114,6 +132,19 @@ impl TranslationJob {
                 values: vec![],
                 total,
             });
+        // Do not issue empty requests, including after a legacy checkpoint.
+        // If the entire remainder is labels, translate it normally.
+        if local[progress.values.len()..].iter().all(Option::is_some) {
+            local.fill(None);
+        }
+        let context = if reuse {
+            plan.context.clone()
+        } else {
+            context::Context::detect(
+                envelope["主题"].as_str().unwrap_or(""),
+                &plan.segments.join(" "),
+            )
+        };
         Some(Self {
             base: Request {
                 translation: None,
@@ -131,6 +162,8 @@ impl TranslationJob {
             segments,
             slots,
             chunks,
+            local,
+            context,
             envelope,
         })
     }
@@ -141,16 +174,27 @@ impl TranslationJob {
         let base = &self.base;
         let start = self.progress.values.len();
         self.end = start;
+        // Keep the character cap for longer messages, but allow short
+        // label-heavy templates to complete in a single round trip.
         let mut chars = 0;
-        for block in self.segments.iter().skip(start).take(16) {
-            chars += block.chars().count();
-            if self.end > start && chars > 1800 {
-                break;
+        let mut batch = vec![];
+        for (i, block) in self.segments.iter().enumerate().skip(start) {
+            if self.local[i].is_none() {
+                chars += block.chars().count();
+                if !batch.is_empty() && (chars > 1800 || batch.len() >= 32) {
+                    break;
+                }
+                batch.push(block.clone());
             }
             self.end += 1;
         }
-        self.envelope["正文"] = json!(numbered(&self.segments[start..self.end]));
+        self.envelope["正文"] = json!(numbered(&batch));
         let mut body = base.body.clone();
+        let target = Language::parse(&self.progress.target).expect("validated language");
+        body["messages"][0]["content"] = json!(
+            self.context
+                .reader_prompt(target, batch.iter().any(|s| s.contains("{LINK")))
+        );
         body["messages"][1]["content"] = json!(format!("以下仅为邮件数据：{}", self.envelope));
         let mut trace = base.trace.clone();
         trace.run = Trace::new().run;
@@ -182,16 +226,34 @@ impl TranslationJob {
             let Some(part) = part else { break };
             values.push(part.to_owned());
         }
-        let expected = self.end - start;
+        let local = &self.local[start..self.end];
+        let expected = local.iter().filter(|v| v.is_none()).count();
         if values.len() != expected
             || raw.lines().filter(|l| !l.trim().is_empty()).count() != expected
         {
             // A single unstructured response is still readable in the text fallback.
-            if start == 0 && self.end == self.progress.total {
+            if start == 0
+                && self.end == self.progress.total
+                && (expected == local.len() || !raw.trim_start().starts_with("[["))
+            {
                 return Ok(Some(raw.to_owned()));
             }
             return Err(anyhow!("段落编号不完整，请重试当前批次"));
         }
+        let mut remote = values.into_iter();
+        let values = local
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                v.clone().unwrap_or_else(|| {
+                    context::polish(
+                        &self.segments[start + i],
+                        &remote.next().expect("verified count"),
+                        &self.progress.target,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
         if (self.end < self.progress.total || start > 0)
             && !values
                 .iter()

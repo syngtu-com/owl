@@ -100,6 +100,24 @@ impl http::HttpClientExt for Transport {
     }
 }
 
+// Only opt in at the provider's own endpoint for known switchable models.
+// OpenAI compatible endpoints may reject provider-specific fields.
+fn translation_params(kind: Kind, url: &Url, model: &str) -> Option<Value> {
+    (kind == Kind::TranslateMail
+        && url.scheme() == "https"
+        && url.host_str() == Some("api.deepseek.com")
+        && matches!(url.path(), "/chat/completions" | "/v1/chat/completions")
+        && matches!(
+            model,
+            "deepseek-flash"
+                | "deepseek-v4-flash"
+                | "deepseek-v4.1-flash"
+                | "deepseek-v4-pro"
+                | "deepseek-pro"
+        ))
+    .then(|| json!({"thinking":{"type":"disabled"}}))
+}
+
 pub(super) async fn run(api: Api, request: &mut Input, logs: &mut Vec<Log>) -> Result<String> {
     let messages = request.body["messages"]
         .as_array()
@@ -127,11 +145,15 @@ pub(super) async fn run(api: Api, request: &mut Input, logs: &mut Vec<Log>) -> R
         .as_str()
         .trim_end_matches("/chat/completions")
         .to_owned();
+    let options = translation_params(request.kind, &transport.api.url, &request.config.model);
     let model = OpenAIConfig::new("owl")
         .with_base_url(base)
         .connect(transport)
         .chat(&request.config.model);
     let mut builder = AgentBuilder::new(model).preamble(content(0));
+    if let Some(params) = options {
+        builder = builder.additional_params(params);
+    }
     if let Some(mail) = &request.tool_mail {
         builder = builder.tool(CurrentMail {
             approved,
@@ -234,6 +256,21 @@ mod tests {
             requests
         });
         (config, handle)
+    }
+    #[test]
+    fn fast_translation_is_limited_to_supported_models_and_routes() {
+        let model = "deepseek-flash";
+        let url = Url::parse("https://api.deepseek.com/chat/completions").unwrap();
+        assert_eq!(
+            translation_params(Kind::TranslateMail, &url, model).unwrap()["thinking"]["type"],
+            "disabled"
+        );
+        for k in [Kind::Chat, Kind::Reply, Kind::Summary, Kind::Translate] {
+            assert!(translation_params(k, &url, model).is_none());
+        }
+        assert!(translation_params(Kind::TranslateMail, &url, "other").is_none());
+        let custom = Url::parse("https://api.deepseek.com.example.org/chat/completions").unwrap();
+        assert!(translation_params(Kind::TranslateMail, &custom, model).is_none());
     }
     fn tool(name: &str) -> Value {
         json!({"role":"assistant","content":null,"tool_calls":[{"id":"read-1","type":"function","function":{"name":name,"arguments":"{}"}}]})

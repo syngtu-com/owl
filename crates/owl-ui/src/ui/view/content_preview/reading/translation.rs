@@ -76,8 +76,11 @@ fn footer(node: &Node) -> bool {
                 }
                 true
             }
-            Node::Group(Block::Paragraph | Block::Section, _, nodes) => {
+            Node::Group(Block::Paragraph | Block::Section | Block::Cell(_), _, nodes) => {
                 nodes.iter().all(|n| collect(n, s))
+            }
+            Node::Group(Block::Table | Block::Row, _, children) if children.len() == 1 => {
+                collect(&children[0], s)
             }
             _ => false,
         }
@@ -90,6 +93,7 @@ fn footer(node: &Node) -> bool {
     [
         "unsubscribe",
         "manage subscriptions",
+        "manage your subscription",
         "取消订阅",
         "退订",
         "取消邮件订阅",
@@ -97,10 +101,25 @@ fn footer(node: &Node) -> bool {
     ]
     .iter()
     .any(|s| lower.starts_with(s))
-        || (["如您不希望", "如果您不想再", "如果您不希望", "如您不想再"]
-            .iter()
-            .any(|s| lower.starts_with(s))
-            && (lower.contains("订阅") || lower.contains("接收")))
+        || ([
+            "if you no longer wish",
+            "if you would like to unsubscribe",
+            "if you prefer not to receive",
+        ]
+        .iter()
+        .any(|s| lower.starts_with(s))
+            && (lower.contains("unsubscribe") || lower.contains("subscription preferences")))
+        || ([
+            "如您不希望",
+            "如果您不想再",
+            "如果您不希望",
+            "如您不想再",
+            "如果您不愿再",
+            "若您不想再",
+        ]
+        .iter()
+        .any(|s| lower.starts_with(s))
+            && (lower.contains("订阅") || lower.contains("退订") || lower.contains("接收此类邮件")))
         || ((lower.contains("copyright") || lower.contains('©'))
             && (lower.contains("退订") || lower.contains("unsubscribe")))
 }
@@ -113,30 +132,54 @@ fn meaningful(n: &Node) -> bool {
     }
 }
 pub(super) fn fold(nodes: &mut Vec<Node>, expanded: bool) -> Option<&'static str> {
-    let last = nodes.len().checked_sub(1)?;
-    let tail = &nodes[last];
-    let name = match tail {
-        Node::Group(Block::Quote, _, _) => Some("历史引用"),
-        _ if footer(tail) => Some("订阅页脚"),
-        _ => None,
-    };
-    if let Some(name) = name
-        && nodes[..last].iter().any(meaningful)
-    {
-        if !expanded {
-            nodes.pop();
+    find_tail(nodes, expanded, false)
+}
+
+// Walk the final vertical branch only. A trailing resource (e.g. an image
+// beacon) is never removed or loaded here. Preserve all table structure.
+fn find_tail(nodes: &mut Vec<Node>, expanded: bool, prior_text: bool) -> Option<&'static str> {
+    let last = nodes.iter().rposition(|n| {
+        !matches!(n, Node::Image { .. } | Node::Divider)
+            && !matches!(n,Node::Line(runs) if runs.iter().all(|r|r.text.trim().is_empty()))
+    })?;
+    let has_body = prior_text || nodes[..last].iter().any(meaningful);
+    if has_body {
+        let name = match &nodes[last] {
+            Node::Group(Block::Quote, ..) if last + 1 == nodes.len() => Some("历史引用"),
+            n if footer(n) => Some("订阅页脚"),
+            _ => None,
+        };
+        if name.is_some() {
+            if !expanded {
+                nodes.remove(last);
+            }
+            return name;
         }
-        return Some(name);
     }
-    if let Node::Group(Block::Section, style, children) = &mut nodes[last]
-        && !style
-            .layout
-            .as_ref()
-            .is_some_and(|l| l.inline || l.horizontal)
+    let Node::Group(block, style, children) = &mut nodes[last] else {
+        return None;
+    };
+    if style
+        .layout
+        .as_ref()
+        .is_some_and(|l| l.inline || l.horizontal)
     {
-        return fold(children, expanded);
+        return None;
     }
-    None
+    match block {
+        Block::Section | Block::Cell(_) => find_tail(children, expanded, has_body),
+        Block::Table => {
+            let (end, prev) = children.split_last_mut()?;
+            let Node::Group(Block::Row, _, cells) = end else {
+                return None;
+            };
+            let [Node::Group(Block::Cell(_), _, kids)] = cells.as_mut_slice() else {
+                return None;
+            };
+            find_tail(kids, expanded, has_body || prev.iter().any(meaningful))
+        }
+        _ => None,
+    }
 }
 
 // Convert translated link labels back to the original text before the
@@ -198,6 +241,60 @@ mod tests {
         assert_eq!(fold(&mut mail, false), Some("订阅页脚"));
         mail.push(line("Please do not unsubscribe from notifications"));
         assert_eq!(fold(&mut mail, false), None);
+    }
+
+    #[test]
+    fn nested_footer_keeps_images_and_mixed_columns() {
+        use super::ImageSource;
+        let group = |kind, v| Node::Group(kind, Default::default(), v);
+        let img = Node::Image {
+            source: ImageSource::Embedded,
+            index: 0,
+            width: None,
+            height: None,
+            alt: String::new(),
+        };
+        let footer = line("如果您不想再接收这类邮件，请设置订阅。");
+        let mut nodes = vec![
+            group(
+                Block::Section,
+                vec![
+                    line("Service notice"),
+                    group(Block::Section, vec![img.clone(), footer.clone()]),
+                ],
+            ),
+            img.clone(),
+        ];
+        assert_eq!(fold(&mut nodes, true), Some("订阅页脚"));
+        assert_eq!(fold(&mut nodes, false), Some("订阅页脚"));
+        assert_eq!(nodes.len(), 2);
+        let Node::Group(_, _, kids) = &nodes[0] else {
+            panic!()
+        };
+        assert!(matches!(&kids[1],Node::Group(_,_,k) if matches!(k.as_slice(),[Node::Image{..}])));
+        let cell = |n| group(Block::Cell(1), vec![n]);
+        let row = |xs| group(Block::Row, xs);
+        let table = |xs| group(Block::Table, xs);
+        let mut mixed = vec![
+            line("Mail body"),
+            table(vec![row(vec![cell(line("invoice")), cell(footer.clone())])]),
+        ];
+        assert_eq!(fold(&mut mixed, false), None);
+        let mut mono = vec![table(vec![
+            row(vec![cell(line("Order details"))]),
+            row(vec![cell(footer)]),
+        ])];
+        assert_eq!(fold(&mut mono, false), Some("订阅页脚"));
+        assert!(matches!(&mono[0],Node::Group(Block::Table,_,rows) if rows.len()==2));
+        for text in [
+            "如果您不希望接收验证码，请联系管理员",
+            "Please reply to this email",
+        ] {
+            assert_eq!(
+                fold(&mut vec![line("Mail body"), line(text), img.clone()], false),
+                None
+            );
+        }
     }
 
     #[test]

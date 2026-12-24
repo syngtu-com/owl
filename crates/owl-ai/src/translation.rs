@@ -4,6 +4,7 @@ use super::*;
 mod batch;
 mod context;
 mod structure;
+mod templates;
 pub use batch::{Progress, TranslationJob};
 pub use structure::TranslatedLayout;
 fn limit(automatic: bool) -> usize {

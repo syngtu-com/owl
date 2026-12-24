@@ -19,7 +19,7 @@ fn label(s: &str) -> bool {
         ])
         && !s.split(|c: char| !c.is_numeric()).any(|n| n.len() >= 7)
 }
-fn block_key(s: &str, anchor: bool) -> [u8; 32] {
+pub(super) fn block_key(s: &str, anchor: bool) -> [u8; 32] {
     if anchor {
         stamp(&format!("link-label\0{s}"))
     } else {
@@ -282,7 +282,7 @@ impl TranslatedLayout {
         changed
     }
 }
-fn safe(s: &str) -> bool {
+pub(super) fn safe(s: &str) -> bool {
     !s.trim().is_empty()
         && !s.contains(['\n', '\r', '<', '>'])
         && !s.chars().any(char::is_control)

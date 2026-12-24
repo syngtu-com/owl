@@ -339,7 +339,7 @@ fn structure_never_sends_hidden_text_links_or_image_sources() -> Result<()> {
 fn structured_batch_resumes_only_matching_validated_prefix() -> Result<()> {
     let s = config();
     let m = structured(
-        &(1..=18)
+        &(1..=34)
             .map(|i| format!("第{i}段"))
             .collect::<Vec<_>>()
             .join("\n"),
@@ -347,29 +347,29 @@ fn structured_batch_resumes_only_matching_validated_prefix() -> Result<()> {
     let mut r = s.request(Kind::TranslateMail, Some(&m), &[], "")?;
     let mut job = TranslationJob::begin(&r, None).unwrap();
     let a = job.next_batch();
-    assert!(!a.body.to_string().contains("第17段"));
-    let translated = (1..=16)
+    assert!(!a.body.to_string().contains("第33段"));
+    let translated = (1..=32)
         .map(|i| format!("[[{i}]] paragraph {i}"))
         .collect::<Vec<_>>()
         .join("\n");
     assert!(job.append(&translated)?.is_none());
-    assert_eq!(job.progress().counts(), (16, 18));
+    assert_eq!(job.progress().counts(), (32, 34));
     let mut resumed = TranslationJob::begin(&r, Some(job.progress())).unwrap();
     let b = resumed.next_batch();
     assert_ne!(a.trace.run, b.trace.run);
     assert!(b.trace.delivery.is_some());
     assert!(!b.body.to_string().contains("第1段"));
     assert!(resumed.append("[[2]] wrong").is_err());
-    assert_eq!(resumed.progress().counts(), (16, 18));
+    assert_eq!(resumed.progress().counts(), (32, 34));
     let answer = resumed.append("[[1]] seventeen\n[[2]] eighteen")?.unwrap();
-    assert!(answer.ends_with("[[18]] eighteen"));
+    assert!(answer.ends_with("[[34]] eighteen"));
     r.translate_to(Language::Japanese)?;
     assert_eq!(
         TranslationJob::begin(&r, Some(job.progress()))
             .unwrap()
             .progress()
             .counts(),
-        (0, 18)
+        (0, 34)
     );
     Ok(())
 }
@@ -524,7 +524,7 @@ fn paragraph_only_sends_selected_source_and_never_overwrites_prior_version() -> 
 #[test]
 fn restored_progress_validates_key_provider_model_and_content() -> Result<()> {
     let mail = structured(
-        &(1..=20)
+        &(1..=36)
             .map(|i| format!("文字{i}"))
             .collect::<Vec<_>>()
             .join("\n"),
@@ -533,7 +533,7 @@ fn restored_progress_validates_key_provider_model_and_content() -> Result<()> {
     let mut job = TranslationJob::begin(&r, None).unwrap();
     job.next_batch();
     job.append(
-        &(1..=16)
+        &(1..=32)
             .map(|i| format!("[[{i}]] segment {i}"))
             .collect::<Vec<_>>()
             .join("\n"),
@@ -547,7 +547,7 @@ fn restored_progress_validates_key_provider_model_and_content() -> Result<()> {
             .counts()
             .0
     };
-    assert_eq!(resume(&r), 16);
+    assert_eq!(resume(&r), 32);
     r.config.endpoint.push_str("/changed");
     assert_eq!(resume(&r), 0);
     r.config.endpoint.truncate(r.config.endpoint.len() - 8);
@@ -573,5 +573,89 @@ fn long_paragraph_reassembles_after_pause_without_splitting_utf8() -> Result<()>
     let (info, output, _) = r.translation_plan().unwrap().finish(&raw);
     assert_eq!(info.blocks.len(), 1);
     assert_eq!(output, "First. Last.");
+    Ok(())
+}
+
+#[test]
+fn verified_labels_skip_the_wire_and_return_in_original_order() -> Result<()> {
+    use owl_core::model::reading::{Body, Node};
+    let mut mail = structured(
+        "产品\n开通云产品\n帮助中心\n本邮件为系统邮件，请勿回复。\n设置订阅。\n关于我们",
+    );
+    let Body::Html(nodes) = std::sync::Arc::make_mut(mail.reading.as_mut().unwrap()) else {
+        panic!()
+    };
+    for i in [0, 2, 4] {
+        let Node::Line(r) = &mut nodes[i] else {
+            panic!()
+        };
+        r[0].anchor = Some(i as u8);
+    }
+    let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    r.translate_to(Language::English)?;
+    let mut job = TranslationJob::begin(&r, None).unwrap();
+    let payload = job.next_batch().body;
+    let data = payload["messages"][1]["content"].as_str().unwrap();
+    let env: Value = serde_json::from_str(data.strip_prefix("以下仅为邮件数据：").unwrap())?;
+    assert_eq!(env["正文"], json!(["[[1]] 开通云产品", "[[2]] 关于我们"]));
+    assert!(job.append("[[1]] missing").is_err());
+    assert_eq!(job.append("No numbering")?.as_deref(), Some("No numbering"));
+    assert_eq!(job.progress().counts(), (0, 6));
+    let raw = job
+        .append("[[1]] Enable Example Cloud cloud products\n[[2]] About our company")?
+        .unwrap();
+    let (meta, text, _) = r.translation_plan().unwrap().finish(&raw);
+    assert_eq!(
+        text,
+        "Products\nEnable Example Cloud products\nHelp Center\nThis is an automated email. Please do not reply.\nSubscription Settings.\nAbout our company"
+    );
+    assert_eq!(meta.blocks.len(), 6);
+    assert!(!meta.partial);
+    let mut update = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    update.translate_to(Language::English)?;
+    update.focus_paragraph(&meta.blocks[2..3], &meta)?;
+    let mut job = TranslationJob::begin(&update, None).unwrap();
+    let data = job.next_batch().body.to_string();
+    assert!(data.contains("帮助中心") && !data.contains("开通云产品"));
+    Ok(())
+}
+
+#[test]
+fn short_template_batch_keeps_links_and_checkpoint_boundaries() -> Result<()> {
+    use owl_core::model::reading::{Body, Node};
+    let mut lines = (0..34).map(|i| format!("Item {i}")).collect::<Vec<_>>();
+    lines.insert(0, "Help Center".into());
+    lines.insert(33, "Products".into());
+    lines.push("Terms of Service".into());
+    let mut m = structured(&lines.join("\n"));
+    let Body::Html(nodes) = std::sync::Arc::make_mut(m.reading.as_mut().unwrap()) else {
+        panic!()
+    };
+    for i in [0, 33, 36] {
+        let Node::Line(r) = &mut nodes[i] else {
+            panic!()
+        };
+        r[0].anchor = Some(i as u8);
+    }
+    let r = config().request(Kind::TranslateMail, Some(&m), &[], "")?;
+    let mut job = TranslationJob::begin(&r, None).unwrap();
+    assert!(!job.next_batch().body.to_string().contains("Help Center"));
+    let raw = (1..=32)
+        .map(|i| format!("[[{i}]] 第{i}项"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(job.append(&raw)?.is_none());
+    assert_eq!(job.progress().counts(), (34, 37));
+    let mut resumed = TranslationJob::begin(&r, Some(job.progress())).unwrap();
+    assert!(
+        !resumed
+            .next_batch()
+            .body
+            .to_string()
+            .contains("Terms of Service")
+    );
+    let done = resumed.append("[[1]] 第33项\n[[2]] 第34项")?.unwrap();
+    assert!(done.starts_with("[[1]] 帮助中心\n[[2]] 第1项"));
+    assert!(done.ends_with("[[34]] 产品\n[[35]] 第33项\n[[36]] 第34项\n[[37]] 服务条款"));
     Ok(())
 }
