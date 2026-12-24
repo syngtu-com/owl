@@ -158,6 +158,40 @@ impl Owl {
             self.outputs.translation_info = false;
             self.outputs.progress = job.as_ref().map(|j| (epoch, j.progress()));
         }
+        if k == K::TranslateMail
+            && self
+                .ai
+                .settings
+                .current()
+                .is_some_and(|c| c.secret.is_some())
+        {
+            cx.spawn(async move |this, cx| {
+                let mut last = owl_app::vault_status().phase;
+                for _ in 0..32 {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    let now = owl_app::vault_status().phase;
+                    if this
+                        .update(cx, |this, cx| {
+                            if !matches!(this.outputs.quick, Quick::Running(_,token) if token==id) {
+                                return false;
+                            }
+                            if last != now {
+                                cx.notify();
+                            }
+                            now != owl_app::VaultPhase::Ready
+                        })
+                        .ok()
+                        != Some(true)
+                    {
+                        break;
+                    }
+                    last = now;
+                }
+            })
+            .detach();
+        }
         let first = job.as_mut().map(|j| j.next_batch()).unwrap_or(request);
         let mut task = self.runtime.spawn(self.assistant.call(first, None));
         cx.spawn_in(w, async move |this, cx| {
@@ -596,6 +630,23 @@ impl Owl {
                 {
                     let (done, total) = progress.counts();
                     status = format!("正在翻译 · {done} / {total} 段");
+                }
+                if *k == K::TranslateMail
+                    && self
+                        .ai
+                        .settings
+                        .current()
+                        .is_some_and(|c| c.secret.is_some())
+                    && s.progress.as_ref().is_none_or(|(_, p)| p.counts().0 == 0)
+                {
+                    use owl_app::VaultPhase;
+                    status = match owl_app::vault_status().phase {
+                        VaultPhase::Opening | VaultPhase::Unlocking => {
+                            "正在解锁本机凭据，请留意系统授权…".into()
+                        }
+                        VaultPhase::Locked => "本机凭据已锁定".into(),
+                        _ => status,
+                    };
                 }
                 bar = bar
                     .child(text(status, 12., SUB))

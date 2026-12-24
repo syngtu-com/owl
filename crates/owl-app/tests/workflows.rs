@@ -51,6 +51,7 @@ fn setup() -> Settings {
     let mut c = Config::preset(4);
     c.model = "test".into();
     Settings {
+        translation: Default::default(),
         customers: String::new(),
         active: Some(c.id.clone()),
         keys: vec![c],
@@ -362,5 +363,147 @@ fn spam_review_cannot_forward_mail_when_refused_or_revoked() -> Result<()> {
         );
         assert!(!s.permits(Kind::Spam));
     }
+    Ok(())
+}
+
+#[test]
+fn one_shot_history_preserves_automation_and_delivery_limits() -> Result<()> {
+    use owl_app::{
+        ai::{Decision, HistorySkill},
+        automation::{Ticket, history},
+        store::jobs::JobRef,
+    };
+    let rt = Runtime::new()?;
+    let (db, _, _) = Store::open(Path::new(":memory:"))?;
+    let m = db
+        .ingest(
+            Account::default(),
+            vec![Mail {
+                id: "history".into(),
+                folder: Folder::Inbox,
+                ..Default::default()
+            }],
+        )
+        .blocking_recv()??
+        .remove(0);
+    let job = JobRef {
+        owner: m.owner.clone(),
+        id: m.id.clone(),
+        spam_only: false,
+    };
+    let model = Arc::new(Model {
+        spam: true,
+        ..Default::default()
+    });
+    let service = AssistantService::new(model.clone(), Arc::new(Local));
+    let mut s = setup();
+    s.automation.enabled.remove(&RuleId::Quadrant);
+    let skill = HistorySkill::Quadrant;
+    let t = Ticket::history(&job, &s, skill);
+    let mut planner = PlannerData::default();
+    rt.block_on(history(&db, &rt, &service, &s, t, |event| {
+        match event {
+            Event::Analysis(m, effect, update) => {
+                let c = skills::change(&planner, m, effect).unwrap();
+                planner.apply(c.clone());
+                *update = Some(c);
+            }
+            Event::Usage(logs) => {
+                let binding = logs[0].trace.delivery.as_ref().unwrap();
+                let key = s.current().unwrap().usage_id();
+                assert!(binding.valid(&s, key));
+                let mut changed = s.clone();
+                changed.access.set(Capability::Analyze, Decision::Deny);
+                assert!(!binding.valid(&changed, key));
+                changed = s.clone();
+                changed
+                    .automation
+                    .scopes
+                    .insert(RuleId::Quadrant, Default::default());
+                assert!(!binding.valid(&changed, key));
+            }
+            _ => (),
+        }
+        Ok(true)
+    }))?;
+    assert_eq!(*model.calls.lock().unwrap(), [Kind::Prioritize]);
+    assert!(!s.automation.enabled.contains(&RuleId::Quadrant));
+    assert!(
+        db.planner()
+            .blocking_recv()??
+            .analysis(&m)
+            .quadrant
+            .is_some()
+    );
+    s.automation
+        .scopes
+        .insert(RuleId::Quadrant, Default::default());
+    let blocked = Ticket::history(&job, &s, skill);
+    assert!(
+        rt.block_on(history(&db, &rt, &service, &s, blocked, |_| Ok(true)))
+            .is_err()
+    );
+    assert_eq!(model.calls.lock().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn deferred_history_restores_only_the_selected_skill() -> Result<()> {
+    use owl_app::{
+        ai::{Decision, HistorySkill},
+        automation::{Ticket, history, resolve},
+        store::jobs::JobRef,
+    };
+    let rt = Runtime::new()?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("history.sqlite");
+    let (db, mut profiles, _) = Store::open(&path)?;
+    let account = Account {
+        email: "history@example.invalid".into(),
+        ..Default::default()
+    };
+    profiles.accounts.push(account.clone());
+    profiles.all();
+    db.activate(profiles, vec![]).blocking_recv()??;
+    let m = db
+        .ingest(
+            account,
+            vec![Mail {
+                id: "history".into(),
+                folder: Folder::Inbox,
+                ..Default::default()
+            }],
+        )
+        .blocking_recv()??
+        .remove(0);
+    let job = JobRef {
+        owner: m.owner,
+        id: m.id,
+        spam_only: false,
+    };
+    let model = Arc::new(Model::default());
+    let service = AssistantService::new(model.clone(), Arc::new(Local));
+    let mut s = setup();
+    s.automation.enabled.remove(&RuleId::Extract);
+    s.access.set(Capability::Tasks, Decision::Ask);
+    db.save_preference("ai_config", s.clone())
+        .blocking_recv()??;
+    let t = Ticket::history(&job, &s, HistorySkill::Extract);
+    rt.block_on(history(&db, &rt, &service, &s, t, |event| {
+        if let Event::Permission(r) = event
+            && let Some(tx) = r.reply
+        {
+            tx.defer();
+        }
+        Ok(true)
+    }))?;
+    assert!(model.calls.lock().unwrap().is_empty());
+    drop(db);
+    let (db, _, _) = Store::open(&path)?;
+    let t = db.waiting(s.clone()).blocking_recv()??.remove(0);
+    assert_eq!(t.history, Some(HistorySkill::Extract));
+    rt.block_on(resolve(&db, &rt, &service, &s, &t, true, |_| Ok(true)))?;
+    assert_eq!(*model.calls.lock().unwrap(), [Kind::AutoTasks]);
+    assert!(db.waiting(s).blocking_recv()??.is_empty());
     Ok(())
 }

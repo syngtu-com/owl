@@ -3,7 +3,7 @@ mod access;
 mod translation;
 pub use translation::{
     Language, Progress as TranslationProgress, TranslatedLayout, Translation, TranslationJob,
-    TranslationPlan,
+    TranslationPlan, TranslationPreferences, TranslationStyle,
 };
 mod gateway;
 mod policy;
@@ -119,6 +119,8 @@ impl Config {
 
 #[derive(Default, Clone, Serialize)]
 pub struct Settings {
+    #[serde(skip_serializing_if = "TranslationPreferences::is_default")]
+    pub translation: TranslationPreferences,
     pub automation: Automation,
     pub customers: String,
     pub active: Option<String>,
@@ -140,6 +142,8 @@ impl Settings {
         enum Saved {
             Keys {
                 #[serde(default)]
+                translation: TranslationPreferences,
+                #[serde(default)]
                 automation: Automation,
                 #[serde(default)]
                 customers: String,
@@ -152,9 +156,10 @@ impl Settings {
                 providers: Vec<SavedKey>,
             },
         }
-        let (automation, customers, active, keys, permissions, access, legacy) =
+        let (translation, automation, customers, active, keys, permissions, access, legacy) =
             match serde_json::from_str(raw)? {
                 Saved::Keys {
+                    translation,
                     automation,
                     customers,
                     active,
@@ -162,6 +167,7 @@ impl Settings {
                     permissions,
                     access,
                 } => (
+                    translation,
                     automation,
                     customers,
                     active,
@@ -171,6 +177,7 @@ impl Settings {
                     false,
                 ),
                 Saved::Legacy { providers } => (
+                    TranslationPreferences::default(),
                     Automation::default(),
                     String::new(),
                     None,
@@ -181,6 +188,7 @@ impl Settings {
                 ),
             };
         let mut settings = Self {
+            translation: translation.validated().unwrap_or_default(),
             automation,
             customers,
             active,
@@ -294,7 +302,7 @@ impl Settings {
             &p.clean(prompt),
         )?;
         if let (Some(m), Some(filtered)) = (mail, protected.as_ref()) {
-            r.structure(m, filtered);
+            r.structure(m, filtered, &self.translation);
         }
         r.bind(
             &scoped,

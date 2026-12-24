@@ -47,6 +47,17 @@ impl Store {
     ) -> oneshot::Receiver<Result<bool>> {
         self.run(move|db|Ok(db.prepare("SELECT 1 FROM approvals WHERE account=? AND source=? AND kind=? AND json_extract(payload,'$.expires')>unixepoch()")?.exists(params![owner,source,kind])?))
     }
+    pub fn start_history(&self, t: &Ticket) -> oneshot::Receiver<Result<bool>> {
+        let t = t.clone();
+        self.run(move|db|{
+            Ok(db.execute("INSERT INTO task_runs(id,account,source,kind,label,state,detail)
+                SELECT ?1,?2,?3,'mail',?4,'running','手动处理历史收件'
+                WHERE NOT EXISTS (SELECT 1 FROM approvals WHERE account=?2 AND source=?3 AND kind='mail' AND json_extract(payload,'$.expires')>unixepoch())
+                AND NOT EXISTS (SELECT 1 FROM skill_queue WHERE account=?2 AND mail_id=?3)
+                AND NOT EXISTS (SELECT 1 FROM task_runs WHERE account=?2 AND source=?3 AND kind='mail' AND state IN ('running','retrying','approved'))",
+                params![t.run,t.owner,t.source,t.label()])?>0)
+        })
+    }
     pub fn start_report(&self, t: &Ticket) -> oneshot::Receiver<Result<()>> {
         let t = t.clone();
         self.run(move|db|{

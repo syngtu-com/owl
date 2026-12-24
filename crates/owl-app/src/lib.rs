@@ -92,6 +92,13 @@ impl Application {
         }));
         let mut app = Self::open_at(&home, AssistantService::new(backend, policy))?;
         vault::configure(product.identifier, &home)?;
+        if app
+            .profiles
+            .enabled()
+            .any(|(_, a)| !mail::simulated(a) && app.profiles.vault.contains_key(&a.key()))
+        {
+            vault::prewarm();
+        }
         app.product = product;
         Ok(app)
     }
@@ -112,7 +119,10 @@ impl Application {
     }
 }
 
-pub use owl_security::{available as credentials_available, retry_ai, retry_mail};
+pub use owl_security::{
+    Phase as VaultPhase, available as credentials_available, retry_ai, retry_mail,
+    status as vault_status,
+};
 pub fn session_locked(locked: bool) {
     if locked {
         vault::suspend();

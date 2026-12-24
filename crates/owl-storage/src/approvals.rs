@@ -18,6 +18,8 @@ pub struct Remote {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ticket {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<owl_ai::HistorySkill>,
     pub run: String,
     #[serde(default)]
     pub remote: Option<Remote>,
@@ -43,6 +45,7 @@ impl Ticket {
         let mut t = Self {
             run: Uuid::new_v4().to_string(),
             remote: None,
+            history: None,
             id: Uuid::new_v4(),
             owner: job.owner.clone(),
             source: job.id.clone(),
@@ -57,6 +60,12 @@ impl Ticket {
             scope: String::new(),
         };
         t.scope = t.signature(settings);
+        t
+    }
+    pub fn history(job: &jobs::JobRef, s: &Settings, skill: owl_ai::HistorySkill) -> Self {
+        let mut t = Self::mail(job, s);
+        t.history = Some(skill);
+        t.scope = t.signature(s);
         t
     }
     pub fn timed(
@@ -92,7 +101,13 @@ impl Ticket {
         if let Some(r) = &self.remote {
             return r.op.label();
         }
-        self.rule.map_or("读取收件并匹配规则", RuleId::label)
+        self.rule.map_or_else(
+            || {
+                self.history
+                    .map_or("读取收件并匹配规则", owl_ai::HistorySkill::label)
+            },
+            RuleId::label,
+        )
     }
     fn kind(&self) -> &'static str {
         match (&self.report, self.rule) {
@@ -135,7 +150,17 @@ impl Ticket {
         } else {
             None
         };
-        owl_ai::revision((access, rules, model, &s.customers, timing))
+        let base = owl_ai::revision((access, rules, model, &s.customers, timing));
+        match self.history {
+            Some(skill) => owl_ai::revision((
+                base,
+                skill,
+                s.automation.includes(skill.rule(), &self.owner),
+                &self.owner,
+                &self.source,
+            )),
+            None => base,
+        }
     }
     pub fn valid(&self, s: &Settings) -> bool {
         self.expires > Utc::now().timestamp()
@@ -203,7 +228,7 @@ impl Store {
                     .take(50).collect::<rusqlite::Result<_>>()?;
                 if t.targets.is_empty(){return Ok(None);}
                 t.target=format!("{} · {} 封 · 保存到智能报告",w.date,t.targets.len());
-            }else{
+            }else if t.history.is_none(){
                 tx.execute("DELETE FROM skill_queue WHERE account=? AND mail_id=?",params![t.owner,t.source])?;
             }
             tx.execute("INSERT INTO approvals VALUES(?,?,?,?,?)",params![t.id.to_string(),t.owner,t.source,t.kind(),serde_json::to_string(&t)?])?;

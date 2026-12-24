@@ -11,6 +11,10 @@ Owl 随包提供未经修改的 [option-ext 0.2.0 源码](third-party/option-ext
 ## 系统排版组件
 
 
+## 系统凭据访问
+
+macOS 凭据模块直接使用 [security-framework 3.7.0](https://crates.io/crates/security-framework/3.7.0) 访问系统钥匙串。许可为 MIT 或 Apache-2.0，原文见 THIRD_PARTY_LICENSES.txt。
+
 ## 其他上游材料
 
 - [第三方许可合集](THIRD_PARTY_LICENSES.txt) 按包名和版本列出两个发布目标使用的 Rust 依赖，含构建期工具。方括号编号对应文末去重后的原文。各版本链接可用于查阅源代码。列表包含备选许可，不代表同时选用全部备选条款。

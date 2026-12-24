@@ -439,6 +439,7 @@ struct PausedMail {
     entered: std::sync::mpsc::Sender<()>,
     release: Mutex<std::sync::mpsc::Receiver<()>>,
     cleanup: bool,
+    pause_unlock: bool,
 }
 impl PausedMail {
     fn wait(&self) -> Result<()> {
@@ -455,6 +456,9 @@ impl Provider for PausedMail {
         self.os.create(id, key)
     }
     fn master(&self, id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        if self.pause_unlock {
+            self.wait()?;
+        }
         self.os.master(id)
     }
     fn legacy(&self, kind: &str, id: &str) -> Result<Zeroizing<Vec<u8>>> {
@@ -487,6 +491,7 @@ fn mail_prompt_does_not_hold_up_ai() -> Result<()> {
             dir.path().join("db"),
             "test",
             PausedMail {
+                pause_unlock: false,
                 os: os.clone(),
                 entered,
                 release: Mutex::new(wait),
@@ -531,6 +536,7 @@ fn locking_during_legacy_prompt_invalidates_pending_read() -> Result<()> {
         dir.path().join("db"),
         "test",
         PausedMail {
+            pause_unlock: false,
             os: os.clone(),
             entered,
             release: Mutex::new(wait),
@@ -556,4 +562,43 @@ fn locking_during_legacy_prompt_invalidates_pending_read() -> Result<()> {
         0
     );
     Ok(())
+}
+
+#[test]
+fn unlock_flight_does_not_hold_state_and_cannot_survive_lock() -> Result<()> {
+    use std::sync::mpsc;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    CredentialManager::new(path.clone(), "test", os.clone()).save(
+        "ai",
+        "1",
+        Zeroizing::new(value()),
+    )?;
+    let (entered, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let m = CredentialManager::new(
+        path,
+        "test",
+        PausedMail {
+            os,
+            entered,
+            release: Mutex::new(wait),
+            cleanup: false,
+            pause_unlock: true,
+        },
+    );
+    std::thread::scope(|scope| -> Result<()> {
+        let task = scope.spawn(|| m.warm());
+        started.recv_timeout(std::time::Duration::from_secs(2))?;
+        assert_eq!(m.status().phase, Phase::Unlocking);
+        m.remove("ai", "1")?;
+        m.suspend();
+        assert_eq!(m.status().phase, Phase::Locked);
+        m.resume();
+        release.send(())?;
+        assert!(task.join().unwrap().is_err());
+        assert_eq!(m.status().phase, Phase::Cold);
+        Ok(())
+    })
 }

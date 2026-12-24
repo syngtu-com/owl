@@ -56,6 +56,7 @@ fn settings() -> Settings {
     let mut c = Config::preset(4);
     c.model = "fixture".into();
     Settings {
+        translation: Default::default(),
         active: Some(c.id.clone()),
         keys: vec![c],
         customers: "vip@example.com".into(),

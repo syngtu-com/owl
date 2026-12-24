@@ -223,6 +223,47 @@ pub async fn resolve(
     .await
 }
 
+/// One-shot runs are not put into the automatic queue. Only a pending
+/// approval survives restart, bound to the requested operation and scope.
+pub async fn history(
+    db: &Store,
+    rt: &Runtime,
+    service: &impl Dispatcher,
+    settings: &Settings,
+    ticket: Ticket,
+    mut emit: impl FnMut(Event<'_>) -> Result<bool>,
+) -> Result<()> {
+    let skill = ticket
+        .history
+        .ok_or_else(|| anyhow::anyhow!("未选择操作"))?;
+    anyhow::ensure!(
+        ticket.valid(settings)
+            && ticket.report.is_none()
+            && ticket.remote.is_none()
+            && !ticket.spam_only
+            && ticket.rule.is_none()
+            && settings.automation.includes(skill.rule(), &ticket.owner)
+            && service.permits_rule(skill.rule(), ticket.origin())
+            && service.allows(skill.kind()),
+        "操作不可用或邮箱范围已变化"
+    );
+    if !emit(Event::Access(&ticket.owner))? || !db.start_history(&ticket).await?? {
+        return Ok(());
+    }
+    execute(
+        Step {
+            db,
+            ticket,
+            answer: None,
+        },
+        rt,
+        service,
+        settings,
+        emit,
+    )
+    .await
+}
+
 async fn execute(
     step: Step<'_>,
     rt: &Runtime,
@@ -232,7 +273,15 @@ async fn execute(
 ) -> Result<()> {
     let db = step.db;
     let id = step.ticket.run.clone();
-    let result = process_mail(step, rt, service, settings, emit).await;
+    let isolated = step.ticket.history.map(|skill| skill.isolated(settings));
+    let result = process_mail(
+        step,
+        rt,
+        service,
+        isolated.as_ref().unwrap_or(settings),
+        emit,
+    )
+    .await;
     db.end_run(&id, result.is_err()).await??;
     result
 }

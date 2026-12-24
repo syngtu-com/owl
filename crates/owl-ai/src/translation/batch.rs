@@ -41,6 +41,8 @@ pub struct TranslationJob {
     slots: Vec<usize>,
     local: Vec<Option<String>>,
     context: context::Context,
+    preferences: TranslationPreferences,
+    whole: bool,
     chunks: Vec<usize>,
     envelope: Value,
     end: usize,
@@ -73,6 +75,11 @@ impl TranslationJob {
             ])
             .to_string(),
         );
+        let revision = if plan.preferences.is_default() {
+            revision
+        } else {
+            stamp(&json!([revision, plan.preferences]).to_string())
+        };
         let mut segments = vec![];
         let mut slots = vec![];
         let mut chunks = vec![];
@@ -110,7 +117,10 @@ impl TranslationJob {
                 && count == 1
                 && let Some(key) = plan.info.blocks.get(offset)
             {
-                local[before] = templates::lookup(source, key, target);
+                local[before] = plan
+                    .preferences
+                    .lookup(source, &plan.info.target)
+                    .or_else(|| templates::lookup(source, key, target));
             }
             offset += n;
         }
@@ -141,7 +151,7 @@ impl TranslationJob {
         if local[progress.values.len()..].iter().all(Option::is_some) {
             local.fill(None);
         }
-        let context = if reuse {
+        let mut context = if reuse {
             plan.context.clone()
         } else {
             context::Context::detect(
@@ -149,7 +159,10 @@ impl TranslationJob {
                 &plan.segments.join(" "),
             )
         };
+        context.apply(plan.preferences.style);
         Some(Self {
+            preferences: plan.preferences.clone(),
+            whole: envelope.get("主题").is_some(),
             base: Request {
                 translation: None,
                 trace: r.trace.clone(),
@@ -180,12 +193,27 @@ impl TranslationJob {
         self.end = start;
         // Keep the character cap for longer messages, but allow short
         // label-heavy templates to complete in a single round trip.
+        // Give the first screen priority only if the tail still fits in the
+        // remaining original requests. Do not split short messages or labels.
+        let weights: Vec<_> = self
+            .segments
+            .iter()
+            .zip(&self.local)
+            .skip(start)
+            .filter(|(_, l)| l.is_none())
+            .map(|(s, _)| s.chars().count())
+            .collect();
+        let first = if start == 0 {
+            first_screen(&weights)
+        } else {
+            32
+        };
         let mut chars = 0;
         let mut batch = vec![];
         for (i, block) in self.segments.iter().enumerate().skip(start) {
             if self.local[i].is_none() {
                 chars += block.chars().count();
-                if !batch.is_empty() && (chars > 1800 || batch.len() >= 32) {
+                if !batch.is_empty() && (chars > 1800 || batch.len() >= first) {
                     break;
                 }
                 batch.push(block.clone());
@@ -254,6 +282,11 @@ impl TranslationJob {
                         &remote.next().expect("verified count"),
                         &self.progress.target,
                     );
+                    if self.whole
+                        && let Some(term) = self.preferences.lookup(source, &self.progress.target)
+                    {
+                        return term;
+                    }
                     glossary::normalize(source, &value, &self.progress.target)
                 })
             })
@@ -314,4 +347,42 @@ fn valid(value: &str, count: Option<&usize>) -> bool {
         && !value.contains("[[")
         && value.len() <= 100_000
         && count.is_none_or(|n| structure::expand(value, *n).is_some())
+}
+
+fn first_screen(weights: &[usize]) -> usize {
+    fn batches(weights: &[usize]) -> usize {
+        let (mut n, mut size, mut rows) = (0, 0, 0);
+        for &len in weights {
+            if rows == 0 || rows == 32 || size + len > 1800 {
+                n += 1;
+                size = 0;
+                rows = 0;
+            }
+            size += len;
+            rows += 1;
+        }
+        n
+    }
+    let total = batches(weights);
+    if total < 2 || weights.iter().sum::<usize>() <= 1800 {
+        return 32;
+    }
+    let mut chars = 0;
+    for (i, &len) in weights.iter().take(31).enumerate() {
+        chars += len;
+        if chars > 1800 {
+            break;
+        }
+        if chars >= 600 && batches(&weights[i + 1..]) < total {
+            return i + 1;
+        }
+    }
+    32
+}
+#[test]
+fn earlier_preview_without_an_extra_request() {
+    assert_eq!(first_screen(&[300; 8]), 2);
+    assert_eq!(first_screen(&[300; 6]), 32);
+    assert_eq!(first_screen(&[300; 12]), 6);
+    assert_eq!(first_screen(&[5; 50]), 32);
 }

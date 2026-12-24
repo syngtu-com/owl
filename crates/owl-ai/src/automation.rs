@@ -42,6 +42,8 @@ impl ReportTime {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Automation {
+    #[serde(skip)]
+    pub history: Option<HistorySkill>,
     pub enabled: BTreeSet<RuleId>,
     pub scopes: BTreeMap<RuleId, BTreeSet<String>>,
     pub daily: ReportTime,
@@ -50,6 +52,7 @@ pub struct Automation {
 impl Default for Automation {
     fn default() -> Self {
         Self {
+            history: None,
             enabled: BTreeSet::new(),
             scopes: BTreeMap::new(),
             daily: ReportTime {
@@ -66,5 +69,44 @@ impl Default for Automation {
 impl Automation {
     pub fn includes(&self, rule: RuleId, owner: &str) -> bool {
         self.scopes.get(&rule).is_none_or(|s| s.contains(owner))
+    }
+}
+
+/// One explicit history action. The shortlist excludes destructive and external operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistorySkill {
+    Quadrant,
+    Extract,
+}
+impl HistorySkill {
+    pub fn rule(self) -> RuleId {
+        match self {
+            Self::Quadrant => RuleId::Quadrant,
+            Self::Extract => RuleId::Extract,
+        }
+    }
+    pub fn kind(self) -> super::Kind {
+        match self {
+            Self::Quadrant => super::Kind::Prioritize,
+            Self::Extract => super::Kind::AutoTasks,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Quadrant => "四象限分类",
+            Self::Extract => "提取待办",
+        }
+    }
+    pub fn isolated(self, base: &super::Settings) -> super::Settings {
+        let mut s = base.clone();
+        s.automation.enabled.retain(|r| {
+            matches!(
+                r,
+                RuleId::Security | RuleId::ImageSafety | RuleId::Threat | RuleId::Retry
+            )
+        });
+        s.automation.enabled.insert(self.rule());
+        s.automation.history = Some(self);
+        s
     }
 }

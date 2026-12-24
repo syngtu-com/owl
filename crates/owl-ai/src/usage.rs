@@ -95,6 +95,9 @@ pub struct TranslationTiming {
     pub waiting: Option<SetupWait>,
     pub queue_ms: u64,
     pub credential_ms: u64,
+    pub vault_db_ms: Option<u64>,
+    pub vault_unlock_ms: Option<u64>,
+    pub record_us: Option<u64>,
     pub client_ms: u64,
     pub http_ms: u64,
 }
@@ -148,6 +151,7 @@ pub struct Delivery {
     source: Source,
     stamp: String,
     rule: Option<RuleId>,
+    history: Option<HistorySkill>,
 }
 impl Delivery {
     pub fn valid(&self, s: &Settings, key: &str) -> bool {
@@ -155,7 +159,10 @@ impl Delivery {
         scoped.current().is_some_and(|c| c.usage_id() == key)
             && self.stamp == scoped.context_revision()
             && self.rule.is_none_or(|r| {
-                (self.source == Source::ManualReport || s.automation.enabled.contains(&r))
+                (self.source == Source::ManualReport
+                    || (self.source == Source::Incoming
+                        && self.history.is_some_and(|h| h.rule() == r))
+                    || s.automation.enabled.contains(&r))
                     && self
                         .owners
                         .iter()
@@ -182,6 +189,7 @@ impl Request {
             owners,
             source,
             stamp: scoped.context_revision(),
+            history: scoped.automation.history,
             rule,
         });
     }

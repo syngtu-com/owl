@@ -14,6 +14,7 @@ use uuid::Uuid;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
     Model,
+    Translation,
     Permissions,
     Usage,
     Retention,
@@ -89,6 +90,10 @@ pub(super) enum Op {
     ReviewDrafts,
     Retention,
     Backfill,
+    HistoryPreview(crate::ai::HistorySkill),
+    HistoryStart,
+    HistoryCancel,
+    Style(crate::ai::TranslationStyle),
     Scan,
     Stop,
 }
@@ -167,6 +172,8 @@ impl AutomationForm {
     }
 }
 pub(super) struct Form {
+    pub style: crate::ai::TranslationStyle,
+    pub terms: Option<Field>,
     pub protect: super::control::Controls,
     pub tab: Tab,
     pub edit: Option<KeyForm>,
@@ -236,6 +243,8 @@ impl Form {
     }
     pub(super) fn new(settings: &Settings) -> Self {
         Self {
+            style: settings.translation.style,
+            terms: None,
             protect: Default::default(),
             tab: Tab::Model,
             edit: None,
@@ -397,6 +406,9 @@ pub(super) struct Assistant {
     pub testing: bool,
     test_id: u64,
     pub schedule: Schedule,
+    pub history_preview: Option<Vec<Pending>>,
+    pub history_run: Option<Uuid>,
+    pub history_status: String,
     pub reports_running: bool,
     pub report_message: String,
     pub epoch: u64,
@@ -854,6 +866,62 @@ impl Owl {
                     self.commit_keys(next, None, "已保存邮件自动化设置".into(), w, cx);
                 }
             }
+            HistoryPreview(skill) => {
+                ensure!(
+                    self.ai.history_run.is_none() && !self.ai.schedule.running(),
+                    "已有收件任务正在运行"
+                );
+                self.ai.history_preview = None;
+                let settings = skill.isolated(&self.ai.settings);
+                let mut items = vec![];
+                if settings.available(skill.kind()) && self.assistant.allows(skill.kind()) {
+                    for mail in &self.mails {
+                        if !self
+                            .profiles
+                            .owner(mail)
+                            .is_some_and(|a| self.profiles.includes(a))
+                            || !self.history_ready(mail, skill, &settings)
+                        {
+                            continue;
+                        }
+                        let job = crate::store::jobs::JobRef {
+                            owner: mail.owner.clone(),
+                            id: mail.id.clone(),
+                            spam_only: false,
+                        };
+                        items.push(Pending::history(&job, &self.ai.settings, skill));
+                        if items.len() == 50 {
+                            break;
+                        }
+                    }
+                }
+                self.ai.history_status = if items.is_empty() {
+                    "没有符合条件的收件，请检查模型、收件规则权限和邮箱范围。".into()
+                } else {
+                    let owners = items
+                        .iter()
+                        .map(|t| &t.owner)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len();
+                    format!(
+                        "{} · 当前视图 {owners} 个邮箱 · {} 封",
+                        skill.label(),
+                        items.len()
+                    )
+                };
+                if !items.is_empty() {
+                    self.ai.history_preview = Some(items);
+                }
+            }
+            HistoryCancel => {
+                self.ai.history_preview = None;
+                self.ai.history_status = if self.ai.history_run.take().is_some() {
+                    "已停止后续处理，已发出的请求可能计费。".into()
+                } else {
+                    String::new()
+                };
+            }
+            HistoryStart => self.run_history(cx)?,
             Backfill => {
                 ensure!(
                     owl_app::automation::incoming_enabled(&self.ai.settings),
@@ -912,7 +980,25 @@ impl Owl {
                 f.message.clear();
                 let mut next = self.ai.settings.clone();
                 match op {
+                    Style(style) => f.style = style,
+                    Save if f.tab == self::Tab::Translation => {
+                        let Some(field) = &f.terms else { return Ok(()) };
+                        next.translation = crate::ai::TranslationPreferences {
+                            style: f.style,
+                            terms: field.read(cx).value().to_string(),
+                        }
+                        .validated()?;
+                        self.commit_keys(next, None, "翻译设置已保存，下次翻译生效".into(), w, cx);
+                    }
                     Tab(tab) => {
+                        if tab == self::Tab::Translation && f.terms.is_none() {
+                            f.terms = Some(field(
+                                "例如 工单中心=Support Center",
+                                &next.translation.terms,
+                                w,
+                                cx,
+                            ));
+                        }
                         f.tab = tab;
                         if matches!(tab, self::Tab::Usage) && f.protect.fields.is_none() {
                             f.load_inputs(&next, w, cx);
@@ -1209,7 +1295,10 @@ impl Owl {
                             return;
                         }
                         if let Some(Page::Ai(f)) = &mut this.page
-                            && !matches!(f.tab, Tab::Permissions | Tab::Usage | Tab::Retention)
+                            && !matches!(
+                                f.tab,
+                                Tab::Permissions | Tab::Usage | Tab::Retention | Tab::Translation
+                            )
                         {
                             **f = Form::new(&this.ai.settings);
                         }
@@ -1591,6 +1680,130 @@ impl Owl {
         }
     }
 
+    fn history_ready(&self, mail: &Mail, skill: crate::ai::HistorySkill, s: &Settings) -> bool {
+        !mail.restricted()
+            && self.profiles.can_process(&mail.owner)
+            && !self
+                .ai
+                .pending
+                .iter()
+                .any(|p| p.owner == mail.owner && p.source == mail.id && p.report.is_none())
+            && owl_app::skills::steps(
+                owl_app::skills::Trigger::Backfill,
+                s.candidates(Some(&mail.owner)),
+            )
+            .any(|step| {
+                step.kind == skill.kind() && step.ready(mail, self.planner.data.analysis(mail))
+            })
+    }
+
+    fn run_history(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        ensure!(
+            self.ai.history_run.is_none() && !self.ai.schedule.running(),
+            "正在处理收件"
+        );
+        let items = self
+            .ai
+            .history_preview
+            .take()
+            .ok_or_else(|| anyhow!("请重新选择操作"))?;
+        let settings = self.ai.settings.clone();
+        ensure!(
+            items.iter().all(|t| t.valid(&settings)),
+            "设置已变更，请重新选择操作"
+        );
+        let id = Uuid::new_v4();
+        let epoch = self.ai.epoch;
+        let db = self.db.clone();
+        let rt = self.runtime.clone();
+        let service = self.assistant.clone();
+        let total = items.len();
+        self.ai.history_run = Some(id);
+        cx.spawn(async move |this, cx| {
+            let mut report = Report::default();
+            let mut waiting = 0;
+            let result: Result<()> = async {
+                for (i, ticket) in items.into_iter().enumerate() {
+                    let skill = ticket.history.ok_or_else(|| anyhow!("操作已失效"))?;
+                    let ready = this.update(cx, |this, cx| -> Result<bool> {
+                        ensure!(
+                            this.ai.history_run == Some(id) && this.ai.epoch == epoch,
+                            "处理已停止"
+                        );
+                        this.ai.history_status =
+                            format!("正在{} · {} / {total}", skill.label(), i + 1);
+                        cx.notify();
+                        Ok(this
+                            .mails
+                            .iter()
+                            .find(|m| m.owner == ticket.owner && m.id == ticket.source)
+                            .is_some_and(|m| {
+                                this.profiles
+                                    .owner(m)
+                                    .is_some_and(|a| this.profiles.includes(a))
+                                    && this.history_ready(m, skill, &skill.isolated(&settings))
+                            }))
+                    })??;
+                    if !ready {
+                        continue;
+                    }
+                    owl_app::automation::history(&db, &rt, &service, &settings, ticket, |event| {
+                        if matches!(event, Event::Waiting(_)) {
+                            waiting += 1;
+                        }
+                        this.update(cx, |this, cx| {
+                            this.scoped_scan_event(
+                                this.ai.history_run == Some(id) && this.ai.epoch == epoch,
+                                Some(skill),
+                                event,
+                                &mut report,
+                                cx,
+                            )
+                        })
+                    })
+                    .await?;
+                }
+                Ok(())
+            }
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.refresh_reviews(cx);
+                if this.ai.history_run == Some(id) {
+                    this.ai.history_run = None;
+                    this.ai.history_status = match result {
+                        Ok(()) => format!(
+                            "已检查 {total} 封 · 分类 {} 封 · 待确认 {} 项 · 待审批 {waiting} 封",
+                            report.labeled, report.suggested
+                        ),
+                        Err(e) => {
+                            this.db.error(LogEvent::Automation, &e);
+                            "处理暂停，请查看执行记录。已完成的结果已保留。".into()
+                        }
+                    };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+    pub(super) fn scoped_scan_event(
+        &mut self,
+        current: bool,
+        history: Option<crate::ai::HistorySkill>,
+        event: Event<'_>,
+        report: &mut Report,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let (Some(skill), Event::Check(m, step)) = (history, &event) {
+            let s = skill.isolated(&self.ai.settings);
+            return current
+                && s.available(skill.kind())
+                && step.kind == skill.kind()
+                && self.history_ready(m, skill, &s);
+        }
+        self.scan_event(current, event, report, cx)
+    }
     pub(super) fn scan_event(
         &mut self,
         current: bool,
@@ -1671,6 +1884,9 @@ impl Owl {
     }
 
     pub(super) fn cancel_scans(&mut self, cx: &mut Context<Self>) {
+        self.ai.history_preview = None;
+        self.ai.history_run = None;
+        self.ai.history_status.clear();
         self.ai.epoch = self.ai.epoch.wrapping_add(1);
         self.cancel_reviews(cx);
         let receipt = self.ai.schedule.cancel(&self.db);

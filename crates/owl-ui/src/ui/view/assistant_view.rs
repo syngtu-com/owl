@@ -547,6 +547,7 @@ impl Owl {
         let mut tabs = section_tabs();
         for (index, (tab, label)) in [
             (Tab::Model, "API Key 管理"),
+            (Tab::Translation, "翻译"),
             (Tab::Usage, "用量与限额"),
             (Tab::Logs, "调用日志"),
         ]
@@ -590,6 +591,29 @@ impl Owl {
                 });
             }
             Tab::Permissions | Tab::Retention => unreachable!(),
+            Tab::Translation => {
+                let mut styles = h_flex().flex_wrap().gap_1();
+                for (n, style) in crate::ai::TranslationStyle::ALL.into_iter().enumerate() {
+                    styles = styles.child(
+                        Button::new(("translation-style", n))
+                            .small()
+                            .ghost()
+                            .label(style.label())
+                            .disabled(self.busy)
+                            .when(style == f.style, |b| {
+                                b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                            })
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.act(A::Ai(Op::Style(style)), w, cx)
+                            })),
+                    );
+                }
+                page=page.child(panel().child(subtitle("翻译风格")).child(styles).child(line()).child(subtitle("中英文固定译法"))
+                    .when_some(f.terms.as_ref(),|e,input|e.child(control(input).disabled(self.busy)))
+                    .child(text("每对写作 中文=English，用分号分隔，最多 32 对。仅在本机双向匹配完整标题或短句，单段重译不套用。",12.,SUB))
+                    .child(text("设置对所有邮箱生效。词表以普通设置保存在本机，请勿填写敏感信息。",12.,DIM)))
+                    .child(h_flex().child(self.button("save-translation",G::Save,"保存设置",A::Ai(Op::Save),cx).primary().disabled(self.busy)));
+            }
             Tab::Usage => {
                 page = page
                     .child(self.budget_page(f, cx))
@@ -716,7 +740,11 @@ impl Owl {
                                         t.queue_ms, t.credential_ms, t.client_ms
                                     ),
                                 };
-                                e.child(text(format!("{sync} · {stages}"), 11.5, DIM))
+                                let e=e.child(text(format!("{sync} · {stages}"), 11.5, DIM));
+                                if let (Some(db),Some(master))=(t.vault_db_ms,t.vault_unlock_ms){
+                                    let read=t.record_us.map_or_else(||"未完成".into(), |n| format!("{n} μs"));
+                                    e.child(text(format!("本次会话初始化 · 打开库 {db} ms · 解锁和校验 {master} ms · 本次读取 {read}"),11.5,DIM))
+                                } else {e}
                             } else {
                                 e
                             }
@@ -845,7 +873,60 @@ impl Owl {
                         .disabled(disabled),
                     ),
             );
-        body.child(self.approval_link(false, cx))
+        use crate::ai::HistorySkill;
+        let running = self.ai.history_run.is_some();
+        let preview = self.ai.history_preview.is_some();
+        let locked = disabled || running || self.ai.schedule.running();
+        let mut tools = h_flex().gap_2().flex_wrap();
+        for (key, g, skill) in [
+            ("tool-quadrant", G::Grid2x2, HistorySkill::Quadrant),
+            ("tool-extract", G::Check, HistorySkill::Extract),
+        ] {
+            tools = tools.child(
+                self.button(key, g, skill.label(), A::Ai(Op::HistoryPreview(skill)), cx)
+                    .disabled(locked),
+            );
+        }
+        let mut history = panel()
+            .child(subtitle("处理历史收件"))
+            .child(text(
+                "当前邮箱视图 · 每次最多 50 封，跳过已处理和受限邮件。不改变自动化开关。",
+                12.,
+                SUB,
+            ))
+            .child(tools);
+        if !self.ai.history_status.is_empty() {
+            history = history.child(text(self.ai.history_status.clone(), 12., SUB));
+        }
+        if running || preview {
+            let mut actions = h_flex().gap_2().flex_wrap();
+            if preview {
+                history=history.child(text("按收件规则权限提供发件人、主题和正文片段，可能产生费用。安全检查和逐项审批仍生效。",12.,SUB));
+                actions = actions.child(
+                    self.button(
+                        "history-start",
+                        G::Check,
+                        "确认处理",
+                        A::Ai(Op::HistoryStart),
+                        cx,
+                    )
+                    .primary()
+                    .disabled(locked),
+                );
+            }
+            history = history.child(actions.child(self.button(
+                "history-stop",
+                G::X,
+                if running {
+                    "停止后续处理"
+                } else {
+                    "取消"
+                },
+                A::Ai(Op::HistoryCancel),
+                cx,
+            )));
+        }
+        body.child(history).child(self.approval_link(false, cx))
     }
     pub(super) fn chat_panel(&self, chat: &Chat, bottom: bool, cx: &Context<Self>) -> Div {
         let settings = &self.ai.settings;

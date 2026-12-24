@@ -142,6 +142,7 @@ mod tests {
         let mut c = Config::preset(0);
         c.secret = Some("vault-test-index".into());
         Settings {
+            translation: Default::default(),
             customers: String::new(),
             active: Some(c.id.clone()),
             keys: vec![c],

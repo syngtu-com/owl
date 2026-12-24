@@ -30,6 +30,22 @@ impl Provider for System {
         entry("vault", id)?.set_secret(key).map_err(denied)
     }
     fn master(&self, id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        // Read the existing, non-synchronizing login item by service and account.
+        // Never fall back to a second prompt after denial or a missing item.
+        #[cfg(target_os = "macos")]
+        {
+            let id = super::valid(id)?;
+            security_framework::passwords::get_generic_password(&super::service("vault"), id)
+                .map(Zeroizing::new)
+                .map_err(|e| {
+                    if e.code() == -25300 {
+                        anyhow!("找不到本机凭据库主密钥，请检查当前系统账户和原钥匙串。已保留密文")
+                    } else {
+                        anyhow!("系统凭据库访问未获允许或已锁定，请解锁后手动重试")
+                    }
+                })
+        }
+        #[cfg(not(target_os = "macos"))]
         entry("vault", id)?
             .get_secret()
             .map(Zeroizing::new)

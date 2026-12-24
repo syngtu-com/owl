@@ -1016,6 +1016,9 @@ impl Owl {
                         | Op::AllowSession(_)
                         | Op::RevokeSession
                         | Op::AnswerStep(_, _)
+                        | Op::HistoryPreview(_)
+                        | Op::HistoryStart
+                        | Op::HistoryCancel
                         | Op::Report(_)
                         | Op::Switch(_))
                     | Task(

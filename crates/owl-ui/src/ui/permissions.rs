@@ -165,7 +165,13 @@ impl Owl {
                     approve,
                     |event| {
                         this.update(cx, |this, cx| {
-                            this.scan_event(this.ai.epoch == epoch, event, &mut report, cx)
+                            this.scoped_scan_event(
+                                this.ai.epoch == epoch,
+                                ticket.history,
+                                event,
+                                &mut report,
+                                cx,
+                            )
                         })
                     },
                 )

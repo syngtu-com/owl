@@ -56,8 +56,10 @@ impl Api {
             let bound_url = url.to_string();
             Some(
                 prepare::worker(interactive.then_some(&prepare::VAULT), move || {
-                    let key = owl_security::ai_load(&id, &bound_url).map(zeroize::Zeroizing::new);
-                    (key, start.elapsed().as_millis() as u64)
+                    let mut record_us = None;
+                    let key = owl_security::ai_load_measured(&id, &bound_url, &mut record_us)
+                        .map(zeroize::Zeroizing::new);
+                    (key, start.elapsed().as_millis() as u64, record_us)
                 })
                 .await?,
             )
@@ -82,9 +84,10 @@ impl Api {
             t.waiting = credentials.is_some().then_some(SetupWait::Credential);
         }
         let key = if let Some(worker) = credentials {
-            let (result, elapsed) = worker.await.map_err(|_| anyhow!("读取密钥失败"))?;
+            let (result, elapsed, record_us) = worker.await.map_err(|_| anyhow!("读取密钥失败"))?;
             if let Some(t) = timing {
                 t.credential_ms = elapsed;
+                t.record_us = record_us;
                 t.waiting = None;
             }
             result.map(Some)
@@ -236,9 +239,16 @@ async fn dispatch(mut request: Input, override_key: Option<String>, queued: Inst
             Api::connect(&request.config, override_key, url, timing).await
         };
         let mut api = if translation {
-            prepare::wait(request.cancel.clone(), queued + prepare::LIMIT, setup)
-                .await
-                .inspect_err(|_| request.log.trace.blocked = true)?
+            let result =
+                prepare::wait(request.cancel.clone(), queued + prepare::LIMIT, setup).await;
+            if let Some(t) = request.log.trace.timing.as_mut()
+                && (t.record_us.is_some() || matches!(t.waiting, Some(SetupWait::Credential)))
+            {
+                let status = owl_security::status();
+                t.vault_db_ms = Some(status.database_ms);
+                t.vault_unlock_ms = Some(status.unlock_ms);
+            }
+            result.inspect_err(|_| request.log.trace.blocked = true)?
         } else {
             setup.await?
         };

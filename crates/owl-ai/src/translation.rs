@@ -4,6 +4,8 @@ use super::*;
 mod batch;
 mod context;
 mod glossary;
+mod preferences;
+pub use preferences::{TranslationPreferences, TranslationStyle};
 mod structure;
 mod templates;
 pub use batch::{Progress, TranslationJob};
@@ -154,6 +156,7 @@ pub struct TranslationPlan {
     segments: Vec<String>,
     slots: Vec<usize>,
     context: context::Context,
+    preferences: TranslationPreferences,
 }
 impl TranslationPlan {
     pub fn new(body: &str, target: Language, automatic: bool) -> Self {
@@ -172,6 +175,7 @@ impl TranslationPlan {
             segments: vec![],
             slots: vec![],
             context: context::Context::detect("", &bounded),
+            preferences: Default::default(),
         }
     }
     fn direct_source(&self) -> Option<&[String]> {
@@ -222,7 +226,11 @@ impl TranslationPlan {
                 direct = source
                     .iter()
                     .zip(&out)
-                    .map(|(s, v)| glossary::normalize(s, v, &self.info.target))
+                    .map(|(s, v)| {
+                        self.preferences
+                            .lookup(s, &self.info.target)
+                            .unwrap_or_else(|| glossary::normalize(s, v, &self.info.target))
+                    })
                     .collect::<Vec<_>>();
                 out = direct.iter().map(String::as_str).collect();
             }
@@ -279,7 +287,12 @@ impl Translation {
     }
 }
 impl Request {
-    pub(super) fn structure(&mut self, m: &Mail, protected: &Mail) {
+    pub(super) fn structure(
+        &mut self,
+        m: &Mail,
+        protected: &Mail,
+        preferences: &TranslationPreferences,
+    ) {
         let Some(current) = &self.translation else {
             return;
         };
@@ -296,6 +309,8 @@ impl Request {
             plan.segments.join(" ")
         };
         plan.context = context::Context::detect(&clip(&protected.subject, 512), &sample);
+        plan.preferences = preferences.clone();
+        plan.context.apply(preferences.style);
         if !plan.segments.is_empty() {
             self.body["messages"][1]["content"] =
                 json!(snapshot_parts(protected, numbered(&plan.segments)));

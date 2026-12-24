@@ -721,3 +721,26 @@ fn plain_translation_matches_only_visible_source_terms() -> Result<()> {
     assert_eq!(output, "使用邮件助手和单点登录。");
     Ok(())
 }
+
+#[test]
+fn personal_labels_are_local_and_style_is_scoped() -> Result<()> {
+    let mut s = config();
+    s.translation = TranslationPreferences {
+        style: TranslationStyle::Business,
+        terms: "工单中心=Support Center；另一个项目=Private Project".into(),
+    }
+    .validated()?;
+    let mail = structured("工单中心\n待处理的普通请求");
+    let mut r = s.conversation_request(Kind::TranslateMail, &[&mail], &[], "")?;
+    r.translate_to(Language::English)?;
+    let mut job = TranslationJob::begin(&r, None).unwrap();
+    let sent = job.next_batch();
+    assert_eq!(sent.trace.reused_segments, Some(1));
+    let prompt = sent.body.to_string();
+    assert!(prompt.contains("商务表达"));
+    assert!(!prompt.contains("Private Project") && !prompt.contains("Support Center"));
+    let raw = job.append("[[1]] Pending requests")?.unwrap();
+    let (_, value, _) = r.translation_plan().unwrap().finish(&raw);
+    assert_eq!(value, "Support Center\nPending requests");
+    Ok(())
+}

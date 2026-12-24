@@ -14,8 +14,27 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Cold,
+    Opening,
+    Unlocking,
+    Ready,
+    Locked,
+    Unavailable,
+}
+#[derive(Default, Clone, Copy)]
+pub struct UnlockStatus {
+    pub phase: Phase,
+    pub database_ms: u64,
+    pub unlock_ms: u64,
+    started: Option<std::time::Instant>,
+}
+
 #[derive(Default)]
 struct State {
+    opening: bool,
     db: Option<Connection>,
     cipher: Option<Arc<Encryptor>>,
     epoch: u64,
@@ -34,6 +53,8 @@ pub(super) struct CredentialManager<P> {
     // must serialize both families. Legacy OS dialogs never hold inner.
     operations: [Mutex<()>; 2],
     inner: Mutex<State>,
+    ready: std::sync::Condvar,
+    metrics: Mutex<UnlockStatus>,
     retry: [AtomicU64; 2],
     suspended: AtomicBool,
     epoch: AtomicU64,
@@ -46,6 +67,8 @@ impl<P: Provider> CredentialManager<P> {
             provider,
             operations: Default::default(),
             inner: Mutex::default(),
+            ready: Default::default(),
+            metrics: Default::default(),
             retry: Default::default(),
             suspended: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
@@ -64,6 +87,7 @@ impl<P: Provider> CredentialManager<P> {
     pub fn suspend(&self) {
         self.suspended.store(true, Ordering::SeqCst);
         self.epoch.fetch_add(1, Ordering::SeqCst);
+        *self.metrics.lock().unwrap() = UnlockStatus::default();
         if let Ok(mut state) = self.inner.try_lock() {
             state.cipher.take();
         }
@@ -73,6 +97,24 @@ impl<P: Provider> CredentialManager<P> {
     }
     pub fn available(&self) -> bool {
         !self.suspended.load(Ordering::SeqCst)
+    }
+    pub fn status(&self) -> UnlockStatus {
+        let mut snapshot = *self.metrics.lock().unwrap();
+        if !self.available() {
+            snapshot.phase = Phase::Locked;
+        }
+        if let Some(t) = snapshot.started {
+            let elapsed = t.elapsed().as_millis() as u64;
+            match snapshot.phase {
+                Phase::Opening => snapshot.database_ms = elapsed,
+                Phase::Unlocking => snapshot.unlock_ms = elapsed,
+                _ => (),
+            }
+        }
+        snapshot
+    }
+    pub fn warm(&self) -> Result<()> {
+        self.run(None, |_, _, _| Ok(()))
     }
     fn run<T>(
         &self,
@@ -101,23 +143,69 @@ impl<P: Provider> CredentialManager<P> {
             state.blocked.remove(index);
             state.cleanup_attempted.remove(index);
         }
+        // Share a single initialization flight. The OS can block on user interaction
+        // for an arbitrary time. Keep both state and SQLite transactions free then.
+        while state.opening {
+            state = self
+                .ready
+                .wait(state)
+                .map_err(|_| anyhow!("凭据库状态异常"))?;
+            ensure!(
+                self.available() && self.epoch.load(Ordering::SeqCst) == epoch,
+                "凭据库已锁定"
+            );
+        }
         ensure!(
             !state.blocked.contains("master"),
             "系统凭据库暂不可用，请解锁后手动重试"
         );
-        let mut db = match state.db.take() {
-            Some(db) => db,
-            None => store::open(&self.path)?,
-        };
-        let result = (|| {
-            let cipher = match state.cipher.take() {
-                Some(cipher) => cipher,
-                None => Arc::new(
-                    Encryptor::unlock(&db, &self.provider, self.domain).inspect_err(|_| {
-                        state.blocked.insert("master".into());
-                    })?,
-                ),
+        if state.cipher.is_none() {
+            use std::time::Instant;
+            state.opening = true;
+            drop(state);
+            *self.metrics.lock().unwrap() = UnlockStatus {
+                phase: Phase::Opening,
+                started: Some(Instant::now()),
+                ..Default::default()
             };
+            let init = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
+                let db = store::open(&self.path)?;
+                let mut snapshot = self.status();
+                ensure!(
+                    self.available() && self.epoch.load(Ordering::SeqCst) == epoch,
+                    "凭据库已锁定"
+                );
+                snapshot.phase = Phase::Unlocking;
+                snapshot.started = Some(Instant::now());
+                *self.metrics.lock().unwrap() = snapshot;
+                let cipher = Encryptor::unlock(&db, &self.provider, self.domain)?;
+                Ok((db, Arc::new(cipher)))
+            }))
+            .unwrap_or_else(|_| Err(anyhow!("凭据库初始化失败")));
+            state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
+            state.opening = false;
+            self.ready.notify_all();
+            let mut snapshot = self.status();
+            snapshot.started = None;
+            let valid = self.available() && self.epoch.load(Ordering::SeqCst) == epoch;
+            snapshot.phase = if !valid {
+                Phase::Cold
+            } else if init.is_ok() {
+                Phase::Ready
+            } else {
+                Phase::Unavailable
+            };
+            *self.metrics.lock().unwrap() = snapshot;
+            ensure!(valid, "凭据库已锁定");
+            let (db, cipher) = init.inspect_err(|_| {
+                state.blocked.insert("master".into());
+            })?;
+            state.db.get_or_insert(db);
+            state.cipher = Some(cipher);
+        }
+        let mut db = state.db.take().ok_or_else(|| anyhow!("凭据库未初始化"))?;
+        let result = (|| {
+            let cipher = state.cipher.take().ok_or_else(|| anyhow!("凭据库已锁定"))?;
             ensure!(self.epoch.load(Ordering::SeqCst) == epoch, "凭据库已锁定");
             let out = f(&mut state, &mut db, &cipher);
             state.cipher = Some(cipher);
@@ -154,6 +242,16 @@ impl<P: Provider> CredentialManager<P> {
         manual: bool,
         decode: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
+        self.measured_record(kind, id, manual, &mut None, decode)
+    }
+    pub(super) fn measured_record<T>(
+        &self,
+        kind: &str,
+        id: &str,
+        manual: bool,
+        record_us: &mut Option<u64>,
+        decode: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let _op = self.operation(kind)?;
         let index = format!("{kind}/{id}");
@@ -167,7 +265,11 @@ impl<P: Provider> CredentialManager<P> {
         active()?;
         let record = self.run(manual.then_some(index.as_str()), |state, db, cipher| {
             active()?;
+            let tick = std::time::Instant::now();
             let record = cipher.read(db, kind, id)?;
+            if record.is_some() {
+                *record_us = Some(tick.elapsed().as_micros() as u64);
+            }
             ensure!(
                 record.is_some() || !state.blocked.contains(&index),
                 "旧版凭据访问已暂停，请手动重试"

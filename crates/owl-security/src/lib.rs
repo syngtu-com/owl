@@ -38,6 +38,25 @@ pub fn configure(identifier: &'static str, home: &Path) -> Result<()> {
 fn manager() -> Result<&'static CredentialManager<System>> {
     MANAGER.get().ok_or_else(|| anyhow!("凭据库未初始化"))
 }
+pub use manager::{Phase, UnlockStatus};
+pub fn status() -> UnlockStatus {
+    MANAGER
+        .get()
+        .map(CredentialManager::status)
+        .unwrap_or_default()
+}
+pub fn prewarm() {
+    if let Some(m) = MANAGER.get()
+        && m.path.is_file()
+        && m.status().phase == Phase::Cold
+    {
+        let _ = std::thread::Builder::new()
+            .name("owl-vault-unlock".into())
+            .spawn(move || {
+                let _ = m.warm();
+            });
+    }
+}
 pub fn retry_mail() {
     if let Some(m) = MANAGER.get() {
         m.retry(false);
@@ -157,6 +176,9 @@ fn decode_ai(url: &str, value: &[u8]) -> Result<String> {
         "API 地址已变更，请重新填写密钥"
     );
     Ok(key)
+}
+pub fn ai_load_measured(id: &str, url: &str, record_us: &mut Option<u64>) -> Result<String> {
+    manager()?.measured_record("ai", valid(id)?, false, record_us, |b| decode_ai(url, b))
 }
 pub fn ai_load(id: &str, url: &str) -> Result<String> {
     manager()?.load("ai", valid(id)?, |b| decode_ai(url, b))
