@@ -20,7 +20,7 @@ class ReleaseTests(unittest.TestCase):
     """覆盖错误版本、错误架构和不完整分发等发布风险。"""
 
     def assert_vendor_documents(self, bundle, prefix):
-        """核对归档中与 NOTICE 引用一致的上游许可证和补丁说明。"""
+        """核对上游许可证和补丁说明。"""
         for document in [
             'LICENSE', 'NOTICE', 'TRADEMARK.md', *release.licenses.TERMS, 'third-party/LICENSE-APACHE-2.0', 'assets/providers/LICENSE',
             'COMMERCIAL.md', 'THIRD_PARTY_SOURCES.md', 'THIRD_PARTY_LICENSES.txt',

@@ -216,7 +216,7 @@ def license_documents():
 
 
 def copy_license_documents(destination, product=OFFICIAL):
-    """分发包和 macOS 独立应用保留相同的授权和上游声明。"""
+    """分发包和 macOS 独立应用保留相同的声明和随附文档。"""
     for document, source in product.sources().items():
         output = destination / document
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -224,7 +224,7 @@ def copy_license_documents(destination, product=OFFICIAL):
 
 
 def verify_archive(path, name, platform, product=OFFICIAL):
-    """逐字节核对归档根目录及应用资源中的许可文件。"""
+    """逐字节核对归档根目录及应用资源中的随附文档。"""
     prefixes = [name]
     if platform == 'macos-arm64':
         prefixes.append(f'{name}/{product.name}.app/Contents/Resources')
@@ -235,7 +235,7 @@ def verify_archive(path, name, platform, product=OFFICIAL):
             for prefix in prefixes:
                 entry = f'{prefix}/{document}'
                 if not original.strip() or entry not in entries or bundle.read(entry) != original:
-                    raise ValueError(f'发布包许可缺失或内容不一致 {entry}')
+                    raise ValueError(f'发布包文档缺失或内容不一致 {entry}')
 
 
 def windows_archive(product, binary, folder, draft):

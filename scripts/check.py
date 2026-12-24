@@ -17,7 +17,7 @@ PUBLIC_DOCS = {
     'THIRD_PARTY_SOURCES.md', 'TRADEMARK.md', 'docs/ai-permissions.md', 'docs/ai-results.md',
     'docs/architecture.md', 'docs/commercial-release.md', 'docs/credentials.md',
     'docs/desktop-modules.md', 'docs/distribution.md', 'docs/mail-rendering.md',
-    'docs/oauth.md', 'docs/security-center.md', 'docs/size-budget.md',
+    'docs/oauth.md', 'docs/security-center.md', 'docs/size-budget.md', 'docs/user-guide.md',
 }
 # 构建时需要的图像、资源定义及随附授权文本以外的设计资料独立保管。
 ASSET_TYPES = {'.png', '.svg', '.icns', '.ico', '.rs', '.rc'}
