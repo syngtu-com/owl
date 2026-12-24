@@ -1,3 +1,4 @@
 # 在 Windows 检出时保留依赖随附的许可、源码与生成文本的原始字节。
 /third-party/** -text
+/licenses/** -text
 /THIRD_PARTY_LICENSES.txt -text

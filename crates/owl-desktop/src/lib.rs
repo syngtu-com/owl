@@ -1,4 +1,5 @@
-//! 桌面入口注入身份、模型后端与权益。
+//! 统一桌面入口注入数据身份、模型后端与能力策略。
+//! @author Andersen
 use gpui_kit::{component, *};
 #[cfg(debug_assertions)]
 pub use owl_app::mail::{OfflineMail, register_offline};
@@ -11,8 +12,10 @@ use owl_platform as desktop;
 use owl_ui::{self as ui, theme};
 use std::sync::Arc;
 
+/// 提供随程序嵌入的图标和邮箱服务标记。
 struct Assets;
 impl AssetSource for Assets {
+    /// 按资源键读取内置图标，未命中时交由框架处理。
     fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let data: &'static [u8] = match path {
             "owl.png" => include_bytes!("../../../assets/owl.png"),
@@ -32,17 +35,20 @@ impl AssetSource for Assets {
         };
         Ok(Some(std::borrow::Cow::Borrowed(data)))
     }
+    /// 向界面框架提供指定资源路径下的可见条目。
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Ok(icons::list(path))
     }
 }
+/// 兼容原桌面入口，按固定顺序注入后端和策略。
 pub fn run(product: Product, backend: Arc<dyn Backend>, policy: Arc<dyn AiPolicy>) {
     DesktopBuilder::new(product)
         .register(Model(backend))
-        .register(Entitlements(policy))
+        .register(Capabilities(policy))
         .run();
 }
 
+/// 恢复会话并激活模块，初始化失败时向启动入口返回错误。
 fn launch(desktop: Desktop) -> Result<()> {
     let product = desktop.product;
     let mut app = owl_app::Application::open_product(
@@ -129,6 +135,7 @@ fn launch(desktop: Desktop) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{AssetSource, Assets};
+    /// 核验不同邮箱服务的标记可独立从内置资源读取。
     #[test]
     fn mail_badges_are_bundled_and_unique() {
         let mut ids = std::collections::HashSet::new();

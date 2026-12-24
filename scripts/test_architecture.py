@@ -1,4 +1,7 @@
-"""检查 Cargo 依赖边界，防止模型、数据库或付费策略渗入邮件与界面层。"""
+"""检查 Cargo 依赖边界，防止模型、数据库或付费策略渗入邮件与界面层。
+
+@author Andersen
+"""
 import json
 from pathlib import Path
 import unittest
@@ -8,18 +11,21 @@ import release
 
 
 class ArchitectureTests(unittest.TestCase):
+    """校验模块依赖方向、独立构建和公开流水线权限。"""
     @classmethod
     def setUpClass(cls):
+        """从锁定的本地元数据建立排除开发依赖的模块图。"""
         data = json.loads(licenses.cargo('metadata', '--no-deps', '--format-version', '1'))
         cls.packages = {p['name']: p for p in data['packages'] if p['id'] in data['workspace_members']}
         cls.deps = {name: {d['name'] for d in p['dependencies'] if d['kind'] != 'dev'}
                     for name, p in cls.packages.items()}
 
     def test_adapters_are_isolated(self):
+        """限制模型、网络与存储适配器的直接使用方。"""
         allowed = {
             'rig': {'owl-rig'}, 'reqwest': {'owl-rig', 'owl-oauth', 'owl-mail'}, 'owl-oauth': {'owl-app'}, 'keyring': {'owl-security'},
             'gpui-kit': {'owl-desktop', 'owl-platform', 'owl-ui'}, 'rusqlite': {'owl-storage', 'owl-security'}, 'chacha20poly1305': {'owl-security'},
-            'owl-rig': {'owl'}, 'owl-license': {'owl', 'owl-app', 'owl-desktop'}, 'owl-desktop': {'owl'},
+            'owl-rig': {'owl'}, 'owl-desktop': {'owl'},
             'imap': {'owl-mail'}, 'lettre': {'owl-mail'},
         }
         for dependency, expected in allowed.items():
@@ -27,20 +33,22 @@ class ArchitectureTests(unittest.TestCase):
                 self.assertEqual({p for p, deps in self.deps.items() if dependency in deps}, expected)
 
     def test_client_is_self_contained(self):
+        """所有源码路径与发行所需材料都必须位于客户端仓库内。"""
         root = release.ROOT
         for package in self.packages.values():
             for dep in package['dependencies']:
                 if dep.get('path'):
                     self.assertTrue(Path(dep['path']).resolve().is_relative_to(root), dep['name'])
         self.assertEqual(self.deps['owl'] & self.packages.keys(),
-                         {'owl-desktop', 'owl-license', 'owl-rig'})
+                         {'owl-desktop', 'owl-rig'})
         self.assertEqual(self.deps['owl-desktop'] & self.packages.keys(),
-                         {'owl-app', 'owl-license', 'owl-ui', 'owl-platform'})
+                         {'owl-app', 'owl-ui', 'owl-platform'})
         for source in release.OFFICIAL.sources().values():
             self.assertTrue(source.resolve().is_relative_to(root))
             self.assertNotIn('private', source.relative_to(root).parts)
 
     def test_build_cannot_publish_or_load_official_secrets(self):
+        """公开工作流只验收客户端，不能读取官方密钥或写入发行页。"""
         workflow = (release.ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
         for forbidden in ('contents: write', 'gh release', 'refs/tags/', 'secrets.', 'tags:'):
             self.assertNotIn(forbidden, workflow)
@@ -49,14 +57,16 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(release.OFFICIAL.data_env, 'OWL_DATA_DIR')
 
     def test_mail_and_manual_tasks_do_not_require_ai(self):
+        """基础收发、手动待办与凭据管理不得依赖模型服务。"""
         for root in ['owl-core', 'owl-mail', 'owl-tasks', 'owl-security']:
             deps = self.deps[root] & self.packages.keys()
             self.assertTrue(deps <= {'owl-core'}, (root, deps))
         self.assertEqual(self.deps['owl-oauth'] & self.packages.keys(), {'owl-security', 'owl-core'})
         self.assertEqual(self.deps['owl-ui'] & self.packages.keys(), {'owl-app'})
-        self.assertFalse(self.deps['owl-license'])
+        self.assertFalse(self.deps['owl-core'] & self.packages.keys())
 
     def test_tools_skills_and_workflows_have_no_send_or_provider_adapter(self):
+        """递归检查自动化模块无法经间接依赖获得投递或模型适配器。"""
         self.assertEqual(self.deps['owl-tools'] & self.packages.keys(), {'owl-core', 'owl-tasks'})
         for name in ['owl-tools', 'owl-skills', 'owl-workflow']:
             pending = [name]
@@ -68,6 +78,7 @@ class ArchitectureTests(unittest.TestCase):
             self.assertFalse(seen & {'owl-mail', 'owl-security', 'owl-rig', 'owl-ui'}, name)
 
     def test_workspace_licenses_and_version(self):
+        """本地包共用版本和许可，不能被误计为第三方组件。"""
         hashes = licenses.fingerprints(release.ROOT)
         text = (release.ROOT / licenses.OUTPUT).read_text(encoding='utf-8')
         version = release.project_version()
@@ -75,6 +86,7 @@ class ArchitectureTests(unittest.TestCase):
             with self.subTest(package=name):
                 self.assertEqual(package['version'], version)
                 self.assertEqual(package['publish'], [])
+                self.assertEqual((Path(package['manifest_path']).parent / package['license_file']).resolve(), release.ROOT / 'LICENSE')
                 self.assertNotIn(f'\n{name} {version} |', text)
                 if name != 'owl':
                     self.assertIn(f'crates/{name}/Cargo.toml', hashes)

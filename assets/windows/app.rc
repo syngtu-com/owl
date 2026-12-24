@@ -1,6 +1,10 @@
 #pragma code_page(65001)
+#if defined(OWL_DEVELOPMENT)
+#define OWL_TITLE "Owl 开发版"
+#else
 #define OWL_TITLE "Owl"
-#define OWL_COMMENTS "PolyForm Noncommercial 1.0.0 · https://www.syngtu.com"
+#endif
+#define OWL_COMMENTS "PolyForm Noncommercial 1.0.0 OR PolyForm Internal Use 1.0.0 · https://www.syngtu.com"
 #include <owl_version.rc>
 
 1 ICON "assets/Owl.ico"

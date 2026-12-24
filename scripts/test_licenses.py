@@ -1,4 +1,7 @@
-"""分发前检查缺失、过期和未审查的许可材料。"""
+"""分发前检查缺失、过期和未审查的许可材料。
+
+@author Andersen
+"""
 from pathlib import Path
 import shutil
 import tempfile
@@ -10,7 +13,9 @@ import release
 
 
 class LicenseTests(unittest.TestCase):
+    """验证许可清单完整性和未知条款的拒绝路径。"""
     def test_required_materials(self):
+        """发行所需的授权文本与对应源码都应可读取。"""
         root = release.ROOT
         licenses.verify(root)
         text = (root / licenses.OUTPUT).read_text(encoding='utf-8')
@@ -25,6 +30,7 @@ class LicenseTests(unittest.TestCase):
         self.assertIn(licenses.SOURCE, (root / 'THIRD_PARTY_SOURCES.md').read_text(encoding='utf-8'))
 
     def test_apache_fallback_is_shared_and_delivered(self):
+        """多个依赖共用的标准许可须进入发行包。"""
         with tempfile.TemporaryDirectory() as folder:
             item = dict(manifest_path=str(Path(folder) / 'Cargo.toml'), license='Apache-2.0')
             files = licenses.documents(('fixture', '1.0'), item, {})
@@ -34,6 +40,7 @@ class LicenseTests(unittest.TestCase):
             self.assertIn('Apache License', files[0].read_text(encoding='utf-8'))
 
     def test_changed_lock_and_missing_source_are_rejected(self):
+        """锁文件变化或对应源码缺失时禁止沿用原清单。"""
         with tempfile.TemporaryDirectory() as path:
             folder = Path(path)
             for name in [licenses.MANIFEST, *licenses.fingerprints(release.ROOT)]:
@@ -50,11 +57,13 @@ class LicenseTests(unittest.TestCase):
                 licenses.verify(folder)
 
     def test_new_terms_require_review(self):
+        """未审核的许可表达式不得自动放行。"""
         for terms in [None, 'GPL-3.0-only', 'MIT AND AGPL-3.0-only', 'MPL-2.0', 'LicenseRef-New']:
             with self.subTest(terms=terms), self.assertRaises(ValueError):
                 licenses.validate_license(('unreviewed', '1.0'), terms)
 
     def test_macos_archive_requires_notices_inside_app(self):
+        """单独复制应用时也必须能读取第三方声明。"""
         with tempfile.TemporaryDirectory() as path:
             archive = Path(path) / 'only-top-level.zip'
             with zipfile.ZipFile(archive, 'w') as bundle:

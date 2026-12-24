@@ -2,6 +2,8 @@
 """组装 macOS 应用并校验签名。每次从空目录生成，防止旧资源混入。
 
 原始构建脚本 Copyright 2026 Andersen，Apache-2.0。Owl 保留签名策略并重写应用组装。
+
+@author Andersen
 """
 import argparse
 import hashlib
@@ -12,12 +14,14 @@ import re
 import shutil
 import subprocess
 import tempfile
-from release import OFFICIAL, ROOT, MACOS_MIN_VERSION, copy_license_documents, project_version, verify_binary
+from release import (OFFICIAL, DEVELOPMENT, PRODUCTS, ROOT, MACOS_MIN_VERSION,
+                     copy_license_documents, project_version, verify_binary, verify_identity)
 
 
 def signing_args(root, identifier):
     # Apple identity is explicit. A local self-signed pin is machine-only,
     # never inherited from a release branch, archive, or global git config.
+    """优先使用显式签名身份，其次验证本机固定证书，未配置时才使用临时签名。"""
     identity = os.getenv('OWL_MACOS_SIGN_IDENTITY', '').strip()
     if identity:
         if not re.fullmatch(r'[A-Fa-f0-9]{40}', identity):
@@ -37,6 +41,7 @@ def signing_args(root, identifier):
 
 
 def bundle_metadata(product, name, identifier, icon, preview_env=None):
+    """从编译身份和包版本生成应用属性，只有验收包附带目录变量。"""
     version = project_version(product)
     info = dict(
         CFBundleName=name, CFBundleDisplayName=name, CFBundleIdentifier=identifier,
@@ -53,6 +58,7 @@ def bundle_metadata(product, name, identifier, icon, preview_env=None):
 
 
 def sign(app, root, identifier):
+    """对完整应用签名并核对本地证书的指定要求。"""
     args = signing_args(root, identifier)
     subprocess.run(['/usr/bin/codesign', '--force', *args, str(app)], check=True)
     if '--requirements' in args:
@@ -61,11 +67,15 @@ def sign(app, root, identifier):
     subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], check=True)
 
 
-def assemble(product, directory, preview):
+def assemble(product, directory, preview, output=None):
+    """校验二进制后在目标卷签名和替换，开发包可复用既有安装位置。"""
     binary = directory / product.binary
     verify_binary(binary, 'macos-arm64')
+    verify_identity(binary, product)
     name = product.name + (' 验收' if preview else '')
     identifier = product.preview_id if preview else product.identifier
+    directory = output or directory
+    directory.mkdir(parents=True, exist_ok=True)
     destination = directory / (name + '.app')
     previous_info = destination / 'Contents/Info.plist'
     environment = None
@@ -96,7 +106,12 @@ def assemble(product, directory, preview):
         copy_license_documents(resources, product)
         info = bundle_metadata(product, name, identifier, filename, environment)
         (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
-        sign(app, product.root, identifier)
+        signing_root = product.root
+        if not os.environ.get('CI') and os.environ.get('OWL_LOCAL_SIGNING_REPO'):
+            signing_root = Path(os.environ['OWL_LOCAL_SIGNING_REPO'])
+            if not (signing_root / '.git').exists():
+                raise ValueError('本地签名配置仓库不可用')
+        sign(app, signing_root, identifier)
 
         backup = Path(staging) / 'previous.app'
         if destination.exists():
@@ -111,18 +126,24 @@ def assemble(product, directory, preview):
 
 
 def main(product=OFFICIAL):
+    """根据命令行指定的构建身份组织本机应用包。"""
     parser = argparse.ArgumentParser(description=__doc__)
+    identities = {**PRODUCTS, 'development': DEVELOPMENT}
+    parser.add_argument('--identity', choices=identities, default=product.identity)
     parser.add_argument('--release', action='store_true')
     parser.add_argument('--skip-build', action='store_true')
     parser.add_argument('--preview', action='store_true', help='使用独立验收应用标识')
     parser.add_argument('--binary-dir', type=Path, help='指定已有二进制的目录')
     args = parser.parse_args()
+    product = identities[args.identity]
+    if (product == DEVELOPMENT and args.release) or (product.identity == 'official' and not args.release):
+        parser.error('开发身份仅用于调试，正式身份仅用于发行构建')
     if args.binary_dir and not args.skip_build:
         parser.error('--binary-dir 必须与 --skip-build 一起使用')
     profile = 'release' if args.release else 'debug'
     directory = args.binary_dir.resolve() if args.binary_dir else product.root / 'target' / profile
     if not args.skip_build:
-        command = ['cargo', 'build', '--locked', '-p', product.binary]
+        command = ['cargo', 'build', '--locked', '-p', product.binary, *product.features]
         if args.release:
             command.append('--release')
         subprocess.run(command, cwd=product.root, check=True,

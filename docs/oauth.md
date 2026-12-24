@@ -15,7 +15,7 @@
 
 - Google 授权申请 `https://mail.google.com/`，使用 `http://127.0.0.1:<临时端口>/` 回调。正式分发前按 [Google 桌面授权说明](https://developers.google.com/identity/protocols/oauth2/native-app) 和 [Gmail XOAUTH2 要求](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) 完成适用的受限范围审核。测试用户和测试阶段令牌可能受限。
 - Microsoft 添加 Office 365 Exchange Online 的委托权限 `IMAP.AccessAsUser.All` 和 `SMTP.Send`，请求 `offline_access`。Owl 通过 common 登录端点和 `http://localhost:<临时端口>/` 接收授权。参见 [Exchange OAuth 文档](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) 与 [重定向规则](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)。组织策略或邮箱设置关闭 IMAP 或 SMTP AUTH 时，管理员仍需允许相应协议。
-- 本机构建前设置上述同名环境变量。运行时也可设置，运行时环境优先。官方构建由发行流水线注入桌面应用配置。公开仓库的构建验收工作流不读取官方凭据，自编译时可使用自己的应用配置。只使用面向分发的桌面应用凭据，打包进客户端的值可被提取。切勿使用 Web 服务的机密密钥或将任何凭据提交到仓库。配置缺失时构建仍可完成。
+- 本机构建前设置上述同名环境变量。运行时也可设置，运行时环境优先。官方构建由发行流水线注入桌面应用配置。公开仓库的验收工作流不读取官方凭据，自编译时可使用自己的应用配置。只使用面向分发的桌面应用凭据，打包进客户端的值可被提取。切勿使用 Web 服务的机密密钥或将任何凭据提交到仓库。配置缺失时构建仍可完成。
 - 验收时分别验证同意、拒绝、超时、选错邮箱、重启后同步、令牌过期刷新和撤销授权。IMAP 同步成功不保证 SMTP 已开启，投递需要另行使用有授权的测试账号验证。
 
 ## 令牌与本地存储

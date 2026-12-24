@@ -1,4 +1,7 @@
-"""使用临时目录验证图标、链接环境及签名边界，无需真实签名身份。"""
+"""使用临时目录验证图标、链接环境及签名边界，无需真实签名身份。
+
+@author Andersen
+"""
 import os
 from pathlib import Path
 import plistlib
@@ -14,7 +17,9 @@ from release import OFFICIAL
 
 
 class BuildToolTests(unittest.TestCase):
+    """覆盖原生图标、链接工具链与应用包替换边界。"""
     def test_windows_icon_offsets_and_maximum_size(self):
+        """核对图标目录的绝对偏移和最大尺寸的零值编码。"""
         icons = [(16, build_icons.PNG + b'a'), (256, build_icons.PNG + b'bc')]
         data = build_icons.encode_ico(icons)
         self.assertEqual(struct.unpack_from('<HHH', data), (0, 1, 2))
@@ -25,12 +30,15 @@ class BuildToolTests(unittest.TestCase):
             self.assertEqual(data[start:start + length], png)
 
     def test_icns_preserves_native_layers_and_unknown_layouts(self):
+        """仅压缩已识别的图片层，未知或不完整结构应保持原样。"""
         def chunk(tag, body):
+            """构造包含自身头长度的图标数据块。"""
             return struct.pack('>4sI', tag, len(body) + 8) + body
         native = chunk(b'ic04', b'ARGB')
         png = build_icons.PNG + b'data'
         data = chunk(b'icns', native + chunk(b'ic11', png))
         def shrink(value):
+            """通过缩短测试字节串模拟无损压缩器。"""
             return value[:-1]
         self.assertEqual(build_icons.optimize_icns(data, shrink),
                          chunk(b'icns', native + chunk(b'ic11', png[:-1])))
@@ -38,6 +46,7 @@ class BuildToolTests(unittest.TestCase):
             self.assertEqual(build_icons.optimize_icns(original, shrink), original)
 
     def test_ci_checks_the_host_linker_before_running_rust(self):
+        """宿主和目标必须解析到同一套微软链接工具。"""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             linker = root / 'bin/Hostx64/x64/link.exe'
@@ -58,9 +67,10 @@ class BuildToolTests(unittest.TestCase):
     @patch.object(package_macos, 'verify_binary')
     @patch.object(package_macos, 'sign')
     def test_repack_drops_stale_files_only_after_success_and_keeps_preview_env(self, sign, verify):
+        """打包失败保留旧应用，成功后移除陈旧资源并继承验收目录。"""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / OFFICIAL.binary).write_bytes(b'fixture')
+            (root / OFFICIAL.binary).write_bytes(f'owl-build/official/{package_macos.project_version()}/end'.encode())
             app = package_macos.assemble(OFFICIAL, root, True)
             plist = app / 'Contents/Info.plist'
             info = plistlib.loads(plist.read_bytes())

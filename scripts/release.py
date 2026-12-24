@@ -2,12 +2,15 @@
 """校验发布版本、打包平台成品并汇总 SHA-256；不执行 Git 推送或远程发布。
 
 原始构建脚本 Copyright 2026 Andersen，Apache-2.0。Owl 已修改归档与校验流程。
+
+@author Andersen
 """
 import argparse
 from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -29,36 +32,60 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 # 所有 macOS 成品使用一致的最低系统版本；版本编码遵循 Mach-O 的 X.Y.Z 格式。
 MACOS_MIN_VERSION = '13.0'
+# 部署版本在 Mach-O 中的整数表示。
 MACOS_MIN_VERSION_ENCODED = 13 << 16
 
 
 @dataclass(frozen=True)
 class Distribution:
-    """由打包入口指定应用信息，不接受环境变量覆盖。"""
+    """同一程序的不同数据身份，必须与编译结果一致。"""
+    # 可独立构建的客户端仓库路径。
     root: Path
+    # 应用包名称及分发目录的命名依据。
     name: str
+    # Cargo 生成的程序名，不含平台扩展名。
     binary: str
+    # 与应用绑定的系统凭据域。
     identifier: str
+    # 临时验收应用使用的独立标识。
     preview_id: str
+    # 允许用户指定初始存储位置的环境变量名。
     data_env: str
+    # 归档顶层使用的对外说明文件。
     readme: str = 'README.md'
-    # 每个输出文件单独列出。共享组件的原始声明即使被替换也要保留。
-    documents: tuple = ()
+    # 二进制构建标识中的身份，默认为正式应用。
+    identity: str = 'official'
 
     @property
     def slug(self):
+        """使用去空格的产品名构造稳定归档前缀。"""
         return self.name.replace(' ', '')
 
+    @property
+    def features(self):
+        """按应用身份选择编译参数。"""
+        return ['--features', self.identity]
+
     def sources(self):
-        sources = {name: ROOT / name for name in license_documents()}
-        for name, relative in self.documents:
-            if name in sources:
-                sources['shared/' + name] = sources[name]
-            sources[name] = self.root / relative
-        return sources
+        """列出所有随包声明与第三方材料。"""
+        return {name: self.root / name for name in license_documents()}
 
 
-OFFICIAL = Distribution(ROOT, 'Owl', 'owl', 'com.owl.desktop', 'com.owl.native-preview', 'OWL_DATA_DIR')
+# 沿用正式安装的应用名称和凭据域。
+OFFICIAL = Distribution(ROOT, 'Owl', 'owl', 'com.owl.desktop', 'com.owl.native-preview',
+                        'OWL_DATA_DIR', 'DISTRIBUTION.md', 'official')
+# 固定调试身份，只允许本地启动。
+DEVELOPMENT = Distribution(ROOT, 'Owl 开发版', 'owl', 'com.owl.desktop.development',
+                           'com.owl.desktop.development', 'OWL_DEVELOPMENT_DATA_DIR', identity='development')
+# 允许生成发行归档的身份，排除开发包。
+PRODUCTS = {OFFICIAL.identity: OFFICIAL}
+
+
+def verify_identity(binary, product):
+    """跨平台检查编译时身份，避免将隔离版或旧二进制放进正式包。"""
+    marker = f'owl-build/{product.identity}/{project_version(product)}/end'.encode()
+    if marker not in binary.read_bytes():
+        raise ValueError(f'程序身份或版本不匹配，请重新构建 {product.name}')
 
 
 def verify_macos_binary(stream):
@@ -151,9 +178,10 @@ def windows_runtime():
 
 
 def license_documents():
+    """枚举两种许可和随包第三方材料，生成清单校验失败时停止。"""
     return (
         'COMMERCIAL.md', 'THIRD_PARTY_SOURCES.md', *licenses.verify(ROOT),
-        'LICENSE', 'NOTICE',
+        'LICENSE', 'NOTICE', 'TRADEMARK.md', *licenses.TERMS,
         'assets/providers/LICENSE',
         licenses.APACHE,
         'vendor/gpui_platform_macos/LICENSE-APACHE',
@@ -174,6 +202,7 @@ def copy_license_documents(destination, product=OFFICIAL):
 
 
 def verify_archive(path, name, platform, product=OFFICIAL):
+    """逐字节核对归档根目录及应用资源中的许可文件。"""
     prefixes = [name]
     if platform == 'macos-arm64':
         prefixes.append(f'{name}/{product.name}.app/Contents/Resources')
@@ -205,17 +234,24 @@ def macos_archive(product, binary, folder, draft):
     shutil.copy2(binary, work / product.binary)
     packager = product.root / 'scripts/package_macos.py'
     subprocess.run([sys.executable, str(packager), '--release', '--skip-build',
-                    '--binary-dir', str(work)], check=True)
+                    '--identity', product.identity, '--binary-dir', str(work)], check=True)
     app = work / (product.name + '.app')
     app.rename(folder / app.name)
     subprocess.run(['ditto', '-c', '-k', '--keepParent', '--sequesterRsrc',
                     '--zlibCompressionLevel', '9', str(folder), str(draft)], check=True)
 
 
-def package(platform, version, binary_dir, output_dir, product=OFFICIAL):
+def package(platform, version, binary_dir, output_dir, product=OFFICIAL, revision=None):
     """先校验二进制，再生成临时归档。许可检查和体积检查通过后才替换本机成品。"""
     binary = binary_dir / (product.binary + ('.exe' if platform == 'windows-x64' else ''))
     verify_binary(binary, platform)
+    verify_identity(binary, product)
+    if revision is not None:
+        if not re.fullmatch('[a-f0-9]{40}', revision):
+            raise ValueError('需要完整的公开提交 SHA')
+        for command, expected in [(['rev-parse', 'HEAD'], revision), (['status', '--porcelain'], '')]:
+            if subprocess.check_output(['git', *command], cwd=product.root, text=True).strip() != expected:
+                raise ValueError('源码版本不一致或工作树不干净')
     writer = {'macos-arm64': macos_archive, 'windows-x64': windows_archive}[platform]
     output_dir.mkdir(parents=True, exist_ok=True)
     archive = output_dir / f'{product.slug}-v{version}-{platform}.zip'
@@ -223,6 +259,8 @@ def package(platform, version, binary_dir, output_dir, product=OFFICIAL):
         folder = Path(workspace) / archive.stem
         (folder / 'assets').mkdir(parents=True)
         copy_license_documents(folder, product)
+        if revision:
+            (folder / 'source.rev').write_text(revision + '\n', encoding='ascii')
         shutil.copy2(product.root / product.readme, folder / 'README.md')
         shutil.copy2(ROOT / 'assets/owl.png', folder / 'assets/owl.png')
         draft = archive.with_suffix('.tmp')
@@ -237,6 +275,7 @@ def package(platform, version, binary_dir, output_dir, product=OFFICIAL):
 
 
 def archive_hash(path):
+    """从最终归档计算下载校验用的 SHA-256 十六进制摘要。"""
     digest = hashlib.sha256()
     with path.open('rb') as stream:
         while block := stream.read(1024 * 1024):
@@ -257,17 +296,20 @@ def write_checksums(directory, version, product=OFFICIAL):
 def main(product=OFFICIAL):
     """提供 Actions 和本地打包共用的版本、归档与校验清单命令。"""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--identity', choices=PRODUCTS, default=product.identity)
     commands = parser.add_subparsers(dest='command', required=True)
     metadata = commands.add_parser('metadata')
     metadata.add_argument('--tag', default='')
     metadata.add_argument('--github-output', type=Path)
     archive = commands.add_parser('package')
+    archive.add_argument('--revision')
     archive.add_argument('--platform', choices=['windows-x64', 'macos-arm64'], required=True)
     archive.add_argument('--binary-dir', type=Path, default=product.root / 'target/release')
     archive.add_argument('--output-dir', type=Path, default=product.root / 'target/dist')
     checksums = commands.add_parser('checksums')
     checksums.add_argument('--directory', type=Path, default=product.root / 'target/dist')
     args = parser.parse_args()
+    product = PRODUCTS[args.identity]
     version = project_version(product)
     if args.command == 'metadata':
         check_tag(version, args.tag)
@@ -276,7 +318,7 @@ def main(product=OFFICIAL):
                 output.write(f'version={version}\n')
         print(version)
     elif args.command == 'package':
-        print(package(args.platform, version, args.binary_dir.resolve(), args.output_dir.resolve(), product))
+        print(package(args.platform, version, args.binary_dir.resolve(), args.output_dir.resolve(), product, args.revision))
     else:
         write_checksums(args.directory, version, product)
 

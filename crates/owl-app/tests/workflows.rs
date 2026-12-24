@@ -1,5 +1,7 @@
 //! 用内存 SQLite 与确定性的模型替身覆盖实际服务调用和事件顺序。
+//! @author Andersen
 use anyhow::Result;
+use owl_app::capabilities::{AiFeature, AiPolicy, Local};
 use owl_app::{
     ai::{
         Access, Backend, Capability, Config, Input, Kind, Outcome, ResponseFuture, RuleId, Settings,
@@ -11,19 +13,22 @@ use owl_app::{
     store::Store,
     todo::{PlannerData, Quadrant},
 };
-use owl_license::{AiFeature, AiPolicy, Local};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
 use tokio::runtime::Runtime;
 
+/// 模拟分类与待办提取，并记录实际请求的种类。
 #[derive(Default)]
 struct Model {
+    /// 按实际派发顺序保存模型请求，供断言调用次数和范围。
     calls: Mutex<Vec<Kind>>,
+    /// 控制分类替身是否把来信判定为垃圾邮件。
     spam: bool,
 }
 impl Backend for Model {
+    /// 返回确定性的模型结果，同时记录请求以检查调用顺序。
     fn execute(&self, input: Input, _: Option<String>) -> ResponseFuture {
         self.calls.lock().unwrap().push(input.kind);
         let answer = match input.kind {
@@ -41,12 +46,15 @@ impl Backend for Model {
         })
     }
 }
+/// 仅拒绝指定能力，用于验证用户同意和产品限制相互独立。
 struct Deny(AiFeature);
 impl AiPolicy for Deny {
+    /// 判断当前策略是否开放该能力，实际操作还需通过用户授权。
     fn allows(&self, feature: AiFeature) -> bool {
         feature != self.0
     }
 }
+/// 构造不访问外部服务的工作流设置。
 fn setup() -> Settings {
     let mut c = Config::preset(4);
     c.model = "test".into();
@@ -77,6 +85,7 @@ fn setup() -> Settings {
         },
     }
 }
+/// 缺少用户同意时，即使能力可用也不能向模型泄露邮件。
 #[test]
 fn entitlements_cannot_grant_user_consent_or_leak_mail_to_backend() -> Result<()> {
     let rt = Runtime::new()?;
@@ -100,6 +109,7 @@ fn entitlements_cannot_grant_user_consent_or_leak_mail_to_backend() -> Result<()
     assert_eq!(*model.calls.lock().unwrap(), [Kind::Chat]);
     Ok(())
 }
+/// 模拟完整收件链，记录执行顺序和可取消的阶段。
 fn run(
     spam: bool,
     stop: bool,
@@ -159,6 +169,7 @@ fn run(
         .is_some();
     Ok((calls, db.planner().blocking_recv()??, inbox))
 }
+/// 验证普通来信的处理顺序以及候选待办和分类的持久化。
 #[test]
 fn normal_mail_runs_in_order_and_persists_candidate_and_label() -> Result<()> {
     let (calls, data, inbox) = run(false, false, Arc::new(Local))?;
@@ -168,6 +179,7 @@ fn normal_mail_runs_in_order_and_persists_candidate_and_label() -> Result<()> {
     assert!(label.extracted && label.quadrant == Some(Quadrant::Q1));
     Ok(())
 }
+/// 垃圾邮件终止流水线，取消后丢弃尚未返回的模型结果。
 #[test]
 fn spam_ends_pipeline_and_cancellation_discards_inflight_result() -> Result<()> {
     for stop in [false, true] {
@@ -178,6 +190,7 @@ fn spam_ends_pipeline_and_cancellation_discards_inflight_result() -> Result<()> 
     }
     Ok(())
 }
+/// 被禁用的技能不得调用模型或创建任务。
 #[test]
 fn blocked_skill_cannot_invoke_model_or_create_tasks() -> Result<()> {
     let (calls, data, _) = run(false, false, Arc::new(Deny(AiFeature::AutoTasks)))?;
@@ -185,6 +198,7 @@ fn blocked_skill_cannot_invoke_model_or_create_tasks() -> Result<()> {
     assert!(data.todos.is_empty() && !data.labels.values().next().unwrap().extracted);
     Ok(())
 }
+/// 取消旧批次不应破坏重启后待执行的新批次。
 #[test]
 fn cancelling_old_batch_preserves_next_batch_on_restart() -> Result<()> {
     let (db, mut profiles, _) = Store::open(Path::new(":memory:"))?;
@@ -220,6 +234,7 @@ fn cancelling_old_batch_preserves_next_batch_on_restart() -> Result<()> {
     Ok(())
 }
 
+/// 离线投递失败保留草稿，重试成功后仅记录一封已发邮件。
 #[cfg(debug_assertions)]
 #[test]
 fn offline_delivery_keeps_failed_draft_then_records_one_sent_message() -> Result<()> {
@@ -280,6 +295,7 @@ fn offline_delivery_keeps_failed_draft_then_records_one_sent_message() -> Result
     Ok(())
 }
 
+/// 验证提交账户前可取消且未落盘。
 #[test]
 fn account_commit_can_be_aborted_before_persisting() -> Result<()> {
     use owl_app::accounts::{Change, Progress, update};
@@ -322,6 +338,7 @@ fn account_commit_can_be_aborted_before_persisting() -> Result<()> {
     Ok(())
 }
 
+/// 拒绝或撤回垃圾邮件复核授权后拦截转发。
 #[test]
 fn spam_review_cannot_forward_mail_when_refused_or_revoked() -> Result<()> {
     let rt = Runtime::new()?;
@@ -366,6 +383,7 @@ fn spam_review_cannot_forward_mail_when_refused_or_revoked() -> Result<()> {
     Ok(())
 }
 
+/// 单次历史处理不得改变自动化设置或放宽发送限制。
 #[test]
 fn one_shot_history_preserves_automation_and_delivery_limits() -> Result<()> {
     use owl_app::{
@@ -447,6 +465,7 @@ fn one_shot_history_preserves_automation_and_delivery_limits() -> Result<()> {
     Ok(())
 }
 
+/// 恢复延后任务时仅执行原先选择的技能。
 #[test]
 fn deferred_history_restores_only_the_selected_skill() -> Result<()> {
     use owl_app::{

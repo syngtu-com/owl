@@ -1,0 +1,7 @@
+# Owl
+
+macOS Apple Silicon 请打开 Owl.app，Windows x64 请保留同目录运行库并启动 Owl.exe。
+首次使用可在设置中添加邮箱。升级前请退出原 Owl，备份实际邮件目录和初始目录（包括 storage.json 与 credentials.sqlite）。沿用现有 OWL_DATA_DIR、自定义存储路径和系统凭据域。系统可能再次请求访问授权。请勿清除系统主密钥，或让不同身份的程序共用数据库。
+
+本包与对应版本的[完整客户端源码](https://github.com/syngtu-com/owl)使用相同的功能和许可。发布页标签指向构建所用的公开提交。
+[两份许可任选其一](LICENSE) · [授权范围](COMMERCIAL.md) · [第三方声明](NOTICE) · [第三方许可](THIRD_PARTY_LICENSES.txt) · [对应源码](THIRD_PARTY_SOURCES.md)

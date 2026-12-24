@@ -4,14 +4,14 @@ default-members = [".", "crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.100.0"
 description = "Owl 中文桌面邮件客户端"
-authors = ["四川方寸星图科技有限公司"]
+authors = ["Andersen"]
 homepage = "https://www.syngtu.com"
 repository = "https://github.com/syngtu-com/owl"
-license = "PolyForm-Noncommercial-1.0.0"
+license-file = "LICENSE"
 
 [workspace.dependencies]
 owl-oauth = { path = "crates/owl-oauth" }
@@ -41,7 +41,6 @@ owl-tasks = { path = "crates/owl-tasks" }
 owl-security = { path = "crates/owl-security" }
 owl-mail = { path = "crates/owl-mail" }
 owl-platform = { path = "crates/owl-platform" }
-owl-license = { path = "crates/owl-license" }
 owl-runtime = { path = "crates/owl-runtime" }
 owl-ai = { path = "crates/owl-ai" }
 owl-rig = { path = "crates/owl-rig" }
@@ -53,18 +52,23 @@ owl-ui = { path = "crates/owl-ui" }
 
 [package]
 name = "owl"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-license.workspace = true
+license-file.workspace = true
 homepage.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# 编译参数用于选择正式和开发环境，不改变功能范围。
+official = []
+development = []
+
 [dependencies]
 owl-desktop.workspace = true
-owl-license.workspace = true
 owl-rig.workspace = true
 
 [build-dependencies]

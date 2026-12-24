@@ -1,4 +1,5 @@
 //! 侧栏仅提供快速切换。邮箱的增删改、连接和关于信息集中在设置页。
+//! @author Andersen
 use super::*;
 use gpui_kit::component::{
     checkbox::Checkbox,
@@ -6,6 +7,7 @@ use gpui_kit::component::{
     popover::Popover,
 };
 
+/// 优先定位随包条款，只有调试模式允许回退到源码目录。
 fn license_document(name: &str) -> Option<std::path::PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let dir = executable.parent()?;
@@ -30,6 +32,7 @@ fn license_document(name: &str) -> Option<std::path::PathBuf> {
 }
 
 impl Owl {
+    /// 根据启用邮箱和选中范围构造侧栏快捷切换入口。
     pub(super) fn switcher(&self, compact: bool, cx: &Context<Self>) -> impl IntoElement {
         let current = self.profiles.current();
         let empty = self.profiles.accounts.is_empty();
@@ -223,6 +226,7 @@ impl Owl {
             .child(panel)
     }
 
+    /// 为写信窗口提供可用的发件身份。
     pub(super) fn sender_menu(&self, editor: &Editor, cx: &Context<Self>) -> Div {
         let target = cx.entity().downgrade();
         let sender = editor.sender;
@@ -281,6 +285,7 @@ impl Owl {
         )
     }
 
+    /// 根据当前选项卡呈现设置页面和扩展入口。
     pub(super) fn settings(&self, page: &Page, width: f32, cx: &Context<Self>) -> Div {
         let permissions =
             matches!(page,Page::Ai(f) if f.tab==crate::ui::assistant::Tab::Permissions);
@@ -541,6 +546,7 @@ impl Owl {
             .child(h_flex().flex_1().min_h_0().child(nav).child(main))
     }
 
+    /// 提供当前邮箱的配置与连接操作。
     fn account_controls(&self, i: usize, enabled: bool, linked: bool, cx: &Context<Self>) -> Div {
         let toggle = self
             .button(
@@ -613,6 +619,7 @@ impl Owl {
             .child(more)
     }
 
+    /// 按现有配置顺序展示邮箱及其使用状态。
     fn accounts_list(&self, cx: &Context<Self>) -> Div {
         let count = self.profiles.accounts.len();
         let enabled = self.profiles.enabled().count();
@@ -724,6 +731,7 @@ impl Owl {
         list
     }
 
+    /// 展示浏览器授权进度及当前可用操作。
     fn oauth_view(&self, f: &Login, o: &OAuthForm, cx: &Context<Self>) -> Div {
         let google = o.provider == owl_app::oauth::Provider::Google;
         let preset = o.provider.preset();
@@ -834,6 +842,7 @@ impl Owl {
                 .when(saved.is_some(),|r|r.child(self.button("clear-secret",G::Trash,"清除本机登录凭据",A::ClearSecret(f.index.unwrap()),cx))))
             .child(text("移除邮箱、更改地址或服务器后保存会清除旧凭据。停用邮箱和清理缓存会保留授权。如需彻底撤销，请前往服务商的安全设置。",12.,DIM))
     }
+    /// 编辑邮箱连接参数，保留登录方式差异。
     fn account_form(&self, f: &Login, width: f32, cx: &Context<Self>) -> Div {
         let title = if f.index.is_some() {
             "编辑邮箱"
@@ -1001,6 +1010,7 @@ impl Owl {
             .child(text("授权码在本机加密保存。邮箱和服务器不变时，留空沿用原码。更改地址或服务器后保存会清除旧码。详见「凭据安全」。",12.,DIM))
     }
 
+    /// 删除邮箱前显示影响范围并等待明确确认。
     fn confirm_removal(&self, i: usize, cx: &Context<Self>) -> Div {
         let email = self.profiles.accounts[i].email.clone();
         v_flex().gap_4().child(heading("移除邮箱？")).child(text(email,15.,TEXT))
@@ -1010,6 +1020,7 @@ impl Owl {
                 .child(self.button("confirm-forget",G::Trash,"确认移除",A::Forget(i),cx).danger()))
     }
 
+    /// 展示版本、权利声明和本地许可文档入口。
     fn about(&self) -> Div {
         let product = self.product;
         let platform = match std::env::consts::OS {
@@ -1087,7 +1098,23 @@ impl Owl {
                                     .h(px(ACTION_HEIGHT))
                                     .label(product.terms.0)
                                     .icon(icon(G::ExternalLink, 14.))
-                                    .on_click(move |_, _, cx| cx.open_url(product.terms.1)),
+                                    .on_click(move |_, _, cx| {
+                                        if let Some(file) = license_document("LICENSE") {
+                                            cx.reveal_path(&file);
+                                        } else {
+                                            cx.open_url(product.terms.1);
+                                        }
+                                    }),
+                            )
+                            .child(
+                                Button::new("source-repository")
+                                    .small()
+                                    .ghost()
+                                    .h(px(ACTION_HEIGHT))
+                                    .label("查看源码")
+                                    .on_click(|_, _, cx| {
+                                        cx.open_url("https://github.com/syngtu-com/owl")
+                                    }),
                             )
                             .child(
                                 Button::new("commercial-license")

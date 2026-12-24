@@ -1,13 +1,18 @@
-"""在归档替换前检查体积。按目标平台统计安装包、应用和主程序大小。"""
+"""在归档替换前检查体积。按目标平台统计安装包、应用和主程序大小。
+
+@author Andersen
+"""
 import json
 import os
 from pathlib import Path
 import zipfile
 
+# 体积报告中三个独立指标的显示名称。
 LABELS = {'archive': 'ZIP 下载', 'installed': '解压应用', 'binary': '主程序'}
 
 
 def measure(path, root, product, platform):
+    """按平台统计压缩包、安装内容和主程序的原始字节数。"""
     with zipfile.ZipFile(path) as package:
         files = {e.filename: e.file_size for e in package.infolist() if not e.is_dir()}
     if platform == 'macos-arm64':
@@ -25,6 +30,7 @@ def measure(path, root, product, platform):
 
 
 def evaluate(measured, policy):
+    """逐项比较整数阈值，显示精度不参与超限判断。"""
     rows = {}
     for key in LABELS:
         baseline = policy['baseline'][key]
@@ -45,6 +51,7 @@ def evaluate(measured, policy):
 
 
 def check(path, root, product, platform):
+    """写入体积报告后再决定是否阻止替换现有归档。"""
     policy = json.loads((product.root / 'scripts/size_limits.json').read_text(encoding='utf-8'))[platform]
     rows = evaluate(measure(path, root, product, platform), policy)
     report = dict(artifact=root, platform=platform, policy=policy, metrics=rows)

@@ -1,23 +1,32 @@
-//! 所有交互、模型测试、后台分析均从这里派发。权限和产品权益只取交集。
+//! 所有交互、模型测试、后台分析均从这里派发。权限和本地能力只取交集。
+//! @author Andersen
 use crate::ai::{Backend, Kind, Outcome, Request, ResponseFuture};
+use crate::capabilities::{AiFeature, AiPolicy};
 use crate::store::diagnostics::Event as LogEvent;
 use crate::{ai::Settings, store::Store, vault};
 use anyhow::{Result, anyhow};
-use owl_license::{AiFeature, AiPolicy};
 use owl_workflow::{EnterpriseProtection, RuleGuard};
 use std::sync::Arc;
 
+/// 汇合用户设置、能力判断和模型适配器的统一派发入口。
 #[derive(Clone)]
 pub struct AssistantService {
+    /// 实际处理模型请求的适配器，测试时可注入离线实现。
     backend: Arc<dyn Backend>,
+    /// 可选的本机运行记录，用于定位调用失败。
     pub(crate) diagnostics: Option<Store>,
+    /// 决定可用能力的上限，不授予额外邮箱访问权。
     policy: Arc<dyn AiPolicy>,
+    /// 按注册顺序共同限制规则及调用来源。
     guards: Vec<Arc<dyn RuleGuard>>,
+    /// 可选的组织风险检查，只能追加限制。
     protection: Option<Arc<dyn EnterpriseProtection>>,
+    /// 按调用记录用量的接口，打开应用存储后绑定。
     pub(crate) meter: Option<Arc<dyn crate::ai::Meter>>,
 }
 
 impl AssistantService {
+    /// 创建未绑定数据库的服务，扩展限制在模块启动时注入。
     pub fn new(backend: Arc<dyn Backend>, policy: Arc<dyn AiPolicy>) -> Self {
         Self {
             backend,
@@ -29,14 +38,17 @@ impl AssistantService {
         }
     }
 
+    /// 添加一项必须通过的规则检查，保留已有约束。
     pub fn add_guard(&mut self, guard: Arc<dyn RuleGuard>) {
         self.guards.push(guard);
     }
 
+    /// 配置组织风险判定，调用时仍需检查对应能力。
     pub fn set_protection(&mut self, protection: Arc<dyn EnterpriseProtection>) {
         self.protection = Some(protection);
     }
 
+    /// 判断当前策略是否开放该能力，实际操作还需通过用户授权。
     pub fn allows(&self, kind: Kind) -> bool {
         if kind == Kind::ClientReply
             && !(self.policy.allows(AiFeature::ReadCurrentMail)
@@ -62,6 +74,7 @@ impl AssistantService {
         })
     }
 
+    /// 通过已配置的适配器查询可供选择的模型目录。
     pub fn models(
         &self,
         config: crate::ai::Config,
@@ -77,6 +90,7 @@ impl AssistantService {
             })
         })
     }
+    /// 在提交模型请求前检查能力，将调用结果交给统一记录流程。
     pub fn call(&self, request: Request, key: Option<String>) -> ResponseFuture {
         if !self.allows(request.kind())
             || (request.reads_current_mail() && !self.policy.allows(AiFeature::ReadCurrentMail))
@@ -171,10 +185,12 @@ pub async fn save_keys(
 }
 
 impl owl_workflow::Dispatcher for AssistantService {
+    /// 只有全部已注册的限制器允许该来源时才放行。
     fn permits_rule(&self, rule: crate::ai::RuleId, source: crate::ai::Source) -> bool {
         self.guards.iter().all(|guard| guard.permits(rule, source))
     }
 
+    /// 仅向已启用组织防护能力的流程提供检查器。
     fn enterprise_protection(&self) -> Option<&dyn EnterpriseProtection> {
         let policy = self.protection.as_deref()?;
         self.policy
@@ -182,9 +198,11 @@ impl owl_workflow::Dispatcher for AssistantService {
             .then_some(policy)
     }
 
+    /// 判断当前策略是否开放该能力，实际操作还需通过用户授权。
     fn allows(&self, kind: Kind) -> bool {
         self.allows(kind)
     }
+    /// 让工作流请求经过与手动调用一致的能力检查。
     fn dispatch(&self, request: Request) -> ResponseFuture {
         self.call(request, None)
     }

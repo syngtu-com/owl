@@ -1,25 +1,25 @@
-Owl — PolyForm Noncommercial License 1.0.0
+Owl — PolyForm Noncommercial 1.0.0 OR PolyForm Internal Use 1.0.0
 
 Required Notice: Copyright 2026 四川方寸星图科技有限公司 (https://www.syngtu.com)
-SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Internal-Use-1.0.0
 
-四川方寸星图科技有限公司将其享有权利的 Owl 自有代码、资源与文档
-按 PolyForm Noncommercial License 1.0.0 授权。以下链接的正式许可
-条款构成本项目许可的一部分。
+For Owl code, documentation and assets that 四川方寸星图科技有限公司
+has the right to license, choose either of the following licenses in full.
 
-https://polyformproject.org/licenses/noncommercial/1.0.0
+1. PolyForm Noncommercial License 1.0.0
+   licenses/PolyForm-Noncommercial-1.0.0.txt
+   https://polyformproject.org/licenses/noncommercial/1.0.0
 
-本许可允许在条款规定的非商业用途范围内使用、修改和分发。
-未经权利人另行授权，禁止商业使用。再分发时请随附完整许可条款
-或上述官方链接，并保留 Required Notice 声明。具体范围、例外和
-其他条件以正式许可条款为准。
+2. PolyForm Internal Use License 1.0.0 (LicenseRef-PolyForm-Internal-Use-1.0.0)
+   licenses/PolyForm-Internal-Use-1.0.0.txt
+   https://polyformproject.org/licenses/internal-use/1.0.0
 
-如需商业授权，请通过 https://www.syngtu.com 联系四川方寸星图科技有限公司。
+The selected license governs in full. Do not combine individual permissions
+from the two licenses. Internal Use does not grant distribution rights.
+Third-party materials retain their own terms. See NOTICE and THIRD_PARTY_SOURCES.md.
 
-本许可不改变第三方代码、字体、库或其他上游材料原有的授权。
-有关上游项目和相关许可文件，请查阅 NOTICE。
-
-公司可对享有相应权利的部分另行授予商业许可。已经取得单独授权的
-用户在相应范围内依授权文件使用。COMMERCIAL.md 说明申请方式，
-不单独授予商业权利。此前获得的许可仍按原条款执行。
-第三方许可及对应源码见 THIRD_PARTY_LICENSES.txt 和 THIRD_PARTY_SOURCES.md。
+自 Owl 0.8.0 起，公司有权许可的自有部分可任选上述一份完整许可。
+非商业用途可按第一份许可使用、修改与分发，须遵守其中的通知等条件。
+自身及所在公司的内部经营可按第二份许可使用、修改，该许可不授予分发权。
+两份英文原文随包提供。超出所选许可的用途请参阅 COMMERCIAL.md。
+历史版本和已经取得的单独授权仍按各自适用的条款执行。

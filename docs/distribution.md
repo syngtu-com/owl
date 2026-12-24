@@ -8,10 +8,13 @@
 
 ## 源码与构建
 
-核对发行标签和构建所用的源码提交。下载归档包含该提交的源码，随包保留授权条款及第三方声明。
+发行标签和官方 ZIP 根目录的 `source.rev` 指向完整客户端的公开提交。自行构建时，源码归档或有未提交改动的工作区不写该文件。公开工作流仅验证和生成验收产物。许可证、第三方声明和必要源码随包提供。
 
-本仓库可独立运行 cargo test --workspace --locked、cargo build --release --locked 和 [README 的打包步骤](../README.md)。不要让多个进程打开同一邮件数据库。
+| 构建方式 | 应用标识 | 默认目录 | 初始目录变量 |
+| --- | --- | --- | --- |
+| `python3 scripts/build.py` | com.owl.desktop | Owl | OWL_DATA_DIR |
+| `python3 scripts/dev.py` | com.owl.desktop.development | Owl Development | OWL_DEVELOPMENT_DATA_DIR |
 
-公开仓库的工作流仅执行验证和手动构建，不负责官方发布。构建产物和源码的使用范围请查阅各自附带的 LICENSE、COMMERCIAL.md 及 NOTICE。
+不要把不同身份指向同一目录，也不要手动搬移凭据库。两个实例同时连接相同邮箱可能重复触发自动化。
 
 体积检查、报告位置和回归方法见[发行体积与性能回归](size-budget.md)。

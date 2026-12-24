@@ -1,10 +1,13 @@
 //! Windows 版本信息由当前入口的 Cargo 包决定。GPUI 已提供 DPI 清单。
+//! @author Andersen
 
 use std::env;
 use std::path::Path;
 
+/// 按构建身份写入应用名和版本，跟踪资源变动以触发重新编译。
 pub fn compile(assets: &str) {
     let resources = Path::new(assets).join("windows");
+    /// 资源编译器的唯一入口，路径相对 Cargo 包根目录。
     const ENTRY: &str = "assets/windows/app.rc";
     for input in [
         Path::new(ENTRY).to_owned(),
@@ -22,7 +25,13 @@ pub fn compile(assets: &str) {
         env!("CARGO_PKG_VERSION_PATCH"),
         "0",
     ];
+    let identity = if cfg!(debug_assertions) {
+        "OWL_DEVELOPMENT=1"
+    } else {
+        "OWL_OFFICIAL=1"
+    };
     let macros = [
+        identity.to_owned(),
         format!("OWL_VERSION_NUM={}", numbers.join(",")),
         format!("OWL_VERSION_TEXT=\"{}\"", env!("CARGO_PKG_VERSION")),
     ];

@@ -2,17 +2,18 @@
 
 ![衔着信封的猫头鹰](assets/owl.png)
 
-Owl 0.7.0 是一款中文原生桌面邮件客户端。界面采用深灰色和白色，左侧切换文件夹，中间浏览邮件，右侧阅读和操作。小窗口默认折叠侧栏，点标题栏的面板图标可以展开。
+Owl 0.8.0 是一款中文原生桌面邮件客户端。界面采用深灰色和白色，左侧切换文件夹，中间浏览邮件，右侧阅读和操作。小窗口默认折叠侧栏，点标题栏的面板图标可以展开。
 
 ## 版权与使用许可
 
 © 2026 四川方寸星图科技有限公司 · [www.syngtu.com](https://www.syngtu.com)
 
-自 v0.4.2 起，Owl 的自有部分采用 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)。源码可见，**未经另行授权，禁止商业使用**。许可范围内可进行非商业使用、修改和分发。商业授权请通过公司官网联系。
+从 0.8.0 起，[官方发行包](https://github.com/syngtu-com/owl/releases)与本仓库的完整客户端源码采用相同的[许可](LICENSE)。对 Owl 自有部分，请根据用途选择一份完整许可。
 
-请查阅 [LICENSE](LICENSE) 中的正式条款链接和分发声明。第三方组件沿用各自的许可与署名，详见 [NOTICE](NOTICE)。此前已按其他许可分发的版本仍适用各自随附的许可。
+- [PolyForm Noncommercial 1.0.0](licenses/PolyForm-Noncommercial-1.0.0.txt) 允许符合条款的非商业使用、修改与分发。分发时请保留指定通知和许可。
+- [PolyForm Internal Use 1.0.0](licenses/PolyForm-Internal-Use-1.0.0.txt) 允许为自身及所在公司的内部经营使用、修改，不授予分发权。
 
-Owl 可从源码独立构建。请查阅 [商业授权说明](COMMERCIAL.md)、[第三方许可合集](THIRD_PARTY_LICENSES.txt) 和 [第三方源码获取说明](THIRD_PARTY_SOURCES.md)。在「关于 Owl」中可定位随包的授权文档。贡献者请阅读 [贡献指南](https://github.com/syngtu-com/owl/blob/main/CONTRIBUTING.md) 与 [贡献许可协议](https://github.com/syngtu-com/owl/blob/main/CLA.md)。
+本项目公开源码，使用范围受许可限制。超出所选许可的商业交付、贴牌或托管请查阅[商业授权说明](COMMERCIAL.md)。历史版本沿用随附条款。[品牌](TRADEMARK.md)与[第三方声明](NOTICE)、[第三方许可合集](THIRD_PARTY_LICENSES.txt)、[对应源码](THIRD_PARTY_SOURCES.md)分别适用。贡献前请阅读[贡献指南](CONTRIBUTING.md)和[贡献许可协议](CLA.md)。
 
 ## 试用
 
@@ -341,50 +342,35 @@ Owl 需要使用原授权码登录 IMAP 和 SMTP，不能只保存单向哈希�
 
 Owl 使用 Rust 2024 和 GPUI Kit 1.1.0（默认 GPUI 后端）构建原生桌面界面，使用 Tokio 处理异步任务，通过 rusqlite 访问本地数据库。邮件收发和解析采用 imap、lettre、native-tls 与 mail-parser。Rust 工具链 1.100.0，依赖锁定于 Cargo.lock。macOS 需 Xcode 命令行工具，最低部署目标 13.0。Windows 使用 MSVC x64 和 Windows SDK。脚本使用 Python 3。
 
-克隆仓库并启动应用。
+完整工程只需检出本仓库。以下命令使用 Python 3.9 及以上版本，Windows 请在 MSVC 开发者终端中使用 `python`。
 
 ```sh
 git clone https://github.com/syngtu-com/owl.git
 cd owl
-cargo run --locked
+rustup component add clippy rustfmt
+cargo fetch --locked
+python3 scripts/dev.py
 ```
 
-在项目根目录运行格式检查和测试。
+开发默认使用独立目录。首次使用需自行配置邮箱。自行构建时如需浏览器登录，请参阅 [OAuth 应用配置](docs/oauth.md)。
 
-```sh
-rustup component add clippy
-cargo fmt --all --check
-cargo clippy --workspace --locked --all-targets --no-deps -- -D warnings
-cargo test --locked --workspace
-python3 -m unittest discover -s scripts -p 'test_*.py'
-```
+| 命令 | 结果 |
+| --- | --- |
+| `python3 scripts/check.py all` | 核对工作区、依赖边界和随包许可 |
+| `python3 scripts/test.py all` | 运行格式、静态检查、Rust、平台补丁与脚本测试 |
+| `python3 scripts/build.py` | 在 `target/dist` 生成本机 Owl 安装包与校验摘要 |
+| `python3 scripts/smoke.py` | 解包后在全新临时目录验证启动和数据库，并在 macOS 核对签名 |
 
-使用 OWL_DATA_DIR 指定独立测试目录。macOS arm64 的验收包默认使用 target/debug/preview-data，与常规应用分开。图标源文件为 assets/owl-icon.png。
+**升级前请备份邮件目录和初始配置。** 正式版与开发版应分别使用独立的数据库。详见[升级和数据隔离](docs/distribution.md)。
 
-```sh
-python3 scripts/build_icons.py
-python3 scripts/package_macos.py --preview
-cargo build --release --locked -p owl
-python3 scripts/release.py package --platform macos-arm64
-```
-
-Windows x64 在 MSVC 开发者终端中执行，打包脚本从 VC 可再分发目录收集运行库。解压后保留 Owl.exe 同目录下的 DLL。
-
-```powershell
-cargo build --release --locked -p owl --target x86_64-pc-windows-msvc
-python scripts/release.py package --platform windows-x64 --binary-dir target/x86_64-pc-windows-msvc/release
-```
-
-安装包位于 target/dist，文件名为 `Owl-v版本-平台.zip`。GitHub Actions 对 main 和拉取请求执行测试和开发构建，手动触发可生成两个平台的构建验收 ZIP。公开仓工作流不创建 Release。下载、升级与构建来源见[统一发行说明](docs/distribution.md)。
-
-更新依赖、版本或许可脚本后，请按 [商业交付核对表](https://github.com/syngtu-com/owl/blob/main/docs/commercial-release.md) 重新生成并审核许可。脚本会验证依赖清单、许可合集、图标原文和 MPL 源码，归档缺失时终止打包。
+公开构建工作流只验证和生成验收包。依赖或许可变动须按[交付核对表](docs/commercial-release.md)更新清单。图标可从 `assets/owl-icon.png` 通过 `scripts/build_icons.py` 重新生成。
 
 ## 源码结构
 
-项目由桌面入口和 17 个内部 Rust 库组成。模块地图、调用顺序、权限与 AI 权益边界、升级恢复和扩展方法见[架构说明](docs/architecture.md)。
+项目由桌面入口和 16 个内部 Rust 库组成。模块地图、调用顺序、权限与 AI 能力边界、升级恢复和扩展方法见[架构说明](docs/architecture.md)。
 
-- `src/main.rs` 注入应用身份、模型后端和权益策略，`owl-desktop` 负责初始化窗口和嵌入资源，`owl-ui` 和 `owl-platform` 管理界面与平台适配。
+- `src/main.rs` 注入应用身份、模型后端和能力策略，`owl-desktop` 负责初始化窗口和嵌入资源，`owl-ui` 和 `owl-platform` 管理界面与平台适配。
 - `owl-app` 协调业务，`owl-core`、`owl-tasks`、`owl-mail` 和 `owl-security` 实现邮件、待办、协议与凭据。
 - `owl-tools` 实现单步操作，`owl-skills` 解释业务内容，`owl-workflow` 负责触发和编排，`owl-runtime` 负责排队。
-- `owl-ai` 定义请求、权限和计量，`owl-rig` 对接模型，`owl-license` 提供 AI 权益策略。
+- `owl-ai` 定义请求、权限和计量，`owl-rig` 对接模型，`owl-app::capabilities` 提供 AI 能力策略。
 - `owl-storage` 与 `migrations/` 管理 SQLite 和数据迁移。构建、许可与验证见 `scripts/`、`build.rs` 和 `.github/workflows/build.yml`。

@@ -1,4 +1,7 @@
-"""Pure signing policy tests. Do not import or exercise a developer key."""
+"""仅验证签名选择规则，测试过程不导入或使用开发者密钥。
+
+@author Andersen
+"""
 import os
 from pathlib import Path
 import tempfile
@@ -10,7 +13,9 @@ from package_macos import signing_args
 
 
 class SigningPolicy(unittest.TestCase):
+    """验证签名来源优先级与证书错误时的拒绝行为。"""
     def test_priority_and_stable_identity(self):
+        """显式证书优先于本地固定身份，持续使用相同的标识要求。"""
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
             root = Path(folder)
             bundle = 'test.owl'
@@ -31,6 +36,7 @@ class SigningPolicy(unittest.TestCase):
                     signing_args(root, bundle)
 
     def test_malformed_pin_never_downgrades_to_adhoc(self):
+        """无效证书指纹应报错，避免静默切换为临时签名。"""
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
             root = Path(folder)
             (root / '.git').mkdir()

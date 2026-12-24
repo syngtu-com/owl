@@ -1,4 +1,7 @@
-"""验证发布标签、平台归档和校验清单的拒绝边界，不启动应用或访问用户数据。"""
+"""验证发布标签、平台归档和校验清单的拒绝边界，不启动应用或访问用户数据。
+
+@author Andersen
+"""
 import hashlib
 import os
 from pathlib import Path
@@ -19,7 +22,7 @@ class ReleaseTests(unittest.TestCase):
     def assert_vendor_documents(self, bundle, prefix):
         """核对归档中与 NOTICE 引用一致的上游许可证和补丁说明。"""
         for document in [
-            'LICENSE', 'NOTICE', 'third-party/LICENSE-APACHE-2.0', 'assets/providers/LICENSE',
+            'LICENSE', 'NOTICE', 'TRADEMARK.md', *release.licenses.TERMS, 'third-party/LICENSE-APACHE-2.0', 'assets/providers/LICENSE',
             'COMMERCIAL.md', 'THIRD_PARTY_SOURCES.md', 'THIRD_PARTY_LICENSES.txt',
             'third-party/LICENSE-LUCIDE', 'third-party/option-ext-0.2.0/src/lib.rs',
             'third-party/option-ext-0.2.0/src/impl.rs', 'third-party/option-ext-0.2.0/LICENSE.txt',
@@ -53,7 +56,7 @@ class ReleaseTests(unittest.TestCase):
         for kind, pixels in [(b'ic11', 32), (b'ic12', 64)]:
             self.assertEqual(struct.unpack_from('>II', layers[kind], 16), (pixels, pixels))
 
-    def test_noncommercial_license_and_attribution(self):
+    def test_license_choice_and_attribution(self):
         """许可、权利人、官网及跨平台发布资源应一致。"""
         owner = '四川方寸星图科技有限公司'
         homepage = 'https://www.syngtu.com'
@@ -61,11 +64,15 @@ class ReleaseTests(unittest.TestCase):
         for name in ('LICENSE', 'NOTICE'):
             content = (release.ROOT / name).read_text(encoding='utf-8')
             self.assertIn(notice, content.splitlines())
-            self.assertIn('https://polyformproject.org/licenses/noncommercial/1.0.0', content)
+            for slug in ('noncommercial', 'internal-use'):
+                self.assertIn(f'https://polyformproject.org/licenses/{slug}/1.0.0', content)
+        for term in release.licenses.TERMS:
+            self.assertIn(term, release.license_documents())
+            self.assertTrue((release.ROOT / term).read_text(encoding='utf-8').startswith('# PolyForm'))
         manifest = (release.ROOT / 'Cargo.toml').read_text(encoding='utf-8')
-        self.assertIn('license = "PolyForm-Noncommercial-1.0.0"', manifest)
+        self.assertIn('license-file = "LICENSE"', manifest)
         self.assertIn(f'homepage = "{homepage}"', manifest)
-        self.assertIn(f'authors = ["{owner}"]', manifest)
+        self.assertIn('authors = ["Andersen"]', manifest)
         rc = (release.ROOT / 'assets/windows/app.rc').read_text(encoding='utf-8')
         self.assertIn('#define OWL_TITLE "Owl"', rc)
         self.assertIn('#include <owl_version.rc>', rc)
@@ -129,7 +136,7 @@ class ReleaseTests(unittest.TestCase):
             (directory / 'owl').write_bytes(header + command)
             result = subprocess.run(
                 [sys.executable, str(release.ROOT / 'scripts/package_macos.py'),
-                 '--skip-build', '--binary-dir', str(directory)],
+                 '--release', '--skip-build', '--binary-dir', str(directory)],
                 # Windows 默认标准错误编码可能无法表示中文，显式统一子进程编码。
                 env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
                 capture_output=True, text=True, encoding='utf-8',
@@ -148,7 +155,9 @@ class ReleaseTests(unittest.TestCase):
             header[:2] = b'MZ'
             struct.pack_into('<I', header, 60, 64)
             binary = binary_dir / 'owl.exe'
-            binary.write_bytes(header + b'PE\0\0\x64\x86')
+            binary.write_bytes(header + b'PE\0\0\x64\x86' + f'owl-build/official/{release.project_version()}/end'.encode())
+            with self.assertRaisesRegex(ValueError, '身份或版本'):
+                release.verify_identity(binary, release.DEVELOPMENT)
             runtime = root / 'redist/x64/Microsoft.VC143.CRT'
             runtime.mkdir(parents=True)
             for name in ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']:
@@ -159,7 +168,7 @@ class ReleaseTests(unittest.TestCase):
                     names = {Path(name).name for name in bundle.namelist()
                              if name.count('/') == 1}
                     self.assertEqual(names, {'Owl.exe', 'LICENSE', 'NOTICE', 'README.md',
-                                             'COMMERCIAL.md', 'THIRD_PARTY_LICENSES.txt', 'THIRD_PARTY_SOURCES.md',
+                                             'COMMERCIAL.md', 'TRADEMARK.md', 'THIRD_PARTY_LICENSES.txt', 'THIRD_PARTY_SOURCES.md',
                                              'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'})
                     self.assertEqual(bundle.read('Owl-v0.4.0-windows-x64/Owl.exe'), binary.read_bytes())
                     self.assert_vendor_documents(bundle, 'Owl-v0.4.0-windows-x64')
@@ -187,7 +196,7 @@ class ReleaseTests(unittest.TestCase):
             command = struct.pack('<IIIIII', 0x32, 24, 1, 13 << 16, 0, 0)
             header = struct.pack('<IiiIIIII', 0xFEEDFACF, 0x0100000C, 0, 2, 1,
                                  len(command), 0, 0)
-            (binary_dir / 'owl').write_bytes(header + command)
+            (binary_dir / 'owl').write_bytes(header + command + f'owl-build/official/{release.project_version()}/end'.encode())
 
             def fake_run(command, **kwargs):
                 """模拟应用包和 ditto 归档，验证真实打包函数提供的暂存内容。"""
@@ -205,7 +214,7 @@ class ReleaseTests(unittest.TestCase):
                 else:
                     self.fail(f'意外的打包命令：{command}')
 
-            with patch.object(release.subprocess, 'run', side_effect=fake_run):
+            with patch.object(release, 'project_version', return_value=release.project_version()), patch.object(release.subprocess, 'run', side_effect=fake_run):
                 archive = release.package('macos-arm64', '0.4.0', binary_dir, root / 'dist')
             with zipfile.ZipFile(archive) as bundle:
                 self.assertEqual(bundle.read('Owl-v0.4.0-macos-arm64/Owl.app/Contents/MacOS/owl'),

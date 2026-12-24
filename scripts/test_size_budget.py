@@ -1,3 +1,7 @@
+"""发行体积阈值与归档范围回归测试。
+
+@author Andersen
+"""
 import json
 from pathlib import Path
 import tempfile
@@ -11,7 +15,9 @@ import size_budget as budget
 
 
 class SizeTests(unittest.TestCase):
+    """验证不同平台的体积统计口径和预算边界。"""
     def test_thresholds_are_inclusive_and_independent(self):
+        """各项指标独立判定，到达阈值即触发。"""
         policy = dict(baseline=dict.fromkeys(budget.LABELS, 100), warn_percent=3, fail_percent=8)
         values = dict(archive=102, installed=103, binary=108)
         rows = budget.evaluate(values, policy)
@@ -20,6 +26,7 @@ class SizeTests(unittest.TestCase):
         self.assertEqual(budget.evaluate(values, policy)['binary']['status'], 'warning')
 
     def test_app_size_counts_only_bundle_and_failure_preserves_report(self):
+        """只统计应用目录内的安装量，超限时仍能读取报告。"""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             product = replace(release.OFFICIAL, root=root)
@@ -43,6 +50,7 @@ class SizeTests(unittest.TestCase):
             self.assertEqual(report['metrics']['binary']['status'], 'error')
 
     def test_windows_includes_runtime_and_requires_program(self):
+        """便携包安装大小包含运行库且必须存在主程序。"""
         with tempfile.TemporaryDirectory() as temp:
             draft = Path(temp) / 'windows.zip'
             with zipfile.ZipFile(draft, 'w') as z:

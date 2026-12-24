@@ -1,6 +1,6 @@
 # Owl 维护的构建流程，原始脚本版权归 Andersen，许可见 NOTICE。
-# 验证客户端，手动运行可生成验收包。
-name: Owl 源码验证
+# 验证完整客户端。仅手动生成验收包，不发布。
+name: Owl 客户端验证
 
 on:
   push:
@@ -83,20 +83,22 @@ jobs:
           cargo fmt --all --check
       - name: 测试
         run: cargo test --locked --workspace --target '${{ matrix.target }}'
+      - name: 验证开发模拟隔离
+        run: cargo test --locked -p owl --features development --target '${{ matrix.target }}'
       - name: 核对目标平台依赖和许可清单
         run: python scripts/licenses.py --target '${{ matrix.target }}'
       - name: 测试 macOS 字体兼容补丁
         if: runner.os == 'macOS'
         run: cargo test --locked -p core-text font_traits_compatibility_tests --target '${{ matrix.target }}'
-      - name: 构建客户端
+      - name: 构建调试程序
         if: github.event_name != 'workflow_dispatch'
         run: cargo build --locked -p owl --target '${{ matrix.target }}'
-      - name: 构建验收包
+      - name: 构建 Owl 验收包
         if: github.event_name == 'workflow_dispatch'
-        run: cargo build --release --locked -p owl --target '${{ matrix.target }}'
+        run: cargo build --release --locked -p owl --features official --target '${{ matrix.target }}'
       - name: 打包 Owl
         if: github.event_name == 'workflow_dispatch'
-        run: python scripts/release.py package --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
+        run: python scripts/release.py --identity official package --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
       - name: 保存体积报告
         if: always() && (github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v4

@@ -1,4 +1,7 @@
-"""从两个发布目标生成可离线分发的第三方清单。只读取 Cargo 锁定的本地源码。"""
+"""从两个发布目标生成可离线分发的第三方清单。只读取 Cargo 锁定的本地源码。
+
+@author Andersen
+"""
 import argparse
 import hashlib
 import json
@@ -6,17 +9,29 @@ from pathlib import Path
 import re
 import subprocess
 
+# 相对脚本定位的仓库根目录。
 ROOT = Path(__file__).resolve().parent.parent
+# 许可清单展示名与受支持目标三元组的映射。
 TARGETS = {'macOS': 'aarch64-apple-darwin', 'Windows': 'x86_64-pc-windows-msvc'}
+# 面向使用者的第三方许可合集。
 OUTPUT = 'THIRD_PARTY_LICENSES.txt'
+# 保存许可校验指纹的版本控制文件。
 MANIFEST = 'third-party/manifest.json'
+# 随发行包交付的对应源码目录。
 SOURCE = 'third-party/option-ext-0.2.0/'
+# 对应源码中经过核对的文件清单。
 SOURCE_FILES = ('Cargo.toml', 'Cargo.toml.orig', 'LICENSE.txt', 'README.md', 'src/lib.rs', 'src/impl.rs')
+# 图标库的独立授权声明。
 LUCIDE = 'third-party/LICENSE-LUCIDE'
+# 缺少独立文本时可引用的标准许可原文。
 APACHE = 'third-party/LICENSE-APACHE-2.0'
-INPUTS = ('Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', APACHE,
+# 安装包必须同时附带的两份可选许可原文。
+TERMS = ('licenses/PolyForm-Noncommercial-1.0.0.txt', 'licenses/PolyForm-Internal-Use-1.0.0.txt')
+# 修改后必须重新核对许可的构建输入。
+INPUTS = ('LICENSE', 'NOTICE', 'COMMERCIAL.md', 'TRADEMARK.md', *TERMS, 'Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', APACHE,
           'third-party/upstream/objc2-MIT.txt', 'third-party/upstream/objc2-LICENSE.md',
           'third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
+# 校验和发布共用的生成文件清单。
 GENERATED = (OUTPUT, LUCIDE, *(SOURCE + path for path in SOURCE_FILES))
 # 只接受已复核的表达式。AND 的附加条款必须有原文，MPL 包需要单独决定源码提供方式。
 REVIEWED = {
@@ -28,10 +43,12 @@ REVIEWED = {
     'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT', 'CC0-1.0 OR MIT-0 OR Apache-2.0',
     '(Apache-2.0 OR MIT) AND BSD-3-Clause', '(MIT OR Apache-2.0) AND Unicode-3.0',
 }
+# 需要额外核查对应源码交付方式的包和版本。
 MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.28.0')}
 
 
 def validate_license(key, expression):
+    """只允许已审阅的授权表达式和明确列出的组合例外。"""
     normalized = re.sub(r'\s*/\s*', ' OR ', expression or '')
     if key == ('dpi', '0.1.2') and normalized == 'Apache-2.0 AND MIT':
         return
@@ -40,17 +57,20 @@ def validate_license(key, expression):
 
 
 def cargo(*args):
+    """通过离线锁定的依赖图获取元数据，不更新工作区锁文件。"""
     return subprocess.check_output(['cargo', *args, '--locked', '--offline'], cwd=ROOT,
                                    encoding='utf-8')
 
 
 def check_native_ui(name):
     # 检查目标平台的实际依赖，锁文件可能列出未启用的可选后端。
+    """检查实际启用的桌面后端，拒绝引入未审核的浏览器依赖。"""
     if name.startswith(('gpui-fast', 'webview2-')) or name in {'wry', 'objc2-web-kit', 'webkit2gtk'}:
         raise ValueError(f'桌面界面仅使用 GPUI Kit 默认后端，请复核依赖 {name}')
 
 
 def packages():
+    """合并两个目标和宿主工具实际使用的第三方包版本。"""
     selected = {}
     # 构建脚本按宿主平台选择依赖，交叉构建时必须同时解析宿主元数据。
     host = subprocess.check_output(['rustc', '-vV'], text=True).split('host: ')[1].splitlines()[0]
@@ -80,6 +100,7 @@ def packages():
 
 
 def documents(key, item, selected):
+    """优先使用包内原文，仅对核实过的上游来源采用替代文本。"""
     root = Path(item['manifest_path']).parent
     files = [f for f in sorted(root.iterdir()) if f.is_file() and
              re.match(r'^(COPYING|LICENSE|LICENCE|COPYRIGHT|NOTICE|UNLICENSE)', f.name, re.I)]
@@ -94,6 +115,7 @@ def documents(key, item, selected):
         if item['repository'] and item['repository'] == parent_item['repository']:
             other = Path(parent_item['manifest_path']).parent
             def commit(directory):
+                """对比发布包记录的源码提交，防止跨版本借用许可。"""
                 return json.loads((directory / '.cargo_vcs_info.json').read_text())['git']['sha1']
             if commit(root) == commit(other) and (other / 'LICENSE').is_file():
                 return [other / 'LICENSE']
@@ -110,6 +132,7 @@ def documents(key, item, selected):
 
 
 def generate():
+    """汇总依赖、去重声明并复制需分发的原文和源码。"""
     selected = packages()
     texts = {}
     lines = ['Owl | Third-party licenses and attributions',
@@ -136,6 +159,7 @@ def generate():
         lines.extend(['', f'===== [{number}] =====', '\n'.join(line.rstrip() for line in text.split('\n'))])
     outputs = {OUTPUT: ('\n'.join(lines) + '\n').encode()}
     def directory(key):
+        """从已选中的精确版本定位本机依赖源目录。"""
         return Path(selected[key][0]['manifest_path']).parent
     outputs[LUCIDE] = (directory(('gpui-kit-assets', '1.1.0')) / 'LICENSE-LUCIDE').read_bytes()
     for path in SOURCE_FILES:
@@ -150,6 +174,7 @@ def generate():
 
 
 def fingerprints(root):
+    """统一换行后记录输入与生成文件摘要，拒绝空文件。"""
     hashes = {}
     manifests = sorted(p.relative_to(root).as_posix() for p in (root / 'crates').glob('*/Cargo.toml'))
     for path in (*INPUTS, *manifests, *GENERATED):
@@ -161,6 +186,7 @@ def fingerprints(root):
 
 
 def verify(root=ROOT):
+    """校验构建输入与随包文件是否仍符合审核清单。"""
     manifest = json.loads((root / MANIFEST).read_text(encoding='utf-8'))
     if manifest['files'] != fingerprints(root):
         raise ValueError('依赖或第三方许可文件已变更。请复核后执行 python3 scripts/licenses.py --generate')

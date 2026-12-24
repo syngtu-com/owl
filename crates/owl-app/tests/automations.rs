@@ -1,5 +1,8 @@
+//! 以离线邮箱验证自动化审批、恢复与收件安全。
+//! @author Andersen
 use anyhow::Result;
 use chrono::{Local, TimeZone};
+use owl_app::capabilities::Local as LocalPolicy;
 use owl_app::{
     ai::{
         Access, Backend, Capability, Config, Input, Kind, Outcome, ResponseFuture, Retryable,
@@ -12,19 +15,23 @@ use owl_app::{
     store::Store,
     tools,
 };
-use owl_license::Local as LocalPolicy;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
 use tokio::runtime::Runtime;
+/// 用离线后端验证自动化流程，避免测试依赖外部模型。
 #[derive(Default)]
 struct Fake {
+    /// 按实际派发顺序保存模型请求，供断言调用次数和范围。
     calls: Mutex<Vec<(Kind, String)>>,
+    /// 仅首次调用返回可重试的离线错误。
     temporary: bool,
+    /// 持续模拟认证失败，验证永久错误不会反复重试。
     permanent: bool,
 }
 impl Backend for Fake {
+    /// 返回确定性的模型结果，同时记录请求以检查调用顺序。
     fn execute(&self, input: Input, _: Option<String>) -> ResponseFuture {
         let mut calls = self.calls.lock().unwrap();
         calls.push((input.kind, input.body.to_string()));
@@ -52,6 +59,7 @@ impl Backend for Fake {
         })
     }
 }
+/// 创建自动化测试共用的本地权限与模型配置。
 fn settings() -> Settings {
     let mut c = Config::preset(4);
     c.model = "fixture".into();
@@ -83,6 +91,7 @@ fn settings() -> Settings {
         automation: Default::default(),
     }
 }
+/// 将测试来信送入实际规则流程并统计处理结果。
 fn dispatch(db: &Store, s: &Settings, m: &Mail, fake: &Arc<Fake>) -> Result<usize> {
     let rt = Runtime::new()?;
     let service = AssistantService::new(fake.clone(), Arc::new(LocalPolicy));
@@ -100,18 +109,21 @@ fn dispatch(db: &Store, s: &Settings, m: &Mail, fake: &Arc<Fake>) -> Result<usiz
     }))?;
     Ok(logs)
 }
+/// 构造与离线收件样本匹配的邮箱身份。
 fn fixture_account() -> Account {
     Account {
         email: "test@example.invalid".into(),
         ..Default::default()
     }
 }
+/// 在测试目录中打开可重新加载的邮箱存储。
 fn fixture_store(path: &Path) -> Result<(Store, owl_app::model::Profiles, Vec<Mail>)> {
     let (db, mut profiles, _) = Store::open(path)?;
     profiles.upsert(None, fixture_account())?;
     let mails = db.activate(profiles.clone(), vec![]).blocking_recv()??;
     Ok((db, profiles, mails))
 }
+/// 以指定编号构造一封独立的测试来信。
 fn incoming(id: &str) -> Mail {
     Mail {
         id: id.into(),
@@ -122,6 +134,7 @@ fn incoming(id: &str) -> Mail {
         ..Mail::default()
     }
 }
+/// 核对默认关闭状态和重启后译文、发票、会议、星标与草稿。
 #[test]
 fn defaults_off_then_translation_invoice_meeting_star_and_draft_survive_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -193,6 +206,7 @@ fn defaults_off_then_translation_invoice_meeting_star_and_draft_survive_restart(
     );
     Ok(())
 }
+/// 本地日历与发票处理不需要密钥，已取消邀请不得创建待办。
 #[test]
 fn local_ics_and_invoice_need_no_key_and_skip_cancelled_invitations() -> Result<()> {
     let (db, profiles, _) = fixture_store(Path::new(":memory:"))?;
@@ -234,6 +248,7 @@ fn local_ics_and_invoice_need_no_key_and_skip_cancelled_invitations() -> Result<
     );
     Ok(())
 }
+/// 仅在开启重试且错误可恢复时重试，逐次记录用量。
 #[test]
 fn retry_is_opt_in_transient_only_and_counts_each_attempt() -> Result<()> {
     for (enabled, permanent) in [(false, false), (true, true), (true, false)] {
@@ -262,6 +277,7 @@ fn retry_is_opt_in_transient_only_and_counts_each_attempt() -> Result<()> {
     }
     Ok(())
 }
+/// 核对报告的本地时间窗口、收发方向、回复关系和邮箱范围。
 #[test]
 fn reports_respect_local_windows_received_sent_replies_and_account_scope() -> Result<()> {
     let rt = Runtime::new()?;
@@ -335,6 +351,7 @@ fn reports_respect_local_windows_received_sent_replies_and_account_scope() -> Re
     );
     Ok(())
 }
+/// 受限读取不得跨邮箱或复用单次授权。
 #[test]
 fn restricted_read_cannot_cross_accounts_or_reuse_approval() -> Result<()> {
     let rt = Runtime::new()?;
@@ -363,6 +380,7 @@ fn restricted_read_cannot_cross_accounts_or_reuse_approval() -> Result<()> {
     Ok(())
 }
 
+/// 已完成的邮件不得持续占用后续补处理的批次名额。
 #[test]
 fn completed_messages_do_not_starve_later_backfill_batches() -> Result<()> {
     let (db, _, _) = fixture_store(Path::new(":memory:"))?;
@@ -392,6 +410,7 @@ fn completed_messages_do_not_starve_later_backfill_batches() -> Result<()> {
     assert_eq!(next[0].1, "50");
     Ok(())
 }
+/// 读取或回复被拒绝时不得隐式写入草稿。
 #[test]
 fn no_implicit_draft_when_read_or_reply_denied() -> Result<()> {
     let mut s = settings();
@@ -416,6 +435,7 @@ fn no_implicit_draft_when_read_or_reply_denied() -> Result<()> {
     Ok(())
 }
 
+/// 合并技能和工作流的命中记录，仍按邮箱隔离补处理。
 #[test]
 fn unified_backfill_merges_skill_and_workflow_matches_without_crossing_mailboxes() -> Result<()> {
     use owl_app::todo::{Analysis, PlannerData};
@@ -479,6 +499,7 @@ fn unified_backfill_merges_skill_and_workflow_matches_without_crossing_mailboxes
     Ok(())
 }
 
+/// 单独运行技能也须遵守批次上限并跳过已有结果。
 #[test]
 fn skill_only_backfill_uses_same_batch_limit_and_skips_existing_results() -> Result<()> {
     let (db, _, _) = Store::open(Path::new(":memory:"))?;
@@ -494,6 +515,7 @@ fn skill_only_backfill_uses_same_batch_limit_and_skips_existing_results() -> Res
     Ok(())
 }
 
+/// 规则范围持久化后在排队和模型调用前均应生效。
 #[test]
 fn rule_scopes_persist_and_apply_before_queue_and_model_calls() -> Result<()> {
     let (db, mut profiles, _) = Store::open(Path::new(":memory:"))?;
@@ -561,6 +583,7 @@ fn rule_scopes_persist_and_apply_before_queue_and_model_calls() -> Result<()> {
     Ok(())
 }
 
+/// 调度日期与分钟数不应改变报告的统计窗口。
 #[test]
 fn report_days_and_minutes_are_independent_of_the_data_window() -> Result<()> {
     let (db, _, _) = Store::open(Path::new(":memory:"))?;
@@ -590,6 +613,7 @@ fn report_days_and_minutes_are_independent_of_the_data_window() -> Result<()> {
     Ok(())
 }
 
+/// 单次确认的报告不得开启或占用定时任务。
 #[test]
 fn confirmed_report_neither_enables_nor_consumes_scheduled_run() -> Result<()> {
     use owl_app::automation::ReportType;
@@ -638,6 +662,7 @@ fn confirmed_report_neither_enables_nor_consumes_scheduled_run() -> Result<()> {
     Ok(())
 }
 
+/// 手动和定时报告都应响应用户撤权。
 #[test]
 fn manual_and_scheduled_reports_respect_revocation() {
     use owl_app::automation::ReportType;
@@ -654,6 +679,7 @@ fn manual_and_scheduled_reports_respect_revocation() {
     }
 }
 
+/// 发票与翻译分别申请单次授权，不能相互替代。
 #[test]
 fn invoice_and_translation_require_independent_single_use_approval() -> Result<()> {
     use owl_app::ai::Decision;
@@ -715,6 +741,7 @@ fn invoice_and_translation_require_independent_single_use_approval() -> Result<(
     Ok(())
 }
 
+/// 报告审批独立于调度，执行前再次核对取消状态。
 #[test]
 fn report_approval_is_separate_from_schedule_and_rechecks_cancellation() -> Result<()> {
     use owl_app::{ai::Decision, automation::ReportType};
@@ -757,6 +784,7 @@ fn report_approval_is_separate_from_schedule_and_rechecks_cancellation() -> Resu
     Ok(())
 }
 
+/// 模拟暂缓审批，让执行现场保留到下一次恢复。
 fn defer_review(ev: Event<'_>) -> Result<bool> {
     if let Event::Permission(review) = ev
         && let Some(tx) = review.reply
@@ -766,6 +794,7 @@ fn defer_review(ev: Event<'_>) -> Result<bool> {
     Ok(true)
 }
 
+/// 等待审批的邮件可跨重启恢复，并且不阻塞其他来信。
 #[test]
 fn parked_mail_does_not_block_same_or_other_mailbox_and_survives_restart() -> Result<()> {
     use owl_app::ai::Decision;
@@ -877,6 +906,7 @@ fn parked_mail_does_not_block_same_or_other_mailbox_and_survives_restart() -> Re
     Ok(())
 }
 
+/// 恢复读取后若后续步骤被拒绝，不得重复先前动作。
 #[test]
 fn resumed_read_then_rejected_step_does_not_repeat_prior_actions() -> Result<()> {
     use owl_app::ai::Decision;
@@ -937,6 +967,7 @@ fn resumed_read_then_rejected_step_does_not_repeat_prior_actions() -> Result<()>
     Ok(())
 }
 
+/// 重启后手动与定时审批仍只覆盖原始邮件集合。
 #[test]
 fn manual_and_scheduled_approvals_keep_original_mail_set_across_restart() -> Result<()> {
     use owl_app::{
@@ -1004,6 +1035,7 @@ fn manual_and_scheduled_approvals_keep_original_mail_set_across_restart() -> Res
     Ok(())
 }
 
+/// 会话同时受继承范围和当前邮箱选择的交集约束。
 #[test]
 fn mailbox_limits_are_inherited_and_intersect_for_chat() -> Result<()> {
     use owl_app::ai::{Decision, Source};
@@ -1057,6 +1089,7 @@ fn mailbox_limits_are_inherited_and_intersect_for_chat() -> Result<()> {
     Ok(())
 }
 
+/// 移动邮件或移除邮箱后拒绝旧审批凭据。
 #[test]
 fn moved_mail_and_removed_mailbox_invalidate_old_tickets() -> Result<()> {
     use owl_app::{ai::Decision, link::Operation};
@@ -1127,6 +1160,7 @@ fn moved_mail_and_removed_mailbox_invalidate_old_tickets() -> Result<()> {
     Ok(())
 }
 
+/// 本地安全判断受范围限制并在模型和报告之前持久化。
 #[test]
 fn security_is_local_scoped_persistent_and_precedes_model_and_reports() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -1208,6 +1242,7 @@ fn security_is_local_scoped_persistent_and_precedes_model_and_reports() -> Resul
     Ok(())
 }
 
+/// 仅含远程图片的邮件仍可继续执行其他允许的规则。
 #[test]
 fn remote_images_alone_do_not_stop_other_rules() -> Result<()> {
     let (db, _, _) = fixture_store(Path::new(":memory:"))?;
@@ -1234,6 +1269,7 @@ fn remote_images_alone_do_not_stop_other_rules() -> Result<()> {
     Ok(())
 }
 
+/// 安全检查等待读取授权，拒绝后不得继续。
 #[test]
 fn security_waits_for_read_approval_and_honors_denial() -> Result<()> {
     use owl_app::ai::Decision;
@@ -1286,6 +1322,7 @@ fn security_waits_for_read_approval_and_honors_denial() -> Result<()> {
     Ok(())
 }
 
+/// 验证增强防护恢复后仍受邮箱范围与审批约束。
 #[test]
 fn enhanced_protection_obeys_scopes_approval_and_survives_recovery() -> Result<()> {
     use owl_app::{
@@ -1365,6 +1402,7 @@ fn enhanced_protection_obeys_scopes_approval_and_survives_recovery() -> Result<(
     );
     Ok(())
 }
+/// 名单精确匹配主机且不能跳过其他安全检查。
 #[test]
 fn lists_use_exact_hosts_and_never_override_other_security_checks() -> Result<()> {
     use owl_app::safety::{Risk, SenderRule, SenderRules};
@@ -1414,6 +1452,7 @@ fn lists_use_exact_hosts_and_never_override_other_security_checks() -> Result<()
     assert!(fake.calls.lock().unwrap().is_empty());
     Ok(())
 }
+/// 安全判定必须符合响应类型，异常仅阻断对应邮件。
 #[test]
 fn ai_security_is_strictly_typed_and_fails_closed_per_mail() -> Result<()> {
     use owl_app::ai::threat;
@@ -1454,27 +1493,33 @@ fn ai_security_is_strictly_typed_and_fails_closed_per_mail() -> Result<()> {
     Ok(())
 }
 
+/// 通过实际收件路径验证规则限制器和组织防护的生效顺序。
 #[test]
 fn module_guards_and_entitled_protection_apply_in_real_receipt_processing() -> Result<()> {
+    use owl_app::capabilities::{AiFeature, AiPolicy};
     use owl_app::{
         ai::Source,
         automation::{EnterpriseProtection, RuleGuard},
         safety::{Findings, Risk},
     };
-    use owl_license::{AiFeature, AiPolicy};
+    /// 模拟允许组织检测的能力策略。
     struct Enabled;
     impl AiPolicy for Enabled {
+        /// 判断当前策略是否开放该能力，实际操作还需通过用户授权。
         fn allows(&self, f: AiFeature) -> bool {
             LocalPolicy.allows(f) || f == AiFeature::EnterpriseSecurity
         }
     }
+    /// 模拟追加收件限制的安全扩展。
     struct Restrict;
     impl EnterpriseProtection for Restrict {
+        /// 模拟组织策略对本地风险结果追加限制。
         fn restrict(&self, f: &Findings) -> bool {
             f.local
         }
     }
     impl RuleGuard for Restrict {
+        /// 根据测试规则限制实际可执行的自动化操作。
         fn permits(&self, rule: RuleId, source: Source) -> bool {
             assert_eq!(source, Source::Incoming);
             rule != RuleId::Translate

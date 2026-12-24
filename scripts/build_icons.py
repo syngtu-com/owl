@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""用同一张原图生成 Finder、Windows 和标题栏图标。"""
+"""用同一张原图生成 Finder、Windows 和标题栏图标。
+
+@author Andersen
+"""
 from functools import lru_cache
 from pathlib import Path
 import shutil
@@ -7,9 +10,13 @@ import struct
 import subprocess
 import tempfile
 
+# 图标原图与跨平台产物的存放位置。
 ASSETS = Path(__file__).resolve().parents[1] / 'assets'
+# 用于识别可压缩图片层的文件签名。
 PNG = b'\x89PNG\r\n\x1a\n'
+# 苹果图标块的类型和大端总长度。
 CHUNK = struct.Struct('>4sI')
+# 视窗图标目录中的尺寸、色深、长度与偏移布局。
 ENTRY = struct.Struct('<BBBBHHII')
 
 
@@ -54,6 +61,7 @@ def optimize_icns(data, shrink):
 
 
 def build(assets):
+    """从同一原图生成两平台图标和标题栏资源。"""
     with tempfile.TemporaryDirectory(prefix='owl-icons-') as tmp:
         work = Path(tmp)
         iconset = work / 'Owl.iconset'
@@ -61,6 +69,7 @@ def build(assets):
 
         @lru_cache(None)
         def raster(width):
+            """按像素宽度复用等比栅格化结果，避免重复缩放。"""
             dest = work / f'{width}.png'
             subprocess.run(['sips', '-z', str(width), str(width), str(assets / 'owl-icon.png'),
                             '--out', str(dest)], stdout=subprocess.DEVNULL, check=True)
@@ -78,6 +87,7 @@ def build(assets):
             if tool.returncode == 0:
                 @lru_cache(None)
                 def shrink(png):
+                    """在临时目录无损压缩单个图片层，原始图标保持不变。"""
                     source, result = work / 'raw.png', work / 'small.png'
                     source.write_bytes(png)
                     result.unlink(missing_ok=True)
