@@ -52,6 +52,8 @@ pub(super) struct EditTask {
 }
 #[derive(Default)]
 pub(super) struct Planner {
+    pub matrix_scroll: ScrollHandle,
+    pub cell_scroll: [ScrollHandle; 8],
     pub data: PlannerData,
     pub visible: bool,
     pub mail_board: bool,
@@ -153,7 +155,7 @@ impl Owl {
             cx.notify();
         }
     }
-    fn edit_todo(&mut self, t: Todo, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_todo(&mut self, t: Todo, w: &mut Window, cx: &mut Context<Self>) {
         let name = field("需要做什么？", &t.title, w, cx);
         name.update(cx, |s, cx| s.focus(w, cx));
         self.planner.form = Some(EditTask {
@@ -185,6 +187,7 @@ impl Owl {
         self.query.clear();
         self.search.update(cx, |s, cx| s.set_value("", w, cx));
         self.outputs.library = false;
+        self.review_drafts = false;
         self.folder = self.mails[index].folder;
         self.select(index, cx);
         if let Some(i) = self.visible().iter().position(|x| *x == index) {
@@ -206,6 +209,8 @@ impl Owl {
             }
             Unassigned => self.planner.unassigned ^= true,
             Open | Alerts => {
+                self.outputs.back = None;
+                self.outputs.plan = None;
                 self.outputs.library = false;
                 self.planner.mail_board = false;
                 self.planner.visible = true;
@@ -291,6 +296,11 @@ impl Owl {
             }
             Mail(i) => {
                 if i < self.mails.len() {
+                    self.outputs.back = Some((
+                        None,
+                        self.query.clone(),
+                        crate::store::chats::mail_ref(&self.mails[i]),
+                    ));
                     self.planner.mail_board = false;
                     self.select(i, cx);
                     if let Some(index) = self.visible().iter().position(|id| *id == i) {

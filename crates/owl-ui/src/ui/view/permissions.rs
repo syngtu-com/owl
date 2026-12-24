@@ -310,7 +310,23 @@ impl Owl {
         }
         page.child(hint_box("服务商联动仅影响自动化，还需要开启对应邮箱的操作联动。手动操作的确认方式在邮箱管理中设置。"))
     }
-    pub(super) fn approvals(&self, disabled: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn approval_link(&self, disabled: bool, cx: &Context<Self>) -> Div {
+        let n = self.ai.pending.len();
+        h_flex().gap_2().flex_wrap().when(n > 0, |e| {
+            e.child(
+                self.button(
+                    "pending-approvals",
+                    G::ShieldCheck,
+                    "待审批",
+                    action(Op::AuditPage),
+                    cx,
+                )
+                .disabled(disabled || self.busy || self.editor.is_some()),
+            )
+            .child(text(format!("{n} 项等待决定"), 12., STAR))
+        })
+    }
+    fn approvals(&self, disabled: bool, cx: &Context<Self>) -> Div {
         let disabled = disabled || self.ai.resolving || self.busy;
         let selected = self.ai.checked.len();
         let first = self
@@ -596,7 +612,6 @@ impl Owl {
             (Panel::Data, "数据访问"),
             (Panel::Protection, "数据保护"),
             (Panel::Simulation, "权限检查"),
-            (Panel::Budget, "消耗限制"),
             (Panel::History, "审批记录"),
             (Panel::Runs, "执行记录"),
         ] {
@@ -662,7 +677,7 @@ impl Owl {
                 .child(text("需要同时开启「操作权限 → 读取邮件」。附件、授权码和 API Key 不作为邮件内容提供给模型。撤销权限无法收回已发送的数据。",12.,DIM))),
             Panel::Protection=>("privacy-panel",self.protection_page(f,cx)),
  Panel::Simulation=>("simulation-panel",self.simulation_page(f,cx)),
- Panel::Budget=>("budget-panel",self.budget_page(f,cx)),
+
  Panel::History=>("permission-history",self.access_history(changed,cx)),Panel::Runs=>("task-runs",self.execution_page(f,changed,cx)),
         };
         let body = if f.scope != AccessScope::Global
@@ -715,29 +730,11 @@ impl Owl {
             .child(v_flex().px_6().items_center().flex_shrink_0().child(header))
             .child(
                 div().id(id).overflow_y_scroll().min_h_0().flex_1().child(
-                    v_flex().items_center().px_6().pb_4().child(
-                        v_flex()
-                            .w_full()
-                            .max_w(px(820.))
-                            .gap_3()
-                            .when_some(
-                                f.focus_rule
-                                    .filter(|_| matches!(f.panel, Panel::Operations | Panel::Data)),
-                                |e, rule| {
-                                    let missing = rule.missing(&f.access);
-                                    e.child(hint_box(format!(
-                                        "{} · {}",
-                                        rule.label(),
-                                        if missing.is_empty() {
-                                            "权限已满足".into()
-                                        } else {
-                                            format!("还需{}", missing.join("、"))
-                                        }
-                                    )))
-                                },
-                            )
-                            .child(body),
-                    ),
+                    v_flex()
+                        .items_center()
+                        .px_6()
+                        .pb_4()
+                        .child(v_flex().w_full().max_w(px(820.)).gap_3().child(body)),
                 ),
             )
             .when(changed, |e| {
@@ -756,6 +753,8 @@ impl Owl {
                     ),
                 )
             })
-            .child(v_flex().px_6().items_center().flex_shrink_0().child(footer))
+            .when(changed, |e| {
+                e.child(v_flex().px_6().items_center().flex_shrink_0().child(footer))
+            })
     }
 }

@@ -12,7 +12,6 @@ pub(super) enum Panel {
     Data,
     Protection,
     Simulation,
-    Budget,
     History,
     Runs,
 }

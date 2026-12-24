@@ -157,6 +157,8 @@ struct Editor {
     mail: Mail,
     sender: usize,
     to: Field,
+    show_cc: bool,
+    more_format: bool,
     cc: Field,
     subject: Field,
     rich: rich::Rich,
@@ -215,6 +217,7 @@ enum Action {
     Multi,
     Check(usize),
     Sort,
+    FilterDrafts,
     Move(isize),
     Star,
     Mark,
@@ -256,6 +259,8 @@ enum Action {
     All,
     Toggle(usize),
     Sender(usize),
+    ShowCc,
+    MoreFormat,
     ClearSecret(usize),
     ConfirmRemoval(usize),
     Forget(usize),
@@ -284,6 +289,7 @@ pub struct Owl {
     selected: Option<usize>,
     checked: Option<Vec<crate::store::chats::MailRef>>,
     ascending: bool,
+    review_drafts: bool,
     layout: crate::store::layout::MainLayout,
     layout_save: Option<gpui_kit::Task<()>>,
     picker_open: bool,
@@ -331,7 +337,11 @@ impl Owl {
         let search = field("搜索邮件、报告或待办…", "", w, cx);
         cx.subscribe(&search, |this, state, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
-                this.query = state.read(cx).value().trim().to_lowercase();
+                let next = state.read(cx).value().trim().to_lowercase();
+                if this.query == next {
+                    return;
+                }
+                this.query = next;
                 if this.outputs.library {
                     this.outputs.search_changed();
                 } else {
@@ -387,6 +397,7 @@ impl Owl {
             selected: None,
             checked: None,
             ascending: false,
+            review_drafts: false,
             layout,
             layout_save: None,
             picker_open: false,
@@ -442,7 +453,10 @@ impl Owl {
                     self.folder,
                     m,
                     !self.planner.mail_board && self.selected == Some(*i),
-                ) && m.contains(&self.query)
+                ) && (!self.review_drafts
+                    || self.folder != Folder::Drafts
+                    || m.awaiting_confirmation)
+                    && m.contains(&self.query)
             })
             .map(|(i, _)| i)
             .collect();
@@ -555,6 +569,8 @@ impl Owl {
         }
         .into();
         self.editor = Some(Editor {
+            show_cc: !mail.cc.is_empty(),
+            more_format: false,
             sender,
             mail,
             to,
@@ -851,8 +867,13 @@ impl Owl {
                     | Logs(_)
                     | Guard(_)
                     | Close
+                    | Ai(Op::Retention)
                     | Storage(StorageAction::Show | StorageAction::Tab(_))
-                    | Ai(Op::Settings | Op::Automation | Op::PermissionsPage | Op::AuditPage)
+                    | Ai(Op::Settings
+                        | Op::Automation
+                        | Op::Protection
+                        | Op::PermissionsPage
+                        | Op::AuditPage)
             )
         {
             self.status = "自动清理有未保存的更改，请先保存或撤销".into();
@@ -860,7 +881,7 @@ impl Owl {
             return;
         }
         if let Some(Page::Ai(f)) = &self.page
-            && f.access != self.ai.settings.access
+            && f.edited(&self.ai.settings, cx)
             && matches!(
                 action,
                 Settings
@@ -873,10 +894,10 @@ impl Owl {
                     | Close
                     | Ai(Op::Settings
                         | Op::Automation
+                        | Op::Protection
                         | Op::Tab(_)
                         | Op::PermissionsPage
-                        | Op::AuditPage
-                        | Op::RuleAccess(_))
+                        | Op::AuditPage)
             )
         {
             self.status = "有未保存的更改，请先保存或撤销".into();
@@ -898,8 +919,10 @@ impl Owl {
                     | Ai(Op::Settings
                         | Op::PermissionsPage
                         | Op::AuditPage
-                        | Op::RuleAccess(_)
-                        | Op::Review(_)
+                        | Op::Protection
+                        | Op::Automation
+                        | Op::ReportSettings
+                        | Op::ReviewDrafts
                         | Op::Backfill)
             )
         {
@@ -952,12 +975,15 @@ impl Owl {
                     | Save
                     | Close
                     | Sender(_)
+                    | ShowCc
+                    | MoreFormat
                     | Ai(Op::Stop
                         | Op::Open
                         | Op::Detach
                         | Op::Dock
                         | Op::Hide
                         | Op::Panel(_)
+                        | Op::Shortcuts
                         | Op::History(_)
                         | Op::OnDemand
                         | Op::Copy(_)
@@ -1046,7 +1072,15 @@ impl Owl {
             Ai(op) => self.ai_action(op, w, cx),
             Sidebar => self.toggle_sidebar(w, cx),
             Output(op) => self.output_action(op, w, cx),
+            FilterDrafts if self.folder == self::Folder::Drafts => {
+                self.review_drafts ^= true;
+                self.first();
+            }
+            FilterDrafts => (),
             Folder(f) => {
+                self.review_drafts = false;
+                self.outputs.back = None;
+                self.outputs.plan = None;
                 if self.outputs.library {
                     self.query.clear();
                     self.search.update(cx, |s, cx| s.set_value("", w, cx));
@@ -1122,7 +1156,26 @@ impl Owl {
                     self.status = "请先启用发件邮箱".into();
                 }
             }
+            ShowCc => {
+                if let Some(e) = &mut self.editor {
+                    e.show_cc = true;
+                    e.cc.update(cx, |s, cx| s.focus(w, cx));
+                }
+            }
+            MoreFormat => {
+                if let Some(e) = &mut self.editor {
+                    e.more_format ^= true;
+                }
+            }
             Close => {
+                if let Some(Page::Automation(f)) = &mut self.page
+                    && let Some(origin) = f.origin.take()
+                {
+                    self.page = Some(Page::Guard(*origin));
+                    self.status = "安全中心".into();
+                    cx.notify();
+                    return;
+                }
                 self.editor = None;
                 self.page = None;
                 self.focus.focus(w, cx);

@@ -481,7 +481,7 @@ impl Owl {
     fn usage_panel(&self) -> Div {
         let settings = &self.ai.settings;
         let stats = &self.ai.stats;
-        let mut card = panel().child(text("在「权限管理 → 消耗限制」设置每日和每月额度。",12.,DIM))
+        let mut card = panel()
  .child(text("累计 Token", 12., DIM))
             .child(text(stats.tokens().to_string(), 28., TEXT).font_weight(FontWeight::SEMIBOLD))
             .child(text("按 API Key 分别统计，包含连接测试。只计入服务返回的用量，实际费用以供应商账单为准。", 12., SUB));
@@ -547,7 +547,7 @@ impl Owl {
         let mut tabs = section_tabs();
         for (index, (tab, label)) in [
             (Tab::Model, "API Key 管理"),
-            (Tab::Usage, "消耗统计"),
+            (Tab::Usage, "用量与限额"),
             (Tab::Logs, "调用日志"),
         ]
         .into_iter()
@@ -589,13 +589,62 @@ impl Owl {
                     self.key_list(f, cx)
                 });
             }
-            Tab::Permissions => unreachable!(),
-            Tab::Usage => page = page.child(self.usage_panel()),
+            Tab::Permissions | Tab::Retention => unreachable!(),
+            Tab::Usage => {
+                page = page
+                    .child(self.budget_page(f, cx))
+                    .when(f.edited(&self.ai.settings, cx), |e| {
+                        e.child(
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(text("限额有未保存的更改", 12., STAR))
+                                .child(spacer())
+                                .child(
+                                    self.button(
+                                        "reset-limits",
+                                        G::RotateCcw,
+                                        "撤销更改",
+                                        A::Ai(Op::ResetAccess),
+                                        cx,
+                                    )
+                                    .disabled(self.busy),
+                                )
+                                .child(
+                                    self.button(
+                                        "save-limits",
+                                        G::Save,
+                                        "保存限额",
+                                        A::Ai(Op::Save),
+                                        cx,
+                                    )
+                                    .primary()
+                                    .disabled(self.busy),
+                                ),
+                        )
+                    })
+                    .child(self.usage_panel());
+            }
             Tab::Logs => {
-                let mut logs=panel().child(h_flex().gap_2().child(subtitle("最近 100 次调用")).child(spacer())
-                    .child(self.button("clear-log",G::Trash,if f.confirm{"取消"}else{"清空日志"},A::Ai(Op::ClearLog),cx).disabled(self.ai.stats.logs.is_empty()))
-                    .when(f.confirm,|e|e.child(self.button("do-clear",G::Check,"确认清空",A::Ai(Op::ConfirmClear),cx).danger())))
-                    .child(text("仅保留本地调用信息，不记录邮件、对话、模型输出或密钥。清空日志不影响累计统计。",12.,SUB));
+                let mut logs = panel()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(subtitle("最近 100 次调用"))
+                            .child(spacer())
+                            .child(self.button(
+                                "manage-calls",
+                                G::HardDrive,
+                                "存储管理",
+                                A::Storage(StorageAction::Show),
+                                cx,
+                            )),
+                    )
+                    .child(text(
+                        "仅保留本地调用信息，不记录邮件、对话、模型输出或密钥。",
+                        12.,
+                        SUB,
+                    ));
                 if self.ai.stats.logs.is_empty() {
                     logs = logs.child(text("暂无调用记录", 13., DIM).py_4());
                 }
@@ -679,134 +728,93 @@ impl Owl {
         page
     }
     fn toolbox(&self, cx: &Context<Self>) -> impl IntoElement {
-        use owl_app::automation::ReportType;
-        let mut body=v_flex().id("toolbox").overflow_y_scroll().flex_1().min_h_0().p_4().gap_3()
-            .child(h_flex().gap_2().child(heading("即时报告")).child(spacer())
-                .child(self.button("tool-reports",G::FileText,"智能报告",A::Ai(Op::Reports),cx).outline().disabled(self.busy || self.editor.is_some())))
-            .child(text("按当前视图和报告规则共同选中的邮箱分别生成。每份最多向当前模型发送 50 封邮件的时间、联系人、主题和正文片段，共 3,000 字以内，可能产生费用。仅运行本次，不改变定时设置。",12.,SUB));
-        if self.ai.settings.current().is_none() {
-            body = body.child(
-                h_flex()
-                    .gap_2()
-                    .child(text("请先启用一条 API Key", 13., SUB))
-                    .child(
-                        self.button(
-                            "tool-model",
-                            G::Settings,
-                            "模型设置",
-                            A::Ai(Op::Settings),
-                            cx,
-                        )
-                        .outline()
-                        .disabled(self.busy || self.editor.is_some()),
-                    ),
-            );
-        }
-        if !self.ai.pending.is_empty() {
-            body = body.child(self.approvals(false, cx));
-        }
-        let missing = ReportType::ThisWeek
-            .rule()
-            .missing(&self.ai.settings.access);
-        if !missing.is_empty() {
-            body = body.child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        text(format!("需要权限 · {}", missing.join("、")), 12., STAR)
-                            .min_w_0()
-                            .flex_1(),
-                    )
-                    .child(
-                        self.button(
-                            "tool-permissions",
-                            G::ShieldCheck,
-                            "权限管理",
-                            A::Ai(Op::PermissionsPage),
-                            cx,
-                        )
-                        .disabled(self.busy || self.editor.is_some()),
-                    ),
-            );
-        }
-        for (i, (ty, glyph, detail)) in [
+        let mut body = v_flex()
+            .id("toolbox")
+            .overflow_y_scroll()
+            .flex_1()
+            .min_h_0()
+            .p_3()
+            .gap_2();
+        let disabled = self.busy || self.editor.is_some();
+        let mut reports = h_flex().flex_wrap().gap_2().items_stretch();
+        for (id, g, title, description, ty) in [
             (
-                ReportType::ThisWeek,
+                "weekly",
                 G::CalendarDays,
-                "本周一至今的收发邮件，整理进展、风险和后续计划。",
+                "本周工作报告",
+                "进展、风险和下一步",
+                owl_app::automation::ReportType::ThisWeek,
             ),
             (
-                ReportType::Yesterday,
+                "daily",
                 G::Clock,
-                "昨日未关联本机回复的星标、重要象限及重要客户来信。",
+                "昨日重要邮件汇总",
+                "昨天仍未处理的重要来信",
+                owl_app::automation::ReportType::Yesterday,
             ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let accounts = self.report_accounts(ty);
-            let label = if accounts.is_empty() {
-                "当前视图没有符合报告范围的邮箱".into()
-            } else {
-                accounts
-                    .iter()
-                    .map(|a| a.address())
-                    .collect::<Vec<_>>()
-                    .join("、")
-            };
-            body = body.child(
-                panel()
-                    .bg(rgb(PAGE))
-                    .p_3()
-                    .flex_shrink_0()
+        ] {
+            reports = reports.child(
+                h_flex()
+                    .id(id)
+                    .accessibility_id(title)
+                    .flex_1()
+                    .min_w(px(210.))
+                    .gap_3()
+                    .px_3()
+                    .py_3()
+                    .rounded(px(9.))
+                    .border_1()
+                    .border_color(rgb(EDGE))
+                    .bg(rgb(LIST))
+                    .when(!disabled, |e| {
+                        e.cursor_pointer().hover(|e| e.bg(rgb(HOVER))).on_click(
+                            cx.listener(move |this, _, w, cx| {
+                                this.act(A::Ai(Op::Report(ty)), w, cx)
+                            }),
+                        )
+                    })
+                    .when(disabled, |e| e.opacity(0.55))
+                    .child(icon(g, 18.).text_color(rgb(ACCENT)))
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .child(icon(glyph, 18.))
-                            .child(subtitle(ty.kind().label()))
-                            .child(spacer())
-                            .child(
-                                self.button(
-                                    ("manual-report", i),
-                                    G::Sparkles,
-                                    "立即生成",
-                                    A::Ai(Op::Report(ty)),
-                                    cx,
-                                )
-                                .primary()
-                                .disabled(
-                                    self.busy
-                                        || self.ai.reports_running
-                                        || self.ai.testing
-                                        || !missing.is_empty()
-                                        || accounts.is_empty()
-                                        || self.ai.settings.current().is_none(),
-                                ),
-                            ),
+                        v_flex()
+                            .gap_1()
+                            .min_w_0()
+                            .flex_1()
+                            .child(subtitle(title))
+                            .child(text(description, 12., DIM)),
                     )
-                    .child(text(detail, 13., SUB))
-                    .child(text(label, 12., DIM)),
+                    .child(icon(G::ChevronRight, 14.).text_color(rgb(SUB))),
             );
         }
-        body.when(!self.ai.report_message.is_empty(), |el| {
-            el.child(text(self.ai.report_message.clone(), 13., TEXT))
-        })
-        .child(
-            h_flex()
-                .gap_2()
-                .child(text("调整邮箱范围和定时计划", 12., DIM))
-                .child(
-                    self.button(
-                        "tool-schedule",
-                        G::Workflow,
-                        "定时报告",
-                        A::Ai(Op::ReportSettings),
-                        cx,
+        body = body
+            .child(text("选择报告，再确认邮箱范围", 12., SUB))
+            .child(reports)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        self.button(
+                            "library",
+                            G::FileText,
+                            "查看智能报告",
+                            A::Ai(Op::Reports),
+                            cx,
+                        )
+                        .disabled(disabled),
                     )
-                    .outline()
-                    .disabled(self.busy || self.editor.is_some()),
-                ),
-        )
+                    .child(
+                        self.button(
+                            "timing",
+                            G::Settings,
+                            "定时设置",
+                            A::Ai(Op::ReportSettings),
+                            cx,
+                        )
+                        .disabled(disabled),
+                    ),
+            );
+        body.child(self.approval_link(false, cx))
     }
     pub(super) fn chat_panel(&self, chat: &Chat, bottom: bool, cx: &Context<Self>) -> Div {
         let settings = &self.ai.settings;
@@ -1235,7 +1243,28 @@ impl Owl {
         if !chat.error.is_empty() {
             input = input.child(text(chat.error.clone(), 12., SUB));
         }
-        if attached {
+        let reader_has_actions = self.ai.window.is_none()
+            && self.checked.is_none()
+            && self.selected_mail().is_some_and(|m| {
+                !m.restricted()
+                    && !matches!(m.folder, Folder::Trash | Folder::Spam | Folder::Drafts)
+                    && session.mails.as_slice() == [crate::store::chats::mail_ref(m)]
+                    && self.ai.settings.available(Kind::Summary)
+            });
+        if attached && reader_has_actions {
+            input = input.child(self.button(
+                "chat-more",
+                G::ChevronDown,
+                if chat.shortcuts {
+                    "收起对话操作"
+                } else {
+                    "对话操作"
+                },
+                A::Ai(Op::Shortcuts),
+                cx,
+            ));
+        }
+        if attached && (!reader_has_actions || chat.shortcuts) {
             input = input.child(
                 h_flex()
                     .gap_1()

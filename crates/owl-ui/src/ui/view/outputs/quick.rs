@@ -1,0 +1,414 @@
+//! A reader action always uses one visible message with no chat context.
+use super::*;
+use crate::ai::{Capability, Decision, Kind as K, Source};
+use anyhow::{Result, anyhow, ensure};
+
+#[derive(Default)]
+pub(super) enum Quick {
+    #[default]
+    Idle,
+    Review(K, u64, String),
+    Running(K, Uuid),
+    Error(K, String),
+    Temporary(String),
+    Proposals(Vec<crate::todo::Todo>),
+}
+impl Owl {
+    pub(super) fn run_quick(
+        &mut self,
+        k: K,
+        approved: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            matches!(k, K::Reply | K::Tasks | K::Summary | K::TranslateMail)
+                && self.assistant.allows(k),
+            "该操作不可用"
+        );
+        let m = self.selected_mail().ok_or_else(|| anyhow!("未选择邮件"))?;
+        ensure!(
+            !m.restricted() && !matches!(m.folder, Folder::Trash | Folder::Spam | Folder::Drafts),
+            "该邮件不可用"
+        );
+        let key = mail_ref(m);
+        ensure!(
+            self.outputs.query.as_ref() == Some(&Some(key.clone()))
+                && !self.outputs.loading
+                && !matches!(self.outputs.quick, Quick::Running(..)),
+            "请稍后重试"
+        );
+        ensure!(
+            self.profiles.can_process(&key.0) && self.resolve_mail(&key).is_some(),
+            "邮箱已停用或不在当前视图"
+        );
+        let epoch = self.ai.epoch;
+        let scoped = self
+            .ai
+            .settings
+            .scoped([m.owner.as_str()], Source::Assistant);
+        let needs = k.assistant_needs(1, &scoped.access);
+        let check = scoped.evaluate(needs);
+        ensure!(
+            check.decision != Decision::Deny,
+            "{}",
+            check.reasons.join("，")
+        );
+        if approved {
+            ensure!(
+                matches!(self.outputs.quick,Quick::Review(kind,e,_) if kind==k && e==epoch),
+                "设置已变化，请重新操作"
+            );
+        } else if check.decision == Decision::Ask {
+            self.outputs.quick = Quick::Review(k, epoch, scoped.access.requested(needs));
+            return Ok(());
+        }
+        let scope = scoped
+            .for_approved_operation(needs)
+            .ok_or_else(|| anyhow!("请检查当前邮箱的权限"))?;
+        let request = scope.conversation_request(k, &[m], &[], "")?;
+        let config = scope.current().ok_or_else(|| anyhow!("请先启用模型"))?;
+        let mut item = Artifact::new(
+            if k == K::TranslateMail {
+                Kind::Translation
+            } else {
+                Kind::Summary
+            },
+            m,
+            String::new(),
+            Source::Assistant,
+            config,
+        );
+        let id = item.id;
+        let persist = needs.contains(&Capability::Archive);
+        self.audit(
+            k.label(),
+            if approved {
+                "仅本次允许"
+            } else {
+                "按策略允许"
+            },
+            cx,
+        );
+        if persist {
+            self.outputs.pending_results.insert(key.clone(), (k, id));
+        }
+        self.outputs.quick = Quick::Running(k, id);
+        owl_app::retry_ai();
+        let request = self.runtime.spawn(self.assistant.call(request, None));
+        cx.spawn_in(w, async move |this, cx| {
+            let response = request.await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                let result = match response {
+                    Ok(out) => {
+                        for log in out.logs {
+                            this.ai.stats.add(log);
+                        }
+                        this.persist_stats(cx);
+                        out.result
+                    }
+                    Err(_) => Err(anyhow!("请求中断")),
+                };
+                let active = matches!(this.outputs.quick, Quick::Running(_,token) if id==token);
+                let tracked = this
+                    .outputs
+                    .pending_results
+                    .get(&key)
+                    .is_some_and(|&(_, token)| token == id);
+                if tracked {
+                    this.outputs.pending_results.remove(&key);
+                }
+                if !active && !tracked {
+                    cx.notify();
+                    return;
+                }
+                if active {
+                    this.outputs.quick = Quick::Idle;
+                }
+                let finish = || -> Result<()> {
+                    ensure!(
+                        epoch == this.ai.epoch
+                            && this.assistant.allows(k)
+                            && this.profiles.can_process(&key.0),
+                        "配置已变化，请重试"
+                    );
+                    let mail = this
+                        .resolve_mail(&key)
+                        .filter(|m| {
+                            item.matches(m)
+                                && !m.restricted()
+                                && !matches!(
+                                    m.folder,
+                                    Folder::Trash | Folder::Spam | Folder::Drafts
+                                )
+                        })
+                        .ok_or_else(|| anyhow!("原信已切换或不可用"))?;
+                    ensure!(
+                        persist
+                            || (!this.planner.visible
+                                && !this.planner.mail_board
+                                && !this.outputs.library
+                                && this.selected_mail().is_some_and(|m| item.matches(m))),
+                        "当前邮件已切换"
+                    );
+                    let body = result?;
+                    ensure!(!body.trim().is_empty(), "模型未返回内容");
+                    match k {
+                        K::Reply => {
+                            ensure!(
+                                this.editor.is_none()
+                                    && this.page.is_none()
+                                    && this.planner.form.is_none()
+                                    && !this.busy,
+                                "请先结束当前操作"
+                            );
+                            let owner = this
+                                .profiles
+                                .owner(mail)
+                                .filter(|a| this.profiles.includes(a))
+                                .ok_or_else(|| anyhow!("邮箱不可用"))?;
+                            let mut draft = scope.execute(Capability::Reply, || {
+                                owl_app::tools::respond(mail, owner, false)
+                            })?;
+                            draft.body.insert_str(0, &body);
+                            this.audit("创建回复草稿", "已放入编辑器，未发送", cx);
+                            this.start_edit(draft, w, cx);
+                        }
+                        K::Tasks => {
+                            let tasks =
+                                crate::todo::proposals(&body, &crate::todo::Source::of(mail))?;
+                            this.outputs.quick =
+                                Quick::Proposals(this.planner.candidates(tasks, true));
+                        }
+                        K::Summary | K::TranslateMail if persist => {
+                            item.body = body;
+                            item.run = Some(id.to_string());
+                            let write = scope
+                                .execute(Capability::Archive, || this.db.save_mail_result(item))?;
+                            if active {
+                                this.outputs.loading = true;
+                            }
+                            cx.spawn(async move |this, cx| {
+                                let ok = matches!(write.await, Ok(Ok(())));
+                                let _ = this.update(cx, |this, cx| {
+                                    if this.outputs.query.as_ref() == Some(&Some(key.clone())) {
+                                        this.outputs.loading = false;
+                                        if ok {
+                                            this.outputs.changed(Some(key));
+                                            if !active || epoch != this.ai.epoch {
+                                                cx.notify();
+                                                return;
+                                            }
+                                            this.outputs.loading = true;
+                                            this.outputs.selected = None;
+                                            this.outputs.collapsed = k != K::Summary;
+                                            this.outputs.mode = if k == K::Summary {
+                                                Mode::Original
+                                            } else {
+                                                Mode::Both
+                                            };
+                                        } else {
+                                            this.outputs.quick =
+                                                Quick::Error(k, "保存失败，请检查本地存储".into());
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        }
+                        _ => this.outputs.quick = Quick::Temporary(body),
+                    }
+                    Ok(())
+                };
+                if let Err(e) = finish() {
+                    if active {
+                        this.outputs.quick = Quick::Error(k, e.to_string());
+                    } else {
+                        this.status = format!("{}未完成 · {e}", k.label());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    pub(in crate::ui::view) fn reader_actions(
+        &self,
+        m: &Mail,
+        narrow: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let s = &self.outputs;
+        let has = |k| s.current(k).is_some();
+        let enabled = self.ai.settings.available(K::Summary);
+        if m.restricted()
+            || matches!(m.folder, Folder::Trash | Folder::Spam | Folder::Drafts)
+            || self.checked.is_some()
+            || !(enabled || s.error || has(Kind::Summary) || has(Kind::Translation))
+        {
+            return None;
+        }
+        let mut row = h_flex().gap_1().flex_wrap().when(!narrow, |e| {
+            e.child(icon(G::Sparkles, 15.).text_color(rgb(SUB)))
+        });
+        for (id, g, label, kind, op) in [
+            (
+                "quick-summary",
+                G::FileText,
+                if has(Kind::Summary) {
+                    if s.collapsed {
+                        "查看摘要"
+                    } else {
+                        "收起摘要"
+                    }
+                } else {
+                    "总结邮件"
+                },
+                K::Summary,
+                has(Kind::Summary).then_some(OutputOp::Collapse),
+            ),
+            (
+                "quick-translate",
+                G::Languages,
+                if has(Kind::Translation) {
+                    if s.mode == Mode::Original {
+                        "查看译文"
+                    } else {
+                        "返回原文"
+                    }
+                } else {
+                    "翻译邮件"
+                },
+                K::TranslateMail,
+                has(Kind::Translation).then_some(OutputOp::Mode(if s.mode == Mode::Original {
+                    Mode::Both
+                } else {
+                    Mode::Original
+                })),
+            ),
+            ("quick-tasks", G::ListTodo, "提取待办", K::Tasks, None),
+            ("quick-reply", G::Reply, "起草回复", K::Reply, None),
+        ] {
+            if op.is_none() && !self.ai.settings.available(kind) {
+                continue;
+            }
+            row = row.child(
+                self.button(
+                    id,
+                    g,
+                    label,
+                    act(op.unwrap_or(OutputOp::Run(kind, false))),
+                    cx,
+                )
+                .outline()
+                .when(narrow, |b| b.px_1())
+                .disabled(
+                    op.is_none()
+                        && (s.loading
+                            || s.error
+                            || self.busy
+                            || self.ai.testing
+                            || matches!(s.quick, Quick::Running(..) | Quick::Review(..))),
+                ),
+            );
+        }
+        let mut shell = v_flex().gap_1().child(row);
+        if s.error {
+            shell = shell.child(self.button(
+                "reload-results",
+                G::RefreshCw,
+                "读取失败，重新加载本地结果",
+                act(OutputOp::Refresh),
+                cx,
+            ));
+        }
+        let close = |label| {
+            self.button(
+                "dismiss-reader-action",
+                G::X,
+                label,
+                act(OutputOp::Dismiss),
+                cx,
+            )
+        };
+        let mut bar = h_flex().gap_2().flex_wrap();
+        match &s.quick {
+            Quick::Idle => return Some(shell),
+            Quick::Review(k, _, needs) => {
+                shell=shell.child(hint_box(format!("{} · 请求{needs}。仅提供当前邮件给 {}，不附带对话历史。可能产生费用，不会自动发送。",k.label(),self.ai.settings.current().map(|c|c.model.as_str()).unwrap_or("当前模型"))));
+                bar = bar.child(close("取消")).child(
+                    self.button(
+                        "allow-quick",
+                        G::Check,
+                        "仅本次允许",
+                        act(OutputOp::Run(*k, true)),
+                        cx,
+                    )
+                    .primary(),
+                );
+            }
+            Quick::Running(k, _) => {
+                bar = bar
+                    .child(text(format!("正在{}…", k.label()), 12., SUB))
+                    .child(close("停止等待"))
+            }
+            Quick::Error(k, err) => {
+                bar = bar
+                    .child(text(err.clone(), 12., STAR))
+                    .child(self.button(
+                        "retry-quick",
+                        G::RefreshCw,
+                        "重试",
+                        act(OutputOp::Run(*k, false)),
+                        cx,
+                    ))
+                    .child(close("关闭"))
+            }
+            Quick::Temporary(body) => {
+                shell = shell
+                    .child(text("未授权保存 · 仅本次展示", 12., SUB))
+                    .child(text(body.clone(), 14., TEXT));
+                bar = bar
+                    .child(self.button(
+                        "copy-temp",
+                        G::Copy,
+                        "复制",
+                        act(OutputOp::CopyTemporary),
+                        cx,
+                    ))
+                    .child(close("关闭"));
+            }
+            Quick::Proposals(items) => {
+                for (i, t) in items.iter().enumerate() {
+                    shell = shell.child(
+                        h_flex()
+                            .gap_2()
+                            .child(text(t.title.clone(), 13., TEXT).min_w_0().flex_1())
+                            .child(self.button(
+                                ("quick-proposal", i),
+                                G::Plus,
+                                "核对并添加",
+                                act(OutputOp::Proposal(i)),
+                                cx,
+                            )),
+                    );
+                }
+                bar = bar
+                    .child(text(
+                        if items.is_empty() {
+                            "没有新的待办建议"
+                        } else {
+                            "核对并保存后才会提醒"
+                        },
+                        12.,
+                        SUB,
+                    ))
+                    .child(close("关闭"));
+            }
+        }
+        Some(shell.child(bar))
+    }
+}

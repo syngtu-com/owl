@@ -11,17 +11,27 @@ pub(super) enum LogAction {
     Copy(i64),
     More,
     Reset,
-    Clear(bool),
-    Confirm,
+    Activity(Activity),
+    Runs,
+    Calls,
     Export,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Activity {
+    All,
+    Tasks,
+    Decisions,
+    Model,
+    System,
+}
 pub(super) struct LogPanel {
+    pub activity: Activity,
     pub search: Field,
     pub level: Option<Level>,
     pub module: Option<Module>,
     pub days: u8,
     pub expanded: Option<i64>,
-    pub confirm: bool,
+
     pub loading: bool,
     pub limit: usize,
     pub snapshot: Option<Snapshot>,
@@ -48,7 +58,6 @@ impl LogPanel {
     fn first(&mut self) {
         self.limit = 30;
         self.expanded = None;
-        self.confirm = false;
     }
 }
 impl Owl {
@@ -56,7 +65,7 @@ impl Owl {
         use LogAction::*;
         if op == Open {
             self.dismiss_assistant(cx);
-            let search = field("搜索错误码、原因或关键字", "", w, cx);
+            let search = field("搜索操作、模型、运行编号或错误码", "", w, cx);
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change)
                     && let Some(Page::Logs(panel)) = &mut this.page
@@ -72,35 +81,56 @@ impl Owl {
                 module: None,
                 days: 30,
                 expanded: None,
-                confirm: false,
+                activity: self::Activity::All,
                 loading: false,
                 limit: 30,
                 snapshot: None,
                 message: String::new(),
             }));
-            self.status = "运行日志 · 仅保存在本机".into();
+            self.status = "活动记录 · 仅保存在本机".into();
+        }
+        if matches!(op, Open | Refresh) {
+            self.refresh_runs(cx);
         }
         let Some(Page::Logs(p)) = &mut self.page else {
             return;
         };
-        if p.loading {
+        if p.loading && !matches!(op, Activity(_)) {
             return;
         }
         match op {
-            Open | Refresh | Confirm => {
-                let clear = if op == Confirm {
-                    if !p.confirm {
-                        return;
-                    }
-                    p.rows().first().map(|r| r.id)
-                } else {
-                    None
-                };
-                p.confirm = false;
+            Runs | Calls => {
+                let runs = op == Runs;
+                self.ai_action(
+                    if runs {
+                        Op::PermissionsPage
+                    } else {
+                        Op::Settings
+                    },
+                    w,
+                    cx,
+                );
+                self.ai_action(
+                    if runs {
+                        Op::AccessPanel(permissions::Panel::Runs)
+                    } else {
+                        Op::Tab(assistant::Tab::Logs)
+                    },
+                    w,
+                    cx,
+                );
+            }
+            Activity(a) => {
+                p.activity = a;
+                p.first();
+                p.level = None;
+                p.module = None;
+            }
+            Open | Refresh => {
                 p.loading = true;
                 p.message.clear();
                 let id = p.search.entity_id();
-                let task = self.db.runtime_logs(clear);
+                let task = self.db.runtime_logs(None);
                 cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |this, cx| {
@@ -111,24 +141,12 @@ impl Owl {
                             match result {
                                 Ok(Ok(data)) => {
                                     p.snapshot = Some(data);
-                                    if clear.is_some() {
-                                        p.first();
-                                        this.status = "已清空运行日志".into();
-                                    } else {
-                                        this.status = format!(
-                                            "运行日志 · 更新于 {}",
-                                            Local::now().format("%H:%M:%S")
-                                        );
-                                    }
+                                    this.status = format!(
+                                        "活动记录 · 更新于 {}",
+                                        Local::now().format("%H:%M:%S")
+                                    );
                                 }
-                                _ => {
-                                    p.message = if clear.is_some() {
-                                        "清空日志失败，请刷新后重试。"
-                                    } else {
-                                        "读取运行日志失败，请检查本地存储。"
-                                    }
-                                    .into()
-                                }
+                                _ => p.message = "读取运行日志失败，请检查本地存储。".into(),
                             }
                             cx.notify();
                         }
@@ -155,7 +173,7 @@ impl Owl {
                 p.days = 30;
                 p.search.update(cx, |s, cx| s.set_value("", w, cx));
             }
-            Clear(v) => p.confirm = v,
+
             Expand(id) => p.expanded = (p.expanded != Some(id)).then_some(id),
             More => p.limit += 30,
             Copy(id) => {

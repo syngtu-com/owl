@@ -29,6 +29,7 @@ pub(super) enum AssistantTab {
     Toolbox,
 }
 pub(super) struct Chat {
+    pub shortcuts: bool,
     pub id: Uuid,
     pub answers: std::cell::RefCell<Vec<(String, Option<SharedString>)>>,
     pub input: Field,
@@ -315,6 +316,7 @@ impl Owl {
         scroll.scroll_to_bottom();
         input.update(cx, |s, cx| s.focus(w, cx));
         self.ai.chat = Some(Chat {
+            shortcuts: false,
             answers: Default::default(),
             id,
             input,

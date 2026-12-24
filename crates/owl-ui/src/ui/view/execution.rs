@@ -4,7 +4,7 @@ use crate::ui::permissions::Panel;
 use crate::ui::{assistant::Form, control::Pick};
 use uuid::Uuid;
 
-fn status(s: &str) -> (&'static str, u32) {
+pub(super) fn status(s: &str) -> (&'static str, u32) {
     match s {
         "queued" => ("排队中", SUB),
         "running" => ("执行中", 0x7ab8fa),
@@ -129,8 +129,6 @@ impl Owl {
         let limit = 40 + self.ai.run_more;
         let page = v_flex()
             .gap_3()
-            .child(self.retention(f, changed, cx))
-            .child(line())
             .child(filters)
             .child(bar.child(spacer()).child(self.button(
                 "refresh-runs",

@@ -1,10 +1,14 @@
 //! Read local results only when their original message or the report library is on screen.
 use super::*;
+mod quick;
+mod reports;
 use crate::store::{
     chats::{MailRef, mail_ref},
     results::{Artifact, Kind},
 };
 use assistant_view::answer;
+use owl_app::automation::ReportType;
+use quick::Quick;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -17,12 +21,21 @@ pub(in crate::ui) enum Mode {
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum OutputOp {
     Library,
+    Plan(ReportType),
+    Pick(usize),
+    Generate,
+    CancelPlan,
+    Return,
     Filter(Option<Kind>),
     Days(i64),
     Open(Uuid),
     Back,
     Mode(Mode),
     Collapse,
+    Run(crate::ai::Kind, bool),
+    Proposal(usize),
+    CopyTemporary,
+    Dismiss,
     Copy(Uuid),
     Confirm(Option<Uuid>),
     Delete(Uuid),
@@ -43,6 +56,16 @@ pub(in crate::ui) struct Outputs {
     confirm: Option<Uuid>,
     mode: Mode,
     collapsed: bool,
+    quick: Quick,
+    pending_results: std::collections::HashMap<MailRef, (crate::ai::Kind, Uuid)>,
+    pub(in crate::ui) plan: Option<ReportType>,
+    pub(in crate::ui) plan_id: u64,
+    pub(in crate::ui) generated: Vec<Uuid>,
+    pub(in crate::ui) chosen: std::collections::HashSet<String>,
+    pub(in crate::ui) back: Option<(Option<Uuid>, String, MailRef)>,
+    restore: Option<Uuid>,
+    list_scroll: ScrollHandle,
+    detail_scroll: ScrollHandle,
     kind: Option<Kind>,
     days: i64,
 }
@@ -75,6 +98,9 @@ impl Outputs {
     }
     pub(in crate::ui) fn invalidate(&mut self) {
         self.query = None;
+        self.mode = Mode::Original;
+        self.collapsed = true;
+        self.quick = Quick::Idle;
         self.previews.clear();
         self.dirty = false;
         self.revision = self.revision.wrapping_add(1);
@@ -123,8 +149,19 @@ impl Owl {
         } else {
             self.outputs.invalidate();
             self.outputs.query = Some(key.clone());
+            if key.is_none() {
+                self.outputs.selected = self.outputs.restore.take();
+            } else {
+                self.outputs.plan = None;
+                if let Some((k, id)) = key
+                    .as_ref()
+                    .and_then(|key| self.outputs.pending_results.get(key))
+                {
+                    self.outputs.quick = Quick::Running(*k, *id);
+                }
+            }
             self.outputs.mode = Mode::Original;
-            self.outputs.collapsed = false;
+            self.outputs.collapsed = true;
             self.outputs.loading = true;
         }
         let version = self.outputs.revision;
@@ -136,6 +173,7 @@ impl Owl {
                     return;
                 }
                 this.outputs.loading = false;
+                this.outputs.error = false;
                 if let Ok(Ok(mut rows)) = result {
                     if let Some(key) = key {
                         if let Some(m) = this.resolve_mail(&key) {
@@ -181,6 +219,9 @@ impl Owl {
         };
         match op {
             Library => {
+                self.outputs.plan = None;
+                self.outputs.back = None;
+                self.outputs.restore = None;
                 self.outputs.library = true;
                 self.outputs.selected = None;
                 self.planner.visible = false;
@@ -190,6 +231,43 @@ impl Owl {
                 self.search.update(cx, |s, cx| s.set_value("", w, cx));
                 self.focus.focus(w, cx);
                 self.status = "智能报告 · 当前邮箱视图".into();
+            }
+            Plan(ty) => self.plan_report(ty),
+            Pick(i) => {
+                if let Some(a) = self.profiles.accounts.get(i)
+                    && let Some(ty) = self.outputs.plan
+                    && self.report_exclusion(a, ty).is_none()
+                    && !self.outputs.chosen.remove(&a.key())
+                {
+                    self.outputs.chosen.insert(a.key());
+                }
+            }
+            CancelPlan => {
+                self.outputs.plan = None;
+                self.outputs.generated.clear();
+            }
+            Generate => {
+                if let Some(ty) = self.outputs.plan
+                    && self.outputs.library
+                    && !self.ai.testing
+                    && let Err(err) = self.manual_report(ty, cx)
+                {
+                    self.ai.report_message = err.to_string();
+                }
+            }
+            Return => {
+                if let Some((id, query, _)) = self.outputs.back.take() {
+                    self.search
+                        .update(cx, |s, cx| s.set_value(query.clone(), w, cx));
+                    self.query = query;
+                    if id.is_some() {
+                        self.outputs.library = true;
+                        self.outputs.restore = id;
+                        self.status = "智能报告".into();
+                    } else {
+                        self.planner.mail_board = true;
+                    }
+                }
             }
             Filter(kind) => {
                 self.outputs.kind = kind;
@@ -202,11 +280,43 @@ impl Owl {
             Refresh => self.outputs.invalidate(),
             Open(id) => {
                 if item(id).is_some() {
+                    if self.outputs.library {
+                        self.outputs.detail_scroll.set_offset(Default::default());
+                    }
                     self.outputs.selected = Some(id);
                 }
             }
             Back => self.outputs.selected = None,
             Mode(mode) => self.outputs.mode = mode,
+            Run(k, approved) => {
+                if !matches!(self.outputs.quick, Quick::Running(..))
+                    && let Err(err) = self.run_quick(k, approved, w, cx)
+                {
+                    self.outputs.quick = Quick::Error(k, err.to_string());
+                }
+            }
+            Proposal(i) => {
+                if let Quick::Proposals(rows) = &self.outputs.quick
+                    && let Some(t) = rows.get(i).cloned()
+                {
+                    if self.planner.candidates(vec![t.clone()], true).is_empty() {
+                        self.status = "已添加该待办".into();
+                    } else {
+                        self.edit_todo(t, w, cx);
+                    }
+                }
+            }
+            Dismiss => {
+                if let Quick::Running(_, token) = self.outputs.quick {
+                    self.outputs.pending_results.retain(|_, (_, v)| *v != token);
+                }
+                self.outputs.quick = Quick::Idle;
+            }
+            CopyTemporary => {
+                if let Quick::Temporary(body) = &self.outputs.quick {
+                    cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
+                }
+            }
             Collapse => self.outputs.collapsed ^= true,
             Copy(id) => {
                 if let Some(r) = item(id) {
@@ -246,6 +356,8 @@ impl Owl {
                         .iter()
                         .position(|m| m.owner == r.owner && m.id == *key)
                 {
+                    self.outputs.back =
+                        Some((Some(id), self.query.clone(), mail_ref(&self.mails[index])));
                     self.view_original(index, w, cx);
                 }
             }
@@ -357,46 +469,33 @@ impl Owl {
             return None;
         }
         if state.error {
-            return Some(hint_box("暂时无法读取邮件分析，请重新打开邮件。"));
+            return None;
         }
         let summary = state.current(Kind::Summary);
         let translation = state.current(Kind::Translation);
-        if summary.is_none() && translation.is_none() {
+        if (summary.is_none() || state.collapsed)
+            && (translation.is_none() || state.mode == Mode::Original)
+        {
             return None;
         }
         let mut panel = surface().px_3().py_2().gap_2().flex_shrink_0().min_w_0();
-        if let Some(r) = summary {
-            panel = panel.child(
-                h_flex()
-                    .gap_2()
-                    .child(icon(G::Sparkles, 15.).text_color(rgb(ACCENT)))
-                    .child(text("AI 摘要", 13., TEXT).font_weight(FontWeight::SEMIBOLD))
-                    .child(spacer())
-                    .child(self.tool(
-                        "summary-expand",
-                        if state.collapsed {
-                            G::ChevronDown
-                        } else {
-                            G::ChevronUp
-                        },
-                        "展开或收起摘要",
-                        act(OutputOp::Collapse),
-                        cx,
-                    )),
-            );
-            if !state.collapsed {
-                panel = panel
-                    .child(self.result_body(r, cx))
-                    .child(self.versions(r, cx));
-            }
+        if let Some(r) = summary.filter(|_| !state.collapsed) {
+            panel = panel
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(icon(G::Sparkles, 15.).text_color(rgb(ACCENT)))
+                        .child(text("AI 摘要", 13., TEXT).font_weight(FontWeight::SEMIBOLD)),
+                )
+                .child(self.result_body(r, cx))
+                .child(self.versions(r, cx));
         }
-        if let Some(r) = translation {
+        if let Some(r) = translation.filter(|_| state.mode != Mode::Original) {
             let mut tabs = h_flex()
                 .gap_1()
                 .flex_wrap()
                 .child(icon(G::Languages, 16.).text_color(rgb(ACCENT)));
             for (id, label, mode) in [
-                ("original", "原文", Mode::Original),
                 ("translation", "译文与摘要", Mode::Translation),
                 ("both", "双语对照", Mode::Both),
             ] {
@@ -455,7 +554,26 @@ impl Owl {
                     .disabled(pos + 1 == same.len()),
                 );
         }
-        row
+        let k = if r.kind == Kind::Translation {
+            crate::ai::Kind::TranslateMail
+        } else {
+            crate::ai::Kind::Summary
+        };
+        row.flex_wrap()
+            .child(spacer())
+            .when(self.ai.settings.available(k), |e| {
+                e.child(
+                    self.button(
+                        ("regenerate", r.kind as usize),
+                        G::RefreshCw,
+                        "重新生成",
+                        act(OutputOp::Run(k, false)),
+                        cx,
+                    )
+                    .disabled(!matches!(self.outputs.quick, Quick::Idle))
+                    .tooltip("重新请求模型，可能产生费用"),
+                )
+            })
     }
     pub(super) fn report_library(&self, cx: &Context<Self>) -> Div {
         let s = &self.outputs;
@@ -471,7 +589,7 @@ impl Owl {
             .rows
             .iter()
             .find(|r| Some(r.id) == s.selected && self.accessible(r));
-        if selected.is_some() {
+        if selected.is_some() && s.plan.is_none() {
             top = top.child(self.tool(
                 "report-back",
                 G::ChevronLeft,
@@ -483,16 +601,19 @@ impl Owl {
         top = top
             .child(heading("智能报告"))
             .child(spacer())
-            .child(
-                self.button(
-                    "reports-generate",
-                    G::Sparkles,
-                    "生成报告",
-                    A::Ai(Op::Toolbox),
-                    cx,
+            .when(s.plan.is_none(), |e| {
+                e.child(
+                    self.button(
+                        "reports-generate",
+                        G::Sparkles,
+                        "生成报告",
+                        act(OutputOp::Plan(ReportType::ThisWeek)),
+                        cx,
+                    )
+                    .outline()
+                    .disabled(self.ai.reports_running),
                 )
-                .outline(),
-            )
+            })
             .child(self.button(
                 "reports-timing",
                 G::Clock,
@@ -514,7 +635,15 @@ impl Owl {
             .gap_3()
             .p_4()
             .flex_shrink_0();
-        if let Some(r) = selected {
+        if !self.ai.report_message.is_empty() {
+            content = content.child(text(self.ai.report_message.clone(), 13., SUB));
+        }
+        if !self.ai.pending.is_empty() {
+            content = content.child(self.approval_link(false, cx));
+        }
+        if let Some(ty) = s.plan {
+            content = content.child(self.report_form(ty, cx));
+        } else if let Some(r) = selected {
             content = content
                 .child(heading(&r.title))
                 .child(text(mailbox(r), 13., SUB))
@@ -653,10 +782,17 @@ impl Owl {
         }
         v_flex().flex_1().min_w_0().h_full().child(top).child(
             v_flex()
-                .id(if selected.is_some() {
+                .id(if s.plan.is_some() {
+                    "report-plan"
+                } else if selected.is_some() {
                     "report-detail"
                 } else {
                     "report-list"
+                })
+                .track_scroll(if selected.is_some() {
+                    &s.detail_scroll
+                } else {
+                    &s.list_scroll
                 })
                 .items_center()
                 .flex_1()
@@ -676,6 +812,33 @@ fn mailbox(item: &Artifact) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Outputs, report_preview};
+    #[test]
+    fn changing_mail_resets_expansion_and_an_old_approval() {
+        let mut s = Outputs {
+            mode: super::Mode::Both,
+            collapsed: false,
+            quick: super::Quick::Review(crate::ai::Kind::Summary, 1, String::new()),
+            ..Default::default()
+        };
+        s.invalidate();
+        assert!(
+            s.collapsed && s.mode == super::Mode::Original && matches!(s.quick, super::Quick::Idle)
+        );
+    }
+    #[test]
+    fn opening_a_generated_report_clears_incompatible_filters() {
+        let id = uuid::Uuid::new_v4();
+        let mut s = Outputs {
+            plan: Some(super::ReportType::ThisWeek),
+            days: 7,
+            kind: Some(super::Kind::Daily),
+            generated: vec![id],
+            ..Default::default()
+        };
+        s.show_generated();
+        assert_eq!(s.selected, Some(id));
+        assert!(s.plan.is_none() && s.dirty && s.kind.is_none() && s.days == 0);
+    }
     #[test]
     fn previews_do_not_show_markup_or_link_targets() {
         assert_eq!(

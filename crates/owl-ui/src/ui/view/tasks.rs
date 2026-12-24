@@ -418,20 +418,7 @@ impl Owl {
                         .flex_shrink_0()
                         .child(icon(G::ListChecks, 36.).text_color(rgb(DIM)))
                         .child(heading(title))
-                        .child(text(hint, 13., SUB))
-                        .child(if p.filter == Filter::Review {
-                            self.button(
-                                "skills-empty",
-                                G::Puzzle,
-                                "邮件自动化",
-                                A::Ai(Op::Automation),
-                                cx,
-                            )
-                            .outline()
-                        } else {
-                            self.button("add-empty", G::Plus, "新建待办", task(T::New(Q::Q2)), cx)
-                                .outline()
-                        }),
+                        .child(text(hint, 13., SUB)),
                 );
             }
             for (i, t) in rows {
@@ -442,6 +429,7 @@ impl Owl {
         // 底部停靠时允许整个矩阵滚动，每个象限至少能展示标题和一项内容。
         let mut matrix = v_flex()
             .id("board-matrix")
+            .track_scroll(&p.matrix_scroll)
             .overflow_y_scroll()
             .gap_3()
             .px_4()
@@ -454,6 +442,7 @@ impl Owl {
                 let mut count = 0;
                 let mut cells = v_flex()
                     .id(("quadrant", q.index() + 4 * (mode as usize)))
+                    .track_scroll(&p.cell_scroll[q.index() + 4 * usize::from(mode == Mode::Mail)])
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll();

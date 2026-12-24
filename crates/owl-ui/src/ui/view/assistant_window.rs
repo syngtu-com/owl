@@ -180,11 +180,7 @@ impl Owl {
         };
         // 写信、编辑待办、设置等入口必须回到主窗口，邮件快捷操作转交给现有助手。
         let target = match action {
-            A::Ai(Op::Open | Op::Toolbox | Op::Quick(_) | Op::MailChat | Op::Batch)
-                if here == self.main_window =>
-            {
-                handle
-            }
+            A::Ai(Op::Open | Op::MailChat | Op::Batch) if here == self.main_window => handle,
             A::Ai(
                 Op::Settings
                 | Op::PermissionsPage
@@ -192,6 +188,7 @@ impl Owl {
                 | Op::AnswerChat(_, _, true)
                 | Op::Automation
                 | Op::ReportSettings
+                | Op::Report(_)
                 | Op::Reports
                 | Op::Draft(_),
             )

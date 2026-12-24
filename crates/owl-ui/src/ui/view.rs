@@ -360,7 +360,7 @@ impl Owl {
                     }),
             )
     }
-    fn sidebar(&self, compact: bool, cx: &Context<Self>) -> Div {
+    fn sidebar(&self, compact: bool, short: bool, cx: &Context<Self>) -> Div {
         let folders = [
             Folder::Inbox,
             Folder::Drafts,
@@ -377,11 +377,11 @@ impl Owl {
             .overflow_y_scroll()
             .flex_1()
             .min_h_0()
-            .gap_1()
+            .gap(px(if short { 1. } else { 4. }))
             .px_2();
         for (i, f) in folders.into_iter().enumerate() {
             if i == 0 || i == 5 {
-                if !compact {
+                if !compact && !short {
                     nav = nav.child(
                         text(if i == 0 { "文件夹" } else { "智能邮箱" }, 11.5, DIM)
                             .pl_3()
@@ -390,7 +390,7 @@ impl Owl {
                             .mb_1(),
                     )
                 } else if i == 5 {
-                    nav = nav.child(div().my_2().child(line()))
+                    nav = nav.child(div().my(px(if short { 2. } else { 8. })).child(line()))
                 }
             }
             let count = self
@@ -450,6 +450,18 @@ impl Owl {
             .iter()
             .filter(|m| m.needs_security_review())
             .count();
+        nav = nav
+            .child(
+                div()
+                    .my(px(if short { 2. } else { 8. }))
+                    .mx_2()
+                    .h(px(1.))
+                    .bg(rgb(EDGE))
+                    .flex_shrink_0(),
+            )
+            .when(!compact && !short, |e| {
+                e.child(text("工作区", 11.5, DIM).px_3().py_1())
+            });
         nav = nav.child(
             h_flex()
                 .id("security-nav")
@@ -476,26 +488,7 @@ impl Owl {
         );
         nav = nav
             .child(self.todo_nav(compact, cx))
-            .child(self.report_nav(compact, cx))
-            .child(
-                h_flex()
-                    .id("assistant-nav")
-                    .h(px(32.))
-                    .flex_shrink_0()
-                    .px_3()
-                    .gap_3()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_color(rgb(if self.ai.chat.is_some() { TEXT } else { SUB }))
-                    .when(self.ai.chat.is_some(), |e| e.bg(rgb(ACTIVE)))
-                    .hover(|el| el.bg(rgb(HOVER)))
-                    .on_click(cx.listener(|this, _, w, cx| this.act(A::Ai(Op::Open), w, cx)))
-                    .child(icon(G::Sparkles, 16.))
-                    .when(!compact, |el| el.child("AI 助手"))
-                    .when(compact, |el| {
-                        el.tooltip(|w, cx| tooltip::Tooltip::new("AI 助手").build(w, cx))
-                    }),
-            );
+            .child(self.report_nav(compact, cx));
         let compose = if compact {
             self.tool("compose", G::SquarePen, "写邮件", A::New, cx)
         } else {
@@ -759,6 +752,7 @@ impl Owl {
                     ))
                     .child(text(count.to_string(), 13., DIM).truncate().min_w_0())
                     .child(spacer())
+                    .when(self.folder==Folder::Drafts&&(self.review_drafts||self.mails.iter().any(|m|m.folder==Folder::Drafts&&m.awaiting_confirmation)),|e|e.child(self.button("filter-drafts",G::FilePenLine,if self.review_drafts{"全部"}else{"待核对"},A::FilterDrafts,cx).when(self.review_drafts,|b|b.bg(rgb(SELECTED)).text_color(rgb(ACCENT)))))
                     .child(self.tool("multi",G::ListChecks,"多选邮件", A::Multi,cx))
                     .when(matches!(self.folder, Folder::Unread|Folder::Inbox),|e|e.child(
                         if width < 306. {
@@ -896,7 +890,25 @@ impl Owl {
         let draft = m.folder == Folder::Drafts;
         let trash = m.folder == Folder::Trash;
         let archive = m.folder == Folder::Archive;
+        let back = self
+            .outputs
+            .back
+            .as_ref()
+            .filter(|(_, _, key)| *key == crate::store::chats::mail_ref(m));
         let mut tools = bar()
+            .when_some(back, |e, (id, _, _)| {
+                e.child(self.tool(
+                    "return-view",
+                    G::ChevronLeft,
+                    if id.is_some() {
+                        "返回报告"
+                    } else {
+                        "返回四象限"
+                    },
+                    A::Output(OutputOp::Return),
+                    cx,
+                ))
+            })
             .gap_1()
             .when(narrow, |e| e.px_2().gap(px(2.)))
             .when(!draft && !trash && narrow, |e| {
@@ -908,7 +920,17 @@ impl Owl {
                     .child(self.button("forward", G::Forward, "转发", A::Forward, cx))
             })
             .when(draft, |e| {
-                e.child(self.button("edit", G::SquarePen, "继续编辑", A::Edit, cx))
+                e.child(self.button(
+                    "edit",
+                    G::SquarePen,
+                    if m.awaiting_confirmation {
+                        "核对草稿"
+                    } else {
+                        "继续编辑"
+                    },
+                    A::Edit,
+                    cx,
+                ))
             })
             .when(!trash, |e| {
                 e.child(div().h(px(16.)).w(px(1.)).mx_1().bg(rgb(0x535355)))
@@ -1113,60 +1135,7 @@ impl Owl {
             } else {
                 details
             })
-            .when(
-                !trash
-                    && !draft
-                    && m.folder != Folder::Spam
-                    && self.checked.is_none()
-                    && self.ai.settings.available(crate::ai::Kind::Summary),
-                |e| {
-                    use crate::ai::Kind;
-                    e.child(
-                        h_flex()
-                            .gap_1()
-                            .flex_wrap()
-                            .when(!narrow, |row| {
-                                row.child(icon(G::Sparkles, 15.).text_color(rgb(SUB)))
-                            })
-                            .child(
-                                self.button(
-                                    "quick-summary",
-                                    G::FileText,
-                                    "总结邮件",
-                                    A::Ai(Op::Quick(Kind::Summary)),
-                                    cx,
-                                )
-                                .outline()
-                                .when(narrow, |b| b.px_1()),
-                            )
-                            .child(self.button("quick-translate", G::Languages, "翻译邮件", A::Ai(Op::Quick(Kind::TranslateMail)),cx).outline().when(narrow,|b|b.px_1()))
-                            .child(
-                                self.button(
-                                    "quick-tasks",
-                                    G::ListTodo,
-                                    "提取待办",
-                                    A::Ai(Op::Quick(Kind::Tasks)),
-                                    cx,
-                                )
-                                .outline()
-                                .when(narrow, |b| b.px_1()),
-                            )
-                            .when(self.ai.settings.available(Kind::Reply), |e| {
-                                e.child(
-                                    self.button(
-                                        "quick-reply",
-                                        G::Reply,
-                                        "起草回复",
-                                        A::Ai(Op::Quick(Kind::Reply)),
-                                        cx,
-                                    )
-                                    .outline()
-                                    .when(narrow, |b| b.px_1()),
-                                )
-                            }),
-                    )
-                },
-            )
+            .when_some(self.reader_actions(m,narrow,cx),|e,row|e.child(row))
             .when(m.folder == Folder::Spam, |e| {
                 e.child(
                     h_flex()
@@ -1305,10 +1274,29 @@ impl Owl {
                                         .py_1()
                                         .child(self.sender_menu(editor, cx))
                                         .child(line())
-                                        .child(self.address_row("收件人", &editor.to, false))
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child(
+                                                    self.address_row("收件人", &editor.to, false)
+                                                        .flex_1()
+                                                        .min_w_0(),
+                                                )
+                                                .when(!editor.show_cc, |e| {
+                                                    e.child(self.button(
+                                                        "cc",
+                                                        G::Plus,
+                                                        "抄送",
+                                                        A::ShowCc,
+                                                        cx,
+                                                    ))
+                                                }),
+                                        )
                                         .child(line())
-                                        .child(self.address_row("抄送", &editor.cc, false))
-                                        .child(line())
+                                        .when(editor.show_cc, |e| {
+                                            e.child(self.address_row("抄送", &editor.cc, false))
+                                                .child(line())
+                                        })
                                         .child(self.address_row("主题", &editor.subject, true)),
                                 )
                                 .when(!editor.mail.files.is_empty(), |e| {
@@ -1361,19 +1349,19 @@ impl Render for Owl {
         } else if self.outputs.library {
             h_flex()
                 .size_full()
-                .child(self.sidebar(compact, cx))
+                .child(self.sidebar(compact, work_height < 640., cx))
                 .child(self.report_library(cx))
         } else if self.planner.visible || self.planner.mail_board {
             h_flex()
                 .size_full()
-                .child(self.sidebar(compact, cx))
+                .child(self.sidebar(compact, work_height < 640., cx))
                 .child(self.todo_board(work_width - sidebar_width(compact), cx))
         } else {
             let ids = self.visible();
             let panes = MailPanes::fit(work_width, compact, self.layout.list_width);
             h_flex()
                 .size_full()
-                .child(self.sidebar(compact, cx))
+                .child(self.sidebar(compact, work_height < 640., cx))
                 .child(
                     self.list(panes.list, &ids, cx)
                         .relative()

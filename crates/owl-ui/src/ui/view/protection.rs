@@ -637,7 +637,7 @@ impl Owl {
                     if f.protect.clear {
                         "取消"
                     } else {
-                        "清理日志"
+                        "清理已结束记录"
                     },
                     A::Ai(Op::Control(Pick::Clear)),
                     cx,
@@ -656,6 +656,6 @@ impl Owl {
                 .disabled(changed || self.busy),
             );
         }
-        v_flex().gap_2().child(row).child(text("保存时和启动时清理过期的执行、审批与模型日志。手动清理会删除全部已结束记录，保留未完成任务、对话和用量。",12.,DIM))
+        v_flex().gap_2().child(row).child(text("执行、审批和模型日志在保存设置和启动时按保留期清理。运行日志在「自动清理」设置。",12.,DIM)).when(f.protect.clear,|e|e.child(hint_box("确认后将永久清除全部已结束的执行、审批及模型调用记录，保留未完成任务、对话和用量。")))
     }
 }

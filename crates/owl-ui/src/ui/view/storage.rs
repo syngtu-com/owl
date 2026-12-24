@@ -226,8 +226,20 @@ impl Owl {
         page = page
             .child(
                 h_flex()
+                    .gap_2()
+                    .flex_wrap()
                     .child(heading("本地存储"))
                     .child(spacer())
+                    .child(
+                        self.button(
+                            "retention",
+                            G::ScrollText,
+                            "日志保留",
+                            A::Ai(Op::Retention),
+                            cx,
+                        )
+                        .disabled(self.busy),
+                    )
                     .child(self.button(
                         "usage-refresh",
                         G::RefreshCw,

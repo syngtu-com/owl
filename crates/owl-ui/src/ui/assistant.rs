@@ -16,6 +16,7 @@ pub(super) enum Tab {
     Model,
     Permissions,
     Usage,
+    Retention,
     Logs,
 }
 #[derive(Clone, Copy)]
@@ -53,6 +54,8 @@ pub(super) enum Op {
     Group(Resource),
     AuditPage,
     RuleAccess(RuleId),
+    RuleDecision(RuleId, Capability, Decision),
+    Shortcuts,
     AnswerStep(Uuid, bool),
     AnswerChat(Uuid, bool, bool),
     AllowSession(Uuid),
@@ -63,12 +66,10 @@ pub(super) enum Op {
     Expand(RuleId),
     Scope(RuleId, Option<usize>),
     Days(usize, [bool; 7]),
-    Quick(Kind),
     Panel(AssistantTab),
     Hide,
     Report(owl_app::automation::ReportType),
     Reports,
-    Toolbox,
     ReportSettings,
     Save,
     Test,
@@ -81,22 +82,22 @@ pub(super) enum Op {
     Batch,
     History(HistoryAction),
     Automation,
+    Protection,
     Section(Section),
     PermissionsPage,
     DiscardChanges,
-    Review(usize),
+    ReviewDrafts,
+    Retention,
     Backfill,
     Scan,
     Stop,
-    ClearLog,
-    ConfirmClear,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Section {
     Incoming,
+    Protection,
     Reports,
     Policy,
-    Review,
 }
 #[derive(Clone, Copy)]
 pub(super) enum RepeatPanel {
@@ -104,17 +105,29 @@ pub(super) enum RepeatPanel {
     Custom([bool; 7]),
 }
 pub(super) struct AutomationForm {
+    pub origin: Option<Box<guard::Guard>>,
     pub repeat: Option<(usize, RepeatPanel)>,
     pub section: Section,
 
+    pub access: Access,
+    pub grant: Option<RuleId>,
     pub rules: RuleSettings,
     pub expanded: Option<RuleId>,
     pub times: [Field; 2],
     pub customers: Field,
 }
+pub(super) fn rule_permissions(id: RuleId) -> Vec<Capability> {
+    let mut caps = id.required().to_vec();
+    if id == RuleId::Meeting {
+        caps.extend([Capability::Attachments, Capability::Analyze]);
+    }
+    caps.retain(|c| c.fixed().is_none());
+    caps
+}
 impl AutomationForm {
     pub fn changed(&self, saved: &Settings, cx: &App) -> bool {
-        self.rules.enabled != saved.automation.enabled
+        self.access != saved.access
+            || self.rules.enabled != saved.automation.enabled
             || self.rules.scopes != saved.automation.scopes
             || self.rules.daily.days != saved.automation.daily.days
             || self.rules.weekly.days != saved.automation.weekly.days
@@ -141,7 +154,10 @@ impl AutomationForm {
         }
         Self {
             rules,
+            access: settings.access.clone(),
+            grant: None,
             expanded: None,
+            origin: None,
             repeat: None,
             times,
             section,
@@ -158,9 +174,9 @@ pub(super) struct Form {
     pub scope: AccessScope,
     pub panel: AccessPanel,
     pub expanded: Vec<Resource>,
-    pub focus_rule: Option<RuleId>,
+
     pub remove: Option<usize>,
-    pub confirm: bool,
+
     pub message: String,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -218,7 +234,7 @@ impl Form {
             }
         }
     }
-    fn new(settings: &Settings) -> Self {
+    pub(super) fn new(settings: &Settings) -> Self {
         Self {
             protect: Default::default(),
             tab: Tab::Model,
@@ -227,9 +243,9 @@ impl Form {
             scope: AccessScope::Global,
             panel: AccessPanel::Operations,
             expanded: vec![Resource::Mail],
-            focus_rule: None,
+
             remove: None,
-            confirm: false,
+
             message: String::new(),
         }
     }
@@ -460,10 +476,8 @@ impl Owl {
         if let Err(e) = self.ai_handle(op, w, cx) {
             self.ai_message(e.to_string());
         }
-        if matches!(
-            op,
-            Op::Open | Op::Toolbox | Op::MailChat | Op::Batch | Op::Quick(_)
-        ) && self.ai.layout.detached
+        if matches!(op, Op::Open | Op::MailChat | Op::Batch)
+            && self.ai.layout.detached
             && self.ai.chat.is_some()
             && self.ai.window.is_none()
         {
@@ -486,12 +500,6 @@ impl Owl {
             Detach | Dock => (),
             Batch => self.checked_session(w, cx)?,
             Open => self.open_chat(false, w, cx),
-            Toolbox => {
-                if self.ai.chat.is_none() {
-                    self.open_chat(false, w, cx);
-                }
-                self.ai_handle(Panel(AssistantTab::Toolbox), w, cx)?;
-            }
             MailChat => self.attach_selected(w, cx)?,
             OnDemand => {
                 ensure!(
@@ -526,9 +534,6 @@ impl Owl {
                 if let Some(Page::Ai(f)) = &mut self.page {
                     f.panel = p;
                     f.protect.clear = false;
-                    if p == self::AccessPanel::Budget && f.protect.fields.is_none() {
-                        f.load_inputs(&self.ai.settings, w, cx);
-                    }
                     if p == self::AccessPanel::Runs && f.protect.search.is_none() {
                         let input = field("搜索运行编号、规则或邮箱", "", w, cx);
                         cx.observe(&input, |_, _, cx| cx.notify()).detach();
@@ -603,7 +608,25 @@ impl Owl {
                     }
                 }
             }
-            Settings | PermissionsPage | AuditPage | RuleAccess(_) => {
+            Shortcuts => {
+                if let Some(chat) = &mut self.ai.chat {
+                    chat.shortcuts ^= true;
+                }
+            }
+            RuleAccess(id) => {
+                if let Some(Page::Automation(f)) = &mut self.page {
+                    f.grant = (f.grant != Some(id)).then_some(id);
+                }
+            }
+            RuleDecision(id, c, d) => {
+                if let Some(Page::Automation(f)) = &mut self.page
+                    && f.grant == Some(id)
+                    && rule_permissions(id).contains(&c)
+                {
+                    f.access.set(c, d);
+                }
+            }
+            Settings | PermissionsPage | AuditPage => {
                 // 设置页会卸载输入框。只留下会话 ID 和草稿，返回时在正确的窗口重建。
                 if let Some(chat) = self.ai.chat.take() {
                     self.ai.resume = Some(chat.id);
@@ -614,17 +637,8 @@ impl Owl {
                 self.status = if !matches!(op, Settings) {
                     form.tab = self::Tab::Permissions;
                     if matches!(op, AuditPage) {
+                        self.refresh_reviews(cx);
                         form.panel = self::AccessPanel::History;
-                    }
-                    if let RuleAccess(rule) = op {
-                        form.focus_rule = Some(rule);
-                        form.expanded = vec![Resource::Mail, Resource::Attachment, Resource::Todo];
-                        if rule.required().iter().any(|&c| {
-                            matches!(c, Capability::Read | Capability::Analyze)
-                                && !form.access.can_request(c)
-                        }) {
-                            form.panel = self::AccessPanel::Data;
-                        }
                     }
                     "权限管理"
                 } else {
@@ -647,21 +661,6 @@ impl Owl {
             }
             Ask(k) if self.ai.chat_review.is_none() => self.ask(k, false, w, cx)?,
             Ask(_) => (),
-            Quick(k) => {
-                ensure!(
-                    matches!(
-                        k,
-                        Kind::Summary | Kind::TranslateMail | Kind::Tasks | Kind::Reply
-                    ) && self.selected.is_some(),
-                    "请先选择邮件"
-                );
-                self.new_session(true, w, cx);
-                ensure!(
-                    self.ai.settings.available(k),
-                    "请先启用模型并在权限管理中授权"
-                );
-                self.ask(k, false, w, cx)?;
-            }
             Panel(tab) => {
                 if let Some(chat) = &mut self.ai.chat {
                     chat.tab = tab;
@@ -674,21 +673,13 @@ impl Owl {
                     }
                 }
             }
-            Report(ty) => {
-                ensure!(
-                    self.ai
-                        .chat
-                        .as_ref()
-                        .is_some_and(|c| c.tab == AssistantTab::Toolbox),
-                    "请通过工具箱确认生成报告"
-                );
-                if let Err(err) = self.manual_report(ty, cx) {
-                    self.ai.report_message = err.to_string();
+            Report(_) | Reports => {
+                if self.editor.is_none() && self.page.is_none() {
+                    self.act(Action::Output(view::OutputOp::Library), w, cx);
+                    if let Report(ty) = op {
+                        self.act(Action::Output(view::OutputOp::Plan(ty)), w, cx);
+                    }
                 }
-            }
-            Reports => {
-                self.dismiss_assistant(cx);
-                self.act(Action::Output(view::OutputOp::Library), w, cx);
             }
             Copy(i) => {
                 if let Some(turn) = self
@@ -702,25 +693,35 @@ impl Owl {
                 }
             }
             Draft(i) => self.place_draft(i, false, w, cx)?,
-            Automation | DiscardChanges | ReportSettings => {
+            Automation | Protection | DiscardChanges | ReportSettings => {
                 self.dismiss_assistant(cx);
                 self.focus.focus(w, cx);
                 let section = match &self.page {
                     Some(Page::Automation(f)) if matches!(op, DiscardChanges) => f.section,
-                    Some(Page::Automation(_)) => return Ok(()),
+                    _ if matches!(op, Protection) => self::Section::Protection,
                     _ if matches!(op, ReportSettings) => self::Section::Reports,
                     _ => self::Section::Incoming,
                 };
-                self.page = Some(Page::Automation(AutomationForm::new(
-                    &self.ai.settings,
-                    section,
-                    w,
-                    cx,
-                )));
+                let mut form = AutomationForm::new(&self.ai.settings, section, w, cx);
+                if section == self::Section::Protection {
+                    form.origin = match self.page.take() {
+                        Some(Page::Guard(mut g)) => {
+                            g.reset_scope();
+                            Some(Box::new(g))
+                        }
+                        Some(Page::Automation(f)) => f.origin,
+                        _ => None,
+                    };
+                }
+                self.page = Some(Page::Automation(form));
                 self.status = if matches!(op, DiscardChanges) {
                     "已撤销未保存的更改"
                 } else {
-                    "邮件自动化"
+                    if section == self::Section::Protection {
+                        "安全防护"
+                    } else {
+                        "邮件自动化"
+                    }
                 }
                 .into();
             }
@@ -731,16 +732,25 @@ impl Owl {
                     self.focus.focus(w, cx);
                 }
             }
-            Review(i) => {
-                if let Some(m) = self
-                    .mails
-                    .get(i)
-                    .filter(|m| m.awaiting_confirmation && m.folder == Folder::Drafts)
-                    .cloned()
+            Retention => {
+                if matches!(self.page, Some(Page::Storage(None))) {
+                    let mut f = Form::new(&self.ai.settings);
+                    f.tab = self::Tab::Retention;
+                    self.page = Some(Page::Ai(Box::new(f)));
+                    self.refresh_meter(cx);
+                    self.status = "本地存储 · 日志保留".into();
+                }
+            }
+            ReviewDrafts => {
+                if matches!(&self.page,Some(Page::Automation(f)) if !f.changed(&self.ai.settings,cx))
                 {
                     self.page = None;
-                    self.start_edit(m, w, cx);
-                    self.status = "请核对发件人、收件人和正文，点击发送才会投递".into();
+                    self.query.clear();
+                    self.search.update(cx, |s, cx| s.set_value("", w, cx));
+                    self.act(Action::Folder(Folder::Drafts), w, cx);
+                    self.review_drafts = true;
+                    self.first();
+                    self.status = "请在草稿箱核对收发件人和正文，点击发送才会投递".into();
                 }
             }
             ToggleRule(rule) | Expand(rule) | Scope(rule, _) => {
@@ -782,10 +792,14 @@ impl Owl {
                 if let Some(Page::Automation(f)) = &mut self.page {
                     let mut next = self.ai.settings.clone();
 
+                    next.access = f.access.clone();
                     next.automation = f.rules.clone();
                     for (&id, owners) in &f.rules.scopes {
                         if owners.is_empty() {
                             f.section = match id {
+                                RuleId::Security | RuleId::ImageSafety | RuleId::Threat => {
+                                    self::Section::Protection
+                                }
                                 RuleId::Daily | RuleId::Weekly => self::Section::Reports,
                                 RuleId::Retry | RuleId::Confirm => self::Section::Policy,
                                 _ => self::Section::Incoming,
@@ -890,8 +904,13 @@ impl Owl {
                 match op {
                     Tab(tab) => {
                         f.tab = tab;
-                        f.confirm = false;
+                        if matches!(tab, self::Tab::Usage) && f.protect.fields.is_none() {
+                            f.load_inputs(&next, w, cx);
+                        }
                         f.remove = None;
+                        if matches!(tab, self::Tab::Usage) {
+                            self.refresh_meter(cx);
+                        }
                     }
                     Add | Edit(_) => {
                         let config = if let Edit(i) = op {
@@ -1002,12 +1021,6 @@ impl Owl {
                         f.access = next.access.clone();
                         f.load_inputs(&next, w, cx);
                     }
-                    ClearLog => f.confirm = !f.confirm,
-                    ConfirmClear if f.confirm && f.tab == self::Tab::Logs => {
-                        f.confirm = false;
-                        self.ai.stats.logs.clear();
-                        self.persist_stats(cx);
-                    }
                     RemoveKey(i) => f.remove = Some(i),
                     ConfirmRemove => {
                         let Some(i) = f.remove.take() else {
@@ -1020,7 +1033,11 @@ impl Owl {
                         next.active = None;
                         self.commit_keys(next, None, "已停用 AI，密钥仍保存在本机".into(), w, cx);
                     }
-                    Save if matches!(f.tab, self::Tab::Permissions) => {
+                    Save if matches!(
+                        f.tab,
+                        self::Tab::Permissions | self::Tab::Usage | self::Tab::Retention
+                    ) =>
+                    {
                         f.sync_budget(&next, cx)?;
                         next.access = f.access.clone();
                         self.commit_keys(next, None, "设置已保存".into(), w, cx);
@@ -1182,7 +1199,7 @@ impl Owl {
                             return;
                         }
                         if let Some(Page::Ai(f)) = &mut this.page
-                            && !matches!(f.tab, Tab::Permissions)
+                            && !matches!(f.tab, Tab::Permissions | Tab::Usage | Tab::Retention)
                         {
                             **f = Form::new(&this.ai.settings);
                         }
@@ -1708,5 +1725,22 @@ mod tests {
         assert!(refresh_selection(Some(2), 2, Folder::Inbox, &m, ""));
         assert!(!refresh_selection(Some(0), 2, Folder::Spam, &m, ""));
         assert!(!refresh_selection(None, 2, Folder::Spam, &m, "other"));
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::{Capability, RuleId, rule_permissions};
+    #[test]
+    fn inline_permissions_cover_only_the_rule_and_never_override_fixed_policy() {
+        for id in RuleId::ALL {
+            let caps = rule_permissions(id);
+            assert!(caps.iter().all(|c| c.fixed().is_none()
+                && (id.needs(false).contains(c) || id.needs(true).contains(c))));
+            assert!(!caps.contains(&Capability::Send));
+        }
+        for c in [Capability::Analyze, Capability::Attachments] {
+            assert!(rule_permissions(RuleId::Meeting).contains(&c));
+        }
     }
 }

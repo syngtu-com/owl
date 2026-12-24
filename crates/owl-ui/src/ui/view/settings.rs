@@ -282,14 +282,39 @@ impl Owl {
     pub(super) fn settings(&self, page: &Page, width: f32, cx: &Context<Self>) -> Div {
         let permissions =
             matches!(page,Page::Ai(f) if f.tab==crate::ui::assistant::Tab::Permissions);
-        let assistant = matches!(page, Page::Ai(_)) && !permissions;
+        let retention = matches!(page,Page::Ai(f) if f.tab==crate::ui::assistant::Tab::Retention);
+        let assistant = matches!(page, Page::Ai(_)) && !permissions && !retention;
+        let protection = matches!(page,Page::Automation(f) if f.section==crate::ui::assistant::Section::Protection);
         let automation = matches!(page, Page::Automation(_));
         let about = matches!(page, Page::About);
         let extension = matches!(page, Page::Extension(..));
-        let guard = matches!(page, Page::Guard(_));
+        if let Page::Guard(panel) = page {
+            return v_flex()
+                .size_full()
+                .child(bar().child(self.button(
+                    "back-security",
+                    G::ChevronLeft,
+                    "返回工作区",
+                    A::Close,
+                    cx,
+                )))
+                .child(
+                    div()
+                        .id("security-center")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(
+                            v_flex()
+                                .items_center()
+                                .p(px(if width < 900. { 16. } else { 24. }))
+                                .child(self.security_center(panel, cx).w_full().max_w(px(1040.))),
+                        ),
+                );
+        }
         let logs = matches!(page, Page::Logs(_));
         let credentials = matches!(page, Page::Credentials(_));
-        let storage = matches!(page, Page::Storage(_));
+        let storage = retention || matches!(page, Page::Storage(_));
         let narrow = width < 900.;
         let mut nav = v_flex()
             .id("settings-nav")
@@ -309,7 +334,6 @@ impl Owl {
                 A::Settings,
                 !extension
                     && !about
-                    && !guard
                     && !logs
                     && !storage
                     && !credentials
@@ -318,7 +342,12 @@ impl Owl {
                     && !permissions,
             ),
             ("AI 助手", G::Sparkles, A::Ai(Op::Settings), assistant),
-            ("邮件自动化", G::Workflow, A::Ai(Op::Automation), automation),
+            (
+                "邮件自动化",
+                G::Workflow,
+                A::Ai(Op::Automation),
+                automation && !protection,
+            ),
             (
                 "权限管理",
                 G::ShieldCheck,
@@ -338,12 +367,12 @@ impl Owl {
                 storage,
             ),
             (
-                "安全中心",
+                "安全防护",
                 G::ShieldAlert,
-                A::Guard(GuardAction::Open),
-                guard,
+                A::Ai(Op::Protection),
+                protection,
             ),
-            ("运行日志", G::ScrollText, A::Logs(LogAction::Open), logs),
+            ("活动记录", G::ScrollText, A::Logs(LogAction::Open), logs),
             (
                 &format!("关于 {}", self.product.name) as &str,
                 G::Info,
@@ -409,6 +438,64 @@ impl Owl {
             Page::Ai(form) if permissions => {
                 ("permission-settings", self.permission_page(form, cx))
             }
+            Page::Ai(f) if retention => {
+                let changed = f.edited(&self.ai.settings, cx);
+                let body = v_flex()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                self.tool(
+                                    "back-storage",
+                                    G::ChevronLeft,
+                                    "本地存储",
+                                    A::Storage(StorageAction::Show),
+                                    cx,
+                                )
+                                .disabled(changed || self.busy),
+                            )
+                            .child(heading("日志保留")),
+                    )
+                    .child(
+                        surface()
+                            .p_4()
+                            .gap_3()
+                            .child(self.retention(f, changed, cx)),
+                    )
+                    .when(changed, |e| {
+                        e.child(
+                            h_flex()
+                                .gap_2()
+                                .justify_end()
+                                .child(
+                                    self.button(
+                                        "discard-days",
+                                        G::RotateCcw,
+                                        "撤销更改",
+                                        A::Ai(Op::ResetAccess),
+                                        cx,
+                                    )
+                                    .disabled(self.busy),
+                                )
+                                .child(
+                                    self.button(
+                                        "save-days",
+                                        G::Save,
+                                        "保存设置",
+                                        A::Ai(Op::Save),
+                                        cx,
+                                    )
+                                    .primary()
+                                    .disabled(self.busy),
+                                ),
+                        )
+                    })
+                    .when(!f.message.is_empty(), |e| {
+                        e.child(hint_box(f.message.clone()))
+                    });
+                ("log-retention", body)
+            }
             Page::Ai(form) => ("ai-settings", self.ai_settings(form, cx)),
             Page::Accounts => ("accounts", self.accounts_list(cx)),
             Page::Link(i, s) => ("account-link", self.link_settings(*i, *s, cx)),
@@ -423,7 +510,7 @@ impl Owl {
                 },
                 self.storage_page(pending.as_ref(), cx),
             ),
-            Page::Guard(panel) => ("security-center", self.security_center(panel, cx)),
+            Page::Guard(_) => unreachable!(),
             Page::Logs(panel) => ("runtime-logs", self.runtime_log_view(panel, cx)),
             Page::Extension(index, view) => (self.extensions[*index].id, div().child(view.clone())),
             Page::About => ("about", self.about()),
@@ -442,13 +529,13 @@ impl Owl {
         };
         v_flex()
             .size_full()
-            .child(
-                bar()
-                    .child(self.tool("back-mail", G::ChevronLeft, "返回邮件", A::Close, cx))
-                    .child(heading("设置"))
-                    .child(spacer())
-                    .child(self.tool("close-settings", G::X, "关闭设置", A::Close, cx)),
-            )
+            .child(bar().child(heading("设置")).child(spacer()).child(
+                if matches!(page,Page::Automation(f) if f.origin.is_some()) {
+                    self.button("to-center", G::ChevronLeft, "返回安全中心", A::Close, cx)
+                } else {
+                    self.tool("close-settings", G::X, "关闭设置", A::Close, cx)
+                },
+            ))
             .child(h_flex().flex_1().min_h_0().child(nav).child(main))
     }
 
@@ -471,30 +558,46 @@ impl Owl {
             } else {
                 "启用邮箱"
             });
-        let link = self
-            .button(
-                ("account-link", i),
-                G::RefreshCw,
-                if linked {
-                    "联动开启"
-                } else {
-                    "操作联动"
-                },
-                A::Link(crate::ui::link::LinkAction::Show(i)),
-                cx,
-            )
-            .tooltip(if protocol::simulated(&self.profiles.accounts[i]) {
-                "可查看联动设置，离线模拟邮箱不会写回服务商"
-            } else {
-                "选择哪些本地操作同步到邮箱服务商"
-            })
-            .when(linked, |b| b.bg(rgb(HOVER)));
+        let handle = cx.weak_entity();
+        let account = self.profiles.accounts[i].key();
+        let more = Button::new(("account-options", i))
+            .small()
+            .ghost()
+            .h(px(ACTION_HEIGHT))
+            .accessibility_label("更多邮箱操作")
+            .tooltip("操作联动、移除邮箱")
+            .child(icon(G::Ellipsis, 16.))
+            .dropdown_menu(move |mut menu, _, _| {
+                for (title, remove) in [("操作联动", false), ("移除邮箱…", true)] {
+                    let view = handle.clone();
+                    let owner = account.clone();
+                    menu = menu.item(PopupMenuItem::new(title).on_click(move |_, w, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if let Some(index) =
+                                this.profiles.accounts.iter().position(|a| a.key() == owner)
+                            {
+                                this.act(
+                                    if remove {
+                                        A::ConfirmRemoval(index)
+                                    } else {
+                                        A::Link(crate::ui::link::LinkAction::Show(index))
+                                    },
+                                    w,
+                                    cx,
+                                );
+                            }
+                        });
+                    }));
+                }
+                menu
+            });
         h_flex()
-            .items_center()
             .flex_shrink_0()
-            .gap(px(6.))
+            .gap_1()
+            .when(linked, |e| {
+                e.child(icon(G::RefreshCw, 13.).text_color(rgb(ACCENT)))
+            })
             .child(action_cell(toggle, 74.))
-            .child(action_cell(link, 88.))
             .child(action_cell(
                 self.button(
                     ("edit-account", i),
@@ -505,13 +608,7 @@ impl Owl {
                 ),
                 58.,
             ))
-            .child(self.tool(
-                ("forget-account", i),
-                G::Trash,
-                "移除邮箱",
-                A::ConfirmRemoval(i),
-                cx,
-            ))
+            .child(more)
     }
 
     fn accounts_list(&self, cx: &Context<Self>) -> Div {
@@ -567,6 +664,11 @@ impl Owl {
                 }
             } else {
                 "尚未登录 · 仅离线浏览".into()
+            };
+            let hint = if self.profiles.links.get(&a.key()).is_some_and(|s| s.enabled) {
+                format!("联动开启 · {hint}")
+            } else {
+                hint
             };
             let row = h_flex()
                 .w_full()

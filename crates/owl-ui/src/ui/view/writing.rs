@@ -306,7 +306,7 @@ impl Owl {
         )
     }
 
-    fn rich_tools(&self, r: &Rich, frozen: bool, cx: &Context<Self>) -> Div {
+    fn rich_tools(&self, r: &Rich, expanded: bool, frozen: bool, cx: &Context<Self>) -> Div {
         let range = r.doc.selection();
         let f = if range.is_empty() {
             r.doc.typing
@@ -448,6 +448,19 @@ impl Owl {
                     menu
                 }),
         );
+        tools = tools.child(
+            self.button(
+                "more-format",
+                G::ChevronDown,
+                if expanded { "收起" } else { "更多格式" },
+                A::MoreFormat,
+                cx,
+            )
+            .disabled(frozen),
+        );
+        if !expanded {
+            return tools;
+        }
         let para = r.doc.para(r.doc.row(range.start));
         tools = tools.child(separator());
         for (name, g, align, list) in [
@@ -495,7 +508,7 @@ impl Owl {
         let mut tools = if r.doc.markdown {
             self.markdown_tools(r, frozen, cx)
         } else {
-            self.rich_tools(r, frozen, cx)
+            self.rich_tools(r, e.more_format, frozen, cx)
         };
         tools = tools
             .child(

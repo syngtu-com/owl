@@ -78,43 +78,49 @@ impl Owl {
         self.generate_reports(windows, accounts, self.ai.settings.clone(), false, cx);
     }
 
-    pub(super) fn report_accounts(&self, ty: ReportType) -> Vec<Account> {
-        self.profiles
-            .accounts
-            .iter()
-            .filter(|a| {
-                self.profiles.includes(a)
-                    && self.profiles.can_process(&a.key())
-                    && self.ai.settings.automation.includes(ty.rule(), &a.key())
-                    && self.ai.settings.current().is_some_and(|key| {
-                        self.ai
-                            .settings
-                            .access
-                            .scoped([a.key().as_str()], crate::ai::Source::ManualReport)
-                            .controls
-                            .privacy
-                            .permits(key)
-                    })
-                    && ty
-                        .rule()
-                        .missing(
-                            &self
-                                .ai
-                                .settings
-                                .access
-                                .scoped([a.key().as_str()], crate::ai::Source::ManualReport),
-                        )
-                        .is_empty()
-            })
-            .cloned()
-            .collect()
+    pub(super) fn report_exclusion(&self, a: &Account, ty: ReportType) -> Option<&'static str> {
+        if !self.profiles.includes(a) {
+            return Some("不在当前视图");
+        }
+        if !self.profiles.can_process(&a.key()) {
+            return Some("邮箱未就绪");
+        }
+        if !self.ai.settings.automation.includes(ty.rule(), &a.key()) {
+            return Some("不在报告规则范围");
+        }
+        let Some(model) = self.ai.settings.current() else {
+            return Some("未启用模型");
+        };
+        let access = self
+            .ai
+            .settings
+            .access
+            .scoped([a.key().as_str()], crate::ai::Source::ManualReport);
+        if !access.controls.privacy.permits(model) {
+            return Some("数据保护限制");
+        }
+        if !ty.rule().missing(&access).is_empty() {
+            return Some("缺少权限");
+        }
+        None
     }
-
     pub(super) fn manual_report(&mut self, ty: ReportType, cx: &mut Context<Self>) -> Result<()> {
         anyhow::ensure!(!self.ai.reports_running, "已有报告正在生成");
         let missing = ty.rule().missing(&self.ai.settings.access);
         anyhow::ensure!(missing.is_empty(), "需要权限 · {}", missing.join("、"));
-        let accounts = self.report_accounts(ty);
+        let accounts: Vec<_> = self
+            .profiles
+            .accounts
+            .iter()
+            .filter(|a| {
+                self.outputs.chosen.contains(&a.key()) && self.report_exclusion(a, ty).is_none()
+            })
+            .cloned()
+            .collect();
+        anyhow::ensure!(
+            accounts.len() == self.outputs.chosen.len(),
+            "邮箱或权限已变更，请重新选择"
+        );
         anyhow::ensure!(!accounts.is_empty(), "当前视图没有符合报告范围的邮箱");
         anyhow::ensure!(self.assistant.allows(ty.kind()), "当前服务未开放此报告");
         let (window, settings) = ty
@@ -141,6 +147,7 @@ impl Owl {
         let db = self.db.clone();
         let rt = self.runtime.clone();
         let service = self.assistant.clone();
+        let request = self.outputs.plan_id;
         self.ai.reports_running = true;
         cx.spawn(async move |this, cx| {
             let mut generated = 0;
@@ -171,6 +178,14 @@ impl Owl {
                                     }
                                     Event::Produced(m, action, product) if valid => {
                                         generated += 1;
+                                        if manual
+                                            && let Product::Result(r) = &product
+                                            && this.outputs.plan_id == request
+                                            && this.outputs.library
+                                            && this.outputs.plan.is_some()
+                                        {
+                                            this.outputs.generated.push(r.id);
+                                        }
                                         this.workflow_product(m, action, product);
                                         this.status = "已保存到智能报告".into();
                                     }
@@ -208,6 +223,12 @@ impl Owl {
                     } else {
                         format!("已保存 {generated} 份报告，跳过 {skipped} 个邮箱。")
                     };
+                    if this.outputs.plan_id == request
+                        && this.outputs.library
+                        && !this.outputs.generated.is_empty()
+                    {
+                        this.outputs.show_generated();
+                    }
                     this.status = this.ai.report_message.clone();
                 }
                 cx.notify();

@@ -34,7 +34,9 @@ impl Owl {
     fn rule(&self, f: &AutomationForm, r: Rule, cx: &Context<Self>) -> Div {
         let id = r.id;
         let on = f.rules.enabled.contains(&id);
-        let settings = &self.ai.settings;
+        let mut draft = self.ai.settings.clone();
+        draft.access = f.access.clone();
+        let settings = &draft;
         let missing = id.missing(&settings.access);
         let warning = if id == RuleId::ImageSafety && !owl_app::skills::vision::AVAILABLE {
             Some("此系统暂不支持本机图片检测".into())
@@ -63,7 +65,7 @@ impl Owl {
                     && [Capability::Attachments, Capability::Analyze]
                         .iter()
                         .any(|&c| settings.access.decision(c) == crate::ai::Decision::Ask))))
-            .then(|| "执行前需确认 · 在「待确认」中审批".into())
+            .then(|| "执行前需确认 · 在「权限管理」中审批".into())
         });
         let warning = if on && !matches!(id, RuleId::Retry | RuleId::Confirm) {
             use crate::ai::{Decision, Source};
@@ -174,13 +176,8 @@ impl Owl {
                                             .small()
                                             .ghost()
                                             .h(px(24.))
-                                            .label("去授权")
-                                            .disabled(self.busy || f.changed(settings, cx))
-                                            .tooltip(if f.changed(settings, cx) {
-                                                "请先保存或撤销规则更改"
-                                            } else {
-                                                "查看缺少的权限"
-                                            })
+                                            .label("调整权限")
+                                            .disabled(self.busy)
                                             .on_click(cx.listener(move |this, _, w, cx| {
                                                 this.act(A::Ai(Op::RuleAccess(id)), w, cx)
                                             })),
@@ -282,6 +279,51 @@ impl Owl {
                     )),
             );
         }
+        if f.grant == Some(id) {
+            use crate::ai::Decision;
+            let mut box_ = v_flex()
+                .gap_2()
+                .py_3()
+                .child(
+                    h_flex()
+                        .child(text("全局权限", 13., TEXT))
+                        .child(spacer())
+                        .child(self.button(
+                            "close-grant",
+                            G::ChevronUp,
+                            "收起",
+                            A::Ai(Op::RuleAccess(id)),
+                            cx,
+                        )),
+                )
+                .child(hint_box(
+                    "与其他规则和助手共用，保存后一起生效。邮箱和来源的限制仍然有效。",
+                ));
+            for c in crate::ui::assistant::rule_permissions(id) {
+                let mut line = h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(text(c.label(), 12., TEXT))
+                    .child(spacer());
+                for d in [Decision::Deny, Decision::Ask, Decision::Allow] {
+                    line = line.child(
+                        Button::new(("rule-decision", c as usize * 3 + d as usize))
+                            .small()
+                            .ghost()
+                            .label(d.label())
+                            .when(f.access.decision(c) == d, |b| {
+                                b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                            })
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.act(A::Ai(Op::RuleDecision(id, c, d)), w, cx)
+                            })),
+                    );
+                }
+                box_ = box_.child(line);
+            }
+            group = group.child(box_);
+        }
         group
     }
 
@@ -367,6 +409,15 @@ impl Owl {
                 mode: "AI",
             },
         ];
+        let rules: Vec<_> = rules
+            .into_iter()
+            .filter(|r| {
+                matches!(
+                    r.id,
+                    RuleId::Security | RuleId::ImageSafety | RuleId::Threat
+                ) == (f.section == Section::Protection)
+            })
+            .collect();
         let total = rules.len();
         let count = rules
             .iter()
@@ -385,7 +436,25 @@ impl Owl {
         let mut page=v_flex().gap_3()
             .child(group_title("按以下顺序处理新收件 · 可逐条选择邮箱",format!("已选择 {count} / {total}")))
             .child(card)
-            .child(hint_box("「邮件安全检测」只需读取邮件，无需 API Key。单独出现远程图片只提示未加载。AI 处理会向当前模型发送发件地址、主题和前 3,000 字正文，部分规则附带时间，可能产生费用。附件仅在本机处理。"));
+            .child(hint_box("安全防护规则优先执行。AI 处理会向当前模型发送发件地址、主题和前 3,000 字正文，部分规则附带时间，可能产生费用。附件仅在本机处理。"));
+        if f.section == Section::Protection {
+            return page
+                .child(
+                    self.button(
+                        "see-guard",
+                        G::ShieldCheck,
+                        "查看风险与受限内容",
+                        A::Guard(GuardAction::Open),
+                        cx,
+                    )
+                    .disabled(self.busy || f.changed(&self.ai.settings, cx)),
+                )
+                .child(text(
+                    "处理已有收件可在邮件自动化中执行，会同时应用已启用的防护规则。",
+                    12.,
+                    DIM,
+                ));
+        }
         let run = if self.ai.schedule.running() {
             self.button("cancel-incoming", G::X, "停止处理", A::Ai(Op::Stop), cx)
                 .outline()
@@ -456,97 +525,23 @@ impl Owl {
             .child(list()
                 .child(self.rule(f,Rule{id: RuleId::Retry,glyph:G::TimerReset,title:"临时失败自动重试",detail:"连接失败或遇到可重试的限流、服务不可用时，等待 2 秒和 4 秒，最多重试两次。",mode:"",},cx))
                 .child(line())
-                .child(self.rule(f,Rule{id: RuleId::Confirm,glyph:G::FilePenLine,title:"集中核对待发送草稿",detail:"将重要客户的新回复列在「待确认」中。关闭后仍可在草稿箱核对和发送。",mode:"",},cx)))
+                .child(self.rule(f,Rule{id: RuleId::Confirm,glyph:G::FilePenLine,title:"集中核对待发送草稿",detail:"在草稿箱标记重要客户的新回复，方便集中核对。关闭后仍会生成草稿。",mode:"",},cx)))
             .child(hint_box("模型请求的每次尝试都单独记账。超时和认证失败不会自动重试。邮件始终需要你点击发送，自动化不会直接投递或重发。"))
-    }
-
-    fn review_panel(&self, changed: bool, cx: &Context<Self>) -> Div {
-        let mut card = list();
-        let mut count = 0;
-        for (i, m) in self
-            .mails
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.awaiting_confirmation && m.folder == Folder::Drafts)
-        {
-            card = card.when(count > 0, |e| e.child(line())).child(
-                h_flex()
-                    .py_3()
-                    .gap_3()
-                    .child(icon(G::FilePenLine, 17.).text_color(rgb(SUB)))
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .flex_1()
-                            .min_w_0()
-                            .child(text(m.title().to_owned(), 14., TEXT).truncate())
-                            .child(text(format!("{} → {}", m.from, m.to), 12., DIM).truncate()),
-                    )
-                    .child(
-                        self.button(
-                            ("review", i),
-                            G::ChevronRight,
-                            "核对草稿",
-                            A::Ai(Op::Review(i)),
-                            cx,
-                        )
-                        .outline()
-                        .disabled(changed || self.busy),
-                    ),
-            );
-            count += 1;
-        }
-        if count == 0 {
-            card = card.child(
-                v_flex()
-                    .items_center()
-                    .py_6()
-                    .gap_2()
-                    .child(icon(G::FilePenLine, 22.).text_color(rgb(SUB)))
-                    .child(text("当前邮箱视图没有待确认的草稿", 14., SUB))
-                    .child(text(
-                        "在「执行策略」中开启集中核对后，新生成的客户回复会显示在这里。",
-                        12.,
-                        DIM,
-                    )),
-            );
-        }
-        v_flex()
-            .gap_3()
-            .when(!self.ai.pending.is_empty(), |e| {
-                e.child(self.approvals(changed, cx))
-            })
-            .child(group_title(
-                "核对发件邮箱、收件人和正文后手动发送",
-                format!("{count} 封草稿"),
-            ))
-            .child(card)
     }
 
     pub(super) fn automation_page(&self, f: &AutomationForm, cx: &Context<Self>) -> Div {
         let saved = &self.ai.settings;
         let changed = f.changed(saved, cx);
-        let pending = self.ai.pending.len()
-            + self
-                .mails
-                .iter()
-                .filter(|m| m.awaiting_confirmation && m.folder == Folder::Drafts)
-                .count();
         let mut tabs = section_tabs();
         for (i, (section, label)) in [
             (Section::Incoming, "新邮件处理"),
             (Section::Reports, "定时报告"),
             (Section::Policy, "执行策略"),
-            (Section::Review, "待确认"),
         ]
         .into_iter()
         .enumerate()
         {
-            let name = if section == Section::Review && pending > 0 {
-                format!("待确认 · {pending}")
-            } else {
-                label.to_owned()
-            };
+            let name = label;
             tabs = tabs.child(
                 Button::new(("automation-tab", i))
                     .small()
@@ -562,6 +557,25 @@ impl Owl {
                     })),
             );
         }
+        if !self.ai.pending.is_empty() {
+            tabs = tabs.child(self.approval_link(changed, cx));
+        }
+        if self
+            .mails
+            .iter()
+            .any(|m| m.folder == Folder::Drafts && m.awaiting_confirmation)
+        {
+            tabs = tabs.child(
+                self.button(
+                    "draft-review",
+                    G::FilePenLine,
+                    "待核对草稿",
+                    A::Ai(Op::ReviewDrafts),
+                    cx,
+                )
+                .disabled(changed || self.busy),
+            );
+        }
         let status = saved
             .current()
             .map(|c| format!("{} · {}", c.name, c.model))
@@ -575,7 +589,15 @@ impl Owl {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(heading("邮件自动化").flex_shrink_0())
+                    .flex_wrap()
+                    .child(
+                        heading(if f.section == Section::Protection {
+                            "安全防护"
+                        } else {
+                            "邮件自动化"
+                        })
+                        .flex_shrink_0(),
+                    )
                     .child(spacer())
                     .child(text(status, 12., SUB).truncate().min_w_0())
                     .child(
@@ -604,12 +626,28 @@ impl Owl {
                         .outline(),
                     ),
             )
-            .child(tabs);
+            .when(f.section != Section::Protection, |e| e.child(tabs));
         let (id, body) = match f.section {
-            Section::Incoming => ("auto-incoming", self.incoming_panel(f, cx)),
+            Section::Protection | Section::Incoming => {
+                ("auto-incoming", self.incoming_panel(f, cx))
+            }
             Section::Reports => ("auto-reports", self.report_panel(f, cx)),
             Section::Policy => ("auto-policy", self.policy_panel(f, cx)),
-            Section::Review => ("auto-review", self.review_panel(changed, cx)),
+        };
+        let body = if f.access != saved.access {
+            let mut preview = crate::ui::assistant::Form::new(saved);
+            preview.access = f.access.clone();
+            v_flex()
+                .gap_3()
+                .child(hint_box(preview.impact(
+                    saved,
+                    cx,
+                    &self.profiles,
+                    &self.ai.pending,
+                )))
+                .child(body)
+        } else {
+            body
         };
         let footer = h_flex()
             .gap_3()
@@ -640,11 +678,21 @@ impl Owl {
                 ))
             })
             .child(
-                self.button("save-automation", G::Save, "保存设置", A::Ai(Op::Save), cx)
-                    .primary()
-                    .h(px(ACTION_HEIGHT))
-                    .px_3()
-                    .disabled(self.busy || !changed),
+                self.button(
+                    "save-automation",
+                    G::Save,
+                    if f.access != saved.access {
+                        "保存规则与全局权限"
+                    } else {
+                        "保存设置"
+                    },
+                    A::Ai(Op::Save),
+                    cx,
+                )
+                .primary()
+                .h(px(ACTION_HEIGHT))
+                .px_3()
+                .disabled(self.busy || !changed),
             );
         v_flex()
             .child(v_flex().items_center().px_6().flex_shrink_0().child(head))
@@ -657,6 +705,8 @@ impl Owl {
                         .child(body.w_full().max_w(px(820.))),
                 ),
             )
-            .child(v_flex().items_center().px_6().flex_shrink_0().child(footer))
+            .when(changed, |e| {
+                e.child(v_flex().items_center().px_6().flex_shrink_0().child(footer))
+            })
     }
 }

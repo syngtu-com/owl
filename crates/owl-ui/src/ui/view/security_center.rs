@@ -224,7 +224,7 @@ impl Owl {
                             "guard-auto",
                             G::Settings,
                             "防护设置",
-                            A::Ai(Op::Automation),
+                            A::Ai(Op::Protection),
                             cx,
                         )
                         .outline(),
@@ -684,7 +684,7 @@ impl Owl {
             status = status.child(text(format!("{name} · {state}"), 12., DIM));
         }
         page.child(status).child(text(
-            "本机缓存范围 · 实际执行取决于每条规则的邮箱范围与权限。可在防护设置中处理已有收件。",
+            "本机缓存范围 · 实际执行取决于每条规则的邮箱范围与权限。可在邮件自动化中处理已有收件。",
             12.,
             DIM,
         ))
