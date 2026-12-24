@@ -9,10 +9,12 @@ fn normalized(s: &str) -> String {
 }
 
 fn label(s: &str) -> bool {
+    let s = s.trim();
+    let core = s.strip_suffix(['。', '.']).unwrap_or(s);
     safe(s)
         && s.chars().any(char::is_alphabetic)
         && s.chars().count() <= 96
-        && !s.contains([
+        && !core.contains([
             '.', '/', ':', '=', '#', '。', '／', '\u{ff0e}', '\\', '?', '%',
         ])
         && !s.split(|c: char| !c.is_numeric()).any(|n| n.len() >= 7)
@@ -225,7 +227,7 @@ impl TranslatedLayout {
     }
     pub fn apply(&self, runs: &mut [Run]) -> bool {
         let mut changed = false;
-        for run in runs {
+        for run in runs.iter_mut() {
             if run.anchor.is_some() && run.href.is_none() && label(&run.text) {
                 if let Some(value) = self.0.get(&block_key(&normalized(&run.text), true))
                     && label(value)
@@ -256,6 +258,25 @@ impl TranslatedLayout {
             {
                 run.text = result;
                 changed = true;
+            }
+        }
+        // Chinese source runs often sit flush against an inline link. Insert
+        // English word spacing on the plain side, never inside a verified label.
+        if changed {
+            for i in 1..runs.len() {
+                let (left, right) = runs.split_at_mut(i);
+                let a = &mut left[i - 1];
+                let b = &mut right[0];
+                let latin = |c: char| c.is_ascii_alphanumeric();
+                if a.text.ends_with(latin) && b.text.starts_with(latin) {
+                    let linked =
+                        |r: &Run| r.anchor.is_some() || visible_urls(&r.text).next().is_some();
+                    match (linked(a), linked(b)) {
+                        (true, false) if b.href.is_none() => b.text.insert(0, ' '),
+                        (false, true) if a.href.is_none() => a.text.push(' '),
+                        _ => (),
+                    }
+                }
             }
         }
         changed
@@ -393,5 +414,35 @@ impl Translation {
             lines[index] = value;
         }
         Ok(lines.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn link_punctuation_and_word_spacing_keep_source_identity() {
+        assert!(label("管理订阅。") && label("Subscription settings."));
+        assert!(!label("a。test。") && !label("a.test."));
+        let run = |s: &str, anchor| Run {
+            text: s.into(),
+            anchor,
+            font: Default::default(),
+            href: None,
+        };
+        let mut line = [
+            run("访问", None),
+            run("文档", Some(2)),
+            run("了解更多", None),
+        ];
+        let map = TranslatedLayout::new([("访问", "Visit"), ("了解更多", "for details")]);
+        let mut items = (*map.0).clone();
+        items.insert(block_key("文档", true), "Docs".into());
+        assert!(TranslatedLayout(items.into()).apply(&mut line));
+        assert_eq!(
+            line.iter().map(|r| r.text.as_str()).collect::<String>(),
+            "Visit Docs for details"
+        );
+        assert_eq!(line[1].text, "Docs");
     }
 }
