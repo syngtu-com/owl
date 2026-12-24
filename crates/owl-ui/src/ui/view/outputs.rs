@@ -41,6 +41,10 @@ pub(in crate::ui) enum OutputOp {
     Legacy(Uuid),
     Detail,
     TranslationInfo,
+    Resume(Uuid),
+    DiscardProgress(Uuid),
+    ZoomTranslation(i8),
+    ToggleFold,
     TranslationText,
     CloseTranslation,
     Run(crate::ai::Kind, bool),
@@ -73,6 +77,11 @@ pub(in crate::ui) struct Outputs {
     preview: Option<crate::ai::TranslatedLayout>,
     layout_cache:
         std::cell::RefCell<std::collections::HashMap<Uuid, Option<crate::ai::TranslatedLayout>>>,
+    paused: Vec<Artifact>,
+    resume: Option<Uuid>,
+    paragraph: Option<(Uuid, Vec<[u8; 32]>)>,
+    pub(super) translation_zoom: i8,
+    pub(super) expanded_tail: bool,
     progress: Option<(u64, crate::ai::TranslationProgress)>,
     cancels: std::collections::HashMap<Uuid, tokio::sync::watch::Sender<bool>>,
     collapsed: bool,
@@ -143,6 +152,10 @@ impl Outputs {
         self.translation_info = false;
         self.translation_text = false;
         self.progress = None;
+        self.paused.clear();
+        self.paragraph = None;
+        self.resume = None;
+        self.expanded_tail = false;
         self.preview = None;
         self.reader_scroll = ScrollHandle::new();
         self.source = None;
@@ -231,7 +244,7 @@ impl Owl {
             self.outputs.loading = true;
         }
         let version = self.outputs.revision;
-        let task = self.db.results(key.clone());
+        let task = self.db.reader_results(key.clone());
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -267,7 +280,8 @@ impl Owl {
                             .collect();
                     }
                     this.outputs.layout_cache.get_mut().clear();
-                    this.outputs.rows = rows;
+                    (this.outputs.paused, this.outputs.rows) =
+                        rows.into_iter().partition(|r| r.progress.is_some());
                 } else {
                     this.outputs.error = true
                 }
@@ -377,6 +391,54 @@ impl Owl {
                 self.outputs.mode = mode;
                 self.outputs.collapsed = true;
             }
+            ToggleFold => self.outputs.expanded_tail ^= true,
+            ZoomTranslation(step) => {
+                self.outputs.translation_zoom = if step == 0 {
+                    0
+                } else {
+                    (self.outputs.translation_zoom + step).clamp(-2, 4)
+                }
+            }
+            Resume(id) => {
+                if !matches!(self.outputs.quick, Quick::Idle) || self.outputs.loading {
+                    return;
+                }
+                let Some(lang) = self
+                    .outputs
+                    .paused
+                    .iter()
+                    .find(|a| a.id == id)
+                    .and_then(|a| a.progress.as_ref())
+                    .and_then(|p| Language::parse(&p.target))
+                else {
+                    return;
+                };
+                self.outputs.resume = Some(id);
+                self.outputs.target = Some(lang);
+                self.outputs.paragraph = None;
+                self.outputs.mode = self::Mode::Original;
+                self.outputs.show_original = false;
+                self.output_action(Run(crate::ai::Kind::TranslateMail, false), w, cx);
+            }
+            DiscardProgress(id) => {
+                if matches!(self.outputs.quick, Quick::Idle)
+                    && let Some(p) = self.outputs.paused.iter().find(|a| a.id == id)
+                {
+                    let task = self.db.delete_result(p.owner.clone(), id);
+                    cx.spawn(async move |this, cx| {
+                        let ok = matches!(task.await, Ok(Ok(())));
+                        let _ = this.update(cx, |this, cx| {
+                            if ok {
+                                this.outputs.paused.retain(|r| r.id != id);
+                            } else {
+                                this.status = "清除进度失败".into();
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+            }
             TranslationText => {
                 self.outputs.translation_text ^= true;
                 self.outputs.translation_info = false;
@@ -404,6 +466,8 @@ impl Owl {
                     return;
                 }
                 self.outputs.quick = Quick::Idle;
+                self.outputs.resume = None;
+                self.outputs.paragraph = None;
                 self.outputs.legacy = false;
                 self.outputs.show_original = false;
                 self.outputs.translation_info = false;
@@ -448,9 +512,21 @@ impl Owl {
                     if let Some(stop) = self.outputs.cancels.remove(&token) {
                         let _ = stop.send(true);
                     }
+                    self.outputs.dirty = true;
                     self.outputs.pending_results.retain(|_, (_, v)| *v != token);
+                    if let Some(Some((owner, _))) = &self.outputs.query
+                        && matches!(
+                            self.outputs.quick,
+                            Quick::Running(crate::ai::Kind::TranslateMail, _)
+                        )
+                    {
+                        drop(self.db.delete_result(owner.clone(), token));
+                        self.outputs.paused.retain(|r| r.id != token);
+                    }
                 }
                 self.outputs.progress = None;
+                self.outputs.paragraph = None;
+                self.outputs.resume = None;
                 self.outputs.preview = None;
                 self.outputs.quick = Quick::Idle;
             }
@@ -630,6 +706,36 @@ impl Owl {
             answer::prepare(&item.body).as_ref(),
         ))
     }
+    pub(super) fn paragraph_version(&self) -> Option<Uuid> {
+        let item = self.outputs.current(Kind::Translation)?;
+        (self.outputs.mode == Mode::Both
+            && matches!(self.outputs.quick, Quick::Idle)
+            && item
+                .translation
+                .as_ref()
+                .is_some_and(|t| !t.automatic && !t.blocks.is_empty())
+            && self.ai.settings.available(crate::ai::Kind::TranslateMail))
+        .then_some(item.id)
+    }
+    pub(super) fn retranslate(
+        &mut self,
+        id: Uuid,
+        keys: Vec<[u8; 32]>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.paragraph_version() != Some(id) || keys.is_empty() {
+            return;
+        }
+        self.outputs.paragraph = Some((id, keys));
+        self.outputs.resume = None;
+        self.outputs.progress = None;
+        self.act(
+            act(OutputOp::Run(crate::ai::Kind::TranslateMail, false)),
+            w,
+            cx,
+        )
+    }
     pub(super) fn translation_bar(&self, width: f32, cx: &Context<Self>) -> Option<Div> {
         let state = &self.outputs;
         if state.mode == Mode::Original && !state.show_original {
@@ -698,6 +804,48 @@ impl Owl {
             .border_color(rgb(EDGE))
             .child(row);
         if state.translation_info {
+            let zoom = state.translation_zoom;
+            bar = bar.child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(text("译文字号", 12., SUB))
+                    .child(
+                        self.output_chip(
+                            "smaller-translation",
+                            "−",
+                            OutputOp::ZoomTranslation(-1),
+                            false,
+                            cx,
+                        )
+                        .disabled(zoom <= -2),
+                    )
+                    .child(self.output_chip(
+                        "reset-translation",
+                        ["80%", "90%", "100%", "110%", "120%", "130%", "140%"][(zoom + 2) as usize],
+                        OutputOp::ZoomTranslation(0),
+                        false,
+                        cx,
+                    ))
+                    .child(
+                        self.tool(
+                            "larger-translation",
+                            G::Plus,
+                            "放大译文",
+                            act(OutputOp::ZoomTranslation(1)),
+                            cx,
+                        )
+                        .disabled(zoom >= 4),
+                    )
+                    .when(
+                        item.translation
+                            .as_ref()
+                            .is_some_and(|t| !t.automatic && !t.blocks.is_empty())
+                            && !state.translation_text
+                            && !self.prefer_plain,
+                        |e| e.child(text("双语排版中右键段落可复制或重译", 12., SUB)),
+                    ),
+            );
             bar = bar
                 .child(self.result_body(item, width, cx))
                 .child(

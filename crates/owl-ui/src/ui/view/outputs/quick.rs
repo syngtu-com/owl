@@ -74,15 +74,51 @@ impl Owl {
                     .unwrap_or_else(|| Language::suggest(&m.body)),
             )?;
         }
+        let persist = needs.contains(&Capability::Archive);
+        let mut revision = None;
+        let mut saved = None;
+        if k == K::TranslateMail {
+            if let Some((id, keys)) = &self.outputs.paragraph {
+                let base = self
+                    .outputs
+                    .current(Kind::Translation)
+                    .filter(|r| r.id == *id && r.matches(m))
+                    .ok_or_else(|| anyhow!("译文版本已变化"))?;
+                let info = base
+                    .translation
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("无法重译当前段落"))?;
+                request.focus_paragraph(keys, info)?;
+                revision = Some((base.id, info.clone(), base.body.clone()));
+            } else if let Some(id) = self.outputs.resume {
+                ensure!(persist, "继续翻译需要保存 AI 结果权限");
+                saved = Some(
+                    self.outputs
+                        .paused
+                        .iter()
+                        .find(|a| a.id == id && a.matches(m))
+                        .and_then(|a| a.progress.clone())
+                        .ok_or_else(|| anyhow!("进度已失效"))?,
+                );
+            }
+        }
         let stop = (k == K::TranslateMail).then(|| request.cancellation());
         let mut job = crate::ai::TranslationJob::begin(
             &request,
-            self.outputs
-                .progress
-                .as_ref()
-                .filter(|(stamp, _)| *stamp == epoch)
-                .map(|(_, p)| p.clone()),
+            saved.or_else(|| {
+                self.outputs
+                    .progress
+                    .as_ref()
+                    .filter(|(stamp, _)| *stamp == epoch)
+                    .map(|(_, p)| p.clone())
+            }),
         );
+        if k == K::TranslateMail && self.outputs.resume.is_some() {
+            ensure!(
+                job.as_ref().is_some_and(|j| j.progress().counts().0 > 0),
+                "原信、权限范围或模型已变化，请关闭提示后重新翻译"
+            );
+        }
         let translation = request.translation_plan();
         let config = scope.current().ok_or_else(|| anyhow!("请先启用模型"))?;
         let mut item = Artifact::new(
@@ -96,8 +132,12 @@ impl Owl {
             Source::Assistant,
             config,
         );
+        if let Some(resume) = self.outputs.resume
+            && k == K::TranslateMail
+        {
+            item.id = resume;
+        }
         let id = item.id;
-        let persist = needs.contains(&Capability::Archive);
         self.audit(
             k.label(),
             if approved {
@@ -114,6 +154,7 @@ impl Owl {
         owl_app::retry_ai();
         if let Some(stop) = stop {
             self.outputs.cancels.insert(id, stop);
+            self.outputs.resume = None;
             self.outputs.translation_info = false;
             self.outputs.progress = job.as_ref().map(|j| (epoch, j.progress()));
         }
@@ -151,6 +192,7 @@ impl Owl {
                         .is_some_and(|(_, token)| *token == id);
                     if !(active || tracked)
                         || this.ai.epoch != epoch
+                        || !this.assistant.allows(k)
                         || !this.profiles.can_process(&key.0)
                         || !this.resolve_mail(&key).is_some_and(|m| {
                             item.matches(m)
@@ -163,9 +205,27 @@ impl Owl {
                     {
                         return None;
                     }
+                    let progress = batch.progress();
+                    if persist && revision.is_none() {
+                        let mut checkpoint = item.clone();
+                        checkpoint.title.clear();
+                        checkpoint.progress = Some(progress.clone());
+                        let write = scope
+                            .execute(Capability::Archive, || this.db.save_mail_result(checkpoint))
+                            .ok()?;
+                        cx.spawn(async move |this, cx| {
+                            if !matches!(write.await, Ok(Ok(()))) {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.status = "进度写入失败，本次翻译仍在继续".into();
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .detach();
+                    }
                     if active {
-                        let progress = batch.progress();
-                        this.outputs.preview = Some(progress.preview(plan));
+                        this.outputs.preview =
+                            (!plan.info.blocks.is_empty()).then(|| progress.preview(plan));
                         this.outputs.progress = Some((epoch, progress));
                         cx.notify();
                     }
@@ -196,8 +256,12 @@ impl Owl {
                 if active {
                     this.outputs.quick = Quick::Idle;
                     this.outputs.preview = None;
+                    if result.is_err() && persist {
+                        this.outputs.changed(Some(key.clone()));
+                    }
                     if result.is_ok() {
                         this.outputs.progress = None;
+                        this.outputs.paragraph = None;
                     }
                 }
                 let finish = || -> Result<()> {
@@ -257,7 +321,16 @@ impl Owl {
                         }
                         K::Summary | K::TranslateMail if persist => {
                             if let Some(plan) = translation {
-                                item.set_translation(plan, &body)
+                                item.set_translation(plan, &body);
+                                if let Some((prior, meta, old)) = &revision {
+                                    item.body = meta.revised(
+                                        old,
+                                        item.translation.as_ref().unwrap(),
+                                        &item.body,
+                                    )?;
+                                    item.translation = Some(meta.clone());
+                                    item.revises = Some(*prior);
+                                }
                             } else {
                                 item.body = body
                             }
@@ -289,7 +362,9 @@ impl Owl {
                                                 this.outputs.legacy = false;
                                             }
                                             this.outputs.collapsed = k != K::Summary;
-                                            this.outputs.mode = if k == K::Summary {
+                                            this.outputs.mode = if revision.is_some() {
+                                                Mode::Both
+                                            } else if k == K::Summary {
                                                 Mode::Original
                                             } else {
                                                 Mode::Translation
@@ -344,7 +419,8 @@ impl Owl {
         if m.restricted()
             || matches!(m.folder, Folder::Trash | Folder::Spam | Folder::Drafts)
             || self.checked.is_some()
-            || !(enabled
+            || !(!s.paused.is_empty()
+                || enabled
                 || s.error
                 || has(Kind::Summary)
                 || s.rows.iter().any(|r| r.kind == Kind::Translation))
@@ -451,9 +527,57 @@ impl Owl {
         };
         let mut bar = h_flex().gap_2().flex_wrap();
         match &s.quick {
-            Quick::Idle => return Some(shell),
+            Quick::Idle => {
+                for (index, row) in s.paused.iter().enumerate() {
+                    if let Some(p) = &row.progress
+                        && let Some(lang) = Language::parse(&p.target)
+                    {
+                        let (done, total) = p.counts();
+                        shell = shell.child(
+                            h_flex()
+                                .gap_1()
+                                .flex_wrap()
+                                .child(text(
+                                    format!("{}翻译已暂停 · {done}/{total} 段", lang.label()),
+                                    12.,
+                                    SUB,
+                                ))
+                                .child(
+                                    self.button(
+                                        ("resume-translation", index),
+                                        G::Languages,
+                                        "继续翻译",
+                                        act(OutputOp::Resume(row.id)),
+                                        cx,
+                                    )
+                                    .disabled(!self.ai.settings.available(K::TranslateMail)),
+                                )
+                                .child(self.tool(
+                                    ("discard-progress", index),
+                                    G::X,
+                                    "放弃此次翻译进度",
+                                    act(OutputOp::DiscardProgress(row.id)),
+                                    cx,
+                                )),
+                        );
+                    }
+                }
+                return Some(shell);
+            }
             Quick::Review(k, _, needs) => {
-                shell=shell.child(hint_box(format!("{} · 请求{needs}。仅提供当前邮件给 {}，不附带对话历史。可能产生费用，不会自动发送。",k.label(),self.ai.settings.current().map(|c|c.model.as_str()).unwrap_or("当前模型"))));
+                let action = if s.paragraph.is_some() {
+                    "重译此段 · 相同片段同步更新"
+                } else if s.resume.is_some() {
+                    "继续翻译"
+                } else {
+                    k.label()
+                };
+                let content = if s.paragraph.is_some() {
+                    "当前段落"
+                } else {
+                    "当前邮件"
+                };
+                shell=shell.child(hint_box(format!("{} · 请求{needs}。仅提供{content}给 {}，不附带对话历史。可能产生费用，不会自动发送。",action,self.ai.settings.current().map(|c|c.model.as_str()).unwrap_or("当前模型"))));
                 bar = bar.child(close("取消")).child(
                     self.button(
                         "allow-quick",
@@ -504,7 +628,13 @@ impl Owl {
                     if meta.0.partial {
                         shell = shell.child(text("仅翻译已提供的正文片段", 12., SUB));
                     }
-                    shell = bilingual::paired_rows(shell, &pairs, label, width >= 780.);
+                    shell = bilingual::paired_rows(
+                        shell,
+                        &pairs,
+                        label,
+                        width >= 780.,
+                        s.translation_zoom,
+                    );
                 } else {
                     shell = shell.child(text(body.clone(), 14., TEXT));
                 }

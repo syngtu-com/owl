@@ -438,3 +438,140 @@ fn inline_link_keeps_sentence_together_and_never_uses_generated_destinations() -
     assert_eq!(body, "Member ID\nThanks");
     Ok(())
 }
+
+#[test]
+fn link_labels_are_independent_and_cannot_replace_targets() -> Result<()> {
+    use owl_core::model::reading::{Body, Node};
+    let mut mail = structured("帮助中心\nhttps://example.invalid\n文档");
+    let Body::Html(nodes) = std::sync::Arc::make_mut(mail.reading.as_mut().unwrap()) else {
+        panic!()
+    };
+    for (i, node) in nodes.iter_mut().enumerate() {
+        let Node::Line(r) = node else { panic!() };
+        r[0].anchor = Some(i as u8);
+    }
+    let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    let wire = r.body.to_string();
+    assert!(!wire.contains("example.invalid"));
+    assert!(wire.contains("帮助中心"));
+    let (info, text, _) = r
+        .translation_plan()
+        .unwrap()
+        .finish("[[1]] Help Center\n[[2]] Docs");
+    let Body::Html(nodes) = mail.reading.as_deref().unwrap() else {
+        panic!()
+    };
+    let Node::Line(mut runs) = nodes[0].clone() else {
+        panic!()
+    };
+    for bad in [
+        "evil.example",
+        "https://unsafe.invalid",
+        "javascript:alert(1)",
+        "<b>title</b>",
+        "\u{202e}evil",
+    ] {
+        let layout = info.layout(&mail.body, &format!("{bad}\nDocs")).unwrap();
+        assert!(!layout.apply(&mut runs));
+    }
+    assert!(info.layout(&mail.body, &text).unwrap().apply(&mut runs));
+    assert_eq!(runs[0].text, "Help Center");
+    assert_eq!(runs[0].anchor, Some(0));
+    assert!(runs[0].href.is_none());
+    Ok(())
+}
+#[test]
+fn paragraph_only_sends_selected_source_and_never_overwrites_prior_version() -> Result<()> {
+    use owl_core::model::reading::{Body, Node};
+    let mail = structured("早上好\n已确认订单\n晚安");
+    let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    r.translate_to(Language::English)?;
+    let (info, body, _) = r
+        .translation_plan()
+        .unwrap()
+        .finish("[[1]] Morning\n[[2]] Confirmed\n[[3]] Good night");
+    let Body::Html(nodes) = mail.reading.as_deref().unwrap() else {
+        panic!()
+    };
+    let Node::Line(runs) = &nodes[1] else {
+        panic!()
+    };
+    let keys = info.layout(&mail.body, &body).unwrap().paragraph(runs);
+    let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    r.translate_to(Language::English)?;
+    assert!(r.focus_paragraph(&[[0; 32]], &info).is_err());
+    r.focus_paragraph(&keys, &info)?;
+    let wire = r.body.to_string();
+    for hidden in ["早上好", "晚安", "private-title", "Confirmed"] {
+        assert!(!wire.contains(hidden))
+    }
+    assert!(wire.contains("已确认订单"));
+    let (update, patch, _) = r
+        .translation_plan()
+        .unwrap()
+        .finish("[[1]] Order confirmed");
+    assert_eq!(
+        info.revised(&body, &update, &patch)?,
+        "Morning\nOrder confirmed\nGood night"
+    );
+    assert!(
+        info.revised(&body, &update, "https://other.invalid")
+            .is_err()
+    );
+    assert!(body.contains("Confirmed"));
+    Ok(())
+}
+#[test]
+fn restored_progress_validates_key_provider_model_and_content() -> Result<()> {
+    let mail = structured(
+        &(1..=20)
+            .map(|i| format!("文字{i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    let mut job = TranslationJob::begin(&r, None).unwrap();
+    job.next_batch();
+    job.append(
+        &(1..=16)
+            .map(|i| format!("[[{i}]] segment {i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )?;
+    let json = serde_json::to_string(&job.progress())?;
+    assert!(!json.contains("文字") && !json.contains("private-title"));
+    let resume = |r: &Request| {
+        TranslationJob::begin(r, Some(serde_json::from_str(&json).unwrap()))
+            .unwrap()
+            .progress()
+            .counts()
+            .0
+    };
+    assert_eq!(resume(&r), 16);
+    r.config.endpoint.push_str("/changed");
+    assert_eq!(resume(&r), 0);
+    r.config.endpoint.truncate(r.config.endpoint.len() - 8);
+    r.config.usage_id = Some("rotated".into());
+    assert_eq!(resume(&r), 0);
+    r.config.usage_id = None;
+    r.body["model"] = json!("new-model");
+    assert_eq!(resume(&r), 0);
+    Ok(())
+}
+
+#[test]
+fn long_paragraph_reassembles_after_pause_without_splitting_utf8() -> Result<()> {
+    let mail = structured(&"示例。".repeat(900));
+    let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    r.translate_to(Language::English)?;
+    let mut job = TranslationJob::begin(&r, None).unwrap();
+    job.next_batch();
+    assert!(job.append("[[1]] First. ")?.is_none());
+    let mut job = TranslationJob::begin(&r, Some(job.progress())).unwrap();
+    job.next_batch();
+    let raw = job.append("[[1]] Last.")?.unwrap();
+    let (info, output, _) = r.translation_plan().unwrap().finish(&raw);
+    assert_eq!(info.blocks.len(), 1);
+    assert_eq!(output, "First. Last.");
+    Ok(())
+}

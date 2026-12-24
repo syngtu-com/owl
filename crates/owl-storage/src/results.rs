@@ -36,8 +36,12 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Artifact {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<owl_ai::TranslationProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revises: Option<Uuid>,
     pub id: Uuid,
     pub owner: String,
     pub kind: Kind,
@@ -82,6 +86,8 @@ impl Artifact {
         config: &owl_ai::Config,
     ) -> Self {
         Self {
+            progress: None,
+            revises: None,
             id: Uuid::new_v4(),
             owner: mail.owner.clone(),
             kind,
@@ -121,6 +127,7 @@ impl Artifact {
                 .is_none_or(|v| *v == fingerprint(m))
     }
     pub(super) fn insert(&self, db: &Connection) -> Result<()> {
+        ensure!(self.progress.is_none(), "未完成的翻译不能作为正式结果");
         ensure!(
             !self.body.trim().is_empty() && !self.owner.is_empty(),
             "AI 结果为空"
@@ -217,6 +224,8 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
         let mut metadata: serde_json::Value = serde_json::from_str(&raw)?;
         metadata.as_object_mut().unwrap().remove("body");
         let result = Artifact {
+            progress: None,
+            revises: None,
             id: uuid,
             owner: owner.clone(),
             kind,
@@ -264,8 +273,23 @@ impl Store {
         &self,
         mail: Option<chats::MailRef>,
     ) -> oneshot::Receiver<Result<Vec<Artifact>>> {
+        self.read_results(mail, false)
+    }
+    pub fn reader_results(
+        &self,
+        mail: Option<chats::MailRef>,
+    ) -> oneshot::Receiver<Result<Vec<Artifact>>> {
+        self.read_results(mail, true)
+    }
+    fn read_results(
+        &self,
+        mail: Option<chats::MailRef>,
+        include_pending: bool,
+    ) -> oneshot::Receiver<Result<Vec<Artifact>>> {
         self.run(move |db| {
-            let mut q=db.prepare(if mail.is_some(){
+            let mut q=db.prepare(if mail.is_some() && !include_pending{
+                "SELECT payload FROM ai_results WHERE account=?1 AND mail_id=?2 AND kind NOT LIKE 'pending:%' ORDER BY seq DESC"
+            } else if mail.is_some(){
                 "SELECT payload FROM ai_results WHERE account=?1 AND mail_id=?2 ORDER BY seq DESC"
             }else{
                 "SELECT payload FROM ai_results WHERE mail_id IS NULL AND kind IN ('daily','weekly') ORDER BY created DESC,seq DESC"
@@ -296,7 +320,20 @@ impl Store {
                     && !matches!(mail.folder, Folder::Trash | Folder::Spam | Folder::Drafts),
                 "原邮件已变化"
             );
-            item.insert(&tx)?;
+            if let Some(ref p)=item.progress {
+                let (done,total)=p.counts();
+                ensure!(item.kind==Kind::Translation && done>0 && done<total && total<=180 && owl_ai::Language::parse(&p.target).is_some(),"无效翻译进度");
+                let kind=format!("pending:{}",p.target);
+                tx.execute("DELETE FROM ai_results WHERE account=? AND mail_id=? AND kind=?", params![item.owner,mail.id,kind])?;
+                tx.execute("INSERT INTO ai_results(account,id,mail_id,kind,created,payload) VALUES(?,?,?,?,?,?)",
+                 params![item.owner,item.id.to_string(),mail.id,kind,chrono::Utc::now().timestamp(),serde_json::to_string(&item)?])?;
+            }else{
+                if let Some(t)=&item.translation && item.revises.is_none() {
+                    tx.execute("DELETE FROM ai_results WHERE account=? AND mail_id=? AND kind=?",
+                        params![item.owner,mail.id,format!("pending:{}",t.target)])?;
+                }
+                item.insert(&tx)?;
+            }
             tx.commit()?;
             Ok(())
         })

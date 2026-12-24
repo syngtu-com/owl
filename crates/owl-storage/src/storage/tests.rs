@@ -244,3 +244,54 @@ fn pointer_failure_rolls_back_both_snapshots_and_keeps_active_log() -> Result<()
     }
     Ok(())
 }
+#[test]
+fn pending_progress_survives_reopen_and_is_replaced_atomically() -> Result<()> {
+    use crate::{
+        chats,
+        results::{Artifact, Kind},
+    };
+    let tmp = tempfile::tempdir()?;
+    let a = Account {
+        email: "test@example.invalid".into(),
+        ..Default::default()
+    };
+    let mail = Mail {
+        owner: a.key(),
+        id: "source".into(),
+        folder: owl_core::model::Folder::Inbox,
+        body: "A\nB".into(),
+        ..Default::default()
+    };
+    let key = Some(chats::mail_ref(&mail));
+    let config = owl_ai::Config::preset(0);
+    let mut item = Artifact::new(
+        Kind::Translation,
+        &mail,
+        String::new(),
+        owl_ai::Source::Assistant,
+        &config,
+    );
+    item.progress = Some(serde_json::from_value(
+        serde_json::json!({"target":"en","total":2,"revision":vec![1;32],"values":["foo"]}),
+    )?);
+    {
+        let (db, _, _) = Store::open_managed(tmp.path())?;
+        db.put(&a, &mail).blocking_recv()??;
+        db.save_mail_result(item.clone()).blocking_recv()??;
+        assert!(db.results(key.clone()).blocking_recv()??.is_empty());
+    }
+    let (db, _, _) = super::tests::reopen(tmp.path())?;
+    let pending = db.reader_results(key.clone()).blocking_recv()??;
+    assert_eq!(pending[0].progress.as_ref().unwrap().counts(), (1, 2));
+    assert_eq!(db.usage().blocking_recv()??.analyses, 1);
+    item.progress = None;
+    item.set_translation(
+        owl_ai::TranslationPlan::new(&mail.body, owl_ai::Language::English, false),
+        "[[1]] foo\n[[2]] bar",
+    );
+    db.save_mail_result(item).blocking_recv()??;
+    let rows = db.reader_results(key).blocking_recv()??;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].body, "foo\nbar");
+    Ok(())
+}

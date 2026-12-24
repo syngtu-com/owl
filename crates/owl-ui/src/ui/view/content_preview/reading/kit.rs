@@ -296,6 +296,25 @@ impl Reader {
         }
     }
 
+    pub(super) fn with_labels(
+        mut self,
+        labels: std::collections::HashMap<(u8, String), String>,
+    ) -> Self {
+        if labels.is_empty() {
+            return self;
+        }
+        let original = self.activate;
+        self.activate = Arc::new(move |target, w, cx| {
+            if let Target::Original(slot, text) = target
+                && let Some(source) = labels.get(&(*slot, text.clone()))
+            {
+                original(&Target::Original(*slot, source.clone()), w, cx)
+            } else {
+                original(target, w, cx)
+            }
+        });
+        self
+    }
     pub(super) fn with_window(mut self, w: &Window) -> Self {
         self.system = Some((w.text_system().clone(), w.text_style()));
         self

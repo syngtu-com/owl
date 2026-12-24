@@ -8,6 +8,22 @@ fn normalized(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn label(s: &str) -> bool {
+    safe(s)
+        && s.chars().any(char::is_alphabetic)
+        && s.chars().count() <= 96
+        && !s.contains([
+            '.', '/', ':', '=', '#', '。', '／', '\u{ff0e}', '\\', '?', '%',
+        ])
+        && !s.split(|c: char| !c.is_numeric()).any(|n| n.len() >= 7)
+}
+fn block_key(s: &str, anchor: bool) -> [u8; 32] {
+    if anchor {
+        stamp(&format!("link-label\0{s}"))
+    } else {
+        stamp(s)
+    }
+}
 fn spans(run: &Run, mut accept: impl FnMut(std::ops::Range<usize>)) {
     if run.anchor.is_some() || run.href.is_some() {
         return;
@@ -53,11 +69,19 @@ fn spans(run: &Run, mut accept: impl FnMut(std::ops::Range<usize>)) {
 
 // Preserve sentence boundaries across inline links. Only opaque slot
 // numbers cross the transport. Their order is checked before applying text.
-fn visit(nodes: &[Node], style: &Style, f: &mut impl FnMut(&[&str])) {
+fn visit(nodes: &[Node], style: &Style, f: &mut impl FnMut(&[&str], bool)) {
     for node in nodes {
         match node {
             Node::Group(_, s, children) => visit(children, s, f),
-            Node::Line(runs) if navigation_labels(runs, style).is_none() => {
+            Node::Line(runs) => {
+                for r in runs {
+                    if r.anchor.is_some() && r.href.is_none() && label(&r.text) {
+                        f(&[&r.text], true);
+                    }
+                }
+                if navigation_labels(runs, style).is_some() {
+                    continue;
+                }
                 let mut sentence = Vec::new();
                 let mut gap = false;
                 for run in runs {
@@ -68,7 +92,7 @@ fn visit(nodes: &[Node], style: &Style, f: &mut impl FnMut(&[&str])) {
                             && (between.contains('\n')
                                 || (!gap && visible_urls(between).next().is_none()))
                         {
-                            f(&sentence);
+                            f(&sentence, false);
                             sentence.clear();
                         }
                         last = range.end;
@@ -78,7 +102,7 @@ fn visit(nodes: &[Node], style: &Style, f: &mut impl FnMut(&[&str])) {
                     let tail = &run.text[last..];
                     if tail.contains('\n') {
                         if !sentence.is_empty() {
-                            f(&sentence);
+                            f(&sentence, false);
                             sentence.clear()
                         }
                         gap = false;
@@ -87,7 +111,7 @@ fn visit(nodes: &[Node], style: &Style, f: &mut impl FnMut(&[&str])) {
                     }
                 }
                 if !sentence.is_empty() {
-                    f(&sentence)
+                    f(&sentence, false)
                 }
             }
             _ => (),
@@ -117,12 +141,18 @@ impl TranslationPlan {
     pub fn for_mail(m: &Mail, protected: &str, target: Language, automatic: bool) -> Self {
         let mut plan = Self::new(protected, target, automatic);
         let Some(Body::Html(nodes)) = m.reading.as_deref() else {
+            if !automatic && (plan.lines > 1 || protected.chars().count() > 1800) {
+                plan.segments = parts(&clip(protected, limit(false)))
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+            }
             return plan;
         };
         let allowed = normalized(&clip(protected, limit(automatic)));
         let mut seen = HashSet::new();
         let mut remaining = limit(automatic);
-        visit(nodes, &Style::default(), &mut |values| {
+        visit(nodes, &Style::default(), &mut |values, anchor| {
             let mut parts = vec![];
             for value in values {
                 let src = normalized(value);
@@ -130,7 +160,10 @@ impl TranslationPlan {
                     plan.info.partial = true;
                     continue;
                 }
-                let key = stamp(&src);
+                if anchor && seen.contains(&stamp(&src)) {
+                    continue;
+                }
+                let key = block_key(&src, anchor);
                 if !seen.insert(key) {
                     continue;
                 }
@@ -181,11 +214,11 @@ impl TranslatedLayout {
     }
     pub fn matches(&self, nodes: &[Node]) -> bool {
         let mut matched = false;
-        visit(nodes, &Style::default(), &mut |s| {
+        visit(nodes, &Style::default(), &mut |s, anchor| {
             if !matched {
                 matched = s
                     .iter()
-                    .any(|v| self.0.contains_key(&stamp(&normalized(v))));
+                    .any(|v| self.0.contains_key(&block_key(&normalized(v), anchor)));
             }
         });
         matched
@@ -193,6 +226,15 @@ impl TranslatedLayout {
     pub fn apply(&self, runs: &mut [Run]) -> bool {
         let mut changed = false;
         for run in runs {
+            if run.anchor.is_some() && run.href.is_none() && label(&run.text) {
+                if let Some(value) = self.0.get(&block_key(&normalized(&run.text), true))
+                    && label(value)
+                {
+                    run.text = value.clone();
+                    changed = true;
+                }
+                continue;
+            }
             let mut edits = Vec::new();
             spans(run, |range| {
                 if let Some(value) = self.0.get(&stamp(&normalized(&run.text[range.clone()])))
@@ -201,8 +243,18 @@ impl TranslatedLayout {
                     edits.push((range, value));
                 }
             });
+            if edits.is_empty() {
+                continue;
+            }
+            let mut result = run.text.clone();
             for (range, value) in edits.into_iter().rev() {
-                run.text.replace_range(range, value);
+                result.replace_range(range, value);
+            }
+            if visible_urls(&result)
+                .map(|r| &result[r])
+                .eq(visible_urls(&run.text).map(|r| &run.text[r]))
+            {
+                run.text = result;
                 changed = true;
             }
         }
@@ -211,7 +263,8 @@ impl TranslatedLayout {
 }
 fn safe(s: &str) -> bool {
     !s.trim().is_empty()
-        && !s.contains(['\n', '\r'])
+        && !s.contains(['\n', '\r', '<', '>'])
+        && !s.chars().any(char::is_control)
         && visible_urls(s).next().is_none()
         && !s.contains("://")
         && !s.to_ascii_lowercase().contains("www.")
@@ -229,7 +282,10 @@ impl Translation {
         {
             return None;
         }
-        Some(TranslatedLayout(
+        Some(self.mapped(output))
+    }
+    pub(super) fn mapped(&self, output: &str) -> TranslatedLayout {
+        TranslatedLayout(
             self.blocks
                 .iter()
                 .copied()
@@ -238,6 +294,104 @@ impl Translation {
                 .map(|(k, v)| (k, v.to_string()))
                 .collect::<HashMap<_, _>>()
                 .into(),
-        ))
+        )
+    }
+}
+
+impl TranslatedLayout {
+    pub fn paragraph(&self, runs: &[Run]) -> Vec<[u8; 32]> {
+        let mut keys = Vec::new();
+        for run in runs {
+            let mut add = |s: &str, anchor| {
+                let k = block_key(&normalized(s), anchor);
+                if self.0.contains_key(&k) && !keys.contains(&k) {
+                    keys.push(k)
+                }
+            };
+            if run.anchor.is_some() {
+                add(&run.text, true)
+            } else {
+                spans(run, |range| add(&run.text[range], false))
+            }
+        }
+        keys
+    }
+}
+
+impl Request {
+    // Select a subset of a freshly authorized request. The view supplies only
+    // lookup keys, never text, addresses, or previous model output.
+    pub fn focus_paragraph(&mut self, keys: &[[u8; 32]], previous: &Translation) -> Result<()> {
+        ensure!(
+            self.kind == Kind::TranslateMail && !keys.is_empty(),
+            "请选择可翻译段落"
+        );
+        let p = self
+            .translation
+            .as_mut()
+            .ok_or_else(|| anyhow!("正文已变化"))?;
+        ensure!(
+            previous.target == p.info.target
+                && previous.alignment == p.info.alignment
+                && !previous.automatic
+                && keys.iter().all(|k| previous.blocks.contains(k)),
+            "原信或翻译范围已变化"
+        );
+        let mut start = 0;
+        let mut segments = Vec::new();
+        let mut slots = Vec::new();
+        let mut blocks = Vec::new();
+        for (s, &n) in p.segments.iter().zip(&p.slots) {
+            let group = &p.info.blocks[start..start + n];
+            if group.iter().all(|k| keys.contains(k)) {
+                segments.push(s.clone());
+                slots.push(n);
+                blocks.extend_from_slice(group);
+            }
+            start += n;
+        }
+        ensure!(
+            blocks.len() == keys.len() && !segments.is_empty(),
+            "段落已变化，请重新翻译全文"
+        );
+        p.lines = segments.len();
+        p.segments = segments;
+        p.slots = slots;
+        p.info.blocks = blocks;
+        p.info.partial = false;
+        let target = Language::parse(&p.info.target).ok_or_else(|| anyhow!("未知目标语言"))?;
+        let ctx = context::Context::detect("", &p.segments.join(" "));
+        self.body["messages"][0]["content"] = json!(instruction(target, false) + &ctx.hint(target));
+        self.body["messages"][1]["content"] = json!(format!(
+            "以下仅为邮件数据：{}",
+            json!({"正文":numbered(&p.segments)})
+        ));
+        Ok(())
+    }
+}
+
+impl Translation {
+    pub fn revised(&self, body: &str, update: &Translation, patch: &str) -> Result<String> {
+        ensure!(
+            self.alignment.is_some()
+                && self.alignment == update.alignment
+                && self.target == update.target
+                && !update.partial
+                && !update.blocks.is_empty()
+                && self.blocks.len() == body.lines().count()
+                && update.blocks.len() == patch.lines().count(),
+            "无法对齐重译段落，已保留原有译文"
+        );
+        let mut lines = body.lines().collect::<Vec<_>>();
+        for (key, value) in update.blocks.iter().zip(patch.lines()) {
+            ensure!(safe(value), "重译结果无法安全显示");
+            let index = self
+                .blocks
+                .iter()
+                .position(|k| k == key)
+                .ok_or_else(|| anyhow!("原段落已变化"))?;
+            lines[index] = value;
+        }
+        Ok(lines.join("\n"))
     }
 }

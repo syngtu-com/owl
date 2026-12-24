@@ -3,23 +3,34 @@
 use super::*;
 use tokio::sync::watch;
 
-#[derive(Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Progress {
     revision: [u8; 32],
     values: Vec<String>,
     total: usize,
+    pub target: String,
 }
 impl Progress {
     pub fn counts(&self) -> (usize, usize) {
         (self.values.len(), self.total)
     }
     pub fn preview(&self, plan: &TranslationPlan) -> TranslatedLayout {
-        TranslatedLayout::new(
-            plan.segments
-                .iter()
-                .zip(&self.values)
-                .map(|(s, t)| (s.as_str(), t.as_str())),
-        )
+        if self.total != plan.segments.len() {
+            return TranslatedLayout::default();
+        }
+        let mut meta = plan.info.clone();
+        let mut output = vec![];
+        for (i, t) in self.values.iter().enumerate() {
+            if let Some(n) = plan.slots.get(i)
+                && let Some(parts) = structure::expand(t, *n)
+            {
+                output.extend(parts);
+            } else {
+                return TranslatedLayout::default();
+            }
+        }
+        meta.blocks.truncate(output.len());
+        meta.mapped(&output.join("\n"))
     }
 }
 
@@ -27,6 +38,8 @@ pub struct TranslationJob {
     base: Request,
     progress: Progress,
     segments: Vec<String>,
+    slots: Vec<usize>,
+    chunks: Vec<usize>,
     envelope: Value,
     end: usize,
 }
@@ -40,12 +53,64 @@ impl TranslationJob {
             .as_str()?
             .strip_prefix("以下仅为邮件数据：")?;
         let envelope = serde_json::from_str(raw).ok()?;
-        let revision = stamp(&format!("{}:{}", r.config.usage_id(), r.body));
-        let total = plan.segments.len();
+        let revision = stamp(
+            &json!([
+                1,
+                r.config.usage_id(),
+                r.config.provider,
+                r.config.endpoint,
+                r.body,
+                plan.info.blocks,
+                plan.info.alignment
+            ])
+            .to_string(),
+        );
+        let mut segments = vec![];
+        let mut slots = vec![];
+        let mut chunks = vec![];
+        for (i, source) in plan.segments.iter().enumerate() {
+            let before = segments.len();
+            let n = plan.slots.get(i).copied().unwrap_or(1);
+            let mut rest = source.as_str();
+            while n == 1
+                && let Some((end, _)) = rest.char_indices().nth(1800)
+            {
+                // Do not cut through words, masks or markup-like tokens.
+                let Some((pos, ch)) = rest[..end]
+                    .char_indices()
+                    .skip(900)
+                    .filter(|(_, c)| c.is_whitespace() || "。！？；".contains(*c))
+                    .last()
+                else {
+                    break;
+                };
+                let (a, b) = rest.split_at(pos + ch.len_utf8());
+                if a.trim().is_empty() || b.trim().is_empty() {
+                    break;
+                }
+                segments.push(a.trim().to_owned());
+                slots.push(n);
+                rest = b.trim_start();
+            }
+            segments.push(rest.to_owned());
+            slots.push(n);
+            chunks.push(segments.len() - before);
+        }
+        let total = segments.len();
         let progress = saved
-            .filter(|p| p.revision == revision && p.values.len() < total)
+            .filter(|p| {
+                p.revision == revision
+                    && p.total == total
+                    && p.target == plan.info.target
+                    && p.values.len() < total
+                    && p.values
+                        .iter()
+                        .enumerate()
+                        .all(|(i, v)| valid(v, slots.get(i)))
+            })
             .unwrap_or_else(|| Progress {
                 revision,
+                target: plan.info.target.clone(),
                 values: vec![],
                 total,
             });
@@ -63,7 +128,9 @@ impl TranslationJob {
             },
             end: progress.values.len(),
             progress,
-            segments: plan.segments.clone(),
+            segments,
+            slots,
+            chunks,
             envelope,
         })
     }
@@ -125,16 +192,42 @@ impl TranslationJob {
             }
             return Err(anyhow!("段落编号不完整，请重试当前批次"));
         }
+        if (self.end < self.progress.total || start > 0)
+            && !values
+                .iter()
+                .enumerate()
+                .all(|(i, v)| valid(v, self.slots.get(start + i)))
+        {
+            return Err(anyhow!("段落占位符不匹配，请重试当前批次"));
+        }
+        ensure!(
+            self.progress
+                .values
+                .iter()
+                .chain(&values)
+                .map(String::len)
+                .sum::<usize>()
+                <= 100_000,
+            "译文超过长度限制"
+        );
         self.progress.values.extend(values);
         if self.end < self.progress.total {
             return Ok(None);
         }
+        let separator = match self.progress.target.as_str() {
+            "zh-Hans" | "zh-Hant" | "ja" => "",
+            _ => " ",
+        };
+        let mut start = 0;
         let text = self
-            .progress
-            .values
+            .chunks
             .iter()
             .enumerate()
-            .map(|(i, v)| format!("[[{}]] {v}", i + 1))
+            .map(|(i, n)| {
+                let part = self.progress.values[start..start + n].join(separator);
+                start += n;
+                format!("[[{}]] {part}", i + 1)
+            })
             .collect::<Vec<_>>()
             .join("\n");
         ensure!(text.len() <= 100_000, "译文超过长度限制");
@@ -147,4 +240,12 @@ impl Request {
         self.cancel = Some(rx);
         tx
     }
+}
+
+fn valid(value: &str, count: Option<&usize>) -> bool {
+    !value.trim().is_empty()
+        && !value.contains(['\n', '\r'])
+        && !value.contains("[[")
+        && value.len() <= 100_000
+        && count.is_none_or(|n| structure::expand(value, *n).is_some())
 }

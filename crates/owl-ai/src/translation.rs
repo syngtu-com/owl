@@ -2,6 +2,7 @@
 //! Store alignment metadata, never a second copy of the source in the results table.
 use super::*;
 mod batch;
+mod context;
 mod structure;
 pub use batch::{Progress, TranslationJob};
 pub use structure::TranslatedLayout;
@@ -148,6 +149,7 @@ pub struct TranslationPlan {
     lines: usize,
     segments: Vec<String>,
     slots: Vec<usize>,
+    context: context::Context,
 }
 impl TranslationPlan {
     pub fn new(body: &str, target: Language, automatic: bool) -> Self {
@@ -164,6 +166,7 @@ impl TranslationPlan {
             lines: parts(&bounded).len(),
             segments: vec![],
             slots: vec![],
+            context: context::Context::detect("", &bounded),
         }
     }
     pub fn finish(mut self, raw: &str) -> (Translation, String, Option<String>) {
@@ -251,12 +254,21 @@ impl Request {
         let Some(target) = Language::parse(&current.info.target) else {
             return;
         };
-        let plan = TranslationPlan::for_mail(m, &protected.body, target, current.info.automatic);
+        let mut plan =
+            TranslationPlan::for_mail(m, &protected.body, target, current.info.automatic);
+        let sample = if plan.segments.is_empty() {
+            clip(&protected.body, limit(current.info.automatic))
+        } else {
+            plan.segments.join(" ")
+        };
+        plan.context = context::Context::detect(&clip(&protected.subject, 512), &sample);
         if !plan.segments.is_empty() {
             self.body["messages"][1]["content"] =
                 json!(snapshot_parts(protected, numbered(&plan.segments)));
-            self.translation = Some(plan);
         }
+        self.body["messages"][0]["content"] =
+            json!(instruction(target, current.info.automatic) + &plan.context.hint(target));
+        self.translation = Some(plan);
     }
     pub fn translate_to(&mut self, target: Language) -> Result<()> {
         ensure!(self.kind == Kind::TranslateMail, "仅支持手动翻译");
@@ -265,7 +277,8 @@ impl Request {
             .as_mut()
             .ok_or_else(|| anyhow!("请先选择邮件"))?;
         plan.info.target = target.code().into();
-        self.body["messages"][0]["content"] = json!(instruction(target, false));
+        self.body["messages"][0]["content"] =
+            json!(instruction(target, false) + &plan.context.hint(target));
         Ok(())
     }
     pub fn translation_plan(&mut self) -> Option<TranslationPlan> {

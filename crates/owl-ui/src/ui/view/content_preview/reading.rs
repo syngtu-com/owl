@@ -4,17 +4,28 @@ mod flow;
 pub(super) mod kit;
 mod prose;
 mod table;
+mod translation;
 use document::family;
 use flow::Flow;
 use model::reading::{Align, Block, Body, Node, Run, Style as LayoutStyle, Width};
 use model::reading::{ImageSource, Placement};
 
-fn apply_layout(nodes: &mut [Node], layout: &crate::ai::TranslatedLayout) {
+fn apply_layout(
+    nodes: &mut [Node],
+    style: &LayoutStyle,
+    layout: &crate::ai::TranslatedLayout,
+    zoom: i8,
+) {
+    if flow::inline_links(nodes).is_some() {
+        return;
+    }
     for node in nodes {
         match node {
-            Node::Group(_, _, children) => apply_layout(children, layout),
-            Node::Line(runs) => {
-                layout.apply(runs);
+            Node::Group(_, s, children) => apply_layout(children, s, layout, zoom),
+            Node::Line(runs) if model::reading::navigation_labels(runs, style).is_none() => {
+                if layout.apply(runs) {
+                    translation::scale(runs, zoom);
+                }
             }
             _ => (),
         }
@@ -269,6 +280,7 @@ struct Resources<'a> {
     local: &'a [(usize, Arc<Image>)],
     reader: Option<kit::Reader>,
     bilingual: Option<crate::ai::TranslatedLayout>,
+    options: translation::Options,
 }
 
 impl Resources<'_> {
@@ -295,6 +307,7 @@ fn paired_line(
     style: &LayoutStyle,
     layout: &crate::ai::TranslatedLayout,
     wide: bool,
+    options: &mut translation::Options,
 ) -> Div {
     let mut row = |runs: &[Run]| {
         let original = reader.line_after(runs, style, 0);
@@ -303,6 +316,7 @@ fn paired_line(
         if !layout.apply(&mut dst) {
             return original;
         }
+        translation::scale(&mut dst, options.zoom);
         let translated = reader.line_after(&dst, style, 0);
 
         let pair = if wide {
@@ -316,7 +330,8 @@ fn paired_line(
                 .when(wide, |e| e.flex_1())
                 .when(!wide, |e| e.w_full())
         };
-        pair.w_full()
+        let pair = pair
+            .w_full()
             .min_w_0()
             .flex_shrink_0()
             .pb_2()
@@ -330,7 +345,12 @@ fn paired_line(
                         e.rounded_md().bg(rgba(0x588bc610)).py_1()
                     })
                     .child(translated),
-            )
+            );
+        options.pair(
+            pair,
+            layout.paragraph(runs),
+            dst.iter().map(|r| r.text.as_str()).collect(),
+        )
     };
     if !runs
         .iter()
@@ -416,7 +436,14 @@ fn render_nodes(
         && let Some(reader) = resources.reader.as_mut()
         && let Some(links) = flow::inline_links(nodes)
     {
-        return parent.child(flow::navigation(links, style, w, reader));
+        return parent.child(flow::navigation(
+            links,
+            style,
+            w,
+            reader,
+            &resources.options,
+            resources.bilingual.is_some(),
+        ));
     }
     let band_width = match available_width {
         Some(w) if matches!(mode, Flow::Columns | Flow::Stacked) => Some(w),
@@ -546,6 +573,8 @@ fn render_nodes(
                         style,
                         available_width.unwrap_or_default(),
                         reader,
+                        &resources.options,
+                        resources.bilingual.is_some(),
                     )
                     .unwrap_or_else(|| {
                         if let Some(layout) = &resources.bilingual {
@@ -555,6 +584,7 @@ fn render_nodes(
                                 style,
                                 layout,
                                 available_width.unwrap_or_default() >= 780.,
+                                &mut resources.options,
                             )
                         } else {
                             reader.line_after(runs, style, 0)
@@ -1303,21 +1333,28 @@ impl Owl {
                     .and_then(|p| p.embedded.as_deref())
                     .unwrap_or_default();
                 let translation = self.reading_translation();
-                let translated = translation.as_ref().and_then(|(map, both)| {
-                    if *both {
-                        return None;
+                let mut fold = None;
+                let mut reader = kit::Reader::new(m, cx).with_window(w);
+                let mut options = translation::Options::default();
+                let mut prepared =
+                    (translation.is_some() || self.reading_zoom != 0).then(|| nodes.to_vec());
+                if let Some(result) = prepared.as_mut() {
+                    if let Some((map, both)) = &translation {
+                        reader = reader.with_labels(translation::labels(nodes, map));
+                        options.view = Some(cx.weak_entity());
+                        options.version = self.paragraph_version();
+                        options.zoom = self.outputs.translation_zoom;
+                        options.nav = Some(map.clone());
+                        fold = translation::fold(result, self.outputs.expanded_tail);
+                        if !both {
+                            apply_layout(result, &LayoutStyle::default(), map, options.zoom);
+                        }
                     }
-                    let mut result = nodes.to_vec();
-                    apply_layout(&mut result, map);
-                    Some(result)
-                });
-                let nodes = translated.as_deref().unwrap_or(nodes);
-                let scaled = (self.reading_zoom != 0).then(|| {
-                    let mut result = nodes.to_vec();
-                    scale_text(&mut result, self.reading_zoom);
-                    result
-                });
-                let nodes = scaled.as_deref().unwrap_or(nodes);
+                    if self.reading_zoom != 0 {
+                        scale_text(result, self.reading_zoom);
+                    }
+                }
+                let nodes = prepared.as_deref().unwrap_or(nodes);
                 let (page_width, template) = flow::page_layout(nodes, width);
                 let pad = flow::page_inset(page_width, template);
                 let page = v_flex()
@@ -1340,7 +1377,8 @@ impl Owl {
                         pending: preview.is_some_and(|p| p.loading.is_some() || p.inline.queued),
                         images: &images,
                         local,
-                        reader: Some(kit::Reader::new(m, cx).with_window(w)),
+                        reader: Some(reader),
+                        options,
                         bilingual: translation.and_then(|(map, both)| both.then_some(map)),
                     },
                     page,
@@ -1354,6 +1392,25 @@ impl Owl {
                     .child(toolbar)
                     .child(area)
                     .child(v_flex().w_full().min_w_0().items_center().child(content))
+                    .when_some(fold, |e, name| {
+                        let expanded = self.outputs.expanded_tail;
+                        e.child(h_flex().child(self.button(
+                            "toggle-tail",
+                            if expanded {
+                                G::ChevronUp
+                            } else {
+                                G::ChevronDown
+                            },
+                            match (name, expanded) {
+                                ("历史引用", true) => "收起历史引用",
+                                ("历史引用", _) => "展开历史引用",
+                                (_, true) => "收起订阅页脚",
+                                _ => "展开订阅页脚",
+                            },
+                            A::Output(OutputOp::ToggleFold),
+                            cx,
+                        )))
+                    })
             }
             Some(Body::Fallback) => area
                 .child(text("无法安全还原排版，已显示纯文本。", 12., SUB))
@@ -1628,6 +1685,7 @@ pub fn visual_mail(
         images: &[(&source, &pictures)],
         local: &[],
         reader: Some(kit::Reader::fixture(window, click)),
+        options: Default::default(),
         bilingual: html.contains("<!-- paired -->").then(|| {
             crate::ai::TranslatedLayout::new([
                 ("产品更新", "Product update"),

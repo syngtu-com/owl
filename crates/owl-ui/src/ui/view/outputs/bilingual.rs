@@ -185,9 +185,15 @@ impl Owl {
         } else {
             r.body.clone()
         };
+        let zoom = self.outputs.translation_zoom;
         let para = |s: &str, color| {
-            text(s.to_owned(), 14., color)
-                .line_height(px(22.))
+            let factor = if color == TEXT {
+                1. + 0.1 * f32::from(zoom)
+            } else {
+                1.
+            };
+            text(s.to_owned(), 14. * factor, color)
+                .line_height(px(22. * factor))
                 .min_w_0()
         };
         if self.outputs.mode != Mode::Both {
@@ -195,7 +201,7 @@ impl Owl {
         }
         let wide = width >= 780.;
         if let Some(pairs) = self.aligned(r) {
-            panel = paired_rows(panel, &pairs, target, wide);
+            panel = paired_rows(panel, &pairs, target, wide, zoom);
             return panel;
         }
         panel = panel.child(text("无法准确逐段对齐，按全文对照", 12., SUB));
@@ -210,10 +216,16 @@ pub(super) fn paired_rows(
     pairs: &[(&str, &str)],
     target: &'static str,
     wide: bool,
+    zoom: i8,
 ) -> Div {
     let para = |s: &str, color| {
-        text(s.to_owned(), 14., color)
-            .line_height(px(22.))
+        let factor = if color == TEXT {
+            1. + 0.1 * f32::from(zoom)
+        } else {
+            1.
+        };
+        text(s.to_owned(), 14. * factor, color)
+            .line_height(px(22. * factor))
             .min_w_0()
     };
     if wide {
@@ -224,7 +236,8 @@ pub(super) fn paired_rows(
                 .child(text(target, 12., DIM).flex_1()),
         )
     }
-    for (src, dst) in pairs {
+    for (idx, (src, dst)) in pairs.iter().enumerate() {
+        let value = dst.to_string();
         panel = panel.child(
             if wide {
                 h_flex()
@@ -242,7 +255,17 @@ pub(super) fn paired_rows(
                     .border_color(rgb(EDGE))
             }
             .flex_shrink_0()
-            .min_w_0(),
+            .min_w_0()
+            .id(("text-pair", idx))
+            .hover(|v| v.bg(rgb(HOVER)))
+            .context_menu(move |menu, _, _| {
+                let value = value.clone();
+                menu.item(
+                    PopupMenuItem::new("复制本段译文").on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
+                    }),
+                )
+            }),
         );
     }
 
@@ -269,5 +292,6 @@ pub fn visual_bilingual(width: f32) -> Div {
         &pairs,
         "英文",
         width >= 780.,
+        0,
     )
 }

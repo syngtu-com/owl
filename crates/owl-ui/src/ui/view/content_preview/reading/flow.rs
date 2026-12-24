@@ -229,8 +229,27 @@ pub(super) fn navigation(
     s: &LayoutStyle,
     width: f32,
     reader: &mut kit::Reader,
+    options: &translation::Options,
+    both: bool,
 ) -> Div {
-    let sizes: Vec<_> = links.iter().map(|r| reader.label_width(r)).collect();
+    let mut translated: Vec<_> = links.iter().map(|r| (*r).clone()).collect();
+    if let Some(map) = &options.nav
+        && map.apply(&mut translated)
+    {
+        translation::scale(&mut translated, options.zoom)
+    }
+    let sizes: Vec<_> = translated
+        .iter()
+        .zip(&links)
+        .map(|(r, original)| {
+            let w = reader.label_width(r);
+            if both {
+                w.max(reader.label_width(original))
+            } else {
+                w
+            }
+        })
+        .collect();
     let rows = nav_rows(&sizes, width);
     let multiple = rows.len() > 1;
     let mut nav = v_flex().min_w_0().w_full().gap_2();
@@ -245,9 +264,12 @@ pub(super) fn navigation(
             .min_w_0()
             .when(multiple, |r| r.justify_center());
         for i in range {
+            let mut item = v_flex().min_w_0().gap_1();
+            if both && translated[i].text != links[i].text {
+                item = item.child(reader.nav_item(links[i], s));
+            }
             row = row.child(
-                reader
-                    .nav_item(links[i], s)
+                item.child(reader.nav_item(&translated[i], s))
                     .w(px(sizes[i]))
                     .max_w_full()
                     .flex_shrink_0(),
@@ -291,8 +313,17 @@ pub(super) fn legacy_navigation(
     s: &LayoutStyle,
     width: f32,
     reader: &mut kit::Reader,
+    options: &translation::Options,
+    both: bool,
 ) -> Option<Div> {
-    Some(navigation(labels(runs, s)?, s, width, reader))
+    Some(navigation(
+        labels(runs, s)?,
+        s,
+        width,
+        reader,
+        options,
+        both,
+    ))
 }
 
 /// 只沿单一外层容器寻找模板宽度。内嵌表格、签名和并排栏的尺寸不能决定整封邮件的宽度。
