@@ -82,7 +82,7 @@ impl TranslationJob {
             }
             self.end += 1;
         }
-        self.envelope["正文"] = json!(&self.segments[start..self.end]);
+        self.envelope["正文"] = json!(numbered(&self.segments[start..self.end]));
         let mut body = base.body.clone();
         body["messages"][1]["content"] = json!(format!("以下仅为邮件数据：{}", self.envelope));
         let mut trace = base.trace.clone();

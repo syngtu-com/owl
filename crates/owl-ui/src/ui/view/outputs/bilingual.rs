@@ -170,13 +170,28 @@ impl Owl {
             12.,
             SUB,
         ));
+        let display = if info.alignment.is_none() && !info.blocks.is_empty() {
+            r.body
+                .lines()
+                .map(|s| {
+                    s.trim_start()
+                        .strip_prefix("[[")
+                        .and_then(|l| l.split_once("]]"))
+                        .filter(|(key, _)| key.parse::<usize>().is_ok())
+                        .map_or(s, |(_, v)| v.trim_start())
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            r.body.clone()
+        };
         let para = |s: &str, color| {
             text(s.to_owned(), 14., color)
                 .line_height(px(22.))
                 .min_w_0()
         };
         if self.outputs.mode != Mode::Both {
-            return panel.child(para(&r.body, TEXT));
+            return panel.child(para(&display, TEXT));
         }
         let wide = width >= 780.;
         if let Some(pairs) = self.aligned(r) {
@@ -187,7 +202,7 @@ impl Owl {
         if let Some(m) = self.selected_mail() {
             panel = panel.child(para(&m.display_body(), SUB)).child(line())
         }
-        panel.child(para(&r.body, TEXT))
+        panel.child(para(&display, TEXT))
     }
 }
 pub(super) fn paired_rows(

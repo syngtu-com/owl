@@ -323,9 +323,12 @@ fn paired_line(
             .child(col().child(original))
             .child(
                 col()
-                    .pl_2()
-                    .border_l_2()
-                    .border_color(rgb(0x87b7e6))
+                    .when(wide || style.align == Align::Left, |e| {
+                        e.pl_2().border_l_2().border_color(rgb(0x87b7e6))
+                    })
+                    .when(!wide && style.align != Align::Left, |e| {
+                        e.rounded_md().bg(rgba(0x588bc610)).py_1()
+                    })
                     .child(translated),
             )
     };

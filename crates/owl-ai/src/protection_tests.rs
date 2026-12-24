@@ -395,3 +395,46 @@ fn structured_layout_handles_newlines_duplicate_and_legacy_metadata() -> Result<
     assert!(legacy.blocks.is_empty());
     Ok(())
 }
+
+#[test]
+fn inline_link_keeps_sentence_together_and_never_uses_generated_destinations() -> Result<()> {
+    use owl_core::model::reading::{Body, Node, Run};
+    let run = |text: &str| Run {
+        font: Default::default(),
+        text: text.into(),
+        anchor: None,
+        href: None,
+    };
+    let mut m = structured("会员编号 11111111111111\n访问www.example.org查看详情\n谢谢");
+    let mut runs = vec![
+        run("会员编号 11111111111111\n访问"),
+        run("www.example.org"),
+        run("查看详情\n谢谢"),
+    ];
+    m.reading = Some(std::sync::Arc::new(Body::Html(vec![Node::Line(
+        runs.clone(),
+    )])));
+    let s = config();
+    let mut request = s.request(Kind::TranslateMail, Some(&m), &[], "")?;
+    let wire = request.body["messages"][1]["content"].as_str().unwrap();
+    assert!(wire.contains("[[2]] 访问{LINK1}查看详情"));
+    assert!(!wire.contains("11111111111111") && !wire.contains("www.example.org"));
+    let source = s.access.controls.privacy.protect(&m).body;
+    let (meta, body, _) = request
+        .translation_plan()
+        .unwrap()
+        .finish("[[1]] Member ID\n[[2]] Visit {LINK1} for details\n[[3]] Thanks");
+    let layout = meta.layout(&source, &body).unwrap();
+    assert!(layout.apply(&mut runs));
+    assert_eq!(runs[0].text, "Member ID 11111111111111\nVisit ");
+    assert_eq!(runs[1].text, "www.example.org");
+    assert_eq!(runs[2].text, " for details\nThanks");
+    let (meta, body, _) = s
+        .request(Kind::TranslateMail, Some(&m), &[], "")?
+        .translation_plan()
+        .unwrap()
+        .finish("[[1]] Member ID\n[[2]] See {LINK2} instead\n[[3]] Thanks");
+    assert!(meta.partial);
+    assert_eq!(body, "Member ID\nThanks");
+    Ok(())
+}
