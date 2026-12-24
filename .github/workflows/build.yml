@@ -25,6 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # Windows 托管环境将输出重定向到日志，统一中文报告与子进程的编码。
+  PYTHONUTF8: '1'
   CARGO_TERM_COLOR: always
   RUSTUP_TOOLCHAIN: '1.100.0'
 
@@ -115,6 +117,32 @@ jobs:
       - name: 打包 Owl
         if: github.event_name == 'workflow_dispatch' || inputs.official
         run: python scripts/release.py package --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
+      - name: 从 Windows 验收包启动并核对程序身份
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || inputs.official)
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import tempfile
+          import zipfile
+
+          # 使用本轮生成的 ZIP，确认解压后可加载运行库，不打开窗口或初始化邮箱。
+          import sys
+          sys.path.insert(0, 'scripts')
+          import release
+          version = release.project_version()
+          name = f'Owl-v{version}-windows-x64'
+          with tempfile.TemporaryDirectory() as folder:
+              with zipfile.ZipFile(Path('target/dist') / (name + '.zip')) as package:
+                  package.extractall(folder)
+              exe = Path(folder) / name / 'Owl.exe'
+              identity = subprocess.check_output([exe, '--build-info'], cwd=exe.parent,
+                                                 text=True, timeout=30).strip()
+              if identity != f'owl-build/official/{version}/end':
+                  raise RuntimeError('安装包中的程序身份或版本不匹配')
+              print(identity)
+          PY
       - name: 保存体积报告
         if: always() && (github.event_name == 'workflow_dispatch' || inputs.official)
         uses: actions/upload-artifact@v4
