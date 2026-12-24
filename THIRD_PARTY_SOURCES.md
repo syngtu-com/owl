@@ -19,5 +19,6 @@ macOS 凭据模块直接使用 [security-framework 3.7.0](https://crates.io/crat
 
 - [第三方许可合集](THIRD_PARTY_LICENSES.txt) 按包名和版本列出两个发布目标使用的 Rust 依赖，含构建期工具。方括号编号对应文末去重后的原文。各版本链接可用于查阅源代码。列表包含备选许可，不代表同时选用全部备选条款。
 - GPUI Kit 内嵌图标采用 [Lucide ISC 与部分源自 Feather 的 MIT 许可](third-party/LICENSE-LUCIDE)。AI 供应商图标另见 [Lobe Icons 许可](assets/providers/LICENSE)。商标归各自权利人所有，展示图标仅用于识别接口。
+- 构建工具及采用 Apache-2.0 的组件可查阅 [Apache 2.0 许可原文](third-party/LICENSE-APACHE-2.0)。
 - [gpui_platform_macos](vendor/gpui_platform_macos/PATCHES.md) 与 [core-text](vendor/core-text/PATCHES.md) 的来源、修改与许可见 [NOTICE](NOTICE) 和随包的 vendor 文件。Rig 及其工作区组件的 MIT 原文见许可合集。
 - 数据库使用 libsqlite3-sys 随附的 SQLite，参见 [SQLite 版权说明](https://www.sqlite.org/copyright.html)。Windows 发行包随附的 Microsoft Visual C++ 运行库受 Microsoft 单独条款约束，见 [再分发说明](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170)。本项目未授予额外的运行库再分发权。

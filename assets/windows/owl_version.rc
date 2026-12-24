@@ -1,0 +1,32 @@
+// 设置 Windows 应用的版本字段、中文语言标识与 Unicode 代码页。
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION OWL_VERSION_NUM
+ PRODUCTVERSION OWL_VERSION_NUM
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "ProductName", "Owl\0"
+            VALUE "ProductVersion", OWL_VERSION_TEXT "\0"
+            VALUE "FileDescription", OWL_TITLE "\0"
+            VALUE "FileVersion", OWL_VERSION_TEXT "\0"
+            VALUE "OriginalFilename", OWL_TITLE ".exe\0"
+            VALUE "InternalName", "owl\0"
+            VALUE "CompanyName", "四川方寸星图科技有限公司\0"
+            VALUE "LegalCopyright", "Copyright 2026 四川方寸星图科技有限公司\0"
+            VALUE "Comments", OWL_COMMENTS "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

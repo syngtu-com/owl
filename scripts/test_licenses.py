@@ -24,6 +24,15 @@ class LicenseTests(unittest.TestCase):
             self.assertTrue((root / name).is_file())
         self.assertIn(licenses.SOURCE, (root / 'THIRD_PARTY_SOURCES.md').read_text(encoding='utf-8'))
 
+    def test_apache_fallback_is_shared_and_delivered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            item = dict(manifest_path=str(Path(folder) / 'Cargo.toml'), license='Apache-2.0')
+            files = licenses.documents(('fixture', '1.0'), item, {})
+            self.assertEqual(files, [release.ROOT / licenses.APACHE])
+            self.assertIn(licenses.APACHE, licenses.INPUTS)
+            self.assertIn(licenses.APACHE, release.license_documents())
+            self.assertIn('Apache License', files[0].read_text(encoding='utf-8'))
+
     def test_changed_lock_and_missing_source_are_rejected(self):
         with tempfile.TemporaryDirectory() as path:
             folder = Path(path)

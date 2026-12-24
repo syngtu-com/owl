@@ -1,56 +1,67 @@
 //! 桌面平台的窗口尺寸与启动提示，不持有应用业务数据。
-//!
-//! 原始代码版权归 Andersen，按 Apache-2.0 许可使用。Owl 修改部分版权归四川方寸星图科技有限公司。
 
 use gpui_kit::{Bounds, Pixels, Size, point, px, size};
 
-/// 在排除任务栏或 Dock 的工作区居中放置窗口，尺寸和最小限制均不超过工作区。
+/// 每边预留 16 个逻辑像素，在主屏或扩展屏的可见区域内居中。
 pub fn window_geometry(visible: Bounds<Pixels>) -> (Bounds<Pixels>, Size<Pixels>) {
-    let width = (f32::from(visible.size.width) - 32.).clamp(1., 1380.);
-    let height = (f32::from(visible.size.height) - 32.).clamp(1., 880.);
-    let initial = size(px(width), px(height));
-    let origin = visible.origin
-        + point(
-            (visible.size.width - initial.width) / 2.,
-            (visible.size.height - initial.height) / 2.,
-        );
-    (
-        Bounds::new(origin, initial),
-        size(px(width.min(800.)), px(height.min(500.))),
-    )
+    fn axis(
+        start: Pixels,
+        available: Pixels,
+        preferred: f32,
+        minimum: f32,
+    ) -> (Pixels, Pixels, Pixels) {
+        let extent = px((f32::from(available) - 32.0).clamp(1.0, preferred));
+        (
+            start + (available - extent) / 2.0,
+            extent,
+            extent.min(px(minimum)),
+        )
+    }
+    let (x, width, min_width) = axis(visible.origin.x, visible.size.width, 1380.0, 800.0);
+    let (y, height, min_height) = axis(visible.origin.y, visible.size.height, 880.0, 500.0);
+    let frame = Bounds::new(point(x, y), size(width, height));
+    (frame, size(min_width, min_height))
 }
 
-/// 显示启动阶段提示；Windows 正式版没有控制台，额外使用原生消息框。
+/// Windows 桌面发行包可能没有控制台，同时向用户显示启动信息。
 pub fn startup_notice(message: &str, error: bool) {
     eprintln!("{message}");
     #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
-        };
-        let title: Vec<u16> = "Owl\0".encode_utf16().collect();
-        let message: Vec<u16> = message
-            .replace('\0', " ")
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
-        // 消息框同步返回；两个以零结尾的 UTF-16 缓冲区在调用期间有效，启动时没有父窗口。
-        unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                message.as_ptr(),
-                title.as_ptr(),
-                MB_OK
-                    | if error {
-                        MB_ICONERROR
-                    } else {
-                        MB_ICONINFORMATION
-                    },
-            );
-        }
-    }
+    show_dialog(message, error);
     #[cfg(not(windows))]
     let _ = error;
+}
+
+#[cfg(any(windows, test))]
+fn dialog_text(message: &str) -> Vec<u16> {
+    message
+        .encode_utf16()
+        .map(|unit| if unit == 0 { u16::from(b' ') } else { unit })
+        .chain([0])
+        .collect()
+}
+
+#[cfg(windows)]
+fn show_dialog(message: &str, error: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
+    };
+    let icon = if error {
+        MB_ICONERROR
+    } else {
+        MB_ICONINFORMATION
+    };
+    let body = dialog_text(message);
+    let caption = dialog_text("Owl");
+    // SAFETY: 两个 UTF-16 缓冲区均以零结尾，且存活到同步调用返回。
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | icon,
+        );
+    }
 }
 
 /// Observe for the desktop application's lifetime. The callback only invalidates
@@ -84,6 +95,32 @@ pub fn observe_screen_lock(changed: fn(bool)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_dialog_preserves_unicode_and_replaces_embedded_nul() {
+        let text = dialog_text("启动\0🦉");
+        assert_eq!(text.last(), Some(&0));
+        assert_eq!(
+            String::from_utf16(&text[..text.len() - 1]).unwrap(),
+            "启动 🦉"
+        );
+        assert_eq!(dialog_text(""), [0]);
+    }
+
+    #[test]
+    fn window_centers_each_axis_and_caps_the_minimum() {
+        for (w, h, x, y, width, height, mw, mh) in [
+            (1920., 1080., 270., 100., 1380., 880., 800., 500.),
+            (640., 480., 16., 16., 608., 448., 608., 448.),
+            (32., 900., 15.5, 16., 1., 868., 1., 500.),
+        ] {
+            let screen = Bounds::new(point(px(-900.), px(24.)), size(px(w), px(h)));
+            let (frame, minimum) = window_geometry(screen);
+            assert_eq!(frame.origin, point(px(x - 900.), px(y + 24.)));
+            assert_eq!(frame.size, size(px(width), px(height)));
+            assert_eq!(minimum, size(px(mw), px(mh)));
+        }
+    }
 
     /// 初始窗口和最小尺寸均位于工作区内，保留任务栏之外的屏幕原点。
     #[test]

@@ -67,9 +67,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn(f'homepage = "{homepage}"', manifest)
         self.assertIn(f'authors = ["{owner}"]', manifest)
         rc = (release.ROOT / 'assets/windows/app.rc').read_text(encoding='utf-8')
+        self.assertIn('#define OWL_TITLE "Owl"', rc)
+        self.assertIn('#include <owl_version.rc>', rc)
+        self.assertIn(homepage, rc)
+        rc = (release.ROOT / 'assets/windows/owl_version.rc').read_text(encoding='utf-8')
         self.assertIn(f'VALUE "CompanyName", "{owner}', rc)
         self.assertIn(f'VALUE "LegalCopyright", "Copyright 2026 {owner}', rc)
-        self.assertIn(homepage, rc)
+        self.assertIn('VALUE "OriginalFilename", OWL_TITLE ".exe', rc)
 
     def test_tag_must_match_package_version(self):
         """允许无标签检查与精确版本标签，拒绝错误版本和缺少 v 前缀。"""

@@ -13,7 +13,8 @@ MANIFEST = 'third-party/manifest.json'
 SOURCE = 'third-party/option-ext-0.2.0/'
 SOURCE_FILES = ('Cargo.toml', 'Cargo.toml.orig', 'LICENSE.txt', 'README.md', 'src/lib.rs', 'src/impl.rs')
 LUCIDE = 'third-party/LICENSE-LUCIDE'
-INPUTS = ('Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', 'third-party/LICENSE-APACHE-2.0',
+APACHE = 'third-party/LICENSE-APACHE-2.0'
+INPUTS = ('Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', APACHE,
           'third-party/upstream/objc2-MIT.txt', 'third-party/upstream/objc2-LICENSE.md',
           'third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
 GENERATED = (OUTPUT, LUCIDE, *(SOURCE + path for path in SOURCE_FILES))
@@ -97,7 +98,7 @@ def documents(key, item, selected):
             if commit(root) == commit(other) and (other / 'LICENSE').is_file():
                 return [other / 'LICENSE']
     if 'Apache-2.0' in item['license'] and ' AND ' not in item['license']:
-        return [ROOT / 'third-party/LICENSE-APACHE-2.0']
+        return [ROOT / APACHE]
     if item['repository'] == 'https://github.com/madsmtm/objc2':
         return [ROOT / 'third-party/upstream/objc2-MIT.txt', ROOT / 'third-party/upstream/objc2-LICENSE.md']
     if key == ('taffy', '0.16.1'):

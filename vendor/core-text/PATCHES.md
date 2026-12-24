@@ -1,4 +1,4 @@
-# 本地兼容补丁
+# CoreText 本地兼容补丁
 
 上游版本：`core-text` 21.0.0，来自 [servo/core-foundation-rs](https://github.com/servo/core-foundation-rs)，快照提交 `b10f1efc48343fc5590127ec6d890ffbb8b5bd02`。保留上游 MIT 与 Apache-2.0 许可证及署名；通过根目录 `Cargo.toml` 的 `[patch.crates-io]` 使用。
 

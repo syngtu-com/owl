@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """校验发布版本、打包平台成品并汇总 SHA-256；不执行 Git 推送或远程发布。
 
-原始代码版权归 Andersen，按 Apache-2.0 许可使用。Owl 修改部分版权归四川方寸星图科技有限公司。
+原始构建脚本 Copyright 2026 Andersen，Apache-2.0。Owl 已修改归档与校验流程。
 """
 import argparse
 from dataclasses import dataclass
@@ -155,7 +155,7 @@ def license_documents():
         'COMMERCIAL.md', 'THIRD_PARTY_SOURCES.md', *licenses.verify(ROOT),
         'LICENSE', 'NOTICE',
         'assets/providers/LICENSE',
-        'third-party/LICENSE-APACHE-2.0',
+        licenses.APACHE,
         'vendor/gpui_platform_macos/LICENSE-APACHE',
         'vendor/gpui_platform_macos/PATCHES.md',
         'vendor/core-text/COPYRIGHT',
@@ -187,68 +187,71 @@ def verify_archive(path, name, platform, product=OFFICIAL):
                     raise ValueError(f'发布包许可缺失或内容不一致 {entry}')
 
 
+def windows_archive(product, binary, folder, draft):
+    """Windows 包直接从已审核的输入写入，临时目录只存放说明文件。"""
+    files = {file.relative_to(folder).as_posix(): file for file in folder.rglob('*') if file.is_file()}
+    files[product.name + '.exe'] = binary
+    for dll in windows_runtime().glob('*.dll'):
+        files[dll.name] = dll
+    with zipfile.ZipFile(draft, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for name in sorted(files):
+            archive.write(files[name], f'{folder.name}/{name}')
+
+
+def macos_archive(product, binary, folder, draft):
+    """通过产品入口在隔离目录打包，保留应用签名、执行权限和资源属性。"""
+    work = folder.parent / 'build'
+    work.mkdir()
+    shutil.copy2(binary, work / product.binary)
+    packager = product.root / 'scripts/package_macos.py'
+    subprocess.run([sys.executable, str(packager), '--release', '--skip-build',
+                    '--binary-dir', str(work)], check=True)
+    app = work / (product.name + '.app')
+    app.rename(folder / app.name)
+    subprocess.run(['ditto', '-c', '-k', '--keepParent', '--sequesterRsrc',
+                    '--zlibCompressionLevel', '9', str(folder), str(draft)], check=True)
+
+
 def package(platform, version, binary_dir, output_dir, product=OFFICIAL):
-    """校验并打包已编译的正式程序；不隐式构建，也不读取用户数据。"""
+    """先校验二进制，再生成临时归档。许可检查和体积检查通过后才替换本机成品。"""
     binary = binary_dir / (product.binary + ('.exe' if platform == 'windows-x64' else ''))
     verify_binary(binary, platform)
+    writer = {'macos-arm64': macos_archive, 'windows-x64': windows_archive}[platform]
     output_dir.mkdir(parents=True, exist_ok=True)
-    name = f'{product.slug}-v{version}-{platform}'
-    archive = output_dir / f'{name}.zip'
-    # 临时目录退出时自动清理；归档完成后替换成品，避免留下半个下载包。
-    with tempfile.TemporaryDirectory(prefix='owl-release-') as temporary:
-        staging = Path(temporary) / name
-        staging.mkdir()
-        copy_license_documents(staging, product)
-        shutil.copy2(product.root / product.readme, staging / 'README.md')
-        (staging / 'assets').mkdir(exist_ok=True)
-        shutil.copy2(ROOT / 'assets/owl.png', staging / 'assets/owl.png')
-        if platform == 'windows-x64':
-            shutil.copy2(binary, staging / (product.name + '.exe'))
-            for library in windows_runtime().glob('*.dll'):
-                shutil.copy2(library, staging / library.name)
-            with zipfile.ZipFile(archive.with_suffix('.tmp'), 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
-                for path in sorted(staging.rglob('*')):
-                    if path.is_file():
-                        bundle.write(path, f'{name}/{path.relative_to(staging).as_posix()}')
-        else:
-            # 在全新目录组装，杜绝上次构建或本地测试留下的资源进入分发包。
-            clean = Path(temporary) / 'binary'
-            clean.mkdir()
-            shutil.copy2(binary, clean / product.binary)
-            subprocess.run([
-                sys.executable, str(product.root / 'scripts/package_macos.py'),
-                '--release', '--skip-build', '--binary-dir', str(clean),
-            ], check=True)
-            app = product.name + '.app'
-            shutil.move(clean / app, staging / app)
-            # ditto 保留 .app 的执行权限与资源属性，便于解压后直接启动。
-            subprocess.run(['ditto', '-c', '-k', '--zlibCompressionLevel', '9', '--sequesterRsrc', '--keepParent',
-                            str(staging), str(archive.with_suffix('.tmp'))], check=True)
+    archive = output_dir / f'{product.slug}-v{version}-{platform}.zip'
+    with tempfile.TemporaryDirectory(prefix='owl-release-') as workspace:
+        folder = Path(workspace) / archive.stem
+        (folder / 'assets').mkdir(parents=True)
+        copy_license_documents(folder, product)
+        shutil.copy2(product.root / product.readme, folder / 'README.md')
+        shutil.copy2(ROOT / 'assets/owl.png', folder / 'assets/owl.png')
         draft = archive.with_suffix('.tmp')
         try:
-            verify_archive(draft, name, platform, product)
-            size_budget.check(draft, name, product, platform)
+            writer(product, binary, folder, draft)
+            verify_archive(draft, folder.name, platform, product)
+            size_budget.check(draft, folder.name, product, platform)
             draft.replace(archive)
         finally:
             draft.unlink(missing_ok=True)
     return archive
 
 
+def archive_hash(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def write_checksums(directory, version, product=OFFICIAL):
-    """仅在两个预期平台成品齐全时生成校验清单，阻止不完整版本发布。"""
-    expected = [f'{product.slug}-v{version}-{platform}.zip'
-                for platform in ['macos-arm64', 'windows-x64']]
-    actual = sorted(path.name for path in directory.glob('*.zip'))
+    """仅为同一版本的完整双平台归档生成确定顺序的校验清单。"""
+    expected = {f'{product.slug}-v{version}-{target}.zip' for target in ('macos-arm64', 'windows-x64')}
+    actual = {path.name for path in directory.glob('*.zip')}
     if actual != expected:
-        raise ValueError(f'发布包不完整或包含其他版本：预期 {expected}，实际 {actual}')
-    lines = []
-    for name in expected:
-        digest = hashlib.sha256()
-        with (directory / name).open('rb') as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-                digest.update(chunk)
-        lines.append(f'{digest.hexdigest()}  {name}\n')
-    (directory / 'SHA256SUMS.txt').write_text(''.join(lines), encoding='utf-8')
+        raise ValueError(f'发布包缺少 {sorted(expected - actual)}，额外包含 {sorted(actual - expected)}')
+    lines = [f'{archive_hash(directory / name)}  {name}\n' for name in sorted(expected)]
+    (directory / 'SHA256SUMS.txt').write_bytes(''.join(lines).encode('utf-8'))
 
 
 def main(product=OFFICIAL):

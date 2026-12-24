@@ -1363,7 +1363,7 @@ extern "C-unwind" fn did_finish_launching(this: &AnyObject, _: Sel, _: *mut AnyO
         let policy = get_mac_platform(this).0.lock().activation_policy;
         let _: Bool = msg_send![app, setActivationPolicy: native_activation_policy(policy)];
 
-        // 图标刷新补丁：相同包标识的开发应用原地重打包后，Launch Services 可能仍缓存旧 Dock 图标。
+        // Dock 图标刷新补丁：相同包标识的开发应用原地重打包后，Launch Services 可能仍缓存旧 Dock 图标。
         // 在应用启动回调中从当前包重新加载；配置、路径或图像为空时跳过，保持系统原有图标。
         let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
         let icon_name: *mut AnyObject = msg_send![bundle,

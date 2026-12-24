@@ -20,7 +20,7 @@
     "crates/owl-tools/Cargo.toml": "1fb2791a8f2e9efddfb7ed9923bffbefe2c7c7622b0688635a4b6024bfae7547",
     "crates/owl-ui/Cargo.toml": "c36a707e7828ade208ad8785d9efc65172c55fc41cc0402f94b93ae2b82feeac",
     "crates/owl-workflow/Cargo.toml": "b0e0137519a10f3aef01d31c5b14c1095cd27a9f908c666dd1e8480055141a59",
-    "scripts/licenses.py": "0334dd1d8c8619e951fbe8346eea54fcbbeb33bbe30d6f14bed0fde32adb7910",
+    "scripts/licenses.py": "20f57c0f1c28019d45b70152b969aa8c72f81b19d15cec3dd543c122fefe2f9e",
     "third-party/LICENSE-APACHE-2.0": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "third-party/LICENSE-LUCIDE": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
     "third-party/option-ext-0.2.0/Cargo.toml": "ecd67cb17a0586f1406b7d494ef93191ed8ebf149db46667a7778052d94e1e6c",

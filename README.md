@@ -10,7 +10,7 @@ Owl 0.7.0 是一款中文原生桌面邮件客户端。界面采用深灰色和�
 
 自 v0.4.2 起，Owl 的自有部分采用 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)。源码可见，**未经另行授权，禁止商业使用**。许可范围内可进行非商业使用、修改和分发。商业授权请通过公司官网联系。
 
-请查阅 [LICENSE](LICENSE) 中的正式条款链接和分发声明。原有构建工具和第三方组件沿用各自的许可与署名，详见 [NOTICE](NOTICE)。此前已按其他许可分发的版本仍适用各自随附的许可。
+请查阅 [LICENSE](LICENSE) 中的正式条款链接和分发声明。第三方组件沿用各自的许可与署名，详见 [NOTICE](NOTICE)。此前已按其他许可分发的版本仍适用各自随附的许可。
 
 Owl 可从源码独立构建。请查阅 [商业授权说明](COMMERCIAL.md)、[第三方许可合集](THIRD_PARTY_LICENSES.txt) 和 [第三方源码获取说明](THIRD_PARTY_SOURCES.md)。在「关于 Owl」中可定位随包的授权文档。贡献者请阅读 [贡献指南](https://github.com/syngtu-com/owl/blob/main/CONTRIBUTING.md) 与 [贡献许可协议](https://github.com/syngtu-com/owl/blob/main/CLA.md)。
 
@@ -339,7 +339,7 @@ Owl 需要使用原授权码登录 IMAP 和 SMTP，不能只保存单向哈希�
 
 ## 构建与验证
 
-Owl 使用 Rust 2024、GPUI Kit 1.1.0（默认 GPUI 后端）、Tokio、rusqlite、平台补丁、版本校验和 ZIP 分发方式。邮件收发和解析采用 imap、lettre、native-tls 与 mail-parser。Rust 工具链 1.100.0，依赖锁定于 Cargo.lock。macOS 需 Xcode 命令行工具，最低部署目标 13.0。Windows 使用 MSVC x64 和 Windows SDK。脚本使用 Python 3。
+Owl 使用 Rust 2024 和 GPUI Kit 1.1.0（默认 GPUI 后端）构建原生桌面界面，使用 Tokio 处理异步任务，通过 rusqlite 访问本地数据库。邮件收发和解析采用 imap、lettre、native-tls 与 mail-parser。Rust 工具链 1.100.0，依赖锁定于 Cargo.lock。macOS 需 Xcode 命令行工具，最低部署目标 13.0。Windows 使用 MSVC x64 和 Windows SDK。脚本使用 Python 3。
 
 克隆仓库并启动应用。
 

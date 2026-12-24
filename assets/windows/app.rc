@@ -1,36 +1,6 @@
-// Windows 可执行文件资源；版本宏由 build.rs 从 Cargo.toml 注入。
-// 原始代码版权归 Andersen，按 Apache-2.0 许可使用。Owl 修改部分版权归四川方寸星图科技有限公司。
-#include <windows.h>
 #pragma code_page(65001)
+#define OWL_TITLE "Owl"
+#define OWL_COMMENTS "PolyForm Noncommercial 1.0.0 · https://www.syngtu.com"
+#include <owl_version.rc>
 
 1 ICON "assets/Owl.ico"
-
-1 VERSIONINFO
-FILEVERSION APP_VERSION_NUM
-PRODUCTVERSION APP_VERSION_NUM
-FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
-FILEOS VOS_NT_WINDOWS32
-FILETYPE VFT_APP
-FILESUBTYPE 0x0L
-BEGIN
-    BLOCK "StringFileInfo"
-    BEGIN
-        BLOCK "080404b0"
-        BEGIN
-            VALUE "CompanyName", "四川方寸星图科技有限公司\0"
-            VALUE "Comments", "PolyForm Noncommercial 1.0.0 · https://www.syngtu.com\0"
-            VALUE "FileDescription", "Owl\0"
-            VALUE "FileVersion", APP_VERSION "\0"
-            VALUE "InternalName", "owl\0"
-            VALUE "OriginalFilename", "Owl.exe\0"
-            VALUE "ProductName", "Owl\0"
-            VALUE "ProductVersion", APP_VERSION "\0"
-            VALUE "LegalCopyright", "Copyright 2026 四川方寸星图科技有限公司\0"
-        END
-    END
-    BLOCK "VarFileInfo"
-    BEGIN
-        VALUE "Translation", 0x0804, 1200
-    END
-END
