@@ -35,7 +35,7 @@ def metadata(tag, pin):
 
 
 # 对外交付说明经审核后的摘要，防止交付说明未经复核发生变化。
-README_SHA = '076fd22f29bb385150cfbddcf9c488883165700fbd89337c761db4376e941660'
+README_SHA = '7c9ea67858ea08c121603babdc0f582485b3d40d69d1da5671140df24af0295a'
 # 两种平台及应用资源目录都必须包含的许可文件。
 DOCUMENTS = (
     'LICENSE', 'COMMERCIAL.md', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_SOURCES.md',
@@ -185,7 +185,10 @@ def publish(api, tag, pin, files):
     check_conflicts(api, tag)
     draft = api('POST', '/releases', {
         'tag_name': tag, 'target_commitish': pin, 'name': 'Owl ' + tag,
-        'body': f'请按平台下载 Owl 安装包并核对 SHA256SUMS.txt。\n\n公开源码对应提交 {pin}。授权范围见随包文件。',
+        'body': ('请按平台下载 Owl 安装包并核对 SHA256SUMS.txt。\n\n'
+                 'macOS 包未使用 Apple Developer ID 签名和公证，系统可能阻止首次打开。'
+                 '请核实来源并参阅 [Apple 安全说明](https://support.apple.com/zh-cn/102445)。\n\n'
+                 f'公开源码对应提交 {pin}。授权范围见随包文件。'),
         'draft': True, 'prerelease': '-' in tag,
     })
     require(draft['draft'] and draft['tag_name'] == tag, '创建草稿失败')

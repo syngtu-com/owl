@@ -136,6 +136,7 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(self.api.visible)
         self.assertEqual([a['name'] for a in self.api.uploads], [f.name for f in self.files])
         self.assertIn(self.pin, self.api.release['body'])
+        self.assertIn('Apple Developer ID', self.api.release['body'])
 
     def test_wrong_tag_release_or_unmerged_source_blocks_writes(self):
         """同名版本或未合入的源码提交必须阻止写入。"""

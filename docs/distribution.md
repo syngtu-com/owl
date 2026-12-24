@@ -1,14 +1,20 @@
 # Owl 下载与构建来源
 
-## 1.0.0 升级说明
+## 版本与数据
 
-Owl 1.0.0 只发行一个客户端。正式版沿用原 Owl 的数据位置和系统凭据域，开发版继续使用独立目录。升级不新增数据库迁移，也不会自动导入、合并或删除其他测试目录。
+Owl 1.0.0 的正式版和开发版分别使用独立的数据目录与系统凭据域。安装不会自动导入、合并或删除其他目录。
 
 ## 安装与升级
 
 在 [GitHub Releases](https://github.com/syngtu-com/owl/releases) 按系统下载一个 Owl 安装包。macOS Apple Silicon 对应 Owl-v版本-macos-arm64.zip，Windows x64 对应 Owl-v版本-windows-x64.zip。对照同一版本的 SHA256SUMS.txt 核验下载文件。macOS 可使用 shasum -a 256，Windows 可使用 Get-FileHash。
 
-退出原 Owl，备份本地存储和初始目录中的 storage.json，再替换应用。官方 Owl 沿用原 Owl 的应用标识 com.owl.desktop、系统凭据域和数据位置。保留自定义的 OWL_DATA_DIR。系统可能再次请求凭据访问许可。首次使用时逐条升级，已升级的凭据无法由旧程序直接读取。详见[凭据与签名](credentials.md)。无需为未来的服务权益更换客户端。当前本机功能和自备模型密钥的使用方式保持不变。
+### macOS 下载提示
+
+当前发行工作流使用临时签名，未配置 Apple Developer ID 签名和公证。本机开发证书只供本地验证。下载后，macOS 可能提示无法验证开发者或阻止启动。核对下载来源、标签和摘要，按 [Apple 安全说明](https://support.apple.com/zh-cn/102445) 判断是否继续。摘要用于检查文件一致性，不能证明发布者身份。若提示软件会损坏电脑，请停止安装。
+
+### 替换已有安装
+
+退出 Owl 并备份实际存储目录及初始目录中的 storage.json 和 credentials.sqlite。正式版使用应用标识 com.owl.desktop。保留自定义的 OWL_DATA_DIR。系统可能再次请求凭据访问许可。首次使用时逐条升级，已升级的凭据无法由旧程序直接读取。详见[凭据与签名](credentials.md)。
 
 ## 源码与构建
 

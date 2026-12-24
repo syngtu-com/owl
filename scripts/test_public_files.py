@@ -47,6 +47,17 @@ class PublicFilesTests(unittest.TestCase):
         check_path('README.md', '100644')
         check_path('assets/providers/LICENSE', '100644')
 
+    def test_public_screenshots(self):
+        """三张模拟邮件截图仅供源码首页展示，拒绝其他本机截屏。"""
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        for name in ('inbox', 'compose', 'tasks'):
+            path = f'docs/screenshots/{name}.png'
+            check_path(path, '100644')
+            self.assertIn(f'({path})', readme)
+            self.assertTrue((ROOT / path).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
+        with self.assertRaises(ValueError):
+            check_path('docs/screenshots/other.png', '100644')
+
     def test_extra_icon_data(self):
         """插入额外文本块、截断或附加数据均应中止校验。"""
         icon = (ROOT / 'assets/owl-icon.png').read_bytes()

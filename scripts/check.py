@@ -19,6 +19,9 @@ PUBLIC_DOCS = {
     'docs/desktop-modules.md', 'docs/distribution.md', 'docs/mail-rendering.md',
     'docs/oauth.md', 'docs/security-center.md', 'docs/size-budget.md', 'docs/user-guide.md',
 }
+# 首页仅使用逐张审核的模拟邮件截图，其他设计稿和截图仍然拒绝。
+PUBLIC_SCREENSHOTS = {'docs/screenshots/inbox.png', 'docs/screenshots/compose.png',
+                      'docs/screenshots/tasks.png'}
 # 构建时需要的图像、资源定义及随附授权文本以外的设计资料独立保管。
 ASSET_TYPES = {'.png', '.svg', '.icns', '.ico', '.rs', '.rc'}
 # 真实邮件、数据库、凭据、证书及历史归档不得进入源码。
@@ -43,7 +46,8 @@ def check_path(name, mode):
             or parts[-1] in {'storage.json', 'bootstrap.json', 'credentials.json', '.ds_store'}
             or parts[-1].endswith(PRIVATE_SUFFIXES)
             or any(x in parts[-1] for x in ('.db-', '.sqlite-', '.sqlite3-'))
-            or (document and name not in PUBLIC_DOCS and name != 'THIRD_PARTY_LICENSES.txt')
+            or (document and name not in PUBLIC_DOCS and name not in PUBLIC_SCREENSHOTS
+                and name != 'THIRD_PARTY_LICENSES.txt')
             or (asset and path.suffix.lower() not in ASSET_TYPES)):
         raise ValueError(f'未通过公开文件检查 {name}')
 
