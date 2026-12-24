@@ -47,11 +47,15 @@ class ArchitectureTests(unittest.TestCase):
             self.assertTrue(source.resolve().is_relative_to(root))
             self.assertNotIn('private', source.relative_to(root).parts)
 
-    def test_build_cannot_publish_or_load_official_secrets(self):
-        """公开工作流只验收客户端，不能读取官方密钥或写入发行页。"""
+    def test_build_cannot_publish_or_expose_desktop_config(self):
+        """编译任务只读，普通验证和手动验收均不得加载桌面应用配置。"""
         workflow = (release.ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
-        for forbidden in ('contents: write', 'gh release', 'refs/tags/', 'secrets.', 'tags:'):
+        for forbidden in ('contents: write', 'gh release', 'refs/tags/', 'github.token', 'tags:'):
             self.assertNotIn(forbidden, workflow)
+        self.assertEqual(workflow.count('secrets.'), 1)
+        official = workflow.split('      - name: 构建正式版')[1].split('      - name: 打包 Owl')[0]
+        self.assertIn("inputs.official && github.event_name == 'push' && github.ref_type == 'tag'", official)
+        self.assertIn('secrets.desktop_oauth', official)
         self.assertIn('Owl-v', workflow)
         self.assertEqual(release.OFFICIAL.identifier, 'com.owl.desktop')
         self.assertEqual(release.OFFICIAL.data_env, 'OWL_DATA_DIR')

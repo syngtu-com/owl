@@ -1,8 +1,8 @@
 {
   "files": {
     "COMMERCIAL.md": "794f7c057ff9b640bb6a3e33ee66d46eb1d0b3ac42e3e44d01115a9a61fefc24",
-    "Cargo.lock": "74fca65d58b1e4cafe52491f1c012f4c6f8b6e73071a3fd2547b81e79603929a",
-    "Cargo.toml": "9750185c1291fd4a606e4e078171cdb23c51df597aedeb3e2e4e4b79d79cce0b",
+    "Cargo.lock": "b0c251f0bc02c064551181f6135330170663cb410f5036b414646609bb2ddc72",
+    "Cargo.toml": "e13c0de32ebbdb9b10b03366112ee02634dd3916adc1c541485bccf7efdeba35",
     "LICENSE": "819711a9769dc669d4c73f32ba03c5106af65e21fa92de2a3f8b48ca19325c01",
     "NOTICE": "11a9e1fa548fe86be9ca7d1c5f2b84ee59747aadd98b19fc49774f89adac45a2",
     "THIRD_PARTY_LICENSES.txt": "9d5590c236221ba74063b083ad7a664965ca8b0f652eda32b9c29592c7a9a500",

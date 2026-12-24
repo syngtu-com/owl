@@ -1,5 +1,6 @@
 # Owl 维护的构建流程，原始脚本版权归 Andersen，许可见 NOTICE。
-# 验证完整客户端。仅手动生成验收包，不发布。
+# @author Andersen
+# 构建作业只读，正式标签流程复用相同的测试和打包步骤。
 name: Owl 客户端验证
 
 on:
@@ -7,6 +8,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      official:
+        type: boolean
+        required: true
+    secrets:
+      desktop_oauth:
+        required: false
 
 permissions:
   contents: read
@@ -81,6 +90,8 @@ jobs:
           python -m unittest discover -s scripts -p 'test_*.py'
           python scripts/licenses.py
           cargo fmt --all --check
+      - name: 准备离线依赖检查
+        run: cargo fetch --locked --target '${{ matrix.target }}'
       - name: 测试
         run: cargo test --locked --workspace --target '${{ matrix.target }}'
       - name: 验证开发模拟隔离
@@ -91,16 +102,23 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo test --locked -p core-text font_traits_compatibility_tests --target '${{ matrix.target }}'
       - name: 构建调试程序
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && !inputs.official
         run: cargo build --locked -p owl --target '${{ matrix.target }}'
       - name: 构建 Owl 验收包
         if: github.event_name == 'workflow_dispatch'
         run: python scripts/compile_release.py official --target '${{ matrix.target }}'
+      - name: 构建正式版
+        if: inputs.official && github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          OWL_MICROSOFT_CLIENT_ID: ${{ vars.OWL_MICROSOFT_CLIENT_ID }}
+          OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
+          OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.desktop_oauth }}
+        run: python scripts/compile_release.py official --target '${{ matrix.target }}'
       - name: 打包 Owl
-        if: github.event_name == 'workflow_dispatch'
-        run: python scripts/release.py --identity official package --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
+        if: github.event_name == 'workflow_dispatch' || inputs.official
+        run: python scripts/release.py --identity official package --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
       - name: 保存体积报告
-        if: always() && (github.event_name == 'workflow_dispatch')
+        if: always() && (github.event_name == 'workflow_dispatch' || inputs.official)
         uses: actions/upload-artifact@v4
         with:
           name: size-report-owl-${{ matrix.platform }}
@@ -108,7 +126,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
       - name: 保存验收产物
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || inputs.official
         uses: actions/upload-artifact@v4
         with:
           name: owl-${{ matrix.platform }}

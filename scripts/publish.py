@@ -1,0 +1,222 @@
+"""默认离线验收。只有受保护的版本标签任务可发布，永不运行归档内的程序。
+
+@author Andersen
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+from urllib.error import HTTPError
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+import zipfile
+
+# 相对脚本定位的仓库根目录。
+ROOT = Path(__file__).resolve().parents[1]
+# 唯一允许接收正式版本的公开仓库。
+PUBLIC = 'syngtu-com/owl'
+# 随两个平台归档一同上传的摘要文件。
+SUMS = 'SHA256SUMS.txt'
+
+
+def require(condition, message):
+    """校验失败时保留现有草稿和文件，终止后续发布动作。"""
+    if not condition:
+        raise ValueError(message)
+
+
+def metadata(tag, pin):
+    """仅接受规范版本和完整提交号，拒绝可移动的分支引用。"""
+    require(re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?', tag)
+            and re.fullmatch('[0-9a-f]{40}', pin), '版本或源码提交无效')
+    return tag, pin
+
+
+# 对外交付说明经审核后的摘要，防止交付说明未经复核发生变化。
+README_SHA = '076fd22f29bb385150cfbddcf9c488883165700fbd89337c761db4376e941660'
+# 两种平台及应用资源目录都必须包含的许可文件。
+DOCUMENTS = (
+    'LICENSE', 'COMMERCIAL.md', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_SOURCES.md',
+    'licenses/PolyForm-Internal-Use-1.0.0.txt', 'licenses/PolyForm-Noncommercial-1.0.0.txt',
+    'THIRD_PARTY_LICENSES.txt', 'third-party/LICENSE-APACHE-2.0', 'third-party/LICENSE-LUCIDE',
+    'assets/providers/LICENSE', 'vendor/gpui_platform_macos/LICENSE-APACHE',
+    'vendor/gpui_platform_macos/PATCHES.md', 'vendor/core-text/COPYRIGHT',
+    'vendor/core-text/LICENSE-APACHE', 'vendor/core-text/LICENSE-MIT', 'vendor/core-text/PATCHES.md',
+    *('third-party/option-ext-0.2.0/' + name for name in
+      ('Cargo.toml', 'Cargo.toml.orig', 'LICENSE.txt', 'README.md', 'src/lib.rs', 'src/impl.rs')),
+)
+# 其余同系列运行库可选，以下三个是启动 Windows 客户端的最低要求。
+RUNTIME = {'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'}
+
+
+def check_zip(path, pin, mac):
+    """检查归档路径、允许的交付材料以及对应的公开提交。"""
+    prefix = path.stem + '/'
+    resources = 'Owl.app/Contents/Resources/'
+    program = 'Owl.app/Contents/MacOS/owl' if mac else 'Owl.exe'
+    required = {program, 'source.rev', 'README.md', 'assets/owl.png', *DOCUMENTS}
+    if mac:
+        required.update(resources + doc for doc in DOCUMENTS)
+        required.update(('Owl.app/Contents/Info.plist', 'Owl.app/Contents/_CodeSignature/CodeResources'))
+    found = set()
+    with zipfile.ZipFile(path) as archive:
+        names = set()
+        for info in archive.infolist():
+            name = info.filename
+            parts = PurePosixPath(name).parts
+            require(name.casefold() not in names and '\\' not in name and '..' not in parts
+                    and not stat.S_ISLNK(info.external_attr >> 16), '归档路径异常')
+            names.add(name.casefold())
+            require(name.rstrip('/') == '/'.join(parts) and ':' not in name, '归档路径异常')
+            require(name.startswith(prefix), '归档目录与版本不符')
+            if info.is_dir():
+                continue
+            item = name[len(prefix):]
+            if mac:
+                extra = re.fullmatch(r'Owl\.app/Contents/Resources/Owl-[0-9a-f]{12}\.icns', item)
+            else:
+                extra = re.fullmatch(r'(msvcp|vcruntime|concrt|vccorlib|vcomp)[0-9a-z_]+\.dll', item, re.I)
+            require(item in required or extra, '归档中含有未审核文件')
+            require(info.file_size > 0, '归档中含有空文件')
+            found.add(item)
+        require(required <= found, '缺少发布程序、资源或许可文件')
+        if mac:
+            require(sum(item.endswith('.icns') for item in found) == 1, '应用图标数量错误')
+            for doc in DOCUMENTS:
+                require(archive.read(prefix + doc) == archive.read(prefix + resources + doc), '应用内外声明不一致')
+        else:
+            require(RUNTIME <= {item.lower() for item in found}, '缺少 Windows 运行库')
+        text = archive.read(prefix + 'README.md').replace(b'\r\n', b'\n')
+        require(hashlib.sha256(text).hexdigest() == README_SHA, '交付说明不匹配')
+        require(archive.read(prefix + 'source.rev').strip() == pin.encode(), '公开源码版本不匹配')
+
+
+def assets(root, tag, pin):
+    """核对两个平台和摘要清单，拒绝任何附加文件。"""
+    dist = root / 'target/dist'
+    files = [dist / f'Owl-{tag}-{target}.zip' for target in ('macos-arm64', 'windows-x64')]
+    checksum = dist / SUMS
+    require(set(dist.iterdir()) == {*files, checksum}, '发布目录必须仅含两个 ZIP 和校验清单')
+    require(all(p.is_file() and not p.is_symlink() for p in files + [checksum]), '非法文件')
+    lines = []
+    for path in files:
+        lines.append(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n')
+        check_zip(path, pin, path == files[0])
+    require(checksum.read_text(encoding='ascii') == ''.join(lines), 'SHA-256 不一致')
+    return files + [checksum]
+
+
+class NoRedirect(HTTPRedirectHandler):
+    """禁止携带发布授权的请求跟随重定向。"""
+    def redirect_request(self, *args):
+        """拒绝为新地址构造带有原请求头的请求。"""
+        return None
+
+
+def github(method, path, payload=None):
+    """只访问指定的公开仓库，查询不存在的标签或发行版时返回空值。"""
+    upload = isinstance(payload, Path)
+    host = 'uploads.github.com' if upload else 'api.github.com'
+    headers = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'],
+               'Accept': 'application/vnd.github+json', 'User-Agent': 'Owl-release'}
+    data = None
+    if upload:
+        data = payload.read_bytes()
+        headers['Content-Type'] = 'application/zip' if payload.suffix == '.zip' else 'text/plain'
+    elif payload is not None:
+        data = json.dumps(payload).encode()
+        headers['Content-Type'] = 'application/json'
+    url = f'https://{host}/repos/{PUBLIC}{path}'
+    request = Request(url, data=data, headers=headers, method=method)
+    try:
+        with build_opener(NoRedirect).open(request, timeout=180) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        if method == 'GET' and exc.code == 404 and path.startswith(('/git/ref/tags/', '/releases/tags/')):
+            return None
+        raise RuntimeError(f'GitHub {method} {path} HTTP {exc.code}') from None
+
+
+def check_event(event, tag, pin):
+    """只接受官方仓库新建的轻量标签，拒绝重打标签或替换源码提交。"""
+    repo = event['repository']
+    require(repo['full_name'] == PUBLIC and repo['private'] is False and
+            event['ref'] == 'refs/tags/' + tag and event['deleted'] is False and
+            event['created'] is True and event['after'] == pin and not event.get('forced'),
+            '只允许在官方仓库新建与构建提交一致的版本标签')
+
+
+def check_tag(api, tag, pin):
+    """校验现有轻量标签，禁止发布任务自行创建或移动标签。"""
+    ref = api('GET', '/git/ref/tags/' + tag)
+    obj = (ref or {}).get('object', {})
+    require(obj.get('type') == 'commit' and obj.get('sha') == pin, '发布标签缺失或已变化')
+
+
+def check_conflicts(api, tag):
+    """逐页核对可见的草稿，避免按标签查询遗漏尚未公开的版本。"""
+    require(api('GET', '/releases/tags/' + tag) is None, '同名版本已存在，禁止覆盖')
+    page = 1
+    while True:
+        releases = api('GET', f'/releases?per_page=100&page={page}')
+        require(all(item['tag_name'] != tag for item in releases), '存在同名草稿，请人工核对')
+        if len(releases) < 100:
+            return
+        page += 1
+
+
+def publish(api, tag, pin, files):
+    """校验公开提交后创建草稿，所有上传结果核对成功才公开。"""
+    repo = api('GET', '')
+    require(repo['full_name'] == PUBLIC and repo['private'] is False, '发布仓库错误')
+    comparison = api('GET', f'/compare/{pin}...main')
+    require(comparison['status'] in ('ahead', 'identical') and
+            comparison['base_commit']['sha'] == pin, '源码提交尚未进入公开 main')
+    check_tag(api, tag, pin)
+    check_conflicts(api, tag)
+    draft = api('POST', '/releases', {
+        'tag_name': tag, 'target_commitish': pin, 'name': 'Owl ' + tag,
+        'body': f'请按平台下载 Owl 安装包并核对 SHA256SUMS.txt。\n\n公开源码对应提交 {pin}。授权范围见随包文件。',
+        'draft': True, 'prerelease': '-' in tag,
+    })
+    require(draft['draft'] and draft['tag_name'] == tag, '创建草稿失败')
+    path = '/releases/' + str(int(draft['id']))
+    for file in files:
+        result = api('POST', f'{path}/assets?name={file.name}', file)
+        require(result['name'] == file.name and result['state'] == 'uploaded' and
+                result['size'] == file.stat().st_size, '上传结果异常')
+        if result.get('digest'):
+            require(result['digest'] == 'sha256:' + hashlib.sha256(file.read_bytes()).hexdigest(),
+                    '上传摘要不匹配')
+    check_tag(api, tag, pin)
+    current = api('GET', path)
+    require(current['draft'] and current['tag_name'] == tag and
+            sorted(a['name'] for a in current['assets']) == sorted(p.name for p in files), '草稿内容异常')
+    result = api('PATCH', path, {'draft': False})
+    require(result['draft'] is False, '未完成发布')
+
+
+def main():
+    """默认只验证文件，显式发布时还需核验事件和令牌。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tag', required=True)
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--publish', action='store_true')
+    args = parser.parse_args()
+    tag, pin = metadata(args.tag, args.revision)
+    if args.publish:
+        require(os.environ.get('GITHUB_SHA') == pin and os.environ.get('GITHUB_REF') == 'refs/tags/' + tag,
+                '工作流提交或标签不匹配')
+    files = assets(ROOT, tag, pin)
+    print(tag, pin, *(f.name for f in files))
+    if args.publish:
+        require(os.environ.get('GITHUB_EVENT_NAME') == 'push' and os.environ.get('GITHUB_TOKEN'),
+                '缺少发布事件或授权')
+        check_event(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8')), tag, pin)
+        publish(github, tag, pin, files)
+
+
+if __name__ == '__main__':
+    main()

@@ -25,3 +25,11 @@
 3. 重生成 macOS 图标时，系统工具负责小尺寸 ARGB 编码。Xcode 的 pngcrush 可用时只压缩内嵌 PNG。用 iconutil 检查普通、Retina 的各个尺寸，并核对应用签名。
 4. 验收交替启动旧版和新版，分别比较空目录和含邮件的临时数据库。按同一事件记录打开窗口的耗时、前两秒 CPU 时间、稳定期驻留内存与单核 CPU 百分比。记录采样次数、波动和未覆盖场景。
 5. 检查长列表的滚动、上下切换、右键、多选、搜索和文件夹切换。统一视图的邮箱与四象限标签共用一行，单邮箱无标签时保留原来的短行。
+
+## macOS 启动采样
+
+在源码根目录执行以下命令，可在程序路径后追加另一个可信的本机构建进行比较。将 `--messages` 设为 0 可验证空库启动。每轮只使用临时目录和合成数据，报告包含本机路径，不随软件分发。输出文件已存在时请指定新文件名。
+
+```sh
+python3 scripts/benchmark_macos.py target/release/Owl.app/Contents/MacOS/owl --messages 1000 --rounds 5 --output target/startup.json
+```

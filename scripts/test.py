@@ -5,7 +5,7 @@
 import sys
 
 from check import check
-from project import host, options, run
+from project import development_paths, host, options, run
 
 
 def main():
@@ -16,6 +16,7 @@ def main():
         run('cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--all-features',
             '--no-deps', '--', '-D', 'warnings')
     run('cargo', 'test', '--locked', '--workspace', '--no-fail-fast')
+    development_paths()
     run('cargo', 'test', '--locked', '-p', 'owl', '--features', 'development')
     if host()[1] == 'macos-arm64':
         run('cargo', 'test', '--locked', '-p', 'core-text', 'font_traits_compatibility_tests')

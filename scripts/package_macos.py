@@ -19,9 +19,7 @@ from release import (OFFICIAL, DEVELOPMENT, PRODUCTS, ROOT, MACOS_MIN_VERSION,
                      copy_license_documents, project_version, verify_binary, verify_identity)
 
 
-def signing_args(root, identifier):
-    # Apple identity is explicit. A local self-signed pin is machine-only,
-    # never inherited from a release branch, archive, or global git config.
+def signing_args(root, identifier, official=False):
     """优先使用显式签名身份，其次验证本机固定证书，未配置时才使用临时签名。"""
     identity = os.getenv('OWL_MACOS_SIGN_IDENTITY', '').strip()
     if identity:
@@ -29,9 +27,15 @@ def signing_args(root, identifier):
             raise ValueError('请提供 Apple 签名身份的 40 位证书指纹')
         return ['--sign', identity, '--options', 'runtime', '--timestamp']
     if not os.environ.get('CI') and (root / '.git').exists():
-        result = subprocess.run(['git', 'config', '--local', '--get', 'owl.macosSigningCertificate'],
-                                cwd=root, text=True, capture_output=True)
-        if result.returncode != 1:
+        # 正式版和开发版优先使用本机固定的签名证书。
+        keys = ['owl.macosSigningCertificate']
+        if official:
+            keys.insert(0, 'owl.officialSigningCertificate')
+        for key in keys:
+            result = subprocess.run(['git', 'config', '--local', '--get', key],
+                                    cwd=root, text=True, capture_output=True)
+            if result.returncode == 1:
+                continue
             result.check_returncode()
             pin = result.stdout.strip()
             if not re.fullmatch(r'[A-Fa-f0-9]{40}', pin) or not re.fullmatch(r'[a-zA-Z0-9.-]+', identifier):
@@ -58,9 +62,9 @@ def bundle_metadata(product, name, identifier, icon, preview_env=None):
     return info
 
 
-def sign(app, root, identifier):
+def sign(app, root, identifier, official=False):
     """对完整应用签名并核对本地证书的指定要求。"""
-    args = signing_args(root, identifier)
+    args = signing_args(root, identifier, official)
     subprocess.run(['/usr/bin/codesign', '--force', *args, str(app)], check=True)
     if '--requirements' in args:
         requirement = args[args.index('--requirements') + 1].partition('=> ')[2]
@@ -112,7 +116,7 @@ def assemble(product, directory, preview, output=None):
             signing_root = Path(os.environ['OWL_LOCAL_SIGNING_REPO'])
             if not (signing_root / '.git').exists():
                 raise ValueError('本地签名配置仓库不可用')
-        sign(app, signing_root, identifier)
+        sign(app, signing_root, identifier, True)
 
         backup = Path(staging) / 'previous.app'
         if destination.exists():

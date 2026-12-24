@@ -1,0 +1,95 @@
+# @author Andersen
+# 只响应首次创建的官方轻量标签。普通构建与手动验收均无发行写权限。
+name: Owl 正式发布
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: >-
+      github.repository == 'syngtu-com/owl' && !github.event.repository.private &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.after == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 核对标签、版本与主分支历史
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "refs/tags/$TAG")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          python3 scripts/release.py metadata --tag "$TAG"
+
+  build:
+    needs: source
+    uses: ./.github/workflows/build.yml
+    with:
+      official: true
+    secrets:
+      desktop_oauth: ${{ secrets.OWL_GOOGLE_CLIENT_SECRET }}
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: owl-*
+          merge-multiple: true
+          path: target/dist
+      - name: 核对双平台安装包、许可和源码版本
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/release.py --identity official checksums --directory target/dist
+          python3 -I scripts/publish.py --tag "$TAG" --revision "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: target/dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    needs: checksums
+    if: github.event_name == 'push' && github.repository == 'syngtu-com/owl' && startsWith(github.ref, 'refs/tags/v')
+    environment: public-release
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/publish.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: target/dist
+      - name: 复核归档并发布
+        env:
+          TAG: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/publish.py --tag "$TAG" --revision "$GITHUB_SHA" --publish

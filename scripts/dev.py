@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 import package_macos
-from project import metadata, options, run
+from project import development_paths, metadata, options, run
 from release import DEVELOPMENT, ROOT
 
 
@@ -32,6 +32,7 @@ def main():
     """默认在开发身份运行。仅编译模式不替换应用，也不打开任何邮箱。"""
     args = options(__doc__, development=True)
     metadata()
+    development_paths()
     apps = []
     directory = ROOT / 'target/debug'
     for _ in args.products:

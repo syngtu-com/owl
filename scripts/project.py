@@ -51,3 +51,21 @@ def metadata():
     if os.getenv('CARGO_BUILD_TARGET') or Path(info['target_directory']).resolve() != (ROOT / 'target').resolve():
         raise ValueError('请使用本机默认目标及项目 target 目录')
     return info
+
+
+def development_paths():
+    """优先使用显式开发目录，本机配置缺失时退回独立构建。流水线不读取个人配置。"""
+    if os.environ.get('CI') or not (ROOT / '.git').exists():
+        return
+    for key, variable in [('developmentBundleDir', 'OWL_DEVELOPMENT_BUNDLE_DIR'),
+                          ('developmentSamples', 'OWL_DEVELOPMENT_SAMPLES')]:
+        if variable in os.environ:
+            continue
+        result = subprocess.run(['git', 'config', '--local', '--get', 'owl.' + key],
+                                cwd=ROOT, capture_output=True, text=True)
+        if result.returncode == 1:
+            continue
+        result.check_returncode()
+        path = Path(result.stdout.rstrip('\n'))
+        if path.is_absolute() and path.is_dir():
+            os.environ[variable] = str(path)

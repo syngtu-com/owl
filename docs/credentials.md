@@ -25,7 +25,7 @@
 
 ## macOS 签名选择
 
-使用 `OWL_MACOS_SIGN_IDENTITY` 指定 Apple 签名证书的 40 位指纹会启用 Hardened Runtime 和时间戳。公证需要另行完成。未设置时，本机构建可通过当前仓库的 `git config --local owl.macosSigningCertificate` 指向专用证书指纹。签名要求固定应用标识与叶证书，不更改系统信任。证书必须存在且对应私钥可用，配置错误会终止打包。CI 不读取本机签名配置。无配置时使用临时签名。
+使用 `OWL_MACOS_SIGN_IDENTITY` 指定 Apple 签名证书的 40 位指纹会启用 Hardened Runtime 和时间戳。公证需要另行完成。未设置时，正式版和开发版优先使用本机仓库的 `owl.officialSigningCertificate`。未单独设置时回退到 `owl.macosSigningCertificate`。两者均使用 `git config --local` 保存 40 位证书指纹，不提交到源码。签名要求固定应用标识与叶证书，不更改系统信任。证书必须存在且对应私钥可用，配置错误会终止打包。CI 不读取本机签名配置。无配置时使用临时签名。
 
 自签名只用于本机或受控测试，不能替代 Apple Developer ID 及公证。更换证书、切换发行渠道或更新旧临时签名版本都可能需要系统重新授权。私钥不进入源码和安装包。
 

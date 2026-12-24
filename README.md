@@ -19,7 +19,7 @@ Owl 把多个邮箱的来信放进同一个收件箱。你可以按账号筛选�
 
 ## 开始使用
 
-从 [Releases](https://github.com/syngtu-com/owl/releases) 选择对应平台的安装包。本文介绍 **0.8.0** 源码版本，已发布版本以下载页为准。
+从 [Releases](https://github.com/syngtu-com/owl/releases) 选择对应平台的安装包。当前源码版本为 **1.0.0**，正式安装包以下载页为准。升级前请阅读[版本与数据兼容说明](docs/distribution.md)。
 
 | 平台 | 安装包 | 启动方式 |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ Owl 把多个邮箱的来信放进同一个收件箱。你可以按账号筛选�
 
 ## 从源码运行
 
-本仓库包含完整客户端。使用 rustup 安装仓库指定的 [Rust 1.100.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本。macOS 需要 Xcode 命令行工具，Windows 需要 MSVC x64 工具链和 Windows SDK。
+本仓库包含完整客户端、测试、打包工具和[发行流程](docs/distribution.md#正式发布)。使用 rustup 安装仓库指定的 [Rust 1.100.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本。macOS 需要 Xcode 命令行工具，Windows 需要 MSVC x64 工具链和 Windows SDK。
 
 在解压或检出的源码根目录执行以下命令。Windows 请使用 MSVC 开发者终端，将 `python3` 换成 `python`。
 
@@ -62,7 +62,7 @@ cargo fetch --locked
 python3 scripts/dev.py
 ```
 
-开发版使用独立的 `Owl Development` 数据目录。只编译、不启动应用可加上 `--build-only`。
+开发版使用独立的 `Owl Development` 数据目录，默认不加载外部邮件样本。只编译、不启动应用可加上 `--build-only`。
 
 | 命令 | 用途 |
 | --- | --- |
