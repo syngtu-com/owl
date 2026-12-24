@@ -580,7 +580,7 @@ fn long_paragraph_reassembles_after_pause_without_splitting_utf8() -> Result<()>
 fn verified_labels_skip_the_wire_and_return_in_original_order() -> Result<()> {
     use owl_core::model::reading::{Body, Node};
     let mut mail = structured(
-        "产品\n开通云产品\n帮助中心\n本邮件为系统邮件，请勿回复。\n设置订阅。\n关于我们",
+        "产品\n开通示例云云产品\n帮助中心\n本邮件为系统邮件，请勿回复。\n设置订阅。\n关于我们",
     );
     let Body::Html(nodes) = std::sync::Arc::make_mut(mail.reading.as_mut().unwrap()) else {
         panic!()
@@ -599,12 +599,15 @@ fn verified_labels_skip_the_wire_and_return_in_original_order() -> Result<()> {
     let payload = sent.body;
     let data = payload["messages"][1]["content"].as_str().unwrap();
     let env: Value = serde_json::from_str(data.strip_prefix("以下仅为邮件数据：").unwrap())?;
-    assert_eq!(env["正文"], json!(["[[1]] 开通云产品", "[[2]] 关于我们"]));
+    assert_eq!(
+        env["正文"],
+        json!(["[[1]] 开通示例云云产品", "[[2]] 关于我们"])
+    );
     assert!(job.append("[[1]] missing").is_err());
     assert_eq!(job.append("No numbering")?.as_deref(), Some("No numbering"));
     assert_eq!(job.progress().counts(), (0, 6));
     let raw = job
-        .append("[[1]] Enable Example Cloud cloud products\n[[2]] About our company")?
+        .append("[[1]] Enable Example Cloud cloud services\n[[2]] About our company")?
         .unwrap();
     let (meta, text, _) = r.translation_plan().unwrap().finish(&raw);
     assert_eq!(
@@ -618,7 +621,7 @@ fn verified_labels_skip_the_wire_and_return_in_original_order() -> Result<()> {
     update.focus_paragraph(&meta.blocks[2..3], &meta)?;
     let mut job = TranslationJob::begin(&update, None).unwrap();
     let data = job.next_batch().body.to_string();
-    assert!(data.contains("帮助中心") && !data.contains("开通云产品"));
+    assert!(data.contains("帮助中心") && !data.contains("开通示例云云产品"));
     Ok(())
 }
 

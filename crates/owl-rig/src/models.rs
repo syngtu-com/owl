@@ -12,7 +12,7 @@ pub(super) async fn list(config: Config, key: Option<String>) -> Result<Vec<Stri
     models.set_path(&format!("{path}/models"));
     let mut request = api.client.get(models).timeout(Duration::from_secs(15));
     if let Some(key) = &api.key {
-        request = request.bearer_auth(key);
+        request = request.bearer_auth(key.as_str());
     }
     let mut response = request
         .send()
@@ -37,7 +37,7 @@ pub(super) async fn list(config: Config, key: Option<String>) -> Result<Vec<Stri
         );
         bytes.extend_from_slice(&chunk);
     }
-    parse(&bytes, api.key.as_deref())
+    parse(&bytes, api.key.as_deref().map(String::as_str))
 }
 
 fn parse(bytes: &[u8], key: Option<&str>) -> Result<Vec<String>> {

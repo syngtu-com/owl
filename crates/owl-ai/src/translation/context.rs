@@ -44,6 +44,7 @@ const STYLES: &[(&[&str], &str)] = &[
     ),
 ];
 const TERMS: &[(&str, &str)] = &[
+    ("云产品", "cloud products"),
     ("云服务", "cloud services"),
     ("证书控制台", "Certificate Console"),
     ("数字证书", "digital certificate"),
@@ -127,17 +128,34 @@ pub(super) fn polish(source: &str, value: &str, target: &str) -> String {
     if target != "en" || !super::structure::safe(value) || value.contains(['/', '\\']) {
         return value.into();
     }
-    const PHRASES: &[(&str, &str, &str)] = &[
-        ("云产品", "Cloud cloud products", "Cloud products"),
-        ("云产品", "Cloud Cloud products", "Cloud products"),
-        ("云服务", "Cloud cloud services", "Cloud services"),
-        ("云服务", "Cloud Cloud services", "Cloud services"),
-        ("邮件助手", "Mail Assistant assistant", "Mail Assistant"),
+    // A model may use products and services interchangeably. Use the
+    // source noun only when unambiguous, never across different segments.
+    let (products, services) = (source.contains("云产品"), source.contains("云服务"));
+    let cloud = (products || services) && !source.contains("云云云");
+    let product = if services && !products {
+        "Cloud services"
+    } else {
+        "Cloud products"
+    };
+    let service = if products && !services {
+        "Cloud products"
+    } else {
+        "Cloud services"
+    };
+    let phrases = [
+        (cloud, "Cloud cloud products", product),
+        (cloud, "Cloud Cloud products", product),
+        (cloud, "Cloud cloud services", service),
+        (cloud, "Cloud Cloud services", service),
+        (
+            source.contains("邮件助手") && !source.contains("助手助手"),
+            "Mail Assistant assistant",
+            "Mail Assistant",
+        ),
     ];
     let mut output = value.to_owned();
-    for &(term, duplicate, canonical) in PHRASES {
-        if source.contains(term) && !source.contains("云云云") && !source.contains("助手助手")
-        {
+    for (applies, duplicate, canonical) in phrases {
+        if applies {
             let boundary = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
             let spans = output
                 .match_indices(duplicate)
@@ -188,6 +206,9 @@ mod tests {
             "Deploy to Example Cloud products."
         );
         assert_eq!(polish("示例云云服务", t, "en"), "Example Cloud services");
+        assert_eq!(polish("示例云云产品", t, "en"), "Example Cloud products");
+        assert_eq!(polish("云产品与云服务", t, "en"), "Example Cloud services");
+        assert_eq!(polish("云云云产品", t, "en"), t);
         assert_eq!(polish("云服务", t, "en"), "Example Cloud services");
         assert_eq!(polish("按原文保留", t, "en"), t);
         assert_eq!(polish("云服务", t, "ja"), t);

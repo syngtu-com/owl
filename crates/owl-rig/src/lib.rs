@@ -16,11 +16,15 @@ impl Backend for RigBackend {
         let queued = Instant::now();
         let translation = request.kind == Kind::TranslateMail;
         Box::pin(async move {
+            let queue_ms = queued.elapsed().as_millis() as u64;
             let mut outcome = call(request, override_key).await;
             if translation
                 && outcome.result.is_ok()
                 && let [log] = outcome.logs.as_mut_slice()
             {
+                if let Some(timing) = &mut log.trace.timing {
+                    timing.queue_ms = queue_ms;
+                }
                 // Includes runtime scheduling, local vault/client setup and SDK overhead.
                 // Keep the original transport duration comparable to existing versions.
                 log.trace.preparation_ms =
@@ -35,34 +39,53 @@ struct Api {
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     meter: Option<std::sync::Arc<dyn Meter>>,
     url: Url,
-    key: Option<String>,
+    key: Option<zeroize::Zeroizing<String>>,
     client: reqwest::Client,
+    timing: TranslationTiming,
 }
 
-impl Drop for Api {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.key.zeroize();
-    }
-}
 impl Api {
     async fn new(config: &Config, override_key: Option<String>) -> Result<Self> {
         let url = config.validate(override_key.is_some() || config.secret.is_some())?;
         Self::connect(config, override_key, url).await
     }
     async fn connect(config: &Config, override_key: Option<String>, url: Url) -> Result<Self> {
-        let key = if let Some(value) = override_key {
-            Some(value)
-        } else if let Some(id) = config.secret.clone() {
+        // Build the uncredentialed client while the blocking vault worker runs.
+        // No DNS or network request is made here. Join the worker even if setup fails.
+        let credentials = if let (None, Some(id)) = (&override_key, &config.secret) {
+            let id = id.clone();
             let bound_url = url.to_string();
-            Some(
-                tokio::task::spawn_blocking(move || owl_security::ai_load(&id, &bound_url))
-                    .await
-                    .map_err(|_| anyhow!("读取密钥失败"))??,
-            )
+            let start = Instant::now();
+            Some(tokio::task::spawn_blocking(move || {
+                let key = owl_security::ai_load(&id, &bound_url).map(zeroize::Zeroizing::new);
+                (key, start.elapsed().as_millis() as u64)
+            }))
         } else {
             None
         };
+        let start = Instant::now();
+        let client = Self::client(&url);
+        let mut timing = TranslationTiming {
+            client_ms: start.elapsed().as_millis() as u64,
+            ..Default::default()
+        };
+        let key = if let Some(worker) = credentials {
+            let (result, elapsed) = worker.await.map_err(|_| anyhow!("读取密钥失败"))?;
+            timing.credential_ms = elapsed;
+            Some(result?)
+        } else {
+            override_key.map(zeroize::Zeroizing::new)
+        };
+        Ok(Self {
+            meter: None,
+            cancel: None,
+            url,
+            client: client?,
+            key,
+            timing,
+        })
+    }
+    fn client(url: &Url) -> Result<reqwest::Client> {
         // 连接池不保存 Authorization。本机服务和外部 HTTPS 分开，避免本地邮件进入代理。
         use std::sync::OnceLock;
         static LOCAL: OnceLock<reqwest::Client> = OnceLock::new();
@@ -79,15 +102,8 @@ impl Api {
             }
             let _ = pool.set(builder.build().map_err(|_| anyhow!("无法初始化网络连接"))?);
         }
-        Ok(Self {
-            meter: None,
-            cancel: None,
-            url,
-            key,
-            client: pool.get().unwrap().clone(),
-        })
+        Ok(pool.get().unwrap().clone())
     }
-
     async fn exchange(
         &self,
         body: impl Into<reqwest::Body>,
@@ -103,6 +119,7 @@ impl Api {
                 }
             }
         }
+        let http = Instant::now();
         let answer = if let Some(mut stop) = self.cancel.clone() {
             let cancelled = async move {
                 if stop.wait_for(|v| *v).await.is_err() {
@@ -122,6 +139,9 @@ impl Api {
         } else {
             self.send(body, log).await
         };
+        if let Some(timing) = &mut log.trace.timing {
+            timing.http_ms = http.elapsed().as_millis() as u64;
+        }
         if let Some(meter) = &self.meter {
             let tokens = log
                 .input
@@ -142,7 +162,7 @@ impl Api {
             .header("content-type", "application/json")
             .body(body);
         if let Some(key) = &self.key {
-            req = req.bearer_auth(key);
+            req = req.bearer_auth(key.as_str());
         }
         let mut res = req.send().await.map_err(|e| {
             if e.is_connect() && !e.is_timeout() {
@@ -186,6 +206,9 @@ async fn call(mut request: Input, override_key: Option<String>) -> Outcome {
         api.meter = request.meter.take();
         api.cancel = request.cancel.take();
         let k = request.kind;
+        if k == Kind::TranslateMail {
+            request.log.trace.timing = Some(api.timing);
+        }
         let answer = if matches!(
             k,
             Kind::Chat | Kind::Reply | Kind::Summary | Kind::TranslateMail | Kind::Tasks

@@ -497,6 +497,14 @@ mod tests {
             let out = rt.block_on(RigBackend.execute(request.into_input(), None));
             let sent = server.join().unwrap();
             assert_eq!(
+                out.logs[0].trace.timing.is_some(),
+                kind == Kind::TranslateMail
+            );
+            if let Some(timing) = &out.logs[0].trace.timing {
+                assert!(timing.http_ms <= out.logs[0].ms);
+                assert_eq!(timing.credential_ms, 0);
+            }
+            assert_eq!(
                 out.logs[0].trace.preparation_ms.is_some(),
                 kind == Kind::TranslateMail
             );
