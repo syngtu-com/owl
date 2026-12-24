@@ -20,7 +20,7 @@ python3 scripts/licenses.py --target x86_64-pc-windows-msvc
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
-- 审核 Cargo.toml、Cargo.lock、THIRD_PARTY_LICENSES.txt、third-party/ 中的变动。脚本按两个目标的 normal、build 依赖图汇总，不将每个构建工具都视为随产品分发。新的许可表达式、缺失文本和未知 MPL 包需要人工处理。变更版本时重新生成清单。
+- 审核 Cargo.toml、Cargo.lock、THIRD_PARTY_LICENSES.txt、third-party/ 中的变动。脚本按两个目标的 normal、build 依赖图汇总，再从目标平台元数据补齐宿主差异，例如 Windows 资源编译器所用的 vswhom、vswhom-sys 和 winreg。清单包含构建工具，不表示它们都随产品分发。新的许可表达式、缺失文本和未知 MPL 包需要人工处理。变更版本时重新生成清单。
 - 检查依赖内部另附的图标、字体、数据和原生库。自动收集涵盖包根目录的常见声明文件，不能从 Cargo 元数据推断所有嵌入资产的权利。MPL 组件如有修改需交付实际使用的对应源文件。
 - Rig、rust-i18n、pulp 中部分工作区成员未单独附带许可，使用同一仓库同一提交下的根包许可。仅在允许选用 Apache-2.0 且未找到许可文件时附标准 Apache-2.0 正文。特殊来源见下表。
 - 每个目标构建后比对原生依赖图。打包检查锁文件和受控文本摘要，再逐个核对 ZIP 顶层与 macOS 应用内的原文。真实平台构建和签名检查独立进行。变更第三方材料后应重新生成并签名，不直接修改已签名应用。

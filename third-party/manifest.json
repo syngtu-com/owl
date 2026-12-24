@@ -5,7 +5,7 @@
     "Cargo.toml": "e77cf5e91bd0ac2f037451c6864f7f8f44f41785cf12e35162973c6b66f6fc15",
     "LICENSE": "29934dc61ded899e488bc1c8e1aa212eca49b8945631982ccaf076c92ea68a2b",
     "NOTICE": "11a9e1fa548fe86be9ca7d1c5f2b84ee59747aadd98b19fc49774f89adac45a2",
-    "THIRD_PARTY_LICENSES.txt": "9d5590c236221ba74063b083ad7a664965ca8b0f652eda32b9c29592c7a9a500",
+    "THIRD_PARTY_LICENSES.txt": "92f735c37ed1216a3019d53f88b54a453d4fc9b62651e9ab757b9a54ad27d112",
     "TRADEMARK.md": "9df59ba30c7adba17d80a4379e368969fcc22240604f52bb1c499a20036f111a",
     "crates/owl-ai/Cargo.toml": "cbe2bb430277444f5384b0aaf0fb2f6eb25031055fba449e221d8f0dfaa249b2",
     "crates/owl-app/Cargo.toml": "8eeaeed61062326a496ad6287db281afd01e7c3125c4c9eaa334342e5b463974",
@@ -25,7 +25,7 @@
     "crates/owl-workflow/Cargo.toml": "9c301692fe7b7117e9fec830e8c0fc0b775ae06a1d1383c8ab9a64b4c9b415a8",
     "licenses/PolyForm-Internal-Use-1.0.0.txt": "120ae34213c742ce7e844ce534e383c42c900b688b1061e4b2c08e1840ceacf2",
     "licenses/PolyForm-Noncommercial-1.0.0.txt": "ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8",
-    "scripts/licenses.py": "e676e95c914f5c738930e0e489187931ceb20d729eddbc880826fbfd689b15c2",
+    "scripts/licenses.py": "ace15ecb7d0dc5a025577c04d4ad7b1d32d7d92b022c519ee01c1ba109108d48",
     "third-party/LICENSE-APACHE-2.0": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "third-party/LICENSE-LUCIDE": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
     "third-party/option-ext-0.2.0/Cargo.toml": "ecd67cb17a0586f1406b7d494ef93191ed8ebf149db46667a7778052d94e1e6c",
@@ -39,5 +39,5 @@
     "third-party/upstream/seahash-MIT.txt": "86f4e78f690f86576f622fb8fc70a86189bb9b46c03d8a7c2f04608fc93ce744",
     "third-party/upstream/taffy-MIT.txt": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
   },
-  "packages": 517
+  "packages": 520
 }

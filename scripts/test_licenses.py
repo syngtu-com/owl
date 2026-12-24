@@ -29,6 +29,26 @@ class LicenseTests(unittest.TestCase):
             self.assertTrue((root / name).is_file())
         self.assertIn(licenses.SOURCE, (root / 'THIRD_PARTY_SOURCES.md').read_text(encoding='utf-8'))
 
+    def test_native_resource_tool_notices(self):
+        """Windows 资源编译器的条件依赖必须随包附带，交叉生成清单也不能漏项。"""
+        text = (release.ROOT / licenses.OUTPUT).read_text(encoding='utf-8')
+        for package in ('vswhom 0.1.0', 'vswhom-sys 0.1.3', 'winreg 0.56.0'):
+            self.assertIn(f'\n{package} | Windows | MIT | [', text)
+
+    def test_native_tool_graph(self):
+        """模拟目标专用分支，保留间接构建依赖，排除测试及已解析的共享节点。"""
+        def edge(package, kind=None, target=None):
+            """生成 Cargo 元数据中的一条依赖及其激活条件。"""
+            return {'pkg': package, 'dep_kinds': [{'kind': kind, 'target': target}]}
+
+        graph = {'app': [edge('resource', 'build')],
+                 'resource': [edge('lookup', target='cfg(windows)'), edge('test', 'dev', 'cfg(windows)')],
+                 'lookup': [edge('sys'), edge('cc', 'build')], 'sys': [edge('cc')]}
+        nodes = [{'id': name, 'deps': deps} for name, deps in graph.items()]
+        metadata = {'workspace_members': ['app'], 'resolve': {'nodes': nodes}}
+        self.assertEqual(licenses.native_tool_dependencies(metadata, {'resource', 'cc'}), {'lookup', 'sys'})
+        self.assertEqual(licenses.native_tool_dependencies(metadata, {'cc'}), set())
+
     def test_apache_fallback_is_shared_and_delivered(self):
         """多个依赖共用的标准许可须进入发行包。"""
         with tempfile.TemporaryDirectory() as folder:

@@ -69,6 +69,26 @@ def check_native_ui(name):
         raise ValueError(f'桌面界面仅使用 GPUI Kit 默认后端，请复核依赖 {name}')
 
 
+def native_tool_dependencies(metadata, active):
+    """补齐目标系统原生构建时才启用的工具依赖，避免交叉解析沿用本机配置。"""
+    # Cargo 的目标过滤元数据已筛选平台，构建工具在 cargo tree 中却按当前宿主编译。
+    nodes = {node['id']: node['deps'] for node in metadata['resolve']['nodes']}
+    tools = {dep['pkg'] for root in metadata['workspace_members'] for dep in nodes[root]
+             if dep['pkg'] in active and any(k['kind'] == 'build' for k in dep['dep_kinds'])}
+    pending = [dep['pkg'] for tool in tools for dep in nodes[tool]
+               if any(k['target'] and k['kind'] in (None, 'build') for k in dep['dep_kinds'])]
+    # 已命中的节点沿用真实构建树，避免重复扩展元数据中合并的可选特性。
+    extra = set()
+    while pending:
+        package = pending.pop()
+        if package in active or package in extra:
+            continue
+        extra.add(package)
+        pending.extend(dep['pkg'] for dep in nodes[package]
+                       if any(k['kind'] in (None, 'build') for k in dep['dep_kinds']))
+    return extra
+
+
 def packages():
     """合并两个目标和宿主工具实际使用的第三方包版本。"""
     selected = {}
@@ -87,13 +107,18 @@ def packages():
             by_version[key] = item
         for item in host_metadata['packages']:
             by_version.setdefault((item['name'], item['version']), item)
+        active = set()
         for row in filter(str.strip, tree.splitlines()):
             name, version = row.split()[:2]
             check_native_ui(name)
             key = (name, version.removeprefix('v'))
             item = by_version[key]
-            if item['id'] in metadata['workspace_members']:
+            active.add(item['id'])
+        active.update(native_tool_dependencies(metadata, active))
+        for key, item in by_version.items():
+            if item['id'] not in active or item['id'] in metadata['workspace_members']:
                 continue
+            check_native_ui(item['name'])
             validate_license(key, item['license'])
             selected.setdefault(key, (item, set()))[1].add(platform)
     return selected
