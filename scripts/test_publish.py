@@ -110,6 +110,26 @@ class PublishTests(unittest.TestCase):
         # 通过本地验收的两个安装包和摘要清单。
         self.files = publish.assets(self.root, self.tag, self.pin)
 
+    def test_replaced_materials_fail_even_with_fresh_checksums(self):
+        """同时替换应用内外的同名材料并重算摘要，仍须在创建草稿前拒绝。"""
+        for path, name, error in [(self.files[0], 'LICENSE', '随包材料'),
+                                  (self.files[1], 'assets/owl.png', '随包图标')]:
+            with self.subTest(name=name):
+                with zipfile.ZipFile(path) as archive:
+                    files = [(item, archive.read(item)) for item in archive.infolist()]
+                with zipfile.ZipFile(path, 'w') as archive:
+                    for item, data in files:
+                        if item.filename in {path.stem + '/' + name,
+                                             path.stem + '/Owl.app/Contents/Resources/' + name}:
+                            data = b'changed'
+                        archive.writestr(item, data)
+                release.write_checksums(self.dist, self.tag[1:], PRODUCT)
+                with self.assertRaisesRegex(ValueError, error):
+                    publish.assets(self.root, self.tag, self.pin)
+                with zipfile.ZipFile(path, 'w') as archive:
+                    for item, data in files:
+                        archive.writestr(item, data)
+
     def test_draft_then_exact_assets_then_public(self):
         """仅在全部附件核对通过后才将草稿公开。"""
         publish.publish(self.api, self.tag, self.pin, self.files)

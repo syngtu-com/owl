@@ -88,6 +88,13 @@ def check_zip(path, pin, mac):
                 require(archive.read(prefix + doc) == archive.read(prefix + resources + doc), '应用内外声明不一致')
         else:
             require(RUNTIME <= {item.lower() for item in found}, '缺少 Windows 运行库')
+        # 对照当前发布提交，防止内容被替换后随新的校验清单一起通过。
+        for doc in DOCUMENTS:
+            expected = (ROOT / doc).read_bytes().replace(b'\r\n', b'\n')
+            actual = archive.read(prefix + doc).replace(b'\r\n', b'\n')
+            require(actual == expected, f'随包材料与源码不符：{doc}')
+        require(archive.read(prefix + 'assets/owl.png') == (ROOT / 'assets/owl.png').read_bytes(),
+                '随包图标与源码不符')
         text = archive.read(prefix + 'README.md').replace(b'\r\n', b'\n')
         require(hashlib.sha256(text).hexdigest() == README_SHA, '交付说明不匹配')
         require(archive.read(prefix + 'source.rev').strip() == pin.encode(), '公开源码版本不匹配')
