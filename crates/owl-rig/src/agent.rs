@@ -494,8 +494,12 @@ mod tests {
                 .enabled
                 .extend([RuleId::Spam, RuleId::Threat]);
             let request = settings.request(kind, Some(&m), &[], "").unwrap();
-            let out = rt.block_on(call(request.into_input(), None));
+            let out = rt.block_on(RigBackend.execute(request.into_input(), None));
             let sent = server.join().unwrap();
+            assert_eq!(
+                out.logs[0].trace.preparation_ms.is_some(),
+                kind == Kind::TranslateMail
+            );
             assert_eq!(out.result.unwrap(), content);
             assert!(sent[0].get("tools").is_none());
             assert!(sent[0].to_string().contains(&m.subject));

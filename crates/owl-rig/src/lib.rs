@@ -13,7 +13,21 @@ impl Backend for RigBackend {
         Box::pin(models::list(config, key))
     }
     fn execute(&self, request: Input, override_key: Option<String>) -> ResponseFuture {
-        Box::pin(call(request, override_key))
+        let queued = Instant::now();
+        let translation = request.kind == Kind::TranslateMail;
+        Box::pin(async move {
+            let mut outcome = call(request, override_key).await;
+            if translation
+                && outcome.result.is_ok()
+                && let [log] = outcome.logs.as_mut_slice()
+            {
+                // Includes runtime scheduling, local vault/client setup and SDK overhead.
+                // Keep the original transport duration comparable to existing versions.
+                log.trace.preparation_ms =
+                    Some((queued.elapsed().as_millis() as u64).saturating_sub(log.ms));
+            }
+            outcome
+        })
     }
 }
 #[derive(Clone)]

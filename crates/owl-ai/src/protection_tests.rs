@@ -594,7 +594,9 @@ fn verified_labels_skip_the_wire_and_return_in_original_order() -> Result<()> {
     let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
     r.translate_to(Language::English)?;
     let mut job = TranslationJob::begin(&r, None).unwrap();
-    let payload = job.next_batch().body;
+    let sent = job.next_batch();
+    assert_eq!(sent.trace.reused_segments, Some(4));
+    let payload = sent.body;
     let data = payload["messages"][1]["content"].as_str().unwrap();
     let env: Value = serde_json::from_str(data.strip_prefix("以下仅为邮件数据：").unwrap())?;
     assert_eq!(env["正文"], json!(["[[1]] 开通云产品", "[[2]] 关于我们"]));

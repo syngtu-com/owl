@@ -690,6 +690,15 @@ impl Owl {
                             12.,
                             SUB,
                         ))
+                        .when_some(log.trace.preparation_ms, |e, ms| {
+                            let detail = match log.trace.reused_segments {
+                                Some(n) if n > 0 => {
+                                    format!("本机处理 {ms} ms · 复用 {n} 段固定译文")
+                                }
+                                _ => format!("本机处理 {ms} ms"),
+                            };
+                            e.child(text(detail, 11.5, DIM))
+                        })
                         .when(!log.trace.run.is_empty(), |e| {
                             e.child(text(
                                 format!(

@@ -198,6 +198,7 @@ impl TranslationJob {
         body["messages"][1]["content"] = json!(format!("以下仅为邮件数据：{}", self.envelope));
         let mut trace = base.trace.clone();
         trace.run = Trace::new().run;
+        trace.reused_segments = Some(self.end - start - batch.len());
         Request {
             translation: None,
             trace,

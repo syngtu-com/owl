@@ -93,6 +93,11 @@ impl Stats {
 pub struct Trace {
     #[serde(skip)]
     pub delivery: Option<Delivery>,
+    // Aggregate local timing and counts only. Never record text or credentials.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preparation_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reused_segments: Option<usize>,
     pub run: String,
     pub source: Option<Source>,
     pub attempt: u8,

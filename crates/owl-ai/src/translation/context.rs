@@ -121,8 +121,8 @@ impl Context {
     }
 }
 /// Narrow normalization for a proper name ending in a category noun.
-/// Match the complete noun phrase and require a single category in the
-/// source. Never rewrite arbitrary repetitions, IDs or URL-bearing output.
+/// A brand ending in 云 can be followed by 云产品 or 云服务. Match the
+/// whole English phrase, never arbitrary repetitions, IDs or URL-bearing output.
 pub(super) fn polish(source: &str, value: &str, target: &str) -> String {
     if target != "en" || !super::structure::safe(value) || value.contains(['/', '\\']) {
         return value.into();
@@ -136,7 +136,8 @@ pub(super) fn polish(source: &str, value: &str, target: &str) -> String {
     ];
     let mut output = value.to_owned();
     for &(term, duplicate, canonical) in PHRASES {
-        if source.contains(term) && !source.contains("云云") && !source.contains("助手助手") {
+        if source.contains(term) && !source.contains("云云云") && !source.contains("助手助手")
+        {
             let boundary = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
             let spans = output
                 .match_indices(duplicate)
@@ -178,6 +179,15 @@ mod tests {
     #[test]
     fn polish_respects_source_locale_links_and_word_boundaries() {
         let t = "Example Cloud cloud services";
+        assert_eq!(
+            polish(
+                "部署至示例云云产品",
+                "Deploy to Example Cloud cloud products.",
+                "en"
+            ),
+            "Deploy to Example Cloud products."
+        );
+        assert_eq!(polish("示例云云服务", t, "en"), "Example Cloud services");
         assert_eq!(polish("云服务", t, "en"), "Example Cloud services");
         assert_eq!(polish("按原文保留", t, "en"), t);
         assert_eq!(polish("云服务", t, "ja"), t);
