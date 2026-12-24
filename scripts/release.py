@@ -51,34 +51,25 @@ class Distribution:
     preview_id: str
     # 允许用户指定初始存储位置的环境变量名。
     data_env: str
-    # 归档顶层使用的对外说明文件。
-    readme: str = 'README.md'
-    # 二进制构建标识中的身份，默认为正式应用。
-    identity: str = 'official'
+    # 编译模式标识，打包时必须与可执行文件内的标识一致。
+    identity: str
 
     @property
     def slug(self):
         """使用去空格的产品名构造稳定归档前缀。"""
         return self.name.replace(' ', '')
 
-    @property
-    def features(self):
-        """按应用身份选择编译参数。"""
-        return ['--features', self.identity]
-
     def sources(self):
-        """列出所有随包声明与第三方材料。"""
+        """按归档相对路径列出随包声明和第三方材料。"""
         return {name: self.root / name for name in license_documents()}
 
 
 # 沿用正式安装的应用名称和凭据域。
 OFFICIAL = Distribution(ROOT, 'Owl', 'owl', 'com.owl.desktop', 'com.owl.native-preview',
-                        'OWL_DATA_DIR', 'DISTRIBUTION.md', 'official')
+                        'OWL_DATA_DIR', 'official')
 # 固定调试身份，只允许本地启动。
 DEVELOPMENT = Distribution(ROOT, 'Owl 开发版', 'owl', 'com.owl.desktop.development',
                            'com.owl.desktop.development', 'OWL_DEVELOPMENT_DATA_DIR', identity='development')
-# 允许生成发行归档的身份，排除开发包。
-PRODUCTS = {OFFICIAL.identity: OFFICIAL}
 
 
 def source_paths(env):
@@ -256,7 +247,7 @@ def macos_archive(product, binary, folder, draft):
     shutil.copy2(binary, work / product.binary)
     packager = product.root / 'scripts/package_macos.py'
     subprocess.run([sys.executable, str(packager), '--release', '--skip-build',
-                    '--identity', product.identity, '--binary-dir', str(work)], check=True)
+                    '--binary-dir', str(work)], check=True)
     app = work / (product.name + '.app')
     app.rename(folder / app.name)
     subprocess.run(['ditto', '-c', '-k', '--keepParent', '--norsrc', '--noextattr', '--noacl',
@@ -265,6 +256,8 @@ def macos_archive(product, binary, folder, draft):
 
 def package(platform, version, binary_dir, output_dir, product=OFFICIAL, revision=None):
     """先校验二进制，再生成临时归档。许可检查和体积检查通过后才替换本机成品。"""
+    if product != OFFICIAL:
+        raise ValueError('只允许打包正式版 Owl')
     binary = binary_dir / (product.binary + ('.exe' if platform == 'windows-x64' else ''))
     verify_binary(binary, platform)
     verify_identity(binary, product)
@@ -284,7 +277,7 @@ def package(platform, version, binary_dir, output_dir, product=OFFICIAL, revisio
         copy_license_documents(folder, product)
         if revision:
             (folder / 'source.rev').write_text(revision + '\n', encoding='ascii')
-        shutil.copy2(product.root / product.readme, folder / 'README.md')
+        shutil.copy2(product.root / 'DISTRIBUTION.md', folder / 'README.md')
         shutil.copy2(ROOT / 'assets/owl.png', folder / 'assets/owl.png')
         draft = archive.with_suffix('.tmp')
         try:
@@ -316,10 +309,9 @@ def write_checksums(directory, version, product=OFFICIAL):
     (directory / 'SHA256SUMS.txt').write_bytes(''.join(lines).encode('utf-8'))
 
 
-def main(product=OFFICIAL):
+def main():
     """提供 Actions 和本地打包共用的版本、归档与校验清单命令。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--identity', choices=PRODUCTS, default=product.identity)
     commands = parser.add_subparsers(dest='command', required=True)
     metadata = commands.add_parser('metadata')
     metadata.add_argument('--tag', default='')
@@ -327,13 +319,12 @@ def main(product=OFFICIAL):
     archive = commands.add_parser('package')
     archive.add_argument('--revision')
     archive.add_argument('--platform', choices=['windows-x64', 'macos-arm64'], required=True)
-    archive.add_argument('--binary-dir', type=Path, default=product.root / 'target/release')
-    archive.add_argument('--output-dir', type=Path, default=product.root / 'target/dist')
+    archive.add_argument('--binary-dir', type=Path, default=ROOT / 'target/release')
+    archive.add_argument('--output-dir', type=Path, default=ROOT / 'target/dist')
     checksums = commands.add_parser('checksums')
-    checksums.add_argument('--directory', type=Path, default=product.root / 'target/dist')
+    checksums.add_argument('--directory', type=Path, default=ROOT / 'target/dist')
     args = parser.parse_args()
-    product = PRODUCTS[args.identity]
-    version = project_version(product)
+    version = project_version()
     if args.command == 'metadata':
         check_tag(version, args.tag)
         if args.github_output:
@@ -341,9 +332,9 @@ def main(product=OFFICIAL):
                 output.write(f'version={version}\n')
         print(version)
     elif args.command == 'package':
-        print(package(args.platform, version, args.binary_dir.resolve(), args.output_dir.resolve(), product, args.revision))
+        print(package(args.platform, version, args.binary_dir.resolve(), args.output_dir.resolve(), revision=args.revision))
     else:
-        write_checksums(args.directory, version, product)
+        write_checksums(args.directory, version)
 
 
 if __name__ == '__main__':

@@ -15,11 +15,11 @@ import shutil
 import subprocess
 import tempfile
 from compile_release import release_environment
-from release import (OFFICIAL, DEVELOPMENT, PRODUCTS, ROOT, MACOS_MIN_VERSION,
+from release import (DEVELOPMENT, OFFICIAL, ROOT, MACOS_MIN_VERSION,
                      copy_license_documents, project_version, verify_binary, verify_identity)
 
 
-def signing_args(root, identifier, official=False):
+def signing_args(root, identifier):
     """优先使用显式签名身份，其次验证本机固定证书，未配置时才使用临时签名。"""
     identity = os.getenv('OWL_MACOS_SIGN_IDENTITY', '').strip()
     if identity:
@@ -27,11 +27,8 @@ def signing_args(root, identifier, official=False):
             raise ValueError('请提供 Apple 签名身份的 40 位证书指纹')
         return ['--sign', identity, '--options', 'runtime', '--timestamp']
     if not os.environ.get('CI') and (root / '.git').exists():
-        # 正式版和开发版优先使用本机固定的签名证书。
-        keys = ['owl.macosSigningCertificate']
-        if official:
-            keys.insert(0, 'owl.officialSigningCertificate')
-        for key in keys:
+        # 优先使用指定的正式签名，未设置时沿用原有本机证书。
+        for key in ('owl.officialSigningCertificate', 'owl.macosSigningCertificate'):
             result = subprocess.run(['git', 'config', '--local', '--get', key],
                                     cwd=root, text=True, capture_output=True)
             if result.returncode == 1:
@@ -62,9 +59,9 @@ def bundle_metadata(product, name, identifier, icon, preview_env=None):
     return info
 
 
-def sign(app, root, identifier, official=False):
+def sign(app, root, identifier):
     """对完整应用签名并核对本地证书的指定要求。"""
-    args = signing_args(root, identifier, official)
+    args = signing_args(root, identifier)
     subprocess.run(['/usr/bin/codesign', '--force', *args, str(app)], check=True)
     if '--requirements' in args:
         requirement = args[args.index('--requirements') + 1].partition('=> ')[2]
@@ -111,12 +108,7 @@ def assemble(product, directory, preview, output=None):
         copy_license_documents(resources, product)
         info = bundle_metadata(product, name, identifier, filename, environment)
         (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
-        signing_root = product.root
-        if not os.environ.get('CI') and os.environ.get('OWL_LOCAL_SIGNING_REPO'):
-            signing_root = Path(os.environ['OWL_LOCAL_SIGNING_REPO'])
-            if not (signing_root / '.git').exists():
-                raise ValueError('本地签名配置仓库不可用')
-        sign(app, signing_root, identifier, True)
+        sign(app, product.root, identifier)
 
         backup = Path(staging) / 'previous.app'
         if destination.exists():
@@ -130,25 +122,21 @@ def assemble(product, directory, preview, output=None):
     return destination
 
 
-def main(product=OFFICIAL):
-    """根据命令行指定的构建身份组织本机应用包。"""
+def main():
+    """按调试或发行编译模式组装对应应用，复用已有二进制时仍核对身份。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    identities = {**PRODUCTS, 'development': DEVELOPMENT}
-    parser.add_argument('--identity', choices=identities, default=product.identity)
     parser.add_argument('--release', action='store_true')
     parser.add_argument('--skip-build', action='store_true')
     parser.add_argument('--preview', action='store_true', help='使用独立验收应用标识')
     parser.add_argument('--binary-dir', type=Path, help='指定已有二进制的目录')
     args = parser.parse_args()
-    product = identities[args.identity]
-    if (product == DEVELOPMENT and args.release) or (product.identity == 'official' and not args.release):
-        parser.error('开发身份仅用于调试，正式身份仅用于发行构建')
+    product = OFFICIAL if args.release else DEVELOPMENT
     if args.binary_dir and not args.skip_build:
         parser.error('--binary-dir 必须与 --skip-build 一起使用')
     profile = 'release' if args.release else 'debug'
     directory = args.binary_dir.resolve() if args.binary_dir else product.root / 'target' / profile
     if not args.skip_build:
-        command = ['cargo', 'build', '--locked', '-p', product.binary, *product.features]
+        command = ['cargo', 'build', '--locked', '-p', product.binary]
         if args.release:
             command.append('--release')
         subprocess.run(command, cwd=product.root, check=True,

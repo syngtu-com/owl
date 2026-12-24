@@ -20,7 +20,7 @@ class ReleaseTests(unittest.TestCase):
     """覆盖错误版本、错误架构和不完整分发等发布风险。"""
 
     def assert_vendor_documents(self, bundle, prefix):
-        """核对上游许可证和补丁说明。"""
+        """核对正式包中的上游许可证和补丁说明。"""
         for document in [
             'LICENSE', 'NOTICE', 'TRADEMARK.md', *release.licenses.TERMS, 'third-party/LICENSE-APACHE-2.0', 'assets/providers/LICENSE',
             'COMMERCIAL.md', 'THIRD_PARTY_SOURCES.md', 'THIRD_PARTY_LICENSES.txt',
@@ -36,6 +36,14 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(document=document):
                 self.assertEqual(bundle.read(f'{prefix}/{document}'),
                                  (release.ROOT / document).read_bytes())
+
+    def test_release_rejects_development(self):
+        """无论是否提供程序，开发身份都不得经过发行归档路径。"""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with self.assertRaisesRegex(ValueError, '只允许打包正式版'):
+                release.package('macos-arm64', release.project_version(), root, root, release.DEVELOPMENT)
+            self.assertFalse(list(root.iterdir()))
 
     def test_finder_small_icons_use_native_argb(self):
         """避免把 Finder 的小图层重新打成会显示彩色噪点的 icp4/icp5。"""
@@ -75,12 +83,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('authors = ["Andersen"]', manifest)
         rc = (release.ROOT / 'assets/windows/app.rc').read_text(encoding='utf-8')
         self.assertIn('#define OWL_TITLE "Owl"', rc)
+        self.assertIn('#define OWL_TITLE "Owl 开发版"', rc)
         self.assertIn('#include <owl_version.rc>', rc)
         self.assertIn(homepage, rc)
         rc = (release.ROOT / 'assets/windows/owl_version.rc').read_text(encoding='utf-8')
         self.assertIn(f'VALUE "CompanyName", "{owner}', rc)
         self.assertIn(f'VALUE "LegalCopyright", "Copyright 2026 {owner}', rc)
         self.assertIn('VALUE "OriginalFilename", OWL_TITLE ".exe', rc)
+
+    def test_single_release_cli(self):
+        """直接调用流水线的命令行入口，默认版本和两平台文件名必须一致。"""
+        command = [sys.executable, str(release.ROOT / 'scripts/release.py')]
+        version = release.project_version()
+        actual = subprocess.check_output([*command, 'metadata', '--tag', 'v' + version], text=True)
+        self.assertEqual(actual.strip(), version)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for target in ('macos-arm64', 'windows-x64'):
+                (root / f'Owl-v{version}-{target}.zip').write_bytes(target.encode())
+            subprocess.run([*command, 'checksums', '--directory', folder], check=True)
+            self.assertEqual(len((root / 'SHA256SUMS.txt').read_text().splitlines()), 2)
 
     def test_tag_must_match_package_version(self):
         """允许无标签检查与精确版本标签，拒绝错误版本和缺少 v 前缀。"""

@@ -92,10 +92,8 @@ jobs:
           cargo fmt --all --check
       - name: 准备离线依赖检查
         run: cargo fetch --locked --target '${{ matrix.target }}'
-      - name: 测试
+      - name: 测试客户端和调试模拟隔离
         run: cargo test --locked --workspace --target '${{ matrix.target }}'
-      - name: 验证开发模拟隔离
-        run: cargo test --locked -p owl --features development --target '${{ matrix.target }}'
       - name: 核对目标平台依赖和许可清单
         run: python scripts/licenses.py --target '${{ matrix.target }}'
       - name: 测试 macOS 字体兼容补丁
@@ -106,17 +104,17 @@ jobs:
         run: cargo build --locked -p owl --target '${{ matrix.target }}'
       - name: 构建 Owl 验收包
         if: github.event_name == 'workflow_dispatch'
-        run: python scripts/compile_release.py official --target '${{ matrix.target }}'
+        run: python scripts/compile_release.py --target '${{ matrix.target }}'
       - name: 构建正式版
         if: inputs.official && github.event_name == 'push' && github.ref_type == 'tag'
         env:
           OWL_MICROSOFT_CLIENT_ID: ${{ vars.OWL_MICROSOFT_CLIENT_ID }}
           OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
           OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.desktop_oauth }}
-        run: python scripts/compile_release.py official --target '${{ matrix.target }}'
+        run: python scripts/compile_release.py --target '${{ matrix.target }}'
       - name: 打包 Owl
         if: github.event_name == 'workflow_dispatch' || inputs.official
-        run: python scripts/release.py --identity official package --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
+        run: python scripts/release.py package --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
       - name: 保存体积报告
         if: always() && (github.event_name == 'workflow_dispatch' || inputs.official)
         uses: actions/upload-artifact@v4

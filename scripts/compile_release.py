@@ -6,7 +6,7 @@ import argparse
 import os
 import subprocess
 
-from release import PRODUCTS, ROOT, source_paths
+from release import OFFICIAL, ROOT, source_paths
 
 
 def release_environment(env):
@@ -25,9 +25,9 @@ def release_environment(env):
     return result
 
 
-def compile_release(product, target=None):
+def compile_release(target=None):
     """仅对发行构建替换源文件路径，保留开发版调试位置和原有应用身份。"""
-    command = ['cargo', 'build', '--locked', '--release', '-p', product.binary, *product.features]
+    command = ['cargo', 'build', '--locked', '--release', '-p', OFFICIAL.binary]
     if target:
         command.extend(['--target', target])
     print(*command, flush=True)
@@ -36,7 +36,6 @@ def compile_release(product, target=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('identity', choices=PRODUCTS)
     parser.add_argument('--target')
     args = parser.parse_args()
-    compile_release(PRODUCTS[args.identity], args.target)
+    compile_release(args.target)

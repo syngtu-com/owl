@@ -1,4 +1,4 @@
-"""所有身份共用业务测试，单独覆盖开发模拟和本机兼容补丁。
+"""工作区测试覆盖业务功能和开发模拟，另行核对本机兼容补丁。
 
 @author Andersen
 """
@@ -10,14 +10,13 @@ from project import development_paths, host, options, run
 
 def main():
     """快速模式跳过静态检查、视觉回归和脚本测试。"""
-    args = options(__doc__, 'all', testing=True)
+    args = options(__doc__, testing=True)
     if not args.rust_only:
         run('cargo', 'fmt', '--all', '--check')
         run('cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--all-features',
             '--no-deps', '--', '-D', 'warnings')
-    run('cargo', 'test', '--locked', '--workspace', '--no-fail-fast')
     development_paths()
-    run('cargo', 'test', '--locked', '-p', 'owl', '--features', 'development')
+    run('cargo', 'test', '--locked', '--workspace', '--no-fail-fast')
     if host()[1] == 'macos-arm64':
         run('cargo', 'test', '--locked', '-p', 'core-text', 'font_traits_compatibility_tests')
         if not args.rust_only:

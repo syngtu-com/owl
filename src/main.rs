@@ -2,7 +2,7 @@
 //! @author Andersen
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(all(debug_assertions, feature = "development"))]
+#[cfg(debug_assertions)]
 mod offline;
 
 use owl_desktop::{Capabilities, DesktopBuilder, Local, Model, Product};
@@ -31,7 +31,7 @@ fn main() {
         println!("{BUILD}");
         return;
     }
-    #[cfg(all(debug_assertions, feature = "development"))]
+    #[cfg(debug_assertions)]
     offline::register();
     desktop().run();
 }

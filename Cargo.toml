@@ -62,11 +62,6 @@ homepage.workspace = true
 repository.workspace = true
 publish = false
 
-[features]
-# 编译参数用于选择正式和开发环境，不改变功能范围。
-official = []
-development = []
-
 [dependencies]
 owl-desktop.workspace = true
 owl-rig.workspace = true

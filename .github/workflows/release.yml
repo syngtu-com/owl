@@ -60,7 +60,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          python3 scripts/release.py --identity official checksums --directory target/dist
+          python3 scripts/release.py checksums --directory target/dist
           python3 -I scripts/publish.py --tag "$TAG" --revision "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:

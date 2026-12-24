@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 from project import host, options, run
-from release import PRODUCTS, DEVELOPMENT, ROOT, archive_hash, project_version, verify_archive, verify_identity
+from release import OFFICIAL, DEVELOPMENT, ROOT, archive_hash, project_version, verify_archive, verify_identity
 
 
 def unpack(product, root):
@@ -58,35 +58,36 @@ def check_distribution(exe, product):
 
 
 def main():
-    """依次验证每个身份使用预期空目录，退出时仅终止本次创建的子进程。"""
-    for product in options(__doc__).products:
-        with tempfile.TemporaryDirectory(prefix='owl-validation-') as tmp:
-            root = Path(tmp)
-            env = os.environ.copy()
-            for identity in [*PRODUCTS.values(), DEVELOPMENT]:
-                env[identity.data_env] = str(root / identity.identity)
-            exe = unpack(product, root)
-            check_distribution(exe, product)
-            child = subprocess.Popen([exe], cwd=exe.parent, env=env)
-            try:
-                time.sleep(5)
-                path = Path(env[product.data_env]) / 'mail.sqlite'
-                if child.poll() is not None or not path.is_file():
-                    raise RuntimeError(f'{product.name} 未能在独立目录启动')
-                if (path.parent / 'credentials.sqlite').exists():
-                    raise ValueError('空账户启动不应初始化凭据库')
-                with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
-                    if db.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
-                        raise ValueError('数据库校验失败')
-                    count = db.execute('SELECT COUNT(*) FROM messages').fetchone()[0]
-                    profiles = db.execute("SELECT value FROM preferences WHERE key='profiles'").fetchone()
-                    if count or not profiles or json.loads(profiles[0])['accounts']:
-                        raise ValueError('全新安装不应预置邮箱或邮件')
-                    print(product.name, '启动成功，首次使用无预置邮箱或邮件')
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                child.wait(timeout=12)
+    """验证正式版使用预期空目录，退出时仅终止本次创建的子进程。"""
+    options(__doc__)
+    product = OFFICIAL
+    with tempfile.TemporaryDirectory(prefix='owl-validation-') as tmp:
+        root = Path(tmp)
+        env = os.environ.copy()
+        for identity in (OFFICIAL, DEVELOPMENT):
+            env[identity.data_env] = str(root / identity.identity)
+        exe = unpack(product, root)
+        check_distribution(exe, product)
+        child = subprocess.Popen([exe], cwd=exe.parent, env=env)
+        try:
+            time.sleep(5)
+            path = Path(env[product.data_env]) / 'mail.sqlite'
+            if child.poll() is not None or not path.is_file():
+                raise RuntimeError(f'{product.name} 未能在独立目录启动')
+            if (path.parent / 'credentials.sqlite').exists():
+                raise ValueError('空账户启动不应初始化凭据库')
+            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+                if db.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                    raise ValueError('数据库校验失败')
+                count = db.execute('SELECT COUNT(*) FROM messages').fetchone()[0]
+                profiles = db.execute("SELECT value FROM preferences WHERE key='profiles'").fetchone()
+                if count or not profiles or json.loads(profiles[0])['accounts']:
+                    raise ValueError('全新安装不应预置邮箱或邮件')
+                print(product.name, '启动成功，首次使用无预置邮箱或邮件')
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            child.wait(timeout=12)
 
 
 if __name__ == '__main__':

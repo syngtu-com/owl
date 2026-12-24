@@ -8,21 +8,18 @@ import os
 from pathlib import Path
 import subprocess
 
-from release import OFFICIAL, PRODUCTS, ROOT
+from release import ROOT
 from licenses import TARGETS
 
 
-def options(description, default='official', testing=False, development=False):
-    """沿用工作区命令名称。发行产物只使用正式身份。"""
+def options(description, testing=False, development=False):
+    """只暴露当前命令支持的选项，拒绝旧版参数以免误用数据目录。"""
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument('identity', nargs='?', choices=[*PRODUCTS, 'all'], default=default)
     if testing:
         parser.add_argument('--rust-only', action='store_true')
     if development:
         parser.add_argument('--build-only', action='store_true')
-    args = parser.parse_args()
-    args.products = [OFFICIAL] if args.identity == 'all' else [PRODUCTS[args.identity]]
-    return args
+    return parser.parse_args()
 
 
 def run(*command):

@@ -40,7 +40,7 @@ Owl 以单个桌面进程交付。根包负责组装依赖，16 个内部 Rust �
 
 ## 应用身份与功能
 
-[统一入口](../src/main.rs)通过 [DesktopBuilder](desktop-modules.md) 注册模型后端及[本地能力策略](../crates/owl-app/src/capabilities.rs)。正式与开发构建共用邮件、迁移、权限和自动化逻辑。身份决定应用标识、凭据域及数据路径。调试模式可接入离线样本。发行程序不加载这些资源，构建无需其他源码仓库。
+[统一入口](../src/main.rs)通过 [DesktopBuilder](desktop-modules.md) 注册模型后端及[本地能力策略](../crates/owl-app/src/capabilities.rs)。正式版与开发版共用邮件、迁移、权限和自动化逻辑。身份决定应用标识、凭据域及数据路径。调试模式可接入离线样本。发行程序不加载这些资源，构建无需其他源码仓库。
 
 ## 从收件到结果
 

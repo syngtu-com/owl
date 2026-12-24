@@ -33,23 +33,15 @@ def main():
     args = options(__doc__, development=True)
     metadata()
     development_paths()
-    apps = []
     directory = ROOT / 'target/debug'
-    for _ in args.products:
-        product = DEVELOPMENT
-        run('cargo', 'build', '--locked', '-p', product.binary, *product.features)
-        if args.build_only:
-            continue
-        if sys.platform == 'darwin':
-            apps.append(bundle(product, directory))
-        else:
-            exe = directory / (product.binary + ('.exe' if os.name == 'nt' else ''))
-            apps.append(subprocess.Popen([exe], cwd=ROOT))
+    run('cargo', 'build', '--locked', '-p', DEVELOPMENT.binary)
+    if args.build_only:
+        return
     if sys.platform == 'darwin':
-        for app in apps:
-            run('open', app)
+        run('open', bundle(DEVELOPMENT, directory))
     else:
-        return int(any([app.wait() for app in apps]))
+        exe = directory / (DEVELOPMENT.binary + ('.exe' if os.name == 'nt' else ''))
+        run(exe)
 
 
 if __name__ == '__main__':

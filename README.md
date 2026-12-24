@@ -30,7 +30,7 @@ Owl 把多个邮箱的来信放进同一个收件箱。你可以按账号筛选�
 2. 按服务商要求填写授权码或使用浏览器登录。Gmail 和 Outlook.com 的应用配置见 [OAuth 登录指南](docs/oauth.md)。
 3. 点击「启用并同步」。添加第二个账号后，在左下角选择「全部邮箱」，也可以勾选几个账号一起查看。
 
-**从旧版升级**前，请退出应用并备份邮件目录和初始配置目录。正式版和开发版各自保存数据，切勿共用同一数据库。详见[安装与升级](docs/distribution.md)。
+**从旧版升级**前，请退出应用并备份邮件目录和初始配置目录。正式版和开发版分别保存数据，切勿共用同一数据库。详见[安装与升级](docs/distribution.md)。
 
 ## 日常使用
 
@@ -66,12 +66,12 @@ python3 scripts/dev.py
 
 | 命令 | 用途 |
 | --- | --- |
-| `python3 scripts/check.py all` | 检查公开文件范围、依赖和许可清单 |
-| `python3 scripts/test.py all` | 运行格式、静态检查、Rust 测试和脚本测试 |
+| `python3 scripts/check.py` | 检查公开文件范围、依赖和许可清单 |
+| `python3 scripts/test.py` | 运行格式、静态检查、Rust 测试和脚本测试 |
 | `python3 scripts/build.py` | 在 `target/dist` 生成当前平台的 Owl 安装包与 SHA-256 摘要 |
 | `python3 scripts/smoke.py` | 在临时目录验证安装包、首次启动和空邮箱数据库 |
 
-请使用开发版进行本机调试，打包后在独立目录验收。
+使用 Cargo 时，`cargo run --locked` 在隔离的开发目录运行。`cargo build --release --locked` 编译正式程序，运行它会访问正式邮箱目录。生成可分发的安装包请使用 `python3 scripts/build.py`。
 
 项目采用 Rust 2024、GPUI Kit、Tokio 和 SQLite。桌面入口位于 [src/main.rs](src/main.rs)，业务模块位于 [crates/](crates/)。开发前可查阅[架构说明](docs/architecture.md)、[桌面模块](docs/desktop-modules.md)、[邮件排版](docs/mail-rendering.md)和[交付检查](docs/commercial-release.md)。
 

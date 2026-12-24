@@ -32,7 +32,7 @@ class ArchitectureTests(unittest.TestCase):
             with self.subTest(dependency=dependency):
                 self.assertEqual({p for p, deps in self.deps.items() if dependency in deps}, expected)
 
-    def test_client_is_self_contained(self):
+    def test_official_is_self_contained(self):
         """所有源码路径与发行所需材料都必须位于客户端仓库内。"""
         root = release.ROOT
         for package in self.packages.values():
@@ -59,6 +59,9 @@ class ArchitectureTests(unittest.TestCase):
         self.assertIn('Owl-v', workflow)
         self.assertEqual(release.OFFICIAL.identifier, 'com.owl.desktop')
         self.assertEqual(release.OFFICIAL.data_env, 'OWL_DATA_DIR')
+        self.assertEqual(release.DEVELOPMENT.identifier, 'com.owl.desktop.development')
+        self.assertEqual(release.DEVELOPMENT.data_env, 'OWL_DEVELOPMENT_DATA_DIR')
+        self.assertFalse(self.packages['owl']['features'])
 
     def test_mail_and_manual_tasks_do_not_require_ai(self):
         """基础收发、手动待办与凭据管理不得依赖模型服务。"""

@@ -31,19 +31,32 @@ class DevelopmentTests(unittest.TestCase):
                 development_paths()
                 self.assertEqual(run.call_count, 2)
 
-    def test_signing_identities(self):
-        """测试本机固定证书和默认签名的选择顺序。"""
+    def test_signing_preference(self):
+        """正式和开发共用本机签名选择顺序，应用标识仍保持独立。"""
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             (root / '.git').mkdir()
             with patch('package_macos.subprocess.run') as run:
                 run.side_effect = [CompletedProcess([], 0, 'A' * 40), CompletedProcess([], 1),
                                    CompletedProcess([], 0, 'B' * 40)]
-                self.assertEqual(signing_args(root, 'com.owl.desktop', True)[1], 'A' * 40)
+                self.assertEqual(signing_args(root, 'com.owl.desktop')[1], 'A' * 40)
                 self.assertIn('owl.officialSigningCertificate', run.call_args.args[0])
-                self.assertEqual(signing_args(root, 'com.owl.desktop.development'), ['--sign', '-'])
+                args = signing_args(root, 'com.owl.desktop.development')
+                self.assertEqual(args[1], 'B' * 40)
+                self.assertIn('com.owl.desktop.development', args[3])
                 self.assertIn('owl.macosSigningCertificate', run.call_args.args[0])
-                self.assertEqual(signing_args(root, 'com.owl.desktop.development')[1], 'B' * 40)
+
+    def test_benchmark_rejects_unknown_data_directory(self):
+        """没有可隔离的应用身份时，不允许启动待测程序。"""
+        from benchmark_macos import check_profile
+        with TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'owl'
+            binary.write_bytes(b'owl-build/other/0.7.0/end')
+            with self.assertRaisesRegex(ValueError, '数据目录'):
+                check_profile(binary)
+            for profile in ('development', 'official'):
+                binary.write_bytes(f'owl-build/{profile}/1.0.0/end'.encode())
+                check_profile(binary)
 
     def test_benchmark_fixture_is_isolated_and_has_no_credentials(self):
         """性能样本只使用无效域名，并拒绝覆盖已有数据库。"""

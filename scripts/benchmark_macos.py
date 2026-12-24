@@ -7,6 +7,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from statistics import median
 import struct
@@ -93,14 +94,20 @@ def seed(folder, count):
         db.close()
 
 
+def check_profile(exe):
+    """仅采样已知数据目录可由临时环境变量隔离的程序，拒绝未识别的历史构建。"""
+    if not re.search(rb'owl-build/(?:official|development)/[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?/end',
+                     exe.read_bytes()):
+        raise ValueError('无法确认待测程序的数据目录，已取消启动')
+
+
 def run(exe, sampler, idle, messages):
     """在独立目录测量单次启动和空闲占用，仅清理本次启动的进程。"""
     with tempfile.TemporaryDirectory(prefix='owl-perf-') as folder:
         data = Path(folder).resolve()
         if messages:
             seed(data, messages)
-        env = dict(os.environ, OWL_DATA_DIR=str(data), 
-                   OWL_DEVELOPMENT_DATA_DIR=str(data))
+        env = dict(os.environ, OWL_DATA_DIR=str(data), OWL_DEVELOPMENT_DATA_DIR=str(data))
         start = time.perf_counter()
         child = subprocess.Popen([exe], env=env, cwd=exe.parent, stdout=subprocess.DEVNULL)
         try:
@@ -144,6 +151,8 @@ def main():
     paths = [p.resolve(strict=True) for p in args.binaries]
     if len(set(paths)) != len(paths):
         parser.error('不能重复指定同一个程序')
+    for path in paths:
+        check_profile(path)
     sampler = Sampler()
     rows = [[] for _ in paths]
     for i in range(args.rounds + 1):
