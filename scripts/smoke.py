@@ -28,8 +28,12 @@ def unpack(product, root):
         raise ValueError(f'归档摘要不匹配 {path}')
     name, binary = product.name, product.binary
     base = root / path.stem
+    allowed = {'README.md', *product.sources()}
     with zipfile.ZipFile(path) as contents:
         for item in contents.namelist():
+            relative = item.removeprefix(path.stem + '/').removeprefix(name + '.app/Contents/Resources/')
+            if relative.lower().endswith('.md') and relative not in allowed:
+                raise ValueError(f'未审核的归档文档 {item}')
             if '..' in Path(item).parts or Path(item).is_absolute() or '/private/' in item or item.endswith(('.sqlite', '.key', '.env')):
                 raise ValueError(f'异常归档内容 {item}')
         if platform == 'windows-x64':

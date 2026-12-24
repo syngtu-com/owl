@@ -3,6 +3,7 @@
 @author Andersen
 """
 from check import check
+from compile_release import compile_release
 import package_macos
 from project import host, options, read, run
 from release import OFFICIAL, ROOT, archive_hash, package, project_version
@@ -19,7 +20,7 @@ def main():
         revision = None
         if product == OFFICIAL and (ROOT / '.git').exists() and not read('git', 'status', '--porcelain'):
             revision = read('git', 'rev-parse', 'HEAD')
-        run('cargo', 'build', '--locked', '--release', '-p', product.binary, *product.features)
+        compile_release(product)
         if platform == 'macos-arm64':
             package_macos.assemble(product, binary_dir, False)
         path = package(platform, project_version(product), binary_dir, ROOT / 'target/dist', product, revision)

@@ -81,6 +81,28 @@ DEVELOPMENT = Distribution(ROOT, 'Owl 开发版', 'owl', 'com.owl.desktop.develo
 PRODUCTS = {OFFICIAL.identity: OFFICIAL}
 
 
+def source_paths(env):
+    """列出源码、用户主目录与依赖缓存。后列的具体目录优先于更宽泛的路径。"""
+    home = Path.home()
+    return (
+        (home, '/build/home'),
+        (Path(env.get('RUSTUP_HOME') or home / '.rustup'), '/build/toolchain'),
+        (Path(env.get('CARGO_HOME') or home / '.cargo'), '/build/cargo'),
+        (ROOT, '/build/owl'),
+    )
+
+
+def verify_build_paths(data):
+    """拒绝发行程序携带本机源码、依赖缓存或用户目录。兼容两种路径分隔符及宽字符。"""
+    for path, _ in source_paths(os.environ):
+        for root in {path.absolute(), path.resolve()}:
+            if root.parent == root:
+                continue
+            for prefix in {str(root) + os.sep, root.as_posix() + '/'}:
+                if prefix.encode() in data or prefix.encode('utf-16le') in data:
+                    raise ValueError('发行程序包含本机构建路径，请使用 scripts/build.py 重新构建')
+
+
 def verify_identity(binary, product):
     """跨平台检查编译时身份，避免将隔离版或旧二进制放进正式包。"""
     marker = f'owl-build/{product.identity}/{project_version(product)}/end'.encode()
@@ -228,7 +250,7 @@ def windows_archive(product, binary, folder, draft):
 
 
 def macos_archive(product, binary, folder, draft):
-    """通过产品入口在隔离目录打包，保留应用签名、执行权限和资源属性。"""
+    """保留应用签名和执行权限，排除本机扩展属性、资源分支与访问控制列表。"""
     work = folder.parent / 'build'
     work.mkdir()
     shutil.copy2(binary, work / product.binary)
@@ -237,7 +259,7 @@ def macos_archive(product, binary, folder, draft):
                     '--identity', product.identity, '--binary-dir', str(work)], check=True)
     app = work / (product.name + '.app')
     app.rename(folder / app.name)
-    subprocess.run(['ditto', '-c', '-k', '--keepParent', '--sequesterRsrc',
+    subprocess.run(['ditto', '-c', '-k', '--keepParent', '--norsrc', '--noextattr', '--noacl',
                     '--zlibCompressionLevel', '9', str(folder), str(draft)], check=True)
 
 
@@ -246,6 +268,7 @@ def package(platform, version, binary_dir, output_dir, product=OFFICIAL, revisio
     binary = binary_dir / (product.binary + ('.exe' if platform == 'windows-x64' else ''))
     verify_binary(binary, platform)
     verify_identity(binary, product)
+    verify_build_paths(binary.read_bytes())
     if revision is not None:
         if not re.fullmatch('[a-f0-9]{40}', revision):
             raise ValueError('需要完整的公开提交 SHA')

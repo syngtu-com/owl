@@ -1040,7 +1040,7 @@ impl Owl {
                 "运行平台",
                 format!("{} · {}", platform, std::env::consts::ARCH),
             ),
-            ("版权归属", env!("CARGO_PKG_AUTHORS").into()),
+            ("软件作者", env!("CARGO_PKG_AUTHORS").into()),
             (product.license.0, product.license.1.into()),
         ]
         .into_iter()

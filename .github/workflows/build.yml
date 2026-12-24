@@ -95,7 +95,7 @@ jobs:
         run: cargo build --locked -p owl --target '${{ matrix.target }}'
       - name: 构建 Owl 验收包
         if: github.event_name == 'workflow_dispatch'
-        run: cargo build --release --locked -p owl --features official --target '${{ matrix.target }}'
+        run: python scripts/compile_release.py official --target '${{ matrix.target }}'
       - name: 打包 Owl
         if: github.event_name == 'workflow_dispatch'
         run: python scripts/release.py --identity official package --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'

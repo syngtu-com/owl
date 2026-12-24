@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from compile_release import release_environment
 from release import (OFFICIAL, DEVELOPMENT, PRODUCTS, ROOT, MACOS_MIN_VERSION,
                      copy_license_documents, project_version, verify_binary, verify_identity)
 
@@ -147,7 +148,8 @@ def main(product=OFFICIAL):
         if args.release:
             command.append('--release')
         subprocess.run(command, cwd=product.root, check=True,
-                       env=dict(os.environ, MACOSX_DEPLOYMENT_TARGET=MACOS_MIN_VERSION))
+                       env=dict(release_environment(os.environ) if args.release else os.environ,
+                                MACOSX_DEPLOYMENT_TARGET=MACOS_MIN_VERSION))
     print(assemble(product, directory, args.preview))
 
 
