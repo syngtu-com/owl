@@ -1,6 +1,7 @@
 //! OpenAI 兼容模型适配器。只有交互式请求使用 Rig，固定 Skills 每步仅一次 HTTP 调用。
 mod agent;
 mod models;
+mod prepare;
 use anyhow::{Result, anyhow, ensure};
 use owl_ai::*;
 use reqwest::Url;
@@ -17,14 +18,9 @@ impl Backend for RigBackend {
         let translation = request.kind == Kind::TranslateMail;
         Box::pin(async move {
             let queue_ms = queued.elapsed().as_millis() as u64;
-            let mut outcome = call(request, override_key).await;
-            if translation
-                && outcome.result.is_ok()
-                && let [log] = outcome.logs.as_mut_slice()
-            {
-                if let Some(timing) = &mut log.trace.timing {
-                    timing.queue_ms = queue_ms;
-                }
+            let mut outcome = dispatch(request, override_key, queued).await;
+            if translation && let [log] = outcome.logs.as_mut_slice() {
+                log.trace.timing.get_or_insert_default().queue_ms = queue_ms;
                 // Includes runtime scheduling, local vault/client setup and SDK overhead.
                 // Keep the original transport duration comparable to existing versions.
                 log.trace.preparation_ms =
@@ -41,63 +37,86 @@ struct Api {
     url: Url,
     key: Option<zeroize::Zeroizing<String>>,
     client: reqwest::Client,
-    timing: TranslationTiming,
 }
 
 impl Api {
-    async fn new(config: &Config, override_key: Option<String>) -> Result<Self> {
-        let url = config.validate(override_key.is_some() || config.secret.is_some())?;
-        Self::connect(config, override_key, url).await
-    }
-    async fn connect(config: &Config, override_key: Option<String>, url: Url) -> Result<Self> {
-        // Build the uncredentialed client while the blocking vault worker runs.
-        // No DNS or network request is made here. Join the worker even if setup fails.
+    async fn connect(
+        config: &Config,
+        override_key: Option<String>,
+        url: Url,
+        mut timing: Option<&mut TranslationTiming>,
+    ) -> Result<Self> {
+        let interactive = timing.is_some();
+        let start = Instant::now();
         let credentials = if let (None, Some(id)) = (&override_key, &config.secret) {
+            if let Some(t) = timing.as_deref_mut() {
+                t.waiting = Some(SetupWait::Credential);
+            }
             let id = id.clone();
             let bound_url = url.to_string();
-            let start = Instant::now();
-            Some(tokio::task::spawn_blocking(move || {
-                let key = owl_security::ai_load(&id, &bound_url).map(zeroize::Zeroizing::new);
-                (key, start.elapsed().as_millis() as u64)
-            }))
+            Some(
+                prepare::worker(interactive.then_some(&prepare::VAULT), move || {
+                    let key = owl_security::ai_load(&id, &bound_url).map(zeroize::Zeroizing::new);
+                    (key, start.elapsed().as_millis() as u64)
+                })
+                .await?,
+            )
         } else {
             None
         };
         let start = Instant::now();
-        let client = Self::client(&url);
-        let mut timing = TranslationTiming {
-            client_ms: start.elapsed().as_millis() as u64,
-            ..Default::default()
+        let client = if interactive && Self::pool(&url).get().is_none() {
+            if let Some(t) = timing.as_deref_mut() {
+                t.waiting = Some(SetupWait::Client);
+            }
+            let endpoint = url.clone();
+            prepare::worker(Some(&prepare::CLIENT), move || Self::client(&endpoint))
+                .await?
+                .await
+                .map_err(|_| anyhow!("初始化网络连接失败"))?
+        } else {
+            Self::client(&url)
         };
+        if let Some(t) = timing.as_deref_mut() {
+            t.client_ms = start.elapsed().as_millis() as u64;
+            t.waiting = credentials.is_some().then_some(SetupWait::Credential);
+        }
         let key = if let Some(worker) = credentials {
             let (result, elapsed) = worker.await.map_err(|_| anyhow!("读取密钥失败"))?;
-            timing.credential_ms = elapsed;
-            Some(result?)
+            if let Some(t) = timing {
+                t.credential_ms = elapsed;
+                t.waiting = None;
+            }
+            result.map(Some)
         } else {
-            override_key.map(zeroize::Zeroizing::new)
+            Ok(override_key.map(zeroize::Zeroizing::new))
         };
         Ok(Self {
             meter: None,
             cancel: None,
             url,
             client: client?,
-            key,
-            timing,
+            key: key?,
         })
     }
-    fn client(url: &Url) -> Result<reqwest::Client> {
-        // 连接池不保存 Authorization。本机服务和外部 HTTPS 分开，避免本地邮件进入代理。
+    fn pool(url: &Url) -> &'static std::sync::OnceLock<reqwest::Client> {
         use std::sync::OnceLock;
         static LOCAL: OnceLock<reqwest::Client> = OnceLock::new();
         static REMOTE: OnceLock<reqwest::Client> = OnceLock::new();
-        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        let pool = if local { &LOCAL } else { &REMOTE };
+        if Self::local(url) { &LOCAL } else { &REMOTE }
+    }
+    fn local(url: &Url) -> bool {
+        matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    }
+    fn client(url: &Url) -> Result<reqwest::Client> {
+        // 连接池不保存 Authorization。本机服务和外部 HTTPS 分开，避免本地邮件进入代理。
+        let pool = Self::pool(url);
         if pool.get().is_none() {
             let mut builder = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(60));
-            if local {
+            if Self::local(url) {
                 builder = builder.no_proxy();
             }
             let _ = pool.set(builder.build().map_err(|_| anyhow!("无法初始化网络连接"))?);
@@ -198,17 +217,33 @@ impl Api {
     }
 }
 
-async fn call(mut request: Input, override_key: Option<String>) -> Outcome {
+#[cfg(test)]
+async fn call(request: Input, override_key: Option<String>) -> Outcome {
+    dispatch(request, override_key, Instant::now()).await
+}
+
+async fn dispatch(mut request: Input, override_key: Option<String>, queued: Instant) -> Outcome {
     let mut logs = Vec::new();
     let start = Instant::now();
     let result: Result<String> = async {
-        let mut api = Api::new(&request.config, override_key).await?;
+        let k = request.kind;
+        let translation = k == Kind::TranslateMail;
+        let setup = async {
+            let url = request
+                .config
+                .validate(override_key.is_some() || request.config.secret.is_some())?;
+            let timing = translation.then(|| request.log.trace.timing.get_or_insert_default());
+            Api::connect(&request.config, override_key, url, timing).await
+        };
+        let mut api = if translation {
+            prepare::wait(request.cancel.clone(), queued + prepare::LIMIT, setup)
+                .await
+                .inspect_err(|_| request.log.trace.blocked = true)?
+        } else {
+            setup.await?
+        };
         api.meter = request.meter.take();
         api.cancel = request.cancel.take();
-        let k = request.kind;
-        if k == Kind::TranslateMail {
-            request.log.trace.timing = Some(api.timing);
-        }
         let answer = if matches!(
             k,
             Kind::Chat | Kind::Reply | Kind::Summary | Kind::TranslateMail | Kind::Tasks
@@ -255,7 +290,7 @@ async fn call(mut request: Input, override_key: Option<String>) -> Outcome {
         let single = logs.len() == 1;
         if let Some(last) = logs.last_mut() {
             last.error = Some(err.to_string());
-            if single {
+            if single && request.kind != Kind::TranslateMail {
                 last.ms = start.elapsed().as_millis() as u64;
             }
         }
@@ -286,7 +321,14 @@ mod cancel_tests {
             let mut key = Config::preset(4);
             key.endpoint = "http://127.0.0.1:1/v1".into();
             key.model = "offline".into();
-            let mut api = Api::new(&key, Some("unused".into())).await.unwrap();
+            let mut api = Api::connect(
+                &key,
+                Some("unused".into()),
+                key.validate(true).unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
             api.meter = Some(meter.clone());
             let mut req = key.test_request().unwrap();
             let sender = req.cancellation();

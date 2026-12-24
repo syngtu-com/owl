@@ -14,6 +14,24 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+// Diagnostic snapshot only. No account identifiers or task handles leave sync.
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct Active;
+impl Active {
+    fn enter() -> Self {
+        ACTIVE.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+pub(crate) fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed) != 0
+}
+
 pub async fn receive(
     db: Store,
     rt: Arc<Runtime>,
@@ -51,6 +69,7 @@ async fn fetch_one(
     let (incoming, info) = runtime
         .spawn_blocking(move || {
             anyhow::ensure!(!flag.load(Ordering::Relaxed), "已取消");
+            let _active = Active::enter();
             fetch(&a, known, &flag)
         })
         .await??;
@@ -76,6 +95,7 @@ pub async fn write_one(
         let (job, location) = rt
             .spawn_blocking(move || -> Result<_> {
                 anyhow::ensure!(!stop.load(Ordering::Relaxed), "联动已取消");
+                let _active = Active::enter();
                 let secret = crate::oauth::load(&job.account, &job.credential)?;
                 let location = protocol::link::apply(&job, &secret, &stop, || {
                     anyhow::ensure!(
@@ -162,6 +182,13 @@ mod tests {
         for _ in 0..3 {
             ready.recv_timeout(Duration::from_secs(5))?;
         }
+        assert!(super::active());
+        // Admission and mail store access must not wait for network fetches.
+        let read = db.known(&tasks[0].0);
+        assert!(
+            rt.block_on(async { tokio::time::timeout(Duration::from_secs(1), read).await })???
+                .is_empty()
+        );
         gates[2].0.store(true, Ordering::Relaxed);
         for (_, release) in gates {
             release.send(())?;

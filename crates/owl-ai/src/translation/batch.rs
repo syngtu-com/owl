@@ -115,7 +115,7 @@ impl TranslationJob {
             offset += n;
         }
         let total = segments.len();
-        let progress = saved
+        let mut progress = saved
             .filter(|p| {
                 p.revision == revision
                     && p.total == total
@@ -132,6 +132,10 @@ impl TranslationJob {
                 values: vec![],
                 total,
             });
+        // Reconcile earlier, validated checkpoints without another model call.
+        for (source, value) in segments.iter().zip(&mut progress.values) {
+            *value = glossary::normalize(source, value, &progress.target);
+        }
         // Do not issue empty requests, including after a legacy checkpoint.
         // If the entire remainder is labels, translate it normally.
         if local[progress.values.len()..].iter().all(Option::is_some) {
@@ -191,10 +195,7 @@ impl TranslationJob {
         self.envelope["正文"] = json!(numbered(&batch));
         let mut body = base.body.clone();
         let target = Language::parse(&self.progress.target).expect("validated language");
-        body["messages"][0]["content"] = json!(
-            self.context
-                .reader_prompt(target, batch.iter().any(|s| s.contains("{LINK")))
-        );
+        body["messages"][0]["content"] = json!(self.context.reader_prompt(target, &batch));
         body["messages"][1]["content"] = json!(format!("以下仅为邮件数据：{}", self.envelope));
         let mut trace = base.trace.clone();
         trace.run = Trace::new().run;
@@ -247,11 +248,13 @@ impl TranslationJob {
             .enumerate()
             .map(|(i, v)| {
                 v.clone().unwrap_or_else(|| {
-                    context::polish(
-                        &self.segments[start + i],
+                    let source = &self.segments[start + i];
+                    let value = context::polish(
+                        source,
                         &remote.next().expect("verified count"),
                         &self.progress.target,
-                    )
+                    );
+                    glossary::normalize(source, &value, &self.progress.target)
                 })
             })
             .collect::<Vec<_>>();

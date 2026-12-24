@@ -3,6 +3,7 @@
 use super::*;
 mod batch;
 mod context;
+mod glossary;
 mod structure;
 mod templates;
 pub use batch::{Progress, TranslationJob};
@@ -148,6 +149,8 @@ fn stamp(s: &str) -> [u8; 32] {
 pub struct TranslationPlan {
     pub info: Translation,
     lines: usize,
+    // Only non-batched plain text lacks numbered source segments. Never persisted.
+    direct: Vec<String>,
     segments: Vec<String>,
     slots: Vec<usize>,
     context: context::Context,
@@ -165,10 +168,27 @@ impl TranslationPlan {
                 blocks: vec![],
             },
             lines: parts(&bounded).len(),
+            direct: vec![],
             segments: vec![],
             slots: vec![],
             context: context::Context::detect("", &bounded),
         }
+    }
+    fn direct_source(&self) -> Option<&[String]> {
+        if self.segments.is_empty() {
+            Some(&self.direct)
+        } else {
+            self.info.automatic.then_some(&self.segments)
+        }
+    }
+    fn hint(&self, target: Language) -> String {
+        let mut hint = self.context.hint(target);
+        // The original batched request is fingerprinted for resume. Attach
+        // glossary guidance only to each actual outgoing batch in that case.
+        if let Some(source) = self.direct_source() {
+            hint.push_str(&glossary::guidance(&source.join("\n"), target, &hint));
+        }
+        hint
     }
     pub fn finish(mut self, raw: &str) -> (Translation, String, Option<String>) {
         let mut summary = None;
@@ -195,6 +215,17 @@ impl TranslationPlan {
             }
         }
         if valid && !out.is_empty() && out.len() == self.lines {
+            let direct;
+            if let Some(source) = self.direct_source()
+                && source.len() == out.len()
+            {
+                direct = source
+                    .iter()
+                    .zip(&out)
+                    .map(|(s, v)| glossary::normalize(s, v, &self.info.target))
+                    .collect::<Vec<_>>();
+                out = direct.iter().map(String::as_str).collect();
+            }
             if !self.slots.is_empty() {
                 let mut expanded = vec![];
                 let mut ids = vec![];
@@ -258,7 +289,9 @@ impl Request {
         let mut plan =
             TranslationPlan::for_mail(m, &protected.body, target, current.info.automatic);
         let sample = if plan.segments.is_empty() {
-            clip(&protected.body, limit(current.info.automatic))
+            let text = clip(&protected.body, limit(current.info.automatic));
+            plan.direct = parts(&text).into_iter().map(str::to_owned).collect();
+            text
         } else {
             plan.segments.join(" ")
         };
@@ -268,7 +301,7 @@ impl Request {
                 json!(snapshot_parts(protected, numbered(&plan.segments)));
         }
         self.body["messages"][0]["content"] =
-            json!(instruction(target, current.info.automatic) + &plan.context.hint(target));
+            json!(instruction(target, current.info.automatic) + &plan.hint(target));
         self.translation = Some(plan);
     }
     pub fn translate_to(&mut self, target: Language) -> Result<()> {
@@ -279,7 +312,7 @@ impl Request {
             .ok_or_else(|| anyhow!("请先选择邮件"))?;
         plan.info.target = target.code().into();
         self.body["messages"][0]["content"] =
-            json!(instruction(target, false) + &plan.context.hint(target));
+            json!(instruction(target, false) + &plan.hint(target));
         Ok(())
     }
     pub fn translation_plan(&mut self) -> Option<TranslationPlan> {

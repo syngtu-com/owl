@@ -30,6 +30,9 @@ pub(super) struct CredentialManager<P> {
     pub(super) path: PathBuf,
     domain: &'static str,
     provider: P,
+    // Acquire the family gate before inner. Only the initial master unlock
+    // must serialize both families. Legacy OS dialogs never hold inner.
+    operations: [Mutex<()>; 2],
     inner: Mutex<State>,
     retry: [AtomicU64; 2],
     suspended: AtomicBool,
@@ -41,11 +44,19 @@ impl<P: Provider> CredentialManager<P> {
             path,
             domain,
             provider,
+            operations: Default::default(),
             inner: Mutex::default(),
             retry: Default::default(),
             suspended: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
         }
+    }
+    fn operation(&self, kind: &str) -> Result<std::sync::MutexGuard<'_, ()>> {
+        let guard = self.operations[usize::from(kind == "ai")]
+            .lock()
+            .map_err(|_| anyhow!("凭据库状态异常"))?;
+        ensure!(self.available(), "凭据库已锁定");
+        Ok(guard)
     }
     pub fn retry(&self, ai: bool) {
         self.retry[ai as usize].fetch_add(1, Ordering::SeqCst);
@@ -123,6 +134,7 @@ impl<P: Provider> CredentialManager<P> {
         result
     }
     pub fn save(&self, kind: &str, id: &str, bytes: Zeroizing<Vec<u8>>) -> Result<()> {
+        let _op = self.operation(kind)?;
         self.run(None, |_, db, cipher| {
             cipher.write(db, kind, id, &bytes, false)
         })
@@ -143,21 +155,38 @@ impl<P: Provider> CredentialManager<P> {
         decode: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
         let epoch = self.epoch.load(Ordering::SeqCst);
+        let _op = self.operation(kind)?;
         let index = format!("{kind}/{id}");
-        let result = self.run(manual.then_some(index.as_str()), |state, db, cipher| {
-            let value = match cipher.read(db, kind, id)? {
-                Some((bytes, false)) => return decode(&bytes),
-                Some((bytes, true)) => decode(&bytes)?,
-                None => {
-                    ensure!(
-                        !state.blocked.contains(&index),
-                        "旧版凭据访问已暂停，请手动重试"
-                    );
-                    let bytes = self.provider.legacy(kind, id).inspect_err(|_| {
+        let active = || {
+            ensure!(
+                self.epoch.load(Ordering::SeqCst) == epoch && self.available(),
+                "凭据库已锁定"
+            );
+            Ok::<_, anyhow::Error>(())
+        };
+        active()?;
+        let record = self.run(manual.then_some(index.as_str()), |state, db, cipher| {
+            active()?;
+            let record = cipher.read(db, kind, id)?;
+            ensure!(
+                record.is_some() || !state.blocked.contains(&index),
+                "旧版凭据访问已暂停，请手动重试"
+            );
+            Ok(record)
+        })?;
+        active()?;
+        let (result, pending) = match record {
+            Some((bytes, pending)) => (decode(&bytes)?, pending),
+            None => {
+                let bytes = self.provider.legacy(kind, id).inspect_err(|_| {
+                    if let Ok(mut state) = self.inner.lock() {
                         state.blocked.insert(index.clone());
-                    })?;
-                    // Validate the original account / endpoint before migration.
-                    let value = decode(&bytes)?;
+                    }
+                })?;
+                active()?;
+                let value = decode(&bytes)?;
+                self.run(None, |_, db, cipher| {
+                    active()?;
                     cipher.write(db, kind, id, &bytes, true)?;
                     ensure!(
                         cipher
@@ -165,29 +194,38 @@ impl<P: Provider> CredentialManager<P> {
                             .is_some_and(|(v, p)| p && *v == *bytes),
                         "迁移后校验失败，旧凭据已保留"
                     );
-                    value
-                }
-            };
-            // A crash on either side of delete leaves a readable committed row.
-            // Failure to remove must never turn into a prompt on each sync.
-            if state.cleanup_attempted.insert(index.clone()) {
-                if let Err(error) = self.provider.remove(kind, id) {
-                    if manual {
-                        return Err(error);
-                    }
-                    return Ok(value);
-                }
-                db.execute(
-                    "UPDATE secrets SET pending=0 WHERE kind=?1 AND id=?2",
-                    [kind, id],
-                )?;
+                    Ok(())
+                })?;
+                (value, true)
             }
-            Ok(value)
-        })?;
-        ensure!(
-            self.epoch.load(Ordering::SeqCst) == epoch && self.available(),
-            "凭据库已锁定"
-        );
+        };
+        // A crash on either side of deletion leaves a verified encrypted row.
+        if pending
+            && self
+                .inner
+                .lock()
+                .map_err(|_| anyhow!("凭据库状态异常"))?
+                .cleanup_attempted
+                .insert(index)
+        {
+            active()?;
+            match self.provider.remove(kind, id) {
+                Ok(()) => {
+                    let state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
+                    state
+                        .db
+                        .as_ref()
+                        .ok_or_else(|| anyhow!("凭据库未初始化"))?
+                        .execute(
+                            "UPDATE secrets SET pending=0 WHERE kind=?1 AND id=?2",
+                            [kind, id],
+                        )?;
+                }
+                Err(e) if manual => return Err(e),
+                Err(_) => (),
+            }
+        }
+        active()?;
         Ok(result)
     }
     // Only an already-authorized refresh may finish writing a rotated token
@@ -203,6 +241,10 @@ impl<P: Provider> CredentialManager<P> {
         ensure!(self.available(), "凭据库已锁定");
         let id = id.to_owned();
         Ok(move |raw: Zeroizing<Vec<u8>>| {
+            // A rotation already authorized before suspension can still finish.
+            let _op = self.operations[0]
+                .lock()
+                .map_err(|_| anyhow!("凭据库状态异常"))?;
             let mut state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
             let db = state.db.as_mut().ok_or_else(|| anyhow!("凭据库未初始化"))?;
             ensure!(cipher.read(db, "oauth", &id)?.is_some(), "OAuth 凭据已移除");
@@ -210,6 +252,7 @@ impl<P: Provider> CredentialManager<P> {
         })
     }
     pub fn remove(&self, kind: &str, id: &str) -> Result<()> {
+        let _op = self.operation(kind)?;
         let mut state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
         ensure!(self.available(), "凭据库已锁定");
         if state.db.is_none() {
@@ -224,8 +267,11 @@ impl<P: Provider> CredentialManager<P> {
             )
             .optional()?;
         if pending != Some(false) {
+            drop(state);
             self.provider.remove(kind, id)?;
+            state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
         }
+        let db = state.db.as_ref().ok_or_else(|| anyhow!("凭据库未初始化"))?;
         db.execute("DELETE FROM secrets WHERE kind=?1 AND id=?2", [kind, id])?;
         Ok(())
     }

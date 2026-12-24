@@ -90,6 +90,9 @@ impl AssistantService {
         }
         let mut input = request.into_input();
         input.meter = self.meter.clone();
+        if input.kind == Kind::TranslateMail {
+            input.log.trace.sync_active = Some(crate::sync::active());
+        }
         let event = if input.kind == Kind::Test {
             LogEvent::Test
         } else {

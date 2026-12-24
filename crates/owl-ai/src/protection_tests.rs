@@ -664,3 +664,60 @@ fn short_template_batch_keeps_links_and_checkpoint_boundaries() -> Result<()> {
     assert!(done.ends_with("[[34]] 产品\n[[35]] 第33项\n[[36]] 第34项\n[[37]] 服务条款"));
     Ok(())
 }
+
+#[test]
+fn terminology_stays_consistent_across_resume_and_scope_changes() -> Result<()> {
+    let mut lines = (1..=33)
+        .map(|i| format!("邮件助手第{i}项"))
+        .collect::<Vec<_>>();
+    lines.push("打开证书产品控制台".into());
+    lines.push("请验证证书链".into());
+    let mail = structured(&lines.join("\n"));
+    let mut r = config().request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    r.translate_to(Language::English)?;
+    let mut job = TranslationJob::begin(&r, None).unwrap();
+    let first = job.next_batch();
+    let prompt = first.body["messages"][0]["content"].as_str().unwrap();
+    assert!(!prompt.contains("certificate chain"));
+    let raw = (1..=32)
+        .map(|i| format!("[[{i}]] Email Assistant {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(job.append(&raw)?.is_none());
+    let mut old = serde_json::to_value(job.progress())?;
+    old["values"][0] = json!("Email Assistant 1");
+    let mut job = TranslationJob::begin(&r, Some(serde_json::from_value(old)?)).unwrap();
+    assert_eq!(job.progress().counts(), (32, 35));
+    let last = job.next_batch();
+    let prompt = last.body["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        prompt.contains("证书链→certificate chain")
+            && prompt.contains("证书产品控制台→Certificate Console")
+    );
+    let raw = job.append("[[1]] E-mail Assistant 33\n[[2]] Open the Certificate Product Console\n[[3]] Verify the certificate chain")?.unwrap();
+    let (info, output, _) = r.translation_plan().unwrap().finish(&raw);
+    assert_eq!(info.blocks.len(), 35);
+    assert_eq!(output.matches("Mail Assistant").count(), 33);
+    assert!(output.contains("Open the Certificate Console"));
+    assert!(output.ends_with("Verify the certificate chain"));
+    Ok(())
+}
+
+#[test]
+fn plain_translation_matches_only_visible_source_terms() -> Result<()> {
+    let mut mail = message("a");
+    mail.body = "Use the Mail Assistant and single sign-on.\n> refresh token".into();
+    let mut s = config();
+    s.access.controls.privacy.hidden.insert(Field::Quotes);
+    let mut r = s.request(Kind::TranslateMail, Some(&mail), &[], "")?;
+    r.translate_to(Language::Chinese)?;
+    let prompt = r.body["messages"][0]["content"].as_str().unwrap();
+    assert!(prompt.contains("single sign-on→单点登录"));
+    assert!(!prompt.contains("refresh token") && !prompt.contains("刷新令牌"));
+    let (_, output, _) = r
+        .translation_plan()
+        .unwrap()
+        .finish("[[1]] 使用邮件助理和单点登录。");
+    assert_eq!(output, "使用邮件助手和单点登录。");
+    Ok(())
+}

@@ -697,7 +697,29 @@ impl Owl {
                                 }
                                 _ => format!("本机处理 {ms} ms"),
                             };
-                            e.child(text(detail, 11.5, DIM))
+                            let e = e.child(text(detail, 11.5, DIM));
+                            // Keep ordinary entries compact. Only expose the breakdown for slow or interrupted setup.
+                            if (ms >= 500 || log.trace.blocked)
+                                && let Some(t) = log.trace.timing
+                            {
+                                use crate::ai::SetupWait;
+                                let sync = match log.trace.sync_active {
+                                    Some(true) => "启动翻译时正在同步",
+                                    Some(false) => "启动翻译时未同步",
+                                    None => "同步状态未知",
+                                };
+                                let stages = match t.waiting {
+                                    Some(SetupWait::Credential) => "等待凭据".into(),
+                                    Some(SetupWait::Client) => "等待网络客户端".into(),
+                                    _ => format!(
+                                        "排队 {} ms · 凭据 {} ms · 客户端 {} ms",
+                                        t.queue_ms, t.credential_ms, t.client_ms
+                                    ),
+                                };
+                                e.child(text(format!("{sync} · {stages}"), 11.5, DIM))
+                            } else {
+                                e
+                            }
                         })
                         .when(!log.trace.run.is_empty(), |e| {
                             e.child(text(

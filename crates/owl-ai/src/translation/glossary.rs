@@ -1,0 +1,185 @@
+//! Reviewed bilingual terms. Only fixed names with explicit aliases may be
+//! edited locally. Technical nouns are guidance only (inflection matters).
+use super::{Language, structure};
+
+struct Term {
+    zh: &'static str,
+    en: &'static str,
+    zh_aliases: &'static [&'static str],
+    en_aliases: &'static [&'static str],
+}
+const fn hint(zh: &'static str, en: &'static str) -> Term {
+    Term {
+        zh,
+        en,
+        zh_aliases: &[],
+        en_aliases: &[],
+    }
+}
+const TERMS: &[Term] = &[
+    Term {
+        zh_aliases: &["证书产品控制台"],
+        en_aliases: &[
+            "Certificate Product Console",
+            "Certificate Products Console",
+        ],
+        ..hint("证书控制台", "Certificate Console")
+    },
+    Term {
+        zh_aliases: &["邮件助理"],
+        en_aliases: &["Email Assistant", "E-mail Assistant"],
+        ..hint("邮件助手", "Mail Assistant")
+    },
+    hint("数字证书管理服务", "Digital Certificate Management Service"),
+    hint("证书链", "certificate chain"),
+    hint("证书续费", "certificate renewal"),
+    hint("域名验证", "domain validation"),
+    hint("单点登录", "single sign-on"),
+    hint("多因素认证", "multi-factor authentication"),
+    hint("访问令牌", "access token"),
+    hint("刷新令牌", "refresh token"),
+    hint("负载均衡", "load balancing"),
+    hint("对象存储", "object storage"),
+    hint("共享邮箱", "shared mailbox"),
+    hint("邮件转发", "email forwarding"),
+    hint("自动回复", "automatic reply"),
+    hint("账单周期", "billing cycle"),
+];
+
+fn english_spans<'a>(
+    lower: &'a str,
+    needle: &'a str,
+) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+    lower.match_indices(needle).filter_map(move |(start, _)| {
+        let end = start + needle.len();
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+        (!lower[..start].ends_with(word) && !lower[end..].starts_with(word)).then_some(start..end)
+    })
+}
+impl Term {
+    // Only return static dictionary entries, never source text.
+    fn pair(&self, lower: &str, target: Language) -> Option<(&'static str, &'static str)> {
+        match target {
+            Language::English => self
+                .zh_aliases
+                .iter()
+                .copied()
+                .chain([self.zh])
+                .find(|s| lower.contains(s))
+                .map(|zh| (zh, self.en)),
+            Language::Chinese => self
+                .en_aliases
+                .iter()
+                .copied()
+                .chain([self.en])
+                .find(|s| {
+                    english_spans(lower, &s.to_ascii_lowercase())
+                        .next()
+                        .is_some()
+                })
+                .map(|en| (en, self.zh)),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn guidance(source: &str, target: Language, existing: &str) -> String {
+    let lower = source.to_ascii_lowercase();
+    let pairs = TERMS
+        .iter()
+        .filter_map(|term| term.pair(&lower, target))
+        .map(|(from, to)| format!("{from}→{to}"))
+        .filter(|pair| !existing.contains(pair))
+        .take(6)
+        .collect::<Vec<_>>();
+    let mut text = "保留否定、条件、期限、单位和版本号，不补写事实。".to_owned();
+    if !pairs.is_empty() {
+        text.push_str(&format!("统一用词（按语境变形）{}。", pairs.join("、")));
+    }
+    text
+}
+
+pub(super) fn normalize(source: &str, value: &str, target: &str) -> String {
+    let Some(lang @ (Language::Chinese | Language::English)) = Language::parse(target) else {
+        return value.into();
+    };
+    if !structure::safe(value)
+        || value.contains("::")
+        || value.contains(['/', '\\', '`'])
+        || source.contains('`')
+    {
+        return value.into();
+    }
+    let mut text = value.to_owned();
+    let lower_source = source.to_ascii_lowercase();
+    for term in TERMS
+        .iter()
+        .filter(|term| !term.en_aliases.is_empty() || !term.zh_aliases.is_empty())
+    {
+        if term.pair(&lower_source, lang).is_none() {
+            continue;
+        }
+        if lang == Language::English {
+            for name in term.en_aliases.iter().copied().chain([term.en]) {
+                let lower = text.to_ascii_lowercase();
+                let mut start = 0;
+                let mut result = String::new();
+                for span in english_spans(&lower, &name.to_ascii_lowercase()) {
+                    result.push_str(&text[start..span.start]);
+                    result.push_str(term.en);
+                    start = span.end;
+                }
+                if start != 0 {
+                    result.push_str(&text[start..]);
+                    text = result;
+                }
+            }
+        } else {
+            for alias in term.zh_aliases {
+                text = text.replace(alias, term.zh);
+            }
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fixed_names_respect_scope_links_and_identifiers() {
+        for value in [
+            "https://example.invalid/Email Assistant",
+            "Test_Email Assistant",
+            "Email Assistant-ID",
+            "Email Assistants",
+            "`Email Assistant`",
+            "foo@example.invalid Email Assistant",
+            "<b>Email Assistant</b>",
+        ] {
+            assert_eq!(normalize("邮件助手", value, "en"), value);
+        }
+        assert_eq!(
+            normalize(
+                "邮件助手",
+                "Open email assistant {LINK1} before 08:30 UTC.",
+                "en"
+            ),
+            "Open Mail Assistant {LINK1} before 08:30 UTC."
+        );
+        assert_eq!(
+            normalize("其他服务", "Email Assistant", "en"),
+            "Email Assistant"
+        );
+        assert_eq!(
+            normalize("邮件助手", "Email Assistant", "fr"),
+            "Email Assistant"
+        );
+        assert_eq!(
+            normalize("Mail Assistant-ID", "邮件助理", "zh-Hans"),
+            "邮件助理"
+        );
+        assert!(!guidance("access token-1", Language::Chinese, "").contains('→'));
+        assert!(!guidance("邮件助手", Language::French, "").contains('→'));
+    }
+}

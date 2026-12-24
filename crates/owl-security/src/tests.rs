@@ -432,3 +432,128 @@ fn settings_migration_checks_binding_and_never_falls_back_on_bad_schema() -> Res
     assert_eq!(os.lock().unwrap().deletes, 2);
     Ok(())
 }
+
+// Keep the OS dialog open until the AI read completes, without ever touching Keychain.
+struct PausedMail {
+    os: ProviderMock,
+    entered: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+    cleanup: bool,
+}
+impl PausedMail {
+    fn wait(&self) -> Result<()> {
+        self.entered.send(())?;
+        self.release
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5))?;
+        Ok(())
+    }
+}
+impl Provider for PausedMail {
+    fn create(&self, id: &str, key: &[u8]) -> Result<()> {
+        self.os.create(id, key)
+    }
+    fn master(&self, id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        self.os.master(id)
+    }
+    fn legacy(&self, kind: &str, id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        if !self.cleanup && kind == "mail" {
+            self.wait()?;
+        }
+        self.os.legacy(kind, id)
+    }
+    fn remove(&self, kind: &str, id: &str) -> Result<()> {
+        if self.cleanup && kind == "mail" {
+            self.wait()?;
+        }
+        self.os.remove(kind, id)
+    }
+}
+
+#[test]
+fn mail_prompt_does_not_hold_up_ai() -> Result<()> {
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    for cleanup in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let os = ProviderMock::default();
+        os.lock().unwrap().legacy.insert("mail/2".into(), vec![42]);
+        let (entered, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let m = CredentialManager::new(
+            dir.path().join("db"),
+            "test",
+            PausedMail {
+                os: os.clone(),
+                entered,
+                release: Mutex::new(wait),
+                cleanup,
+            },
+        );
+        m.save("ai", "1", Zeroizing::new(value()))?;
+        std::thread::scope(|scope| -> Result<()> {
+            let mail = scope.spawn(|| m.load("mail", "2", |v| Ok(v[0])));
+            started.recv_timeout(Duration::from_secs(2))?;
+            let (done, recv) = mpsc::channel();
+            let now = Instant::now();
+            let reader = &m;
+            scope.spawn(move || {
+                let _ = done.send(reader.load("ai", "1", |v| decode_ai(URL, v)));
+            });
+            let ai = recv.recv_timeout(Duration::from_secs(1));
+            eprintln!(
+                "mail cleanup={cleanup} AI ready={} elapsed={:?}",
+                ai.is_ok(),
+                now.elapsed()
+            );
+            release.send(())?;
+            assert_eq!(mail.join().unwrap()?, 42);
+            assert_eq!(ai??, "mock-credential-456");
+            Ok(())
+        })?;
+        assert_eq!(os.lock().unwrap().reads, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn locking_during_legacy_prompt_invalidates_pending_read() -> Result<()> {
+    use std::sync::mpsc;
+    let dir = tempfile::tempdir()?;
+    let os = ProviderMock::default();
+    os.lock().unwrap().legacy.insert("mail/2".into(), vec![42]);
+    let (entered, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let m = CredentialManager::new(
+        dir.path().join("db"),
+        "test",
+        PausedMail {
+            os: os.clone(),
+            entered,
+            release: Mutex::new(wait),
+            cleanup: false,
+        },
+    );
+    std::thread::scope(|scope| -> Result<()> {
+        let mail = scope.spawn(|| m.load("mail", "2", |v| Ok(v[0])));
+        started.recv_timeout(std::time::Duration::from_secs(2))?;
+        m.suspend();
+        m.resume();
+        release.send(())?;
+        assert!(mail.join().unwrap().is_err());
+        Ok(())
+    })?;
+    assert!(os.lock().unwrap().legacy.contains_key("mail/2"));
+    assert_eq!(
+        store::open(&dir.path().join("db"))?.query_row(
+            "SELECT COUNT(*) FROM secrets",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        0
+    );
+    Ok(())
+}

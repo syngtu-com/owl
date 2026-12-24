@@ -91,12 +91,21 @@ impl Stats {
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranslationTiming {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<SetupWait>,
     pub queue_ms: u64,
     pub credential_ms: u64,
     pub client_ms: u64,
     pub http_ms: u64,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub enum SetupWait {
+    Credential,
+    Client,
+    #[serde(other)]
+    Other,
+}
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Trace {
@@ -105,6 +114,8 @@ pub struct Trace {
     // Aggregate local timing and counts only. Never record text or credentials.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preparation_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_active: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<TranslationTiming>,
     #[serde(skip_serializing_if = "Option::is_none")]
