@@ -40,8 +40,28 @@ pub(in crate::ui) fn prepare(source: &str) -> Option<SharedString> {
         let mut start = 0;
         for node in nodes {
             let pos = node.position()?;
+            if pos.start.offset < start {
+                continue;
+            }
             let literal = input.get(pos.start.offset..pos.end.offset)?;
             let replacement = match node {
+                Node::Link(link)
+                    if link.url.len() > 64
+                        && matches!(&link.children[..], [Node::Text(label)] if label.value == link.url) =>
+                {
+                    let Some(url) = model::reading::web_link(&link.url) else {
+                        continue;
+                    };
+                    let host = url.split('/').nth(2)?;
+                    if !host
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+                        || url.contains(['<', '>'])
+                    {
+                        continue;
+                    }
+                    format!("[{host} ↗](<{url}>)")
+                }
                 Node::Image(i) => placeholder(&i.alt),
                 Node::ImageReference(i) => placeholder(&i.alt),
                 Node::Paragraph(p)
@@ -73,7 +93,7 @@ pub(in crate::ui) fn view(
     source: &str,
     display: Option<&SharedString>,
 ) -> Div {
-    let area = document::frame(14., 22.)
+    let area = document::frame(13.5, 21.)
         .font_weight(FontWeight::NORMAL)
         .text_color(rgb(0xe2e2e6));
     let Some(display) = display else {
@@ -82,7 +102,7 @@ pub(in crate::ui) fn view(
     // 窄停靠栏优先折行，降到列宽下限后只在表格内部横向滚动。
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
-    let style = document::typography(true, 0xe2e2e6, None, 0.65)
+    let style = document::typography(true, 0xe2e2e6, None, 0.52)
         .with_table(table)
         .with_table_head(StyleRefinement::default().bg(rgb(HOVER)))
         .with_table_cell(
@@ -94,20 +114,33 @@ pub(in crate::ui) fn view(
         .with_heading(|level| {
             StyleRefinement::default()
                 .text_size(px(match level {
-                    1 => 20.,
-                    2 => 18.,
-                    3..=4 => 17.,
+                    1 => 18.,
+                    2 => 17.,
+                    3..=4 => 16.,
                     5 => 16.,
                     _ => 15.,
                 }))
                 .line_height(px(if level <= 2 { 28. } else { 24. }))
                 .text_color(rgb(TEXT))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
         });
     let key = SharedString::from(format!("answer-{id}-{index}"));
+    // Model links are untrusted. Never invoke the OS URL handler, even on middle click.
     let view = TextView::markdown(key, display.clone())
-        .link(|_, _| Some(gpui_kit::base::text::Link::new("")));
-    area.child(document::read_only(view, style))
+        .link(|link, _| model::reading::web_link(&link.url).map(gpui_kit::base::text::Link::new))
+        .link_tooltip(|url, w, cx| {
+            tooltip::Tooltip::new(format!("模型提供的地址 · 右键复制，无法直接打开\n{url}"))
+                .build(w, cx)
+        });
+    area.child(
+        document::read_only(view, style).on_link_click(|url, event, _, cx| {
+            if matches!(event,ClickEvent::Mouse(click) if click.up.button==MouseButton::Right)
+                && let Some(url) = model::reading::web_link(url)
+            {
+                cx.write_to_clipboard(ClipboardItem::new_string(url));
+            }
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -129,6 +162,14 @@ mod tests {
         assert_eq!(prepare(markdown).unwrap().as_ref(), markdown);
     }
 
+    #[test]
+    fn long_web_urls_keep_the_destination_and_named_links_keep_their_label() {
+        let url = format!("https://example.org/{}", "long".repeat(24));
+        let prepared = prepare(&format!("<{url}>")).unwrap();
+        assert!(prepared.contains("[example.org ↗]") && prepared.contains(&url));
+        let named = format!("[操作说明]({url})");
+        assert_eq!(prepare(&named).unwrap().as_ref(), named);
+    }
     #[test]
     fn images_stay_inert_and_input_limits_still_apply() {
         let source = "中文 ![图](https://example.org/x) ![附件][id]\n\n[id]: file:///tmp/x";

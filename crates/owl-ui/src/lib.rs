@@ -23,4 +23,7 @@ pub struct SettingsEntry {
 
 #[cfg(all(debug_assertions, feature = "visual-tests"))]
 #[doc(hidden)]
+pub use ui::visual_bilingual;
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+#[doc(hidden)]
 pub use ui::visual_mail;

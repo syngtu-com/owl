@@ -44,6 +44,10 @@ pub struct Artifact {
     pub created: i64,
     pub title: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<owl_ai::Translation>,
+    #[serde(skip)]
+    pub companion: Option<String>,
     pub sources: Vec<String>,
     pub origin: Option<owl_ai::Source>,
     pub model: String,
@@ -94,9 +98,18 @@ impl Artifact {
             provider: config.provider.clone(),
             version: 1,
             run: None,
+            translation: None,
+            companion: None,
             legacy: None,
             fingerprint: (!kind.report()).then(|| fingerprint(mail)),
         }
+    }
+    pub fn set_translation(&mut self, plan: owl_ai::TranslationPlan, raw: &str) {
+        let (info, translated, summary) = plan.finish(raw);
+        self.version = 2;
+        self.translation = Some(info);
+        self.body = translated;
+        self.companion = summary;
     }
     pub fn matches(&self, m: &Mail) -> bool {
         !self.kind.report()
@@ -129,6 +142,17 @@ impl Artifact {
                 serde_json::to_string(self)?
             ],
         )?;
+        // Both rows are written under the caller's existing workflow transaction.
+        if self.kind == Kind::Translation
+            && let Some(summary) = &self.companion
+        {
+            let mut sibling: Self = serde_json::from_value(serde_json::to_value(self)?)?;
+            sibling.id = Uuid::new_v4();
+            sibling.kind = Kind::Summary;
+            sibling.translation = None;
+            sibling.body = summary.clone();
+            sibling.insert(db)?;
+        }
         Ok(())
     }
 }
@@ -205,6 +229,8 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
             provider: String::new(),
             version: 0,
             run: None,
+            translation: None,
+            companion: None,
             legacy: Some(metadata),
             fingerprint: None,
         };
@@ -293,6 +319,53 @@ impl Store {
 mod tests {
     use super::*;
     use crate::storage::{Category, Policy};
+
+    #[test]
+    fn translations_keep_per_language_versions_and_separate_the_summary() -> Result<()> {
+        use owl_ai::{Language, TranslationPlan};
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE ai_results(account,id PRIMARY KEY,mail_id,kind,created,payload)",
+        )?;
+        let m = Mail {
+            owner: "a".into(),
+            id: "1".into(),
+            body: "hello".into(),
+            ..Default::default()
+        };
+        let item = || {
+            Artifact::new(
+                Kind::Translation,
+                &m,
+                "旧版".into(),
+                owl_ai::Source::Incoming,
+                &owl_ai::Config::preset(0),
+            )
+        };
+        item().insert(&db)?;
+        for (target, automatic, reply) in [
+            (Language::English, false, "[[1]] Hello"),
+            (Language::Chinese, true, "[[0]] 摘要\n[[1]] 你好"),
+        ] {
+            let mut v = item();
+            v.set_translation(TranslationPlan::new(&m.body, target, automatic), reply);
+            v.insert(&db)?;
+        }
+        let mut stmt = db.prepare("SELECT payload FROM ai_results ORDER BY rowid")?;
+        let mut rows = vec![];
+        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            rows.push(serde_json::from_str::<Artifact>(&row?)?);
+        }
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|row| row.matches(&m)));
+        assert!(rows[0].translation.is_none());
+        assert_eq!(rows[1].translation.as_ref().unwrap().target, "en");
+        assert_eq!(rows[2].translation.as_ref().unwrap().target, "zh-Hans");
+        assert_eq!(rows[2].body, "你好");
+        assert_eq!(rows[3].kind, Kind::Summary);
+        assert_eq!(rows[3].body, "摘要");
+        Ok(())
+    }
     fn legacy() -> Mail {
         Mail {
             id: Uuid::new_v4().to_string(),

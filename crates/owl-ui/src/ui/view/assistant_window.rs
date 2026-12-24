@@ -190,12 +190,14 @@ impl Owl {
                 | Op::ReportSettings
                 | Op::Report(_)
                 | Op::Reports
+                | Op::History(crate::ui::sessions::HistoryAction::Original(..))
                 | Op::Draft(_),
             )
             | A::Task(_)
             | A::New
             | A::Find
             | A::About
+            | A::ResumeSettings
             | A::Settings
             | A::Save
                 if here == handle =>

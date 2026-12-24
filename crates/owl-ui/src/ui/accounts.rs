@@ -43,6 +43,32 @@ pub(super) enum Page {
     Remove(usize),
 }
 impl Owl {
+    pub(super) fn settings_destination(&self, page: &Page) -> (A, Option<A>) {
+        use assistant::{Section, Tab};
+        match page {
+            Page::Ai(f) => match f.tab {
+                Tab::Permissions => (
+                    A::Ai(Op::PermissionsPage),
+                    Some(A::Ai(Op::AccessPanel(f.panel))),
+                ),
+                Tab::Retention => (A::Ai(Op::Retention), None),
+                tab => (A::Ai(Op::Settings), Some(A::Ai(Op::Tab(tab)))),
+            },
+            Page::Automation(f) if f.section == Section::Protection => {
+                (A::Ai(Op::Protection), None)
+            }
+            Page::Automation(f) => (A::Ai(Op::Automation), Some(A::Ai(Op::Section(f.section)))),
+            Page::Credentials(_) => (A::Credentials(credentials::Operation::Show), None),
+            Page::Storage(_) => (
+                A::Storage(StorageAction::Show),
+                Some(A::Storage(StorageAction::Tab(self.storage_tab))),
+            ),
+            Page::Logs(_) => (A::Logs(LogAction::Open), None),
+            Page::About => (A::About, None),
+            Page::Extension(i, _) => (A::Extension(*i), None),
+            _ => (A::Settings, None),
+        }
+    }
     pub(super) fn only_simulated(&self) -> bool {
         self.profiles.current().is_some()
             && self.profiles.enabled().all(|(_, a)| protocol::simulated(a))
@@ -56,7 +82,9 @@ impl Owl {
         } else {
             "每 5 分钟同步"
         };
-        if self.profiles.unified && !self.profiles.all_selected() {
+        if self.profiles.enabled().count() == 1 {
+            cadence.to_owned()
+        } else if self.profiles.unified && !self.profiles.all_selected() {
             format!(
                 "已选 {} / {} 个邮箱 · {cadence}",
                 self.profiles.visible_count(),

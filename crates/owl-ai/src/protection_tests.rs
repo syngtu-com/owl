@@ -203,3 +203,49 @@ fn daily_and_monthly_limits_use_the_strictest_applicable_scope() {
     assert!(!ledger.status(&c, "other", false, &date).paused);
     assert!(!ledger.status(&c, "k", true, "2999-01-01").paused);
 }
+
+#[test]
+fn translation_uses_only_the_authorized_body_and_explicit_target() -> Result<()> {
+    let mut s = config();
+    let m = message("a");
+    let mut policy = Privacy {
+        mask_email: true,
+        ..Default::default()
+    };
+    policy
+        .hidden
+        .extend([Field::Subject, Field::Quotes, Field::Signature]);
+    s.access.controls.owners.insert("a".into(), policy);
+    let mut req = s.conversation_request(Kind::TranslateMail, &[&m], &[], "secret-prompt")?;
+    req.translate_to(Language::English)?;
+    let data = req.body.to_string();
+    assert!(data.contains("目标语言为英文") && data.contains("public"));
+    for secret in [
+        "289412",
+        "private-title",
+        "person@example",
+        "quote-text",
+        "signature-text",
+        "secret-prompt",
+    ] {
+        assert!(!data.contains(secret), "{secret}");
+    }
+    let plan = req.translation_plan().unwrap();
+    assert_eq!(plan.info.target, "en");
+    assert!(!plan.info.automatic);
+    assert!(
+        s.request(
+            Kind::TranslateMail,
+            Some(&Mail {
+                body: String::new(),
+                ..m.clone()
+            }),
+            &[],
+            ""
+        )
+        .is_err()
+    );
+    s.access.controls.owners.get_mut("a").unwrap().blocked = true;
+    assert!(s.request(Kind::TranslateMail, Some(&m), &[], "").is_err());
+    Ok(())
+}

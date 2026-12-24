@@ -245,7 +245,7 @@ impl Document {
             .map(|(_, f)| *f)
             .unwrap_or_default()
     }
-    fn replace(&mut self, r: Range<usize>, value: &str) {
+    pub(super) fn replace(&mut self, r: Range<usize>, value: &str) {
         let start = r.start;
         let end = start + value.len();
         let row = self.row(start);

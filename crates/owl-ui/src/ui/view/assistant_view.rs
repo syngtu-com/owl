@@ -998,7 +998,30 @@ impl Owl {
                 .disabled(self.busy || self.ai.testing || chat.manage.is_some()),
             )
             .when(self.ai.window.is_none(), |e| {
-                e.child(self.tool("close-chat", G::X, "收起 AI 助手", A::Ai(Op::Hide), cx))
+                e.child(
+                    Button::new("minimize-chat")
+                        .small()
+                        .ghost()
+                        .size(px(28.))
+                        .p_0()
+                        .child(icon(G::ChevronDown, 15.))
+                        .tooltip("折叠到窗口底部")
+                        .accessibility_label("折叠助手")
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            if let Some(c) = this.ai.chat.as_mut() {
+                                c.minimized = true;
+                            }
+                            this.focus.focus(w, cx);
+                            cx.notify()
+                        })),
+                )
+                .child(self.tool(
+                    "close-chat",
+                    G::X,
+                    "收起 AI 助手",
+                    A::Ai(Op::Hide),
+                    cx,
+                ))
             });
         let mut panel = v_flex()
             .size_full()
@@ -1149,6 +1172,59 @@ impl Owl {
             if !t.answer.is_empty() {
                 row = row.child(answer::view(chat.id, i, source, display.as_ref()));
             }
+            if !t.sources.is_empty() && !bottom && t.sources != session.mails {
+                row = row.child(text(
+                    format!("历史关联 {} 封 · 未自动附带", t.sources.len()),
+                    11.,
+                    DIM,
+                ));
+            }
+            for (j, key) in t.sources.iter().enumerate() {
+                let Some(mail) = self.resolve_mail(key) else {
+                    continue;
+                };
+                let add = !session.linked(mail);
+                let Some(idx) = self.mails.iter().position(|m| std::ptr::eq(m, mail)) else {
+                    continue;
+                };
+                if !add && self.selected_mail().is_some_and(|s| std::ptr::eq(s, mail)) {
+                    continue;
+                }
+                row = row.child(
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            text(mail.title().to_string(), 12., SUB)
+                                .min_w_0()
+                                .truncate()
+                                .flex_1(),
+                        )
+                        .child(
+                            self.tool(
+                                ("turn-original", i * crate::ai::MAX_CHAT_MAILS + j),
+                                G::Mail,
+                                "查看原信",
+                                A::Ai(Op::History(H::Original(i, j))),
+                                cx,
+                            )
+                            .disabled(self.editor.is_some()),
+                        )
+                        .when(add, |r| {
+                            r.child(
+                                self.button(
+                                    ("turn-attach", i * crate::ai::MAX_CHAT_MAILS + j),
+                                    G::Paperclip,
+                                    "重新附带",
+                                    A::Ai(Op::History(H::ToggleMail(idx))),
+                                    cx,
+                                )
+                                .disabled(
+                                    waiting || session.mails.len() >= crate::ai::MAX_CHAT_MAILS,
+                                ),
+                            )
+                        }),
+                );
+            }
             if let Some(items) = &t.proposals {
                 if !items.is_empty() {
                     row = row.child(self.suggestions(i, items, cx));
@@ -1160,22 +1236,36 @@ impl Owl {
                         .child(self.button(
                             ("copy-answer", i),
                             G::Copy,
-                            "复制",
+                            if t.action == Kind::TranslateMail.label() {
+                                "复制译文"
+                            } else {
+                                "复制"
+                            },
                             A::Ai(Op::Copy(i)),
                             cx,
                         ))
-                        .when(reply && session.can_reply_to(i), |e| {
-                            e.child(
-                                self.button(
-                                    ("draft-answer", i),
-                                    G::Reply,
-                                    "放入回复草稿",
-                                    A::Ai(Op::Draft(i)),
-                                    cx,
+                        .when(
+                            reply
+                                && session.can_reply_to(i)
+                                && (t.action == Kind::Reply.label()
+                                    || t.action == Kind::Chat.label()
+                                    || (t.action.is_empty()
+                                        && ![Kind::Summary, Kind::TranslateMail]
+                                            .iter()
+                                            .any(|k| t.ask.starts_with(k.label())))),
+                            |e| {
+                                e.child(
+                                    self.button(
+                                        ("draft-answer", i),
+                                        G::Reply,
+                                        "放入回复草稿",
+                                        A::Ai(Op::Draft(i)),
+                                        cx,
+                                    )
+                                    .outline(),
                                 )
-                                .outline(),
-                            )
-                        }),
+                            },
+                        ),
                 );
             } else if session.pending && i + 1 == turns.len() {
                 row = row.child(text("正在生成…", 13., DIM));
@@ -1216,7 +1306,7 @@ impl Owl {
             );
         }
         let mut input = v_flex()
-            .p_3()
+            .p_2()
             .gap_2()
             .when(bottom, |e| e.py_2().gap_1())
             .flex_shrink_0()
@@ -1258,7 +1348,7 @@ impl Owl {
                 if chat.shortcuts {
                     "收起对话操作"
                 } else {
-                    "对话操作"
+                    "在会话中处理"
                 },
                 A::Ai(Op::Shortcuts),
                 cx,
@@ -1284,12 +1374,17 @@ impl Owl {
                         .outline()
                         .disabled(waiting),
                     )
+                    .when(multiple,|e|{
+                        let locked=waiting||!chat.input.read(cx).value().trim().is_empty();
+                        e.child(self.button("compare",G::ListTodo,"对比分析",A::Ai(Op::History(H::Prefill("请按主题对比这些邮件，列出共识、差异、进展与风险，并标注来源邮件编号。"))),cx).disabled(locked))
+                         .child(self.button("collect",G::Check,"汇总待办",A::Ai(Op::History(H::Prefill("请汇总这些邮件中的待办，按事项去重，列出负责人、截止时间和来源邮件编号。"))),cx).disabled(locked))
+                    })
                     .when(!multiple, |e| {
                         e.child(
                             self.button(
                                 "translate-mail",
                                 G::Languages,
-                                "翻译邮件",
+                                self.session_mail(session).map_or("翻译邮件",|m|crate::ai::Language::suggest(&m.body).action()),
                                 A::Ai(Op::Ask(Kind::TranslateMail)),
                                 cx,
                             )
@@ -1323,7 +1418,7 @@ impl Owl {
                     }),
             );
         }
-        input = input.child(
+        let composer = v_flex().flex_shrink_0().px_2().pb_2().child(
             h_flex()
                 .gap_2()
                 .child(
@@ -1350,15 +1445,32 @@ impl Owl {
                             .id("bottom-chat-actions")
                             .w(px(352.))
                             .min_h_0()
-                            .overflow_y_scroll()
                             .border_l_1()
                             .border_color(rgb(EDGE))
-                            .child(context)
-                            .child(input),
+                            .child(
+                                v_flex()
+                                    .id("context-scroll")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .child(context)
+                                    .child(input),
+                            )
+                            .child(composer),
                     ),
             );
         } else {
-            panel = panel.child(context).child(feed).child(input);
+            panel = panel
+                .child(context)
+                .child(feed)
+                .child(
+                    div()
+                        .id("assistant-options")
+                        .max_h(px(150.))
+                        .overflow_y_scroll()
+                        .child(input),
+                )
+                .child(composer);
         }
         panel
     }

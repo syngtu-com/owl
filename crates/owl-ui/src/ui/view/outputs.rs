@@ -1,6 +1,11 @@
 //! Read local results only when their original message or the report library is on screen.
 use super::*;
+mod bilingual;
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+#[doc(hidden)]
+pub use bilingual::visual_bilingual;
 mod quick;
+use crate::ai::Language;
 mod reports;
 use crate::store::{
     chats::{MailRef, mail_ref},
@@ -17,6 +22,7 @@ pub(in crate::ui) enum Mode {
     Original,
     Translation,
     Both,
+    Inline,
 }
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum OutputOp {
@@ -32,6 +38,9 @@ pub(in crate::ui) enum OutputOp {
     Back,
     Mode(Mode),
     Collapse,
+    Translate(Language),
+    Legacy(Uuid),
+    Detail,
     Run(crate::ai::Kind, bool),
     Proposal(usize),
     CopyTemporary,
@@ -56,6 +65,10 @@ pub(in crate::ui) struct Outputs {
     confirm: Option<Uuid>,
     mode: Mode,
     collapsed: bool,
+    target: Option<Language>,
+    detailed: bool,
+    legacy: bool,
+    source: Option<String>,
     quick: Quick,
     pending_results: std::collections::HashMap<MailRef, (crate::ai::Kind, Uuid)>,
     pub(in crate::ui) plan: Option<ReportType>,
@@ -68,6 +81,22 @@ pub(in crate::ui) struct Outputs {
     detail_scroll: ScrollHandle,
     kind: Option<Kind>,
     days: i64,
+}
+fn summary_preview(body: &str) -> String {
+    let plain = rich::md::checked(body, |nodes, _| {
+        nodes
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+    .unwrap_or_else(|| body.to_owned());
+    let mut chars = plain.chars();
+    let mut excerpt = chars.by_ref().take(150).collect::<String>();
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+    excerpt
 }
 fn report_preview(body: &str) -> String {
     let line: String = body
@@ -99,6 +128,10 @@ impl Outputs {
     pub(in crate::ui) fn invalidate(&mut self) {
         self.query = None;
         self.mode = Mode::Original;
+        self.source = None;
+        self.target = None;
+        self.legacy = false;
+        self.detailed = false;
         self.collapsed = true;
         self.quick = Quick::Idle;
         self.previews.clear();
@@ -110,13 +143,27 @@ impl Outputs {
         self.error = false;
     }
     pub(super) fn translation_only(&self) -> bool {
-        !self.library && self.mode == Mode::Translation && self.current(Kind::Translation).is_some()
+        !self.library
+            && matches!(self.mode, Mode::Translation | Mode::Both)
+            && self.current(Kind::Translation).is_some()
     }
     fn current(&self, kind: Kind) -> Option<&Artifact> {
-        self.rows
-            .iter()
-            .find(|r| r.kind == kind && Some(r.id) == self.selected)
-            .or_else(|| self.rows.iter().find(|r| r.kind == kind))
+        let mut items = self.rows.iter().filter(|r| self.accepts(r, kind));
+        items
+            .clone()
+            .find(|r| Some(r.id) == self.selected)
+            .or_else(|| items.next())
+    }
+    fn accepts(&self, r: &Artifact, kind: Kind) -> bool {
+        r.kind == kind
+            && (kind != Kind::Translation
+                || if self.legacy {
+                    r.translation.is_none()
+                } else {
+                    r.translation
+                        .as_ref()
+                        .is_some_and(|t| Some(t.target.as_str()) == self.target.map(Language::code))
+                })
     }
 }
 fn act(op: OutputOp) -> A {
@@ -149,6 +196,7 @@ impl Owl {
         } else {
             self.outputs.invalidate();
             self.outputs.query = Some(key.clone());
+            self.outputs.target = self.selected_mail().map(|m| Language::suggest(&m.body));
             if key.is_none() {
                 self.outputs.selected = self.outputs.restore.take();
             } else {
@@ -177,7 +225,18 @@ impl Owl {
                 if let Ok(Ok(mut rows)) = result {
                     if let Some(key) = key {
                         if let Some(m) = this.resolve_mail(&key) {
-                            rows.retain(|r| r.matches(m))
+                            rows.retain(|r| r.matches(m));
+                            this.outputs.source =
+                                rows.iter().any(|r| r.translation.is_some()).then(|| {
+                                    this.ai
+                                        .settings
+                                        .scoped([m.owner.as_str()], crate::ai::Source::Assistant)
+                                        .access
+                                        .controls
+                                        .privacy
+                                        .protect(m)
+                                        .body
+                                });
                         } else {
                             rows.clear()
                         }
@@ -287,7 +346,39 @@ impl Owl {
                 }
             }
             Back => self.outputs.selected = None,
-            Mode(mode) => self.outputs.mode = mode,
+            Mode(mode) => {
+                self.outputs.mode = mode;
+                self.outputs.collapsed = true;
+            }
+            Detail => self.outputs.detailed ^= true,
+            Legacy(id) => {
+                if item(id).is_some_and(|r| r.kind == Kind::Translation && r.translation.is_none())
+                {
+                    self.outputs.legacy = true;
+                    self.outputs.mode = self::Mode::Translation;
+                    self.outputs.selected = Some(id);
+                    self.outputs.collapsed = true;
+                }
+            }
+            Translate(lang) => {
+                if !matches!(self.outputs.quick, Quick::Idle | Quick::Error(..)) {
+                    return;
+                }
+                self.outputs.quick = Quick::Idle;
+                self.outputs.legacy = false;
+                self.outputs.target = Some(lang);
+                self.outputs.selected = None;
+                self.outputs.mode = self::Mode::Original;
+                if self.outputs.current(Kind::Translation).is_some() {
+                    self.outputs.mode = self::Mode::Translation;
+                    self.outputs.collapsed = true;
+                } else if let Err(err) =
+                    self.run_quick(crate::ai::Kind::TranslateMail, false, w, cx)
+                {
+                    self.outputs.quick =
+                        Quick::Error(crate::ai::Kind::TranslateMail, err.to_string());
+                }
+            }
             Run(k, approved) => {
                 if !matches!(self.outputs.quick, Quick::Running(..))
                     && let Err(err) = self.run_quick(k, approved, w, cx)
@@ -313,11 +404,15 @@ impl Owl {
                 self.outputs.quick = Quick::Idle;
             }
             CopyTemporary => {
-                if let Quick::Temporary(body) = &self.outputs.quick {
+                if let Quick::Temporary(body, _) = &self.outputs.quick {
                     cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
                 }
             }
-            Collapse => self.outputs.collapsed ^= true,
+            Collapse => {
+                self.outputs.collapsed ^= true;
+                self.outputs.detailed = false;
+                self.outputs.mode = self::Mode::Original;
+            }
             Copy(id) => {
                 if let Some(r) = item(id) {
                     cx.write_to_clipboard(ClipboardItem::new_string(r.body.clone()));
@@ -400,7 +495,7 @@ impl Owl {
             .when(active, |b| b.primary())
             .on_click(cx.listener(move |this, _, w, cx| this.act(act(op), w, cx)))
     }
-    fn result_body(&self, item: &Artifact, cx: &Context<Self>) -> Div {
+    fn result_body(&self, item: &Artifact, width: f32, cx: &Context<Self>) -> Div {
         let id = item.id;
         let info = format!(
             "{} · {}{}",
@@ -456,6 +551,26 @@ impl Owl {
                     ),
             );
         }
+        if item.kind == Kind::Translation {
+            return self.translated_body(box_, item, width);
+        }
+        if item.kind == Kind::Summary && item.body.chars().count() > 150 {
+            box_ = box_.child(self.button(
+                "summary-detail",
+                G::FileText,
+                if self.outputs.detailed {
+                    "精简摘要"
+                } else {
+                    "完整摘要"
+                },
+                act(OutputOp::Detail),
+                cx,
+            ));
+            if !self.outputs.detailed {
+                return box_
+                    .child(text(summary_preview(&item.body), 14., TEXT).line_height(px(22.)));
+            }
+        }
         box_.child(answer::view(
             id,
             0,
@@ -463,7 +578,7 @@ impl Owl {
             answer::prepare(&item.body).as_ref(),
         ))
     }
-    pub(super) fn analysis_panel(&self, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn analysis_panel(&self, width: f32, cx: &Context<Self>) -> Option<Div> {
         let state = &self.outputs;
         if state.library || self.selected_mail().is_none() {
             return None;
@@ -487,7 +602,7 @@ impl Owl {
                         .child(icon(G::Sparkles, 15.).text_color(rgb(ACCENT)))
                         .child(text("AI 摘要", 13., TEXT).font_weight(FontWeight::SEMIBOLD)),
                 )
-                .child(self.result_body(r, cx))
+                .child(self.result_body(r, width, cx))
                 .child(self.versions(r, cx));
         }
         if let Some(r) = translation.filter(|_| state.mode != Mode::Original) {
@@ -496,9 +611,13 @@ impl Owl {
                 .flex_wrap()
                 .child(icon(G::Languages, 16.).text_color(rgb(ACCENT)));
             for (id, label, mode) in [
-                ("translation", "译文与摘要", Mode::Translation),
+                ("translation", "译文", Mode::Translation),
                 ("both", "双语对照", Mode::Both),
+                ("inline", "原位翻译", Mode::Inline),
             ] {
+                if mode == Mode::Inline && !self.has_inline() {
+                    continue;
+                }
                 tabs = tabs.child(self.output_chip(
                     id,
                     label,
@@ -510,7 +629,7 @@ impl Owl {
             panel = panel.child(tabs);
             if state.mode != Mode::Original {
                 panel = panel
-                    .child(self.result_body(r, cx))
+                    .child(self.result_body(r, width, cx))
                     .child(self.versions(r, cx));
             }
         }
@@ -521,7 +640,7 @@ impl Owl {
             .outputs
             .rows
             .iter()
-            .filter(|m| m.kind == r.kind)
+            .filter(|m| self.outputs.accepts(m, r.kind))
             .collect::<Vec<_>>();
         let mut row = h_flex().gap_1();
         if same.len() > 1 {
@@ -559,9 +678,10 @@ impl Owl {
         } else {
             crate::ai::Kind::Summary
         };
-        row.flex_wrap()
-            .child(spacer())
-            .when(self.ai.settings.available(k), |e| {
+        row.flex_wrap().child(spacer()).when(
+            self.ai.settings.available(k)
+                && (k != crate::ai::Kind::TranslateMail || !self.outputs.legacy),
+            |e| {
                 e.child(
                     self.button(
                         ("regenerate", r.kind as usize),
@@ -573,7 +693,8 @@ impl Owl {
                     .disabled(!matches!(self.outputs.quick, Quick::Idle))
                     .tooltip("重新请求模型，可能产生费用"),
                 )
-            })
+            },
+        )
     }
     pub(super) fn report_library(&self, cx: &Context<Self>) -> Div {
         let s = &self.outputs;
@@ -648,7 +769,7 @@ impl Owl {
                 .child(heading(&r.title))
                 .child(text(mailbox(r), 13., SUB))
                 .child(line())
-                .child(self.result_body(r, cx))
+                .child(self.result_body(r, 0., cx))
                 .child(line())
                 .child(heading("来源邮件"));
             if r.sources.is_empty() {
@@ -841,6 +962,10 @@ mod tests {
     }
     #[test]
     fn previews_do_not_show_markup_or_link_targets() {
+        assert_eq!(
+            super::summary_preview("**摘要** [文件](https://example.invalid)"),
+            "摘要 文件"
+        );
         assert_eq!(
             report_preview("\n## **项目** [进展](https://example.invalid)"),
             "项目 进展"

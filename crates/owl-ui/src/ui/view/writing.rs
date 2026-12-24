@@ -1,6 +1,7 @@
 //! 写信工具栏和单区原生富文本画布。
 mod library;
 mod markdown;
+pub(super) mod translate;
 use super::content_preview::reading::{picture, preview_nodes};
 use super::*;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -535,8 +536,22 @@ impl Owl {
                     .on_click(cx.listener(move |this, _, w, cx| this.open_library(sig, w, cx))),
             );
         }
+        if !r.doc.markdown && self.ai.settings.available(crate::ai::Kind::TranslateMail) {
+            tools = tools.child(
+                tool(
+                    "翻译选中内容或正文",
+                    G::Languages,
+                    frozen || e.translation.is_some(),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.prepare_draft_translation(cx))),
+            );
+        }
         tools = tools.child(library);
         let mut area = v_flex().gap_2().child(toolbar(tools));
+        if e.translation.is_some() {
+            area = area.child(self.draft_translation(e, cx));
+        }
         if let Some(panel) = &r.panel {
             area = area.child(match panel {
                 Panel::Library(sig, name, delete) => self.library_panel(e, *sig, name, *delete, cx),

@@ -10,7 +10,7 @@ pub(super) enum Quick {
     Review(K, u64, String),
     Running(K, Uuid),
     Error(K, String),
-    Temporary(String),
+    Temporary(String, Option<Box<(crate::ai::Translation, String)>>),
     Proposals(Vec<crate::todo::Todo>),
 }
 impl Owl {
@@ -66,7 +66,15 @@ impl Owl {
         let scope = scoped
             .for_approved_operation(needs)
             .ok_or_else(|| anyhow!("请检查当前邮箱的权限"))?;
-        let request = scope.conversation_request(k, &[m], &[], "")?;
+        let mut request = scope.conversation_request(k, &[m], &[], "")?;
+        if k == K::TranslateMail {
+            request.translate_to(
+                self.outputs
+                    .target
+                    .unwrap_or_else(|| Language::suggest(&m.body)),
+            )?;
+        }
+        let translation = request.translation_plan();
         let config = scope.current().ok_or_else(|| anyhow!("请先启用模型"))?;
         let mut item = Artifact::new(
             if k == K::TranslateMail {
@@ -181,8 +189,16 @@ impl Owl {
                                 Quick::Proposals(this.planner.candidates(tasks, true));
                         }
                         K::Summary | K::TranslateMail if persist => {
-                            item.body = body;
+                            if let Some(plan) = translation {
+                                item.set_translation(plan, &body)
+                            } else {
+                                item.body = body
+                            }
                             item.run = Some(id.to_string());
+                            let lang = item
+                                .translation
+                                .as_ref()
+                                .and_then(|t| Language::parse(&t.target));
                             let write = scope
                                 .execute(Capability::Archive, || this.db.save_mail_result(item))?;
                             if active {
@@ -201,11 +217,15 @@ impl Owl {
                                             }
                                             this.outputs.loading = true;
                                             this.outputs.selected = None;
+                                            if let Some(lang) = lang {
+                                                this.outputs.target = Some(lang);
+                                                this.outputs.legacy = false;
+                                            }
                                             this.outputs.collapsed = k != K::Summary;
                                             this.outputs.mode = if k == K::Summary {
                                                 Mode::Original
                                             } else {
-                                                Mode::Both
+                                                Mode::Translation
                                             };
                                         } else {
                                             this.outputs.quick =
@@ -217,7 +237,15 @@ impl Owl {
                             })
                             .detach();
                         }
-                        _ => this.outputs.quick = Quick::Temporary(body),
+                        _ => {
+                            this.outputs.quick = if let Some(plan) = translation {
+                                let (info, output, _) = plan.finish(&body);
+                                let source = scope.access.controls.privacy.protect(mail).body;
+                                Quick::Temporary(output, Some(Box::new((info, source))))
+                            } else {
+                                Quick::Temporary(body, None)
+                            }
+                        }
                     }
                     Ok(())
                 };
@@ -239,6 +267,7 @@ impl Owl {
         &self,
         m: &Mail,
         narrow: bool,
+        width: f32,
         cx: &Context<Self>,
     ) -> Option<Div> {
         let s = &self.outputs;
@@ -247,13 +276,15 @@ impl Owl {
         if m.restricted()
             || matches!(m.folder, Folder::Trash | Folder::Spam | Folder::Drafts)
             || self.checked.is_some()
-            || !(enabled || s.error || has(Kind::Summary) || has(Kind::Translation))
+            || !(enabled
+                || s.error
+                || has(Kind::Summary)
+                || s.rows.iter().any(|r| r.kind == Kind::Translation))
         {
             return None;
         }
-        let mut row = h_flex().gap_1().flex_wrap().when(!narrow, |e| {
-            e.child(icon(G::Sparkles, 15.).text_color(rgb(SUB)))
-        });
+        let mut row = h_flex().gap_1().flex_wrap();
+        let lang = s.target.unwrap_or(Language::Chinese);
         for (id, g, label, kind, op) in [
             (
                 "quick-summary",
@@ -273,26 +304,39 @@ impl Owl {
             (
                 "quick-translate",
                 G::Languages,
-                if has(Kind::Translation) {
-                    if s.mode == Mode::Original {
-                        "查看译文"
-                    } else {
-                        "返回原文"
-                    }
+                if s.mode != Mode::Original {
+                    "返回原文"
+                } else if has(Kind::Translation) && !s.legacy {
+                    "查看译文"
                 } else {
-                    "翻译邮件"
+                    lang.action()
                 },
                 K::TranslateMail,
-                has(Kind::Translation).then_some(OutputOp::Mode(if s.mode == Mode::Original {
-                    Mode::Both
+                Some(if s.mode != Mode::Original {
+                    OutputOp::Mode(Mode::Original)
                 } else {
-                    Mode::Original
-                })),
+                    OutputOp::Translate(lang)
+                }),
             ),
             ("quick-tasks", G::ListTodo, "提取待办", K::Tasks, None),
             ("quick-reply", G::Reply, "起草回复", K::Reply, None),
         ] {
             if op.is_none() && !self.ai.settings.available(kind) {
+                continue;
+            }
+            if kind == K::Tasks {
+                if let Some(i) = self.selected {
+                    row = row.child(self.task_menu(i, m, true, cx));
+                }
+                continue;
+            }
+            if kind == K::TranslateMail {
+                if !self.ai.settings.available(kind)
+                    && !s.rows.iter().any(|r| r.kind == Kind::Translation)
+                {
+                    continue;
+                }
+                row = row.child(self.language_selector(lang, label, op.unwrap(), narrow, cx));
                 continue;
             }
             row = row.child(
@@ -367,10 +411,19 @@ impl Owl {
                     ))
                     .child(close("关闭"))
             }
-            Quick::Temporary(body) => {
-                shell = shell
-                    .child(text("未授权保存 · 仅本次展示", 12., SUB))
-                    .child(text(body.clone(), 14., TEXT));
+            Quick::Temporary(body, translation) => {
+                shell = shell.child(text("未授权保存 · 仅本次展示", 12., SUB));
+                if let Some(meta) = translation
+                    && let Some(pairs) = meta.0.pairs(&meta.1, body)
+                {
+                    let label = Language::parse(&meta.0.target).map_or("译文", Language::label);
+                    if meta.0.partial {
+                        shell = shell.child(text("仅翻译已提供的正文片段", 12., SUB));
+                    }
+                    shell = bilingual::paired_rows(shell, &pairs, label, width >= 780.);
+                } else {
+                    shell = shell.child(text(body.clone(), 14., TEXT));
+                }
                 bar = bar
                     .child(self.button(
                         "copy-temp",

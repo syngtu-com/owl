@@ -23,7 +23,7 @@ impl Dock {
         } else {
             // height 已扣除标题栏、状态栏和提醒。短窗口为邮件正文保留空间。
             let max = (height * 0.52).min(height - 232.).clamp(150., 440.);
-            Self::Bottom(bottom.unwrap_or(height * 0.42).clamp(190_f32.min(max), max))
+            Self::Bottom(bottom.unwrap_or(height * 0.34).clamp(190_f32.min(max), max))
         }
     }
     pub fn occupied_height(self) -> f32 {
@@ -54,6 +54,45 @@ impl Owl {
         chat: &crate::ui::sessions::Chat,
         cx: &Context<Self>,
     ) -> Div {
+        if chat.minimized {
+            let restore = Button::new("restore-assistant")
+                .small()
+                .ghost()
+                .h(px(32.))
+                .flex_1()
+                .child(icon(G::Sparkles, 16.).text_color(rgb(ACCENT)))
+                .child("展开 AI 助手")
+                .child(
+                    text(
+                        self.ai
+                            .session(chat.id)
+                            .map(|s| s.title().to_owned())
+                            .unwrap_or_default(),
+                        12.,
+                        SUB,
+                    )
+                    .min_w_0()
+                    .truncate(),
+                )
+                .child(spacer())
+                .child(icon(G::ChevronUp, 14.))
+                .on_click(cx.listener(|this, _, w, cx| {
+                    if let Some(chat) = this.ai.chat.as_mut() {
+                        chat.minimized = false;
+                        chat.input.update(cx, |s, cx| s.focus(w, cx));
+                    }
+                    cx.notify()
+                }));
+            return h_flex()
+                .w_full()
+                .h(px(42.))
+                .px_3()
+                .border_t_1()
+                .border_color(rgb(EDGE))
+                .bg(rgb(SIDE))
+                .child(restore)
+                .child(self.tool("close-mini", G::X, "关闭助手", A::Ai(Op::Hide), cx));
+        }
         let bottom = matches!(dock, Dock::Bottom(_));
         let resize = move |this: &mut Owl, point: Point<Pixels>, cx: &mut Context<Owl>| {
             let Some((origin, initial)) = this.ai.drag_start else {

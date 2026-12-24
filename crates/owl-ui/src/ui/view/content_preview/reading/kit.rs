@@ -320,9 +320,10 @@ impl Reader {
         }
         .with_window(w)
     }
-    pub(in super::super) fn plain(&mut self, s: &str) -> Div {
+    pub(in super::super) fn plain(&mut self, s: &str, zoom: i8) -> Div {
         let mut p = Paragraph::default();
         let font = Font {
+            size: Font::default().size.saturating_add_signed(zoom * 2),
             color: 0xe8e8ea,
             ..Default::default()
         };
@@ -331,7 +332,7 @@ impl Reader {
             p,
             font,
             &LayoutStyle {
-                line_height: 25,
+                line_height: 25u8.saturating_add_signed(zoom * 2),
                 ..Default::default()
             },
             true,

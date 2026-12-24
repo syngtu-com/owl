@@ -13,6 +13,9 @@ mod history;
 mod link_settings;
 mod mail_icons;
 mod outputs;
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+#[doc(hidden)]
+pub use outputs::visual_bilingual;
 mod permissions;
 pub(super) use outputs::{OutputOp, Outputs};
 mod protection;
@@ -20,6 +23,7 @@ mod runtime_logs;
 mod security_center;
 mod writing;
 pub(super) use content_preview::Preview;
+pub(super) use writing::translate::Preview as DraftTranslation;
 mod settings;
 mod storage;
 mod tasks;
@@ -354,7 +358,7 @@ impl Owl {
                             "settings",
                             G::Settings,
                             "设置",
-                            A::Settings,
+                            A::ResumeSettings,
                             cx,
                         ))
                     }),
@@ -517,6 +521,75 @@ impl Owl {
                     .child(self.switcher(compact, cx)),
             )
     }
+    fn has_task_actions(&self, m: &Mail) -> bool {
+        self.checked.is_none()
+            && !m.restricted()
+            && !matches!(m.folder, Folder::Drafts | Folder::Spam | Folder::Trash)
+            && self.ai.settings.available(crate::ai::Kind::Summary)
+            && self.ai.settings.available(crate::ai::Kind::Tasks)
+    }
+    fn task_menu(&self, i: usize, m: &Mail, extract: bool, cx: &Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+        let entries = self
+            .planner
+            .data
+            .todos
+            .iter()
+            .filter(|t| t.source.as_ref().is_some_and(|src| src.matches(m)))
+            .map(|t| (t.id, t.title.clone()))
+            .collect::<Vec<_>>();
+        let count = entries.len();
+        let target = cx.entity().downgrade();
+        let key = crate::store::chats::mail_ref(m);
+        Button::new("task-menu")
+            .ghost()
+            .small()
+            .h(px(ACTION_HEIGHT))
+            .px_1()
+            .accessibility_label("邮件待办")
+            .tooltip("新建或查看邮件待办")
+            .child(icon(G::ListTodo, 15.))
+            .when(extract, |b| b.child("待办"))
+            .when(count > 0, |b| b.child(count.to_string()))
+            .child(icon(G::ChevronDown, 12.))
+            .dropdown_menu(move |mut menu, _, _| {
+                let add = |label: String, a: A| {
+                    let view = target.clone();
+                    let key = key.clone();
+                    PopupMenuItem::new(label).on_click(move |_, w, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if this.selected == Some(i)
+                                && this
+                                    .selected_mail()
+                                    .is_some_and(|m| crate::store::chats::mail_ref(m) == key)
+                            {
+                                this.act(a, w, cx);
+                            }
+                        });
+                    })
+                };
+                menu = menu
+                    .min_w(px(160.))
+                    .max_h(px(320.))
+                    .item(add("新建待办".into(), A::Task(T::FromMail(i))));
+                if extract {
+                    menu = menu.item(add(
+                        "AI 提取待办".into(),
+                        A::Output(OutputOp::Run(crate::ai::Kind::Tasks, false)),
+                    ))
+                }
+                if count > 0 {
+                    menu = menu.separator()
+                }
+                for (id, name) in &entries {
+                    menu = menu.item(add(name.chars().take(24).collect(), A::Task(T::Edit(*id))))
+                }
+                menu
+            })
+    }
+    fn show_account(&self) -> bool {
+        self.profiles.unified && self.profiles.visible_count() > 1
+    }
     fn message_row(&self, i: usize, cx: &Context<Self>) -> AnyElement {
         let m = &self.mails[i];
         let choosing = self.checked.is_some();
@@ -548,10 +621,7 @@ impl Owl {
             .relative()
             .items_start()
             .w_full()
-            .h(message_row_height(
-                self.profiles.unified,
-                priority.is_some(),
-            ))
+            .h(message_row_height(self.show_account(), priority.is_some()))
             .flex_shrink_0()
             .gap(px(8.))
             .px(px(12.))
@@ -672,14 +742,14 @@ impl Owl {
                         .line_height(px(16.))
                         .truncate(),
                     )
-                    .when(priority.is_some() || self.profiles.unified, |e| {
+                    .when(priority.is_some() || self.show_account(), |e| {
                         e.child(
                             h_flex()
                                 .h(px(16.))
                                 .min_w_0()
                                 .gap(px(8.))
                                 .when_some(priority, |row, tag| row.child(tag))
-                                .when(self.profiles.unified, |row| {
+                                .when(self.show_account(), |row| {
                                     row.child(self.mailbox_label(m, "", 11.).flex_1())
                                 }),
                         )
@@ -707,7 +777,7 @@ impl Owl {
             let heights = ids
                 .iter()
                 .map(|&i| {
-                    let tagged = !self.profiles.unified
+                    let tagged = !self.show_account()
                         && !self.planner.data.labels.is_empty()
                         && self
                             .planner
@@ -715,7 +785,7 @@ impl Owl {
                             .analysis(&self.mails[i])
                             .quadrant
                             .is_some();
-                    size(px(0.), message_row_height(self.profiles.unified, tagged))
+                    size(px(0.), message_row_height(self.show_account(), tagged))
                 })
                 .collect();
             let ids = ids.to_vec();
@@ -744,7 +814,7 @@ impl Owl {
                 bar()
                     .when(width < 328., |e| e.px_2().gap_1())
                     .child(heading(
-                        if self.profiles.unified && self.folder == Folder::Inbox {
+                        if self.show_account() && self.folder == Folder::Inbox {
                             "统一收件箱"
                         } else {
                             self.folder.label()
@@ -1025,7 +1095,7 @@ impl Owl {
                         e.child(text(m.from.clone(), 12., DIM).truncate())
                     })
                     .child(text(format!("收件人  {}", m.to), 12., SUB))
-                    .when(self.profiles.unified, |e| {
+                    .when(self.show_account(), |e| {
                         e.child(self.mailbox_label(m, "所属邮箱", 12.))
                     })
                     .when(!m.cc.is_empty(), |e| {
@@ -1045,8 +1115,8 @@ impl Owl {
         let mut content = v_flex()
             .w_full()
             .flex_shrink_0()
-            .p(px(inset))
-            .gap_4()
+            .px(px(inset)).py_3()
+            .gap_2()
             .when(short, |e| e.py_2().gap_1())
             .child(
                 h_flex()
@@ -1063,13 +1133,7 @@ impl Owl {
                         .flex_1()
                         .min_w_0(),
                     )
-                    .child(self.tool(
-                        "task-from-mail",
-                        G::ListTodo,
-                        "添加到待办事项",
-                        A::Task(T::FromMail(i)),
-                        cx,
-                    ))
+                    .when(!self.has_task_actions(m),|row|row.child(self.task_menu(i,m,false,cx)))
                     .child(
                         if self.checked.as_ref().is_some_and(|keys| !keys.is_empty()) {
                             self.tool(
@@ -1092,7 +1156,7 @@ impl Owl {
                     .child(star),
             )
             .when_some(self.mail_priority(m), |e, tag| e.child(tag))
-            .child(if short {
+            .child({
                 let detail = gpui_kit::component::popover::Popover::new(("mail-details", i))
                     .w(px(340.))
                     .p_3()
@@ -1130,12 +1194,10 @@ impl Owl {
                         .min_w_0()
                         .truncate(),
                     )
-                    .child(text(date(m.time, false), 11., DIM).flex_shrink_0())
+                    .child(text(date(m.time, !compact), 11., DIM).flex_shrink_0())
                     .child(detail)
-            } else {
-                details
             })
-            .when_some(self.reader_actions(m,narrow,cx),|e,row|e.child(row))
+            .when_some(self.reader_actions(m,narrow,body_width,cx),|e,row|e.child(row))
             .when(m.folder == Folder::Spam, |e| {
                 e.child(
                     h_flex()
@@ -1172,7 +1234,7 @@ impl Owl {
                         .child(self.button("manage-risk",G::ShieldAlert,"安全中心",A::Guard(GuardAction::Open),cx))
                         .child(self.acknowledge_button("reader-ack",m,cx))))
             })
-            .when_some(self.analysis_panel(cx),|e,p|e.child(p))
+            .when_some(self.analysis_panel(body_width,cx),|e,p|e.child(p))
             .when(!self.outputs.translation_only(),|e|e
                 .when_some(self.reader_content(i,m,cx),|e,bar|e.child(bar))
                 .child(line())
@@ -1330,7 +1392,10 @@ impl Render for Owl {
             - TITLE_HEIGHT
             - ACTION_HEIGHT
             - if alerts { ALERT_HEIGHT } else { 0. };
-        let dock = chat.map(|_| {
+        let dock = chat.map(|chat| {
+            if chat.minimized {
+                return Dock::Bottom(42.);
+            }
             Dock::fit(
                 width,
                 available_height,
@@ -1367,7 +1432,7 @@ impl Render for Owl {
                         .relative()
                         .child(self.list_edge(panes.list, work_width, compact, cx)),
                 )
-                .child(self.reader(&ids, panes.reader, work_height < 360., w, cx))
+                .child(self.reader(&ids, panes.reader, work_height < 640., w, cx))
         };
         let workspace = div()
             .flex_1()
@@ -1402,7 +1467,7 @@ impl Render for Owl {
             .on_action(cx.listener(|this, _: &Compose, w, cx| this.act(A::New, w, cx)))
             .on_action(cx.listener(|this, _: &FindMail, w, cx| this.act(A::Find, w, cx)))
             .on_action(cx.listener(|this, _: &AboutOwl, w, cx| this.act(A::About, w, cx)))
-            .on_action(cx.listener(|this, _: &Settings, w, cx| this.act(A::Settings, w, cx)))
+            .on_action(cx.listener(|this, _: &Settings, w, cx| this.act(A::ResumeSettings, w, cx)))
             .on_action(cx.listener(|this, _: &SaveDraft, w, cx| this.act(A::Save, w, cx)))
             .on_action(cx.listener(|this, _: &Quit, w, cx| this.act(A::Quit, w, cx)))
             .child(self.title(width, cx))

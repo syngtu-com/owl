@@ -9,6 +9,21 @@ use flow::Flow;
 use model::reading::{Align, Block, Body, Node, Run, Style as LayoutStyle, Width};
 use model::reading::{ImageSource, Placement};
 
+fn scale_text(nodes: &mut [Node], step: i8) {
+    for node in nodes {
+        match node {
+            Node::Group(_, _, children) => scale_text(children, step),
+            Node::Line(runs) => {
+                for run in runs {
+                    run.font.size = ((run.font.size as f32 * (1. + 0.1 * step as f32)).round()
+                        as u8)
+                        .clamp(9, 72);
+                }
+            }
+            _ => (),
+        }
+    }
+}
 fn paragraph(runs: &[Run], style: &LayoutStyle) -> Div {
     // GPUI 的单个 StyledText 共用字号。按显式换行拆分，让标题字号只影响所在行。
     if runs.windows(2).all(|w| w[0].font.size == w[1].font.size)
@@ -235,6 +250,8 @@ fn dimensions(image: &Image) -> (f32, f32) {
 
 #[derive(Default)]
 struct Resources<'a> {
+    loaders: std::collections::HashMap<String, (Uuid, WeakEntity<Owl>)>,
+    load_id: usize,
     pending: bool,
     images: &'a [(&'a Item, &'a Pictures)],
     local: &'a [(usize, Arc<Image>)],
@@ -676,6 +693,36 @@ fn render_nodes(
                                 .bg(rgb(0xf0f2f5))
                                 .rounded_md(),
                         )
+                } else if let ImageSource::Remote(host) = source
+                    && let Some((token, view)) = resources.loaders.get(host).cloned()
+                {
+                    resources.load_id += 1;
+                    let host = host.clone();
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .rounded_md()
+                        .bg(rgb(0xf0f2f5))
+                        .child(
+                            Button::new(("view-inline", resources.load_id))
+                                .ghost()
+                                .small()
+                                .h(px(32.))
+                                .max_w_full()
+                                .accessibility_label(format!("仅本次加载 {host} 的普通图片"))
+                                .tooltip(format!("仅本次加载来自 {host} 的普通图片"))
+                                .child(icon(G::Image, 14.).text_color(rgb(0x47658a)))
+                                .child(
+                                    text(format!("加载此来源图片 · {host}"), 12., 0x315e93)
+                                        .min_w_0()
+                                        .truncate(),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.request_inline(token, &host, cx)
+                                    });
+                                }),
+                        )
                 } else {
                     text(
                         if alt.is_empty() {
@@ -874,32 +921,52 @@ impl Owl {
         &self,
         m: &Mail,
         preview: Option<&Preview>,
-        width: f32,
+        _width: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let mut switch = h_flex().gap_1().p(px(2.)).bg(rgb(LIST)).rounded_md();
-        for (index, label) in ["HTML", "纯文本"].into_iter().enumerate() {
-            let plain = index == 1;
-            let selected = self.prefer_plain == plain;
-            switch = switch.child(
-                Button::new(("reading-mode", index))
-                    .small()
-                    .ghost()
-                    .h(px(26.))
-                    .px_2()
-                    .when(selected, |b| b.bg(rgb(SELECTED)))
-                    .child(text(label, 12., if selected { ACCENT } else { SUB }))
-                    .accessibility_label(format!(
-                        "{}{}阅读",
-                        if selected { "已选择" } else { "切换到" },
-                        label
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.prefer_plain = plain;
-                        cx.notify()
-                    })),
-            );
-        }
+        let view = cx.entity().downgrade();
+        let plain = self.prefer_plain;
+        let zoom = self.reading_zoom;
+        let switch = Button::new("read-options")
+            .ghost()
+            .small()
+            .h(px(26.))
+            .px_1()
+            .accessibility_label("阅读选项")
+            .child(text(if plain { "纯文本" } else { "原始排版" }, 12., SUB))
+            .child(icon(G::ChevronDown, 13.))
+            .dropdown_menu(move |mut menu, _, _| {
+                for (i, name) in ["原始排版", "纯文本", "放大正文", "缩小正文", "恢复默认字号"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if i == 2 {
+                        menu = menu.separator()
+                    }
+                    let target = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(name)
+                            .checked(i == usize::from(plain))
+                            .disabled(
+                                (i == 2 && zoom >= 4)
+                                    || (i == 3 && zoom <= -2)
+                                    || (i == 4 && zoom == 0),
+                            )
+                            .on_click(move |_, _, cx| {
+                                let _ = target.update(cx, |this, cx| {
+                                    match i {
+                                        0 | 1 => this.prefer_plain = i == 1,
+                                        2 => this.reading_zoom = (this.reading_zoom + 1).min(4),
+                                        3 => this.reading_zoom = (this.reading_zoom - 1).max(-2),
+                                        _ => this.reading_zoom = 0,
+                                    }
+                                    cx.notify()
+                                });
+                            }),
+                    );
+                }
+                menu
+            });
         let upgrade = !self.prefer_plain
             && !matches!(m.folder, Folder::Drafts | Folder::Spam)
             && m.web
@@ -928,21 +995,7 @@ impl Owl {
                 bar = bar.child(text(p.note.clone(), 12., SUB).min_w_0());
             }
         }
-        bar.child(spacer()).when(!self.prefer_plain, |d| {
-            d.child(
-                h_flex()
-                    .id("reader-status")
-                    .gap_1()
-                    .flex_shrink_0()
-                    .child(icon(G::ShieldCheck, 14.).text_color(rgb(SUB)))
-                    .when(!upgrade || width >= 320., |e| {
-                        e.child(text("原生阅读", 12., SUB))
-                    })
-                    .tooltip(|w, cx| {
-                        tooltip::Tooltip::new("按原信样式排版，自动适应阅读区宽度").build(w, cx)
-                    }),
-            )
-        })
+        bar
     }
 
     pub(in crate::ui::view) fn prepare_layout(&mut self) {
@@ -999,9 +1052,10 @@ impl Owl {
         let mut area = v_flex().w_full().min_w_0().gap_2();
         match body {
             Some(Body::Html(nodes)) => {
-                area = area.child(self.reading_switch(m, preview, width, cx));
+                let mut toolbar = self.reading_switch(m, preview, width, cx);
+                let mut loaders = std::collections::HashMap::new();
                 if self.prefer_plain {
-                    return area.child(self.plain_body(m, cx));
+                    return area.child(toolbar).child(self.plain_body(m, cx));
                 }
                 let mut images = Vec::new();
                 if let Some(p) = preview {
@@ -1017,6 +1071,14 @@ impl Owl {
                             if matches!(decision, Decision::Locked | Decision::Block) {
                                 blocked += 1;
                                 continue;
+                            }
+                            if !self.busy
+                                && p.loading.is_none()
+                                && !item.host.is_empty()
+                                && (decision == Decision::Ask
+                                    || p.inline.attempted.contains(&item.host))
+                            {
+                                loaders.insert(item.host.clone(), (token, cx.entity().downgrade()));
                             }
                             if decision == Decision::Allow {
                                 trusted += 1;
@@ -1071,45 +1133,49 @@ impl Owl {
                         } else {
                             "管理权限"
                         };
-                        area = area.child(
-                            h_flex()
-                                .min_h(px(28.))
-                                .gap_2()
-                                .child(icon(G::ShieldCheck, 14.).text_color(rgb(
-                                    if trusted == items.len() {
-                                        0x69cca7
+                        let quiet = !waiting
+                            && !failed
+                            && missing == 0
+                            && trusted == items.len()
+                            && !expanded;
+                        toolbar = toolbar.child(spacer()).child(
+                            Button::new("image-access")
+                                .small()
+                                .ghost()
+                                .h(px(28.))
+                                .accessibility_label(format!("{status} · {label}"))
+                                .tooltip(status.clone())
+                                .child(icon(G::ShieldCheck, 14.).text_color(rgb(if quiet {
+                                    0x69cca7
+                                } else if blocked > 0 {
+                                    STAR
+                                } else {
+                                    SUB
+                                })))
+                                .when(!quiet && width > 550., |b| {
+                                    b.child(text(status, 12., SUB).truncate().min_w_0())
+                                })
+                                .when(width <= 550. && blocked > 0, |b| {
+                                    b.child(text(format!("已阻止 {blocked}"), 12., STAR))
+                                })
+                                .when(!quiet, |b| b.child(label))
+                                .child(icon(
+                                    if expanded {
+                                        G::ChevronUp
                                     } else {
-                                        SUB
+                                        G::ChevronDown
                                     },
-                                )))
-                                .child(text(status.clone(), 12., SUB).truncate().flex_1().min_w_0())
-                                .child(
-                                    Button::new("image-access")
-                                        .small()
-                                        .ghost()
-                                        .h(px(28.))
-                                        .accessibility_label(format!("{status} · {label}"))
-                                        .child(label)
-                                        .child(icon(
-                                            if expanded {
-                                                G::ChevronUp
-                                            } else {
-                                                G::ChevronDown
-                                            },
-                                            13.,
-                                        ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(p) = this
-                                                .content_preview
-                                                .as_mut()
-                                                .filter(|p| p.token == token)
-                                            {
-                                                p.image_details = !expanded;
-                                                p.pending = None;
-                                                cx.notify();
-                                            }
-                                        })),
-                                ),
+                                    13.,
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(p) =
+                                        this.content_preview.as_mut().filter(|p| p.token == token)
+                                    {
+                                        p.image_details = !expanded;
+                                        p.pending = None;
+                                        cx.notify();
+                                    }
+                                })),
                         );
                         if expanded {
                             for (idx, item) in items.iter().enumerate() {
@@ -1129,6 +1195,14 @@ impl Owl {
                     .filter(|_| self.local_images_allowed(m))
                     .and_then(|p| p.embedded.as_deref())
                     .unwrap_or_default();
+                let translated = self.translated_nodes(nodes);
+                let nodes = translated.as_deref().unwrap_or(nodes);
+                let scaled = (self.reading_zoom != 0).then(|| {
+                    let mut result = nodes.to_vec();
+                    scale_text(&mut result, self.reading_zoom);
+                    result
+                });
+                let nodes = scaled.as_deref().unwrap_or(nodes);
                 let (page_width, template) = flow::page_layout(nodes, width);
                 let pad = flow::page_inset(page_width, template);
                 let page = v_flex()
@@ -1146,6 +1220,8 @@ impl Owl {
                     nodes,
                     &LayoutStyle::default(),
                     &mut Resources {
+                        loaders,
+                        load_id: 0,
                         pending: preview.is_some_and(|p| p.loading.is_some() || p.inline.queued),
                         images: &images,
                         local,
@@ -1155,7 +1231,13 @@ impl Owl {
                     Some((page_width - pad * 2.).max(1.)),
                     Flow::Normal,
                 );
-                area.child(v_flex().w_full().min_w_0().items_center().child(content))
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_1()
+                    .child(toolbar)
+                    .child(area)
+                    .child(v_flex().w_full().min_w_0().items_center().child(content))
             }
             Some(Body::Fallback) => area
                 .child(text("无法安全还原排版，已显示纯文本。", 12., SUB))
@@ -1424,6 +1506,8 @@ pub fn visual_mail(
     let source = Item::new(Kind::Image, "example.invalid");
     let pictures = vec![(0, icon.clone()), (1, icon)];
     let mut resources = Resources {
+        loaders: Default::default(),
+        load_id: 0,
         pending: false,
         images: &[(&source, &pictures)],
         local: &[],

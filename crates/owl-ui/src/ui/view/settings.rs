@@ -37,6 +37,8 @@ impl Owl {
         let all = self.profiles.all_selected();
         let count = self.profiles.visible_count();
         let total = self.profiles.enabled().count();
+        let all = all && total > 1;
+        let unified = unified && total > 1;
         let title = if all {
             "全部邮箱".to_string()
         } else if unified {

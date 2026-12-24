@@ -17,6 +17,8 @@ pub(super) enum HistoryAction {
     Confirm,
     Cancel,
     Reuse(usize),
+    Original(usize, usize),
+    Prefill(&'static str),
 }
 pub(super) enum Manage {
     Rename(Uuid, Field),
@@ -30,6 +32,7 @@ pub(super) enum AssistantTab {
 }
 pub(super) struct Chat {
     pub shortcuts: bool,
+    pub minimized: bool,
     pub id: Uuid,
     pub answers: std::cell::RefCell<Vec<(String, Option<SharedString>)>>,
     pub input: Field,
@@ -317,6 +320,7 @@ impl Owl {
         input.update(cx, |s, cx| s.focus(w, cx));
         self.ai.chat = Some(Chat {
             shortcuts: false,
+            minimized: false,
             answers: Default::default(),
             id,
             input,
@@ -390,6 +394,34 @@ impl Owl {
             New => {
                 chat.search.update(cx, |s, cx| s.set_value("", w, cx));
                 self.new_session(false, w, cx);
+            }
+            Original(turn, index) => {
+                ensure!(
+                    self.editor.is_none() && self.page.is_none(),
+                    "请先结束当前操作"
+                );
+                let key = self
+                    .ai
+                    .session(current)
+                    .and_then(|s| s.turns().get(turn))
+                    .and_then(|t| t.sources.get(index))
+                    .ok_or_else(|| anyhow!("原信不可用"))?;
+                let m = self
+                    .resolve_mail(key)
+                    .ok_or_else(|| anyhow!("原信不在当前邮箱范围内"))?;
+                if let Some(i) = self.mails.iter().position(|x| std::ptr::eq(x, m)) {
+                    self.view_original(i, w, cx);
+                }
+            }
+            Prefill(template) => {
+                ensure!(
+                    chat.input.read(cx).value().trim().is_empty(),
+                    "请先处理输入框中的内容"
+                );
+                chat.input.update(cx, |s, cx| {
+                    s.set_value(template, w, cx);
+                    s.focus(w, cx);
+                });
             }
             Select(id) => self.select_session(id, w, cx),
             Picker(open) => {

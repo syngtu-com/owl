@@ -49,7 +49,7 @@ pub async fn read_mail(
 }
 
 pub const MAX_CHAT_MAILS: usize = 20;
-const CHAT_BODY_LIMIT: usize = 12_000;
+pub const CHAT_BODY_LIMIT: usize = 12_000;
 
 /// 多封邮件共用正文额度，短邮件未用完的份额分给较长的邮件。
 pub fn conversation_snapshot(mails: &[&Mail]) -> Result<String> {

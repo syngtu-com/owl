@@ -154,6 +154,7 @@ fn field(label: &str, value: &str, window: &mut Window, cx: &mut Context<Owl>) -
     })
 }
 struct Editor {
+    translation: Option<view::DraftTranslation>,
     mail: Mail,
     sender: usize,
     to: Field,
@@ -235,6 +236,7 @@ enum Action {
     Remove(usize),
     Download(usize),
     Settings,
+    ResumeSettings,
     Storage(StorageAction),
     Credentials(credentials::Operation),
     Logs(LogAction),
@@ -283,6 +285,7 @@ pub struct Owl {
     layout_cache: std::cell::RefCell<protocol::LayoutCache>,
     picture_cache: view::content_preview::PictureCache,
     prefer_plain: bool,
+    reading_zoom: i8,
     content_book: Option<crate::store::content::Book>,
     mails: Vec<Mail>,
     folder: Folder,
@@ -295,6 +298,7 @@ pub struct Owl {
     picker_open: bool,
     editor: Option<Editor>,
     page: Option<Page>,
+    settings_route: Option<(Action, Option<Action>)>,
     usage: Option<crate::store::storage::Usage>,
     storage_tab: storage::Tab,
     maintenance: crate::store::storage::Policy,
@@ -390,6 +394,7 @@ impl Owl {
             layout_cache: Default::default(),
             picture_cache: Default::default(),
             prefer_plain: false,
+            reading_zoom: 0,
             content_book,
             reports: HashMap::new(),
             mails,
@@ -403,6 +408,7 @@ impl Owl {
             picker_open: false,
             editor: None,
             page: None,
+            settings_route: None,
             usage: None,
             storage_tab: Default::default(),
             maintenance: Default::default(),
@@ -569,6 +575,7 @@ impl Owl {
         }
         .into();
         self.editor = Some(Editor {
+            translation: None,
             show_cc: !mail.cc.is_empty(),
             more_format: false,
             sender,
@@ -824,6 +831,23 @@ impl Owl {
     fn act(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         use self::Action::*;
         if self.route_window_action(action, w, cx) {
+            return;
+        }
+        if matches!(action, ResumeSettings) {
+            if self.page.is_some()
+                || self.editor.is_some()
+                || self.busy
+                || self.planner.form.is_some()
+            {
+                return;
+            }
+            let (page, tab) = self.settings_route.unwrap_or((Settings, None));
+            self.act(page, w, cx);
+            if self.page.is_some()
+                && let Some(tab) = tab
+            {
+                self.act(tab, w, cx)
+            }
             return;
         }
         if matches!(action, CancelLogin) {
@@ -1168,6 +1192,14 @@ impl Owl {
                 }
             }
             Close => {
+                if let Some(page) = &self.page
+                    && !matches!(
+                        page,
+                        Page::Guard(_) | Page::Edit(_) | Page::Link(..) | Page::Remove(_)
+                    )
+                {
+                    self.settings_route = Some(self.settings_destination(page));
+                }
                 if let Some(Page::Automation(f)) = &mut self.page
                     && let Some(origin) = f.origin.take()
                 {
@@ -1186,6 +1218,7 @@ impl Owl {
             }
             Sender(i) => {
                 if let (Some(editor), Some(account)) = (&mut self.editor, self.profiles.sender(i)) {
+                    editor.translation = None;
                     editor.sender = i;
                     if matches!(editor.rich.panel, Some(rich::Panel::Library(..))) {
                         editor.rich.panel = None;
@@ -1199,6 +1232,7 @@ impl Owl {
                     };
                 }
             }
+            ResumeSettings => unreachable!(),
             Save | Send => self.save(matches!(action, Send), cx),
             Attach => self.attach(false, w, cx),
             Remove(i) => {
@@ -1279,3 +1313,6 @@ impl Owl {
 
 #[cfg(all(debug_assertions, feature = "visual-tests"))]
 pub use view::content_preview::reading::visual_mail;
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+#[doc(hidden)]
+pub use view::visual_bilingual;

@@ -182,7 +182,12 @@ impl Owl {
             crate::ai::Source::Assistant,
         );
         let status = if count == 0 {
-            "未附带邮件".to_owned()
+            if session.turns().iter().any(|t| t.used_mail) {
+                "本轮未附带 · 历史仅供查看"
+            } else {
+                "未附带邮件"
+            }
+            .to_owned()
         } else if session
             .mails
             .iter()

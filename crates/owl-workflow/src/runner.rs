@@ -328,11 +328,22 @@ impl<D: Dispatcher> Runner<'_, D> {
                 let mut item = owl_storage::results::Artifact::new(
                     owl_storage::results::Kind::Translation,
                     m,
-                    answer,
+                    String::new(),
                     self.source,
                     self.settings
                         .current()
                         .ok_or_else(|| anyhow::anyhow!("模型配置已失效"))?,
+                );
+                let protected = self
+                    .settings
+                    .scoped([m.owner.as_str()], owl_ai::Source::Incoming)
+                    .access
+                    .controls
+                    .privacy
+                    .protect(m);
+                item.set_translation(
+                    owl_ai::TranslationPlan::new(&protected.body, owl_ai::Language::Chinese, true),
+                    &answer,
                 );
                 item.run = Some(self.run.to_owned());
                 return Ok(Some(Product::Result(Box::new(item))));

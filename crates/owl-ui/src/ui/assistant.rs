@@ -498,6 +498,16 @@ impl Owl {
         }
         match op {
             Detach | Dock => (),
+            Batch | MailChat | Open if self.ai.chat.as_ref().is_some_and(|c| c.minimized) => {
+                if let Some(chat) = &mut self.ai.chat {
+                    chat.minimized = false;
+                }
+                if matches!(op, Batch) {
+                    self.checked_session(w, cx)?
+                } else if matches!(op, MailChat) {
+                    self.attach_selected(w, cx)?
+                }
+            }
             Batch => self.checked_session(w, cx)?,
             Open => self.open_chat(false, w, cx),
             MailChat => self.attach_selected(w, cx)?,
@@ -1338,6 +1348,7 @@ impl Owl {
             .ok_or_else(|| anyhow!("权限已变化"))?;
         let mut request =
             scoped.conversation_request(k, &mails, session.context_turns(), &prompt)?;
+        let translation = request.translation_plan();
         let key = self
             .ai
             .settings
@@ -1409,6 +1420,12 @@ impl Owl {
         }
         let turn = Turn {
             context: scoped.context_revision(),
+            sources: if mail.is_some() {
+                session.mails.clone()
+            } else {
+                vec![]
+            },
+            action: k.label().into(),
             ask,
             time: Local::now().timestamp(),
             key_id: key.usage_id().to_owned(),
@@ -1457,6 +1474,16 @@ impl Owl {
                     }
                     Err(_) => Err(anyhow!("请求中断")),
                 };
+                let mut result = result;
+                let mut saved = saved;
+                if let (Ok(raw), Some(plan)) = (&mut result, translation) {
+                    if let Some(item) = &mut saved {
+                        item.set_translation(plan, raw);
+                        raw.clone_from(&item.body);
+                    } else {
+                        *raw = plan.finish(raw).1;
+                    }
+                }
                 if let (Ok(body), Some(mut item)) = (&result, saved)
                     && this.ai.epoch == epoch
                     && this.ai.session(id).is_some()

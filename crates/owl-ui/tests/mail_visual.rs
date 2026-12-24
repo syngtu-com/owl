@@ -22,6 +22,9 @@ mod regression {
     struct Panel(&'static str, f32, Arc<AtomicUsize>);
     impl Render for Panel {
         fn render(&mut self, w: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            if self.0.is_empty() {
+                return div().size_full().child(owl_ui::visual_bilingual(self.1));
+            }
             div()
                 .size_full()
                 .bg(rgb(0xffffff))
@@ -45,6 +48,7 @@ mod regression {
             ("notice", include_str!("templates/notice.html")),
             ("report", include_str!("templates/report.html")),
             ("card", include_str!("templates/card.html")),
+            ("bilingual", ""),
         ] {
             for width in [360, 600, 960] {
                 let click = Arc::new(AtomicUsize::new(0));
@@ -115,7 +119,7 @@ mod regression {
                         "{file} mean={mean}, peak={peak}"
                     );
                 }
-                if width == 360 && name != "card" {
+                if width == 360 && matches!(name, "notice" | "report") {
                     let points = if name == "notice" {
                         [(88., 32.), (152., 285.)]
                     } else {

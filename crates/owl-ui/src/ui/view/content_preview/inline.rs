@@ -99,6 +99,30 @@ impl Preview {
 }
 
 impl Owl {
+    pub(super) fn request_inline(&mut self, token: Uuid, host: &str, cx: &mut Context<Self>) {
+        let Some((p, m)) = self.current_content(token) else {
+            return;
+        };
+        if self.busy
+            || p.loading.is_some()
+            || !p.reader
+            || m.restricted()
+            || !p.image_items(m).iter().any(|i| {
+                i.host == host
+                    && i.kind == Kind::Image
+                    && matches!(self.content_decision(m, i), Decision::Ask | Decision::Allow)
+            })
+        {
+            return;
+        }
+        if let Some(p) = self.content_preview.as_mut() {
+            p.pictures.retain(|(i, _)| i.host != host);
+            p.inline.requested = Some(host.to_owned());
+            p.inline.attempted.retain(|h| h != host);
+            p.inline.inspected = false;
+            cx.notify()
+        }
+    }
     pub(super) fn close_details(&mut self) {
         if let Some(p) = self.content_preview.as_mut().filter(|p| p.reader) {
             p.expanded = false;
@@ -357,14 +381,7 @@ impl Owl {
                     .accessibility_label(format!("{name} {host}"))
                     .disabled(self.busy || p.loading.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(p) = this.content_preview.as_mut().filter(|p| p.token == token)
-                        {
-                            p.pictures.retain(|(i, _)| i.host != target);
-                            p.inline.requested = Some(target.clone());
-                            p.inline.attempted.retain(|h| h != &target);
-                            p.inline.inspected = false;
-                            cx.notify()
-                        }
+                        this.request_inline(token, &target, cx);
                     })),
             );
         }
@@ -488,7 +505,7 @@ impl Owl {
     pub(super) fn plain_body(&self, m: &Mail, cx: &Context<Self>) -> Div {
         let body = m.display_body();
         let mut reader = reading::kit::Reader::new(m, cx);
-        let mut paragraph = |s: &str| reader.plain(s);
+        let mut paragraph = |s: &str| reader.plain(s, self.reading_zoom);
         let Some(p) = self
             .content_preview
             .as_ref()
