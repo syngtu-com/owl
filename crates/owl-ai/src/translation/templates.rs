@@ -3,7 +3,7 @@
 //! @author Andersen
 use super::{Language, structure};
 
-// Navigation labels are ambiguous in prose. Require the verified link role.
+/// 导航词在正文中可能有歧义，仅对已验证的链接角色匹配。
 const LABELS: &[(&str, &str)] = &[
     ("产品", "Products"),
     ("解决方案", "Solutions"),

@@ -7,7 +7,7 @@ pub struct Stats {
     /// 分密钥累计的用量。
     #[serde(default)]
     pub keys: BTreeMap<String, KeyUsage>,
-    // 旧供应商汇总没有密钥 ID，日志也不完整，不能据此拆分。
+    /// 旧供应商汇总没有密钥 ID，日志也不完整，不能据此拆分。
     #[serde(default, alias = "providers", deserialize_with = "read_totals")]
     pub legacy: BTreeMap<String, Totals>,
     /// 逐次调用的诊断明细。
@@ -160,7 +160,7 @@ pub struct Trace {
     /// 绑定传输前检查的上下文。
     #[serde(skip)]
     pub delivery: Option<Delivery>,
-    // Aggregate local timing and counts only. Never record text or credentials.
+    /// 仅汇总本地准备耗时（毫秒），不记录文字或凭据。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preparation_ms: Option<u64>,
     /// 准备期间是否有邮箱同步。

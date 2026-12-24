@@ -303,7 +303,7 @@ struct Resources<'a> {
 }
 
 impl Resources<'_> {
-    // 只从当前邮件已经通过授权和解码的图片集合获取，排版阶段没有下载入口。
+    /// 只从当前邮件已经通过授权和解码的图片集合获取，排版阶段没有下载入口。
     fn picture(&self, source: &ImageSource, index: usize) -> Option<&Arc<Image>> {
         let all = match source {
             ImageSource::Remote(host) => self
@@ -318,8 +318,7 @@ impl Resources<'_> {
     }
 }
 
-// HTML <br> joins multiple paragraphs in one line node. Split before
-// pairing but never split a verified anchor or synthesize a new target.
+/// HTML 的 `<br>` 可在同一行节点内连接多段。配对前按换行拆分，保留已验证的锚点和原始目标。
 fn paired_line(
     reader: &mut kit::Reader,
     runs: &[Run],

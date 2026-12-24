@@ -71,8 +71,7 @@ impl Options {
     }
 }
 
-// Only remove a trailing, self-contained quote or a small subscription
-// footer. Never drop a table cell, image, main message or subsequent reply.
+/// 只移除末尾独立的引用或短订阅页脚，保留表格单元格、图片、正文和后续回复。
 fn footer(node: &Node) -> bool {
     /// 收集需要组成段落对照的内容。
     fn collect(n: &Node, s: &mut String) -> bool {
@@ -147,8 +146,7 @@ pub(super) fn fold(nodes: &mut Vec<Node>, expanded: bool) -> Option<&'static str
     find_tail(nodes, expanded, false)
 }
 
-// Walk the final vertical branch only. A trailing resource (e.g. an image
-// beacon) is never removed or loaded here. Preserve all table structure.
+/// 只沿最后一个纵向分支查找，保留全部表格结构，不删除或加载尾部资源。
 fn find_tail(nodes: &mut Vec<Node>, expanded: bool, prior_text: bool) -> Option<&'static str> {
     let last = nodes.iter().rposition(|n| {
         !matches!(n, Node::Image { .. } | Node::Divider)
@@ -194,8 +192,7 @@ fn find_tail(nodes: &mut Vec<Node>, expanded: bool, prior_text: bool) -> Option<
     }
 }
 
-// Convert translated link labels back to the original text before the
-// existing source/slot check. The slot is always taken from the reading tree.
+/// 核对原文和链接编号前还原已翻译的标签，编号始终取自阅读树。
 pub(super) fn labels(
     nodes: &[Node],
     layout: &TranslatedLayout,

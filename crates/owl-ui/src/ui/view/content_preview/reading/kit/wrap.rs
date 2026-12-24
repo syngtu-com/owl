@@ -76,7 +76,7 @@ pub(super) fn chinese(ch: char) -> bool {
     ('㐀'..='鿿').contains(&ch)
 }
 
-// 保留原字素范围。正文只修正末行孤字，居中的短标题才均衡整段。
+/// 保留原字素范围。正文只修正末行孤字，居中的短标题才均衡整段。
 pub(super) fn balanced(units: &[Unit], width: f32, centered: bool) -> Vec<Range<usize>> {
     let mut lines = rows(units, width);
     let n = lines.len();

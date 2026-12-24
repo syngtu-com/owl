@@ -4,7 +4,7 @@ use super::*;
 use gpui_kit::base::text::{SelectionFormat, TextView, TextViewStyle};
 use model::reading::{Family, Font};
 
-// 默认禁止组件处理外部资源。仅邮件正文可替换点击处理器，接收本地编号后再核验来源。
+/// 默认禁止组件处理外部资源。仅邮件正文可替换点击处理器，接收本地编号后再核验来源。
 pub(super) fn read_only(view: TextView, style: TextViewStyle) -> TextView {
     view.style(style)
         .selectable(true)

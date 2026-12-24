@@ -26,8 +26,8 @@ const DB_FILES: [&str; 4] = [
     "mail.sqlite-shm",
     "mail.sqlite-journal",
 ];
-// 收件与服务器发件副本分别由 protocol::pull_folder 赋予这两个前缀。
-// 本机草稿和发件使用 UUID 或 local- 前缀。
+/// 收件与服务器发件副本分别由 protocol::pull_folder 赋予这两个前缀。
+/// 本机草稿和发件使用 UUID 或 local- 前缀。
 const CACHE: &str = "messages.id GLOB 'imap-*' OR messages.id GLOB 'sent-*'";
 
 /// 活动目录与实例锁的生命周期。
@@ -134,7 +134,7 @@ impl MailboxUsage {
     }
 }
 
-// 同一附件在一个邮箱中只计一次。跨邮箱转发时各行均计入，物理总量仍按 files 表统计。
+/// 同一附件在一个邮箱中只计一次。跨邮箱转发时各行均计入，物理总量仍按 files 表统计。
 fn mailbox_usage(db: &Connection) -> Result<Vec<MailboxUsage>> {
     let mut by_key = BTreeMap::new();
     let mut stmt = db.prepare(&format!(

@@ -11,8 +11,7 @@ pub(super) static VAULT: Semaphore = Semaphore::const_new(1);
 /// 客户端准备的独立并发名额。
 pub(super) static CLIENT: Semaphore = Semaphore::const_new(1);
 
-// Mail sync can occupy the shared blocking pool. Dedicated short-lived workers
-// are bounded even when the OS keeps a Keychain dialog open after cancellation.
+/// 使用数量受限的独立短期线程，避免邮件同步占满阻塞池，或取消后系统凭据对话框长时间占用线程。
 pub(super) async fn worker<T: Send + 'static>(
     lane: Option<&'static Semaphore>,
     task: impl FnOnce() -> T + Send + 'static,

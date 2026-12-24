@@ -1,5 +1,6 @@
 //! Stable host operations. Model access requires a separate registration and a scoped snapshot.
 //! @author Andersen
+/// 标明工具处理的内容留在本机还是会传给外部服务。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     /// 内容保留在本机。

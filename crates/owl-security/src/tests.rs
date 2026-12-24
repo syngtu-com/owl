@@ -464,7 +464,7 @@ fn settings_migration_checks_binding_and_never_falls_back_on_bad_schema() -> Res
     Ok(())
 }
 
-// Keep the OS dialog open until the AI read completes, without ever touching Keychain.
+/// 模拟邮件凭据提示框持续打开至模型凭据读取完成，全程不访问系统钥匙串。
 struct PausedMail {
     /// 模拟系统授权的共享状态。
     os: ProviderMock,

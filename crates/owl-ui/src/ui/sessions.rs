@@ -83,7 +83,7 @@ impl Assistant {
     pub(super) fn session(&self, id: Uuid) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
     }
-    // 收起助手时保留还没提问的邮件组合，仅保存在内存中。
+    /// 收起助手时保留还没提问的邮件组合，仅保存在内存中。
     pub(super) fn park_session(&mut self, id: Uuid) {
         self.last = Some(id);
         if self
@@ -105,7 +105,7 @@ impl Assistant {
         self.sessions
             .retain(|s| s.id != id || s.updated != 0 || !s.draft.is_empty());
     }
-    // 只有主动点邮件入口时才允许在未配置模型时建立本地引用。
+    /// 只有主动点邮件入口时才允许在未配置模型时建立本地引用。
     fn draft_session(&self, selected: Option<&Mail>, explicit: bool) -> Session {
         Session::new(
             selected.filter(|_| explicit || self.settings.permits(crate::ai::Kind::Summary)),
@@ -325,7 +325,7 @@ impl Owl {
             .detach();
         search
     }
-    // 输入法和回车监听依赖所属窗口。移动时只重建输入控件，保留会话和请求。
+    /// 输入法和回车监听依赖所属窗口。移动时只重建输入控件，保留会话和请求。
     pub(super) fn rebind_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.ai.chat.as_mut() else {
             return;

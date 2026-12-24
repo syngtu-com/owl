@@ -11,7 +11,7 @@ pub(super) fn line_height(size: f32, style: &LayoutStyle) -> f32 {
     }
 }
 
-// 邮件编辑器常用 <p>&nbsp;</p> 占位。明确设置的间距、边框、背景及段内换行仍按原信绘制。
+/// 邮件编辑器常用 `<p>&nbsp;</p>` 占位。明确设置的间距、边框、背景及段内换行仍按原信绘制。
 fn spacer(node: &Node) -> bool {
     let Node::Group(Block::Paragraph, style, children) = node else {
         return false;
@@ -28,7 +28,7 @@ fn spacer(node: &Node) -> bool {
                 && r.text.trim().is_empty()))
 }
 
-// 合并连续占位段。首尾不额外撑开一行，单独的占位容器仍保留原有高度。
+/// 合并连续占位段。首尾不额外撑开一行，单独的占位容器仍保留原有高度。
 pub(super) fn spacing(rest: &[Node], at_start: bool) -> Option<(usize, f32)> {
     let count = rest.iter().take_while(|n| spacer(n)).count();
     if count == 0 || (at_start && count == rest.len()) {
@@ -44,7 +44,7 @@ pub(super) fn spacing(rest: &[Node], at_start: bool) -> Option<(usize, f32)> {
     Some((count, gap))
 }
 
-// 只收紧对称的固定内边距。不要覆盖分栏定位、百分比或表格单元格的尺寸。
+/// 只收紧对称的固定内边距。不要覆盖分栏定位、百分比或表格单元格的尺寸。
 pub(super) fn inset(kind: Block, style: &LayoutStyle, width: f32) -> Option<f32> {
     let [_, right, _, left] = style.padding;
     if kind != Block::Section
@@ -74,8 +74,8 @@ fn marker(run: &Run) -> Option<&str> {
     Some(label)
 }
 
-// 收信解析器为 li 写入 "• " 或 "1. "，同一字体的后续文字可能合并到首个 Run。
-// 只在 List 的直接子项中提取前缀。正文使用剩余宽度，续行和嵌套列表均从正文起点排。
+/// 收信解析器为 li 写入 "• " 或 "1. "，同一字体的后续文字可能合并到首个 Run。
+/// 只在 List 的直接子项中提取前缀。正文使用剩余宽度，续行和嵌套列表均从正文起点排。
 pub(super) fn item<'a>(
     children: &'a [Node],
     style: &LayoutStyle,

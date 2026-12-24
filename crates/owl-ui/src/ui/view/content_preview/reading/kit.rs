@@ -130,7 +130,7 @@ impl Paragraph {
     }
 }
 
-// 单个 Kit 文本组件共用基准字形。只在明确换行且字体不同的地方分段，保持链接完整。
+/// 单个 Kit 文本组件共用基准字形。只在明确换行且字体不同的地方分段，保持链接完整。
 fn different_lines(runs: &[Run]) -> bool {
     runs.windows(2).any(|r| {
         let (a, b) = (r[0].font, r[1].font);
@@ -156,8 +156,8 @@ fn representative(runs: &[Run]) -> Font {
         .unwrap_or_default()
 }
 
-// 同一 TextView 共享正文的字体、颜色与行高。只合并无需独立盒模型的相邻同类段落。
-// 仍在各段内部编码强调、换行与链接，整组使用一张目标表。
+/// 同一 TextView 共享正文的字体、颜色与行高。只合并无需独立盒模型的相邻同类段落。
+/// 仍在各段内部编码强调、换行与链接，整组使用一张目标表。
 fn prose(node: &Node) -> Option<(Block, &LayoutStyle, &[Run])> {
     let Node::Group(kind @ (Block::Paragraph | Block::Section), s, children) = node else {
         return None;
@@ -251,7 +251,7 @@ pub(in super::super) struct Reader {
     seq: usize,
 }
 
-// 显式尺寸的小图随相邻文字排版。未加载时沿用原来的受限图片占位。
+/// 显式尺寸的小图随相邻文字排版。未加载时沿用原来的受限图片占位。
 pub(super) fn mixed(
     nodes: &[Node],
     res: &mut Resources,

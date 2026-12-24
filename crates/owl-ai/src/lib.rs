@@ -29,7 +29,7 @@ const OLD_OPENAI: &str = "OpenAI · GPT";
 /// 当前界面使用的服务商名称。
 const OPENAI: &str = "OpenAI";
 
-// 仅迁移供应商字段，密钥别名和模型 ID 由用户决定。
+/// 仅迁移供应商字段，密钥别名和模型 ID 由用户决定。
 fn read_provider<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
     let name = String::deserialize(de)?;
     Ok(if name == OLD_OPENAI {
@@ -45,7 +45,7 @@ pub struct Config {
     /// 配置的稳定标识。
     #[serde(default)]
     pub id: String,
-    // 记录 ID 用于选中和编辑。更换密钥时单独更新统计 ID，不存储密钥指纹。
+    /// 统计标识与编辑用的记录标识分离。换密钥时更新统计标识，不保存密钥指纹。
     #[serde(default)]
     pub usage_id: Option<String>,
     /// 用户为连接设置的名称。
@@ -582,7 +582,7 @@ impl Config {
         );
         self.chat_url()
     }
-    // 查询模型时可能还没有模型 ID。密钥仍绑定到完整的对话接口。
+    /// 查询模型时可能还没有模型 ID。密钥仍绑定到完整的对话接口。
     pub fn chat_url(&self) -> Result<Url> {
         let mut u = Url::parse(&self.endpoint).map_err(|_| anyhow!("请填写完整的 API 地址"))?;
         ensure!(

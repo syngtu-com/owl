@@ -65,8 +65,7 @@ struct State {
     cleanup_attempted: HashSet<String>,
 }
 
-// Only key store and local database work is serialized. Network operations
-// never hold this mutex. UI actions only touch atomics.
+/// 只串行化凭据库和本机数据库操作。网络请求不持锁，界面操作仅访问原子状态。
 pub(super) struct CredentialManager<P> {
     /// 本机凭据文件位置。
     pub(super) path: PathBuf,
@@ -74,8 +73,7 @@ pub(super) struct CredentialManager<P> {
     domain: &'static str,
     /// 对接系统凭据存储的实现。
     provider: P,
-    // Acquire the family gate before inner. Only the initial master unlock
-    // must serialize both families. Legacy OS dialogs never hold inner.
+    /// 先锁定凭据类别，再访问内部状态。只有首次解锁主密钥时同时限制两类操作，旧系统对话框不持有内部锁。
     operations: [Mutex<()>; 2],
     /// 受互斥保护的内部状态。
     inner: Mutex<State>,
@@ -374,8 +372,7 @@ impl<P: Provider> CredentialManager<P> {
         active()?;
         Ok(result)
     }
-    // Only an already-authorized refresh may finish writing a rotated token
-    // after screen lock. No new reads or OS prompts are needed for this write.
+    /// 锁屏后只允许已授权的刷新任务写回轮换令牌，写入无需再次读取凭据或触发系统提示。
     pub fn rotation(&self, id: &str) -> Result<impl FnOnce(Zeroizing<Vec<u8>>) -> Result<()> + '_> {
         let cipher = self
             .inner

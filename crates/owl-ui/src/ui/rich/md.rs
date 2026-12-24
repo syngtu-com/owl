@@ -206,7 +206,7 @@ impl Renderer<'_> {
     }
 }
 
-// 写信与助手共用输入限制，助手不再构造用于发信的排版树。
+/// 写信与助手共用输入限制，助手不再构造用于发信的排版树。
 pub(in crate::ui) fn checked<T>(text: &str, render: impl FnOnce(&[M], Vec<&M>) -> T) -> Option<T> {
     if text.len() > 128 * 1024
         || text.lines().any(|line| {
@@ -273,7 +273,7 @@ fn parse(text: &str) -> Vec<Node> {
     })
 }
 
-// 富文本转源码时只改写能准确表达的格式，其余内容保留为原生对象。
+/// 富文本转源码时只改写能准确表达的格式，其余内容保留为原生对象。
 fn source_line(n: &Node) -> Option<String> {
     let Node::Group(kind @ (Block::Paragraph | Block::ListItem(_)), style, children) = n else {
         return None;
@@ -364,7 +364,7 @@ impl Document {
         out
     }
 
-    // 图片和无法无损表达的富文本段落保留为原生对象，不写出伪造的本机路径。
+    /// 图片和无法无损表达的富文本段落保留为原生对象，不写出伪造的本机路径。
     pub(super) fn as_source(nodes: &[Node]) -> Self {
         let mut d = Self {
             markdown: true,

@@ -225,8 +225,8 @@ fn execute(
     Ok(moved)
 }
 
-// imap 2.x 的 uid_mv 丢弃了完成行。RFC 6851 §4.3 允许 COPYUID 在带标签或不带标签的 OK 中返回。
-// 只检查有限长度的响应行；不记录发往服务器的登录信息，也不读取邮件正文。
+/// imap 2.x 的 uid_mv 丢弃了完成行。RFC 6851 §4.3 允许 COPYUID 在带标签或不带标签的 OK 中返回。
+/// 只检查有限长度的响应行；不记录发往服务器的登录信息，也不读取邮件正文。
 #[derive(Default)]
 struct Receipt {
     /// 尚未解析完的服务器响应行。

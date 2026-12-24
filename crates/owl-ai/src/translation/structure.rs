@@ -74,8 +74,7 @@ fn spans(run: &Run, mut accept: impl FnMut(std::ops::Range<usize>)) {
     }
 }
 
-// Preserve sentence boundaries across inline links. Only opaque slot
-// numbers cross the transport. Their order is checked before applying text.
+/// 跨行内链接保持句子完整，传输时用编号代替链接，应用译文前核对编号顺序。
 fn visit(nodes: &[Node], style: &Style, f: &mut impl FnMut(&[&str], bool)) {
     for node in nodes {
         match node {
@@ -356,8 +355,7 @@ impl TranslatedLayout {
 }
 
 impl Request {
-    // Select a subset of a freshly authorized request. The view supplies only
-    // lookup keys, never text, addresses, or previous model output.
+    /// 从刚通过授权的请求中选取目标段落。界面只提供检索键，原文、地址和旧译文均不作为输入。
     pub fn focus_paragraph(&mut self, keys: &[[u8; 32]], previous: &Translation) -> Result<()> {
         ensure!(
             self.kind == Kind::TranslateMail && !keys.is_empty(),

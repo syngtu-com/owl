@@ -343,7 +343,7 @@ pub struct WebDocument {
     pub images: Vec<(usize, ImageSource, usize)>,
 }
 impl WebDocument {
-    // 第二版补齐同批次原生排版树的锚点序号，静态文档格式保持兼容。
+    /// 第二版补齐同批次原生排版树的锚点序号，静态文档格式保持兼容。
     pub const VERSION: u8 = 2;
     /// 仅由宿主插入当前会话可见的图片，邮件文本不能伪造占位符。
     pub fn materialize(

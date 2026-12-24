@@ -319,7 +319,7 @@ impl Owl {
         .detach();
     }
 
-    // 先让首屏加载完成。后台仅检查到期策略，运行时间记录在数据库，重启不重复执行。
+    /// 先让首屏加载完成。后台仅检查到期策略，运行时间记录在数据库，重启不重复执行。
     pub(super) fn schedule_maintenance(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut delay = 10;

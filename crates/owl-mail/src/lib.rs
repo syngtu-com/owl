@@ -226,7 +226,7 @@ fn pull(
 /// 单次同步的补充状态。
 #[derive(Default)]
 pub struct SyncInfo {
-    // 仅在收信到阅读区之间传递，绝不序列化到邮件、日志或模型。
+    /// 仅在收信到阅读区之间传递，绝不序列化到邮件、日志或模型。
     pub images: Vec<(String, remote::Sources)>,
     /// 未能接收的项目数。
     pub skipped: usize,
@@ -309,7 +309,7 @@ fn sent_folder(names: &[imap::types::Name]) -> Option<&str> {
     fallback
 }
 
-// SMTP 生成的 Message-ID 嵌入本地草稿 UUID，避免重复下载服务商保存的副本。
+/// SMTP 生成的 Message-ID 嵌入本地草稿 UUID，避免重复下载服务商保存的副本。
 fn is_local_copy(raw: &[u8], known: &HashSet<String>) -> bool {
     std::str::from_utf8(raw)
         .ok()

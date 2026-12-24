@@ -175,7 +175,7 @@ fn clear(db: &mut Connection, journal: &mut Journal, kind: Category) -> Result<S
     ))
 }
 
-// 先按时间裁剪，再检查页数。超过自定义容量时先回收空页，再淘汰最旧的一批记录。
+/// 先按时间裁剪，再检查页数。超过自定义容量时先回收空页，再淘汰最旧的一批记录。
 fn trim_runtime(db: &Connection, policy: Policy, now: i64) -> Result<()> {
     let n = db.execute(
         "DELETE FROM events WHERE at<?",

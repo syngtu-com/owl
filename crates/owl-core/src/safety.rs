@@ -73,7 +73,7 @@ pub struct Findings {
     /// 可按来源复核的内容清单。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<content::Item>,
-    // 旧缓存只有本机检测，升级时沿用结果。
+    /// 旧缓存只有本机检测，升级时沿用结果。
     #[serde(default = "legacy_local")]
     pub local: bool,
     /// 图片检查状态。

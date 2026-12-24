@@ -101,7 +101,7 @@ fn english_spans<'a>(
     })
 }
 impl Term {
-    // Only return static dictionary entries, never source text.
+    /// 只返回静态词典中的条目，避免带出原文。
     fn pair(&self, lower: &str, target: Language) -> Option<(&'static str, &'static str)> {
         match target {
             Language::English => self

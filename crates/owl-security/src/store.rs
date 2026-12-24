@@ -28,7 +28,7 @@ fn canonical_file(path: &Path) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
-// Settings must neither create a vault nor unlock it to count records.
+/// 设置页统计记录时不得新建或解锁凭据库。
 pub(super) fn inspect(path: &Path) -> Result<Option<Connection>> {
     let path = canonical_file(path)?;
     if !path.try_exists()? {

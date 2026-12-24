@@ -259,7 +259,7 @@ impl Store {
     }
 }
 
-// 审批时只取引用。执行时在原集合内重查，先过滤再限制数量。
+/// 审批时只取引用。执行时在原集合内重查，先过滤再限制数量。
 pub(super) fn report_query(columns: &str) -> String {
     format!("SELECT {} FROM messages m
                 LEFT JOIN mail_analysis a ON m.account=a.account AND m.id=a.mail_id

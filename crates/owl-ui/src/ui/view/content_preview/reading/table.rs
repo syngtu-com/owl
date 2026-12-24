@@ -87,7 +87,7 @@ pub(super) struct Grid<'a> {
     edges: Vec<i16>,
 }
 
-// 行跨度只在本级表内占位，嵌套表重新建网格。超限或非表格内容保留原来的递归路径。
+/// 行跨度只在本级表内占位，嵌套表重新建网格。超限或非表格内容保留原来的递归路径。
 pub(super) fn merged(rows: &[Node], width: f32) -> Option<Grid<'_>> {
     if rows.len() > 512 || !rows.iter().any(|row| matches!(row, Node::Group(Block::Row,_,cells)
         if cells.iter().any(|c| matches!(c, Node::Group(Block::Cell(_),s,_) if s.layout.as_deref().and_then(|l|l.row_span).is_some())))) {

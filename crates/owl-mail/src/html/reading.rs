@@ -358,7 +358,7 @@ impl Builder {
         if self.failed {
             return Body::Fallback;
         }
-        // 地址去重、追踪升级后再分配域名内序号。仅留下经校验的普通图。
+        /// 地址去重、追踪升级后再分配域名内序号。仅留下经校验的普通图。
         fn resolve(nodes: &mut Vec<Node>, src: &Sources, found: &mut bool) {
             nodes.retain_mut(|node| match node {
                 Node::Image {

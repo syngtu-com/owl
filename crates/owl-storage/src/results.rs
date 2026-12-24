@@ -86,7 +86,7 @@ pub struct Artifact {
     pub run: Option<String>,
     /// 核对原始输入是否一致的标记。
     fingerprint: Option<[u8; 32]>,
-    // Preserve additional fields from old local archives, including flags and unknown fields.
+    /// 保留旧版归档中的标记和未知字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy: Option<serde_json::Value>,
 }
@@ -301,7 +301,7 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
 }
 
 impl Store {
-    // None selects the report library. A mail query is scoped by both account and local id.
+    /// 未指定邮件时查询报告库，指定时同时按账号和本地邮件标识限定范围。
     pub fn results(
         &self,
         mail: Option<chats::MailRef>,

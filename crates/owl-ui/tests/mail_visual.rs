@@ -1,5 +1,6 @@
 //! 用真实 GPUI 后端和匿名原信生成截图。仅在人工核对新图时显式更新基准。
 //! @author Andersen
+/// 视觉回归依赖调试接口，在发行构建中明确拒绝运行。
 #[cfg(not(debug_assertions))]
 fn main() {
     panic!("Mail visual tests require a debug build");

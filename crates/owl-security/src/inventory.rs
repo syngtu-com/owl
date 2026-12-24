@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 pub enum Status {
     /// 本机存在加密记录。
     Encrypted,
-    // A reference without a local row is a candidate, not proof an OS item exists.
+    /// 缺少本地记录的引用只能作为待核查项，系统凭据可能已不存在。
     Pending,
     /// 迁移后仍需清理旧项。
     Cleanup,
@@ -40,7 +40,7 @@ impl Reference {
         }
     }
 
-    // No credential value or provider error can cross the settings boundary.
+    /// 迁移旧凭据时仅向设置页返回处理状态，隔离凭据值及服务商错误详情。
     pub fn migrate(&self) -> Result<()> {
         self.migrate_with(manager()?)
             .map_err(|_| anyhow::anyhow!("凭据迁移未完成"))

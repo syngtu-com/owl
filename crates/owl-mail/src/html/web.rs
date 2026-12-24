@@ -80,7 +80,7 @@ fn safe_tag(name: &str) -> bool {
     )
 }
 
-// 值的语法不允许转义、注释、分隔符、变量或任何资源函数。
+/// 值的语法不允许转义、注释、分隔符、变量或任何资源函数。
 fn declarations(raw: &str) -> String {
     let mut out = String::new();
     for pair in raw.split(';').take(96) {

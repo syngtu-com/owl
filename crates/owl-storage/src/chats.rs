@@ -13,7 +13,7 @@ pub fn mail_ref(mail: &Mail) -> MailRef {
     (mail.owner.clone(), mail.id.clone())
 }
 
-// 兼容旧版元数据中的 mail: null 或 [owner, id]。
+/// 兼容旧版元数据中的 `mail: null` 或 `[owner, id]`。
 fn read_links<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<MailRef>, D::Error> {
@@ -179,7 +179,7 @@ impl Store {
         })
     }
 
-    // 提问和回复写入相同位置。异常退出后可查看未完成的提问，不自动重发。
+    /// 提问和回复写入相同位置。异常退出后可查看未完成的提问，不自动重发。
     pub fn save_session(
         &self,
         session: &Session,

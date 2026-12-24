@@ -89,7 +89,7 @@ fn same_list(node: Option<&Node>, ordinal: u32) -> bool {
     matches!(node, Some(Node::Group(Block::ListItem(n), _, _)) if (*n == 0) == (ordinal == 0))
 }
 
-// 旧版引用缺失 display 信息。仅对含图且宽度互补的两个分区推断横排。
+/// 旧版引用缺失 display 信息。仅对含图且宽度互补的两个分区推断横排。
 fn paired_sections(nodes: &[Node]) -> bool {
     /// 检查排版中是否引用图片。
     fn has_image(node: &Node) -> bool {

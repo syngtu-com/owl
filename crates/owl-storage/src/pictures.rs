@@ -71,7 +71,7 @@ impl Document {
     }
 }
 
-// 按相同发件人及完全相同的授权范围共享无查询参数的静态资源。
+/// 按相同发件人及完全相同的授权范围共享无查询参数的静态资源。
 fn scope(
     m: &Mail,
     rules: &[owl_core::safety::content::Rule],

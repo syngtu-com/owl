@@ -140,8 +140,7 @@ impl Owl {
         notes
     }
 
-    // Keep button content centered independently of glyph widths. A trailing
-    // chevron occupies a separate fixed slot on navigation controls.
+    /// 按钮内容独立居中，导航箭头单独占用固定宽度，避免字形宽度改变对齐位置。
     fn credential_button(
         &self,
         id: impl Into<ElementId>,

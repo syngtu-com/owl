@@ -37,7 +37,7 @@ fn has_image(node: &Node) -> bool {
     }
 }
 
-// 由短链接组成的行应当按词组换行，不能把每个链接当作等宽正文栏。
+/// 由短链接组成的行应当按词组换行，不能把每个链接当作等宽正文栏。
 pub(super) fn inline_links(nodes: &[Node]) -> Option<Vec<&Run>> {
     if !(3..=12).contains(&nodes.len()) {
         return None;
@@ -74,7 +74,7 @@ pub(super) fn gallery(nodes: &[Node]) -> bool {
         })
 }
 
-// 仅在原信明确的横向容器内组合插图和文案。窄栏继续使用上下排列。
+/// 仅在原信明确的横向容器内组合插图和文案。窄栏继续使用上下排列。
 pub(super) fn media_card(
     nodes: &[Node],
     s: &LayoutStyle,
@@ -299,7 +299,7 @@ pub(super) fn navigation(
     nav
 }
 
-// 在至多十二个短项目之间选断行，先最少行数，再平衡各行剩余宽度。
+/// 在至多十二个短项目之间选断行，先最少行数，再平衡各行剩余宽度。
 fn nav_rows(sizes: &[f32], width: f32) -> Vec<std::ops::Range<usize>> {
     let n = sizes.len();
     let mut best = vec![(usize::MAX, f32::INFINITY, n); n + 1];
@@ -371,7 +371,7 @@ fn outer_width(mut nodes: &[Node]) -> Option<u16> {
     None
 }
 
-// 纸面统一留边，背景、表格、图文和正文共用同一内容宽度。
+/// 纸面统一留边，背景、表格、图文和正文共用同一内容宽度。
 pub(super) fn page_inset(width: f32, template: bool) -> f32 {
     let pad = if template {
         (width * 0.025).clamp(8., 24.)
@@ -381,8 +381,8 @@ pub(super) fn page_inset(width: f32, template: bool) -> f32 {
     pad.min(((width - 1.) / 2.).max(0.))
 }
 
-// 先扣除所有间隔，再分配固定列、百分比列和弹性列。
-// 将同一结果用于外层 GPUI 容器和内部文字测量，避免由布局引擎再次压缩。
+/// 先扣除所有间隔，再分配固定列、百分比列和弹性列。
+/// 将同一结果用于外层 GPUI 容器和内部文字测量，避免由布局引擎再次压缩。
 pub(super) fn column_widths(nodes: &[Node], width: f32, gap: f32) -> Vec<f32> {
     let usable = (width - gap * nodes.len().saturating_sub(1) as f32).max(0.);
     let mut fixed = 0.;

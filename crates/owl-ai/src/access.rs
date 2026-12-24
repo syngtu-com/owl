@@ -2,7 +2,7 @@
 //! @author Andersen
 use super::{Access, Automation, Capability, Decision, Kind, Permissions, RuleId, Settings};
 impl Kind {
-    // A conversation may still summarize when local persistence is forbidden.
+    /// 对话可在禁止本地持久化时生成摘要，按实际操作核对权限。
     pub fn assistant_needs(self, count: usize, access: &Access) -> &'static [Capability] {
         use Capability::*;
         if count == 0 {
@@ -133,7 +133,7 @@ impl Settings {
         }
     }
 
-    // 迁移时只为旧版已启用的规则恢复所需能力，绝不隐式启用对话读取、回复或新规则。
+    /// 迁移时只为旧版已启用的规则恢复所需能力，绝不隐式启用对话读取、回复或新规则。
     pub(super) fn migrate_access(&mut self, p: Permissions) {
         use Capability::*;
         use RuleId::*;
@@ -178,7 +178,7 @@ impl Settings {
     pub fn grants_for(&self, owner: &str) -> Permissions {
         self.resolve_grants(Some(owner), false)
     }
-    // 仅供界面和调度筛选候选。模型请求及落库使用严格授权。
+    /// 仅供界面和调度筛选候选。模型请求及落库使用严格授权。
     pub fn candidates(&self, owner: Option<&str>) -> Permissions {
         self.resolve_grants(owner, true)
     }

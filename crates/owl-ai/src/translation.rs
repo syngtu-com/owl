@@ -152,7 +152,7 @@ pub struct Translation {
     pub automatic: bool,
     /// 原文是否因长度上限只取部分内容。
     pub partial: bool,
-    // Only pair against an identical local snapshot. Unknown versions fall back to whole text.
+    /// 仅对相同的本地快照配对。无法识别版本时改用全文。
     pub alignment: Option<[u8; 32]>,
     /// 按原文次序保存的片段校验值。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -177,7 +177,7 @@ pub struct TranslationPlan {
     pub info: Translation,
     /// 预期对齐的原文行数。
     lines: usize,
-    // Only non-batched plain text lacks numbered source segments. Never persisted.
+    /// 仅未分批的纯文本缺少原文分段编号，此标记不持久化。
     direct: Vec<String>,
     /// 过滤后允许翻译的片段。
     segments: Vec<String>,

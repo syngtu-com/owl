@@ -53,7 +53,7 @@ fn vacant(dir: &Path, names: &[&str]) -> Result<()> {
     Ok(())
 }
 
-// 只回滚本次通过 persist_noclobber 新建的文件，不删除目录或其他文件。
+/// 只回滚本次通过 persist_noclobber 新建的文件，不删除目录或其他文件。
 struct Staged {
     /// 迁移期间的数据库快照句柄。
     db: Option<Connection>,

@@ -118,7 +118,7 @@ impl Rule {
         })
     }
 
-    // 位集记录每一层可匹配的祖先，避免重复类名造成回溯或漏匹配。树深由 Builder 限制在 24。
+    /// 位集记录每一层可匹配的祖先，避免重复类名造成回溯或漏匹配。树深由 Builder 限制在 24。
     pub fn matches(&self, parents: &[&Element], current: &Element) -> bool {
         let (last, rest) = self.steps.split_last().unwrap();
         if !last.matches(current) {

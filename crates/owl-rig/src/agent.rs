@@ -118,8 +118,7 @@ impl http::HttpClientExt for Transport {
     }
 }
 
-// Only opt in at the provider's own endpoint for known switchable models.
-// OpenAI compatible endpoints may reject provider-specific fields.
+/// 仅在服务商自有端点为已知可切换模型设置专用参数，避免兼容端点拒绝请求。
 fn translation_params(kind: Kind, url: &Url, model: &str) -> Option<Value> {
     (kind == Kind::TranslateMail
         && url.scheme() == "https"
@@ -208,7 +207,7 @@ mod tests {
         thread,
     };
 
-    // 在真实的 Chat Completions 传输边界断言，不需要读取系统凭据或访问互联网。
+    /// 在真实的 Chat Completions 传输边界断言，不需要读取系统凭据或访问互联网。
     fn serve(
         responses: Vec<(u16, Value)>,
         expect_auth: bool,

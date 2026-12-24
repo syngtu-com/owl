@@ -369,7 +369,7 @@ async fn exchange(endpoint: &str, form: String) -> Result<(Access, Option<String
     ))
 }
 
-// Serialize rotation and removal per credential, never across different mailboxes.
+/// 按凭据串行执行令牌轮换和移除，其他邮箱可独立操作。
 struct Cached {
     /// 临时令牌绑定的邮箱。
     account: Account,

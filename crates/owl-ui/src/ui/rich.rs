@@ -194,7 +194,7 @@ fn plain(nodes: &[Node]) -> String {
     out
 }
 
-// 正文内图片与普通附件分开管理。只收集仍被引用的文件，重排附件后重新计算 CID 序号。
+/// 正文内图片与普通附件分开管理。只收集仍被引用的文件，重排附件后重新计算 CID 序号。
 fn collect(nodes: &mut [Node], src: &[File], dest: &mut Vec<File>) {
     for n in nodes {
         match n {

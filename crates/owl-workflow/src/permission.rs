@@ -56,7 +56,7 @@ pub(super) enum Gate<'a> {
     Waiting,
 }
 impl Step<'_> {
-    // 执行顺序与 skills::steps 和 plan 一致。恢复后不重跑已经拒绝或完成的前序步骤。
+    /// 执行顺序与 skills::steps 和 plan 一致。恢复后不重跑已经拒绝或完成的前序步骤。
     pub fn skip(&self, rule: RuleId) -> bool {
         let order = [
             RuleId::Security,

@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
-// Diagnostic snapshot only. No account identifiers or task handles leave sync.
+/// 仅提供诊断快照，同步模块保留账号标识和任务句柄。
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// 追踪正在进行的同步任务。
 struct Active;
