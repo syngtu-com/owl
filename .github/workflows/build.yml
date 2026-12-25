@@ -114,9 +114,25 @@ jobs:
           OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
           OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.desktop_oauth }}
         run: python scripts/compile_release.py --target '${{ matrix.target }}'
+      - name: 准备 Windows 安装器编译器
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || inputs.official)
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --version=6.7.1 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: 打包 Owl
         if: github.event_name == 'workflow_dispatch' || inputs.official
-        run: python scripts/release.py package --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
+        env:
+          OWL_INSTALLER_RUNNER: ${{ runner.environment }}
+        run: python scripts/release.py package --smoke-installer --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
+      - name: 通过真实 DMG 验证 macOS 升级
+        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || inputs.official)
+        run: |
+          export OWL_TEST_DMG="$PWD/target/dist/Owl-v$(python scripts/release.py metadata)-macos-arm64.dmg"
+          cargo test --locked -p owl-updater --target '${{ matrix.target }}' upgrade_from_disk_image -- --ignored
       - name: 从 Windows 验收包启动并核对程序身份
         if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || inputs.official)
         shell: bash
@@ -156,7 +172,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: owl-${{ matrix.platform }}
-          path: target/dist/Owl-v*-${{ matrix.platform }}.zip
+          path: target/dist/Owl-v*-${{ matrix.platform }}*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

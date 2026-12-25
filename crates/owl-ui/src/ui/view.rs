@@ -31,6 +31,7 @@ mod storage;
 mod tasks;
 mod timing;
 mod title_bar;
+pub(super) mod updates;
 use super::Action as A;
 use super::*;
 use chrono::{DateTime, Days};
@@ -1616,6 +1617,15 @@ impl Render for Owl {
                             .truncate()
                             .flex_1()
                             .min_w_0(),
+                    )
+                    .when(
+                        self.update_available() && self.page.is_none() && self.editor.is_none(),
+                        |e| {
+                            e.child(
+                                self.button("update-notice", G::Download, "有新版本", A::About, cx)
+                                    .h(px(22.)),
+                            )
+                        },
                     )
                     .when(!self.writers.is_empty(), |e| {
                         e.child(text("正在同步本地操作…", 11.5, palette().sub))

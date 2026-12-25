@@ -523,7 +523,7 @@ impl Owl {
             Page::Logs(panel) => ("runtime-logs", self.runtime_log_view(panel, cx)),
             Page::Extension(index, view) => (self.extensions[*index].id, div().child(view.clone())),
             Page::Appearance => ("appearance", self.appearance_page(cx)),
-            Page::About => ("about", self.about()),
+            Page::About => ("about", self.about(cx)),
         };
         let main = if automation || permissions {
             content.flex_1().min_w_0().h_full()
@@ -1039,7 +1039,7 @@ impl Owl {
     }
 
     /// 展示版本、权利声明和本地许可文档入口。
-    fn about(&self) -> Div {
+    fn about(&self, cx: &Context<Self>) -> Div {
         let product = self.product;
         let platform = match std::env::consts::OS {
             "macos" => "macOS",
@@ -1088,6 +1088,7 @@ impl Owl {
                     .child(text(product.name, 24., palette().text).font_weight(FontWeight::BOLD))
                     .child(text("中文桌面邮件客户端", 13., palette().sub)),
             )
+            .child(self.update_panel(cx))
             .child(details)
             .child(
                 v_flex()

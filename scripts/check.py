@@ -15,6 +15,7 @@ from release import ROOT, project_version
 PUBLIC_DOCS = {
     'CLA.md', 'COMMERCIAL.md', 'CONTRIBUTING.md', 'DISTRIBUTION.md', 'README.md',
     'THIRD_PARTY_SOURCES.md', 'TRADEMARK.md', 'docs/ai-permissions.md', 'docs/ai-results.md',
+    'docs/readme/en.md', 'docs/readme/zh-Hant.md', 'docs/readme/ja.md', 'docs/readme/ko.md',
     'docs/architecture.md', 'docs/commercial-release.md', 'docs/credentials.md',
     'docs/desktop-modules.md', 'docs/distribution.md', 'docs/mail-rendering.md',
     'docs/oauth.md', 'docs/security-center.md', 'docs/size-budget.md', 'docs/user-guide.md',

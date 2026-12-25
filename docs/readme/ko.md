@@ -1,0 +1,64 @@
+<p align="center">
+  <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
+</p>
+
+<h1 align="center">Owl</h1>
+
+<p align="center"><strong>여러 계정의 메일을 한곳에서 읽고 바로 할 일로 옮기세요.</strong><br>중국어 간체 데스크톱 메일 앱 · macOS Apple Silicon / Windows x64</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
+  <a href="https://github.com/syngtu-com/owl/releases"><img src="https://img.shields.io/github/downloads/syngtu-com/owl/total?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Downloads"></a>
+  <a href="https://github.com/syngtu-com/owl/stargazers"><img src="https://img.shields.io/github/stars/syngtu-com/owl?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Stars"></a>
+  <a href="https://github.com/syngtu-com/owl/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/syngtu-com/owl/build.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=253447" alt="CI"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-PolyForm-246B60?style=flat-square&amp;labelColor=253447" alt="PolyForm Noncommercial / Internal Use"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/badge/Download-246B60?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="다운로드"></a>
+  <a href="https://www.syngtu.com"><img src="https://img.shields.io/badge/Website-253447?style=for-the-badge&amp;logo=homepage&amp;logoColor=white" alt="웹사이트"></a>
+  <a href="../../docs/user-guide.md"><img src="https://img.shields.io/badge/Docs-253447?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="사용 설명서 (중국어)"></a>
+  <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="문제 신고"></a>
+</p>
+
+<p align="center">
+  <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
+  <a href="../../docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
+  <a href="../../docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
+  <a href="../../docs/readme/ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-253447?style=flat" alt="日本語" height="24"></a>
+  <img src="https://img.shields.io/badge/%E2%9C%93%20%ED%95%9C%EA%B5%AD%EC%96%B4-246B60?style=flat" alt="✓ 한국어" height="24">
+</p>
+
+![Owl 통합 받은편지함](../screenshots/inbox.png)
+
+세 개의 열에서 업무용 메일과 개인 메일을 함께 확인하세요. 주소를 클릭하면 해당 계정만 보이고, 여러 계정을 체크하면 메일을 모아서 볼 수 있습니다. 답장할 때는 메일을 받은 계정이 자동으로 선택됩니다. 내려받은 메일은 오프라인에서 검색할 수 있고 초안은 기기에 저장됩니다. 세 가지 테마 중 하나를 고르거나 시스템 설정을 따를 수 있습니다.
+
+## 설치와 업데이트
+
+[GitHub Releases](https://github.com/syngtu-com/owl/releases)에서 파일을 받은 뒤 같은 이름의 `.sha256` 또는 `SHA256SUMS.txt`와 대조하세요. 이전 버전은 ZIP만 제공할 수 있습니다.
+
+| 운영 체제 | 설치 방법 |
+| --- | --- |
+| macOS 13 이상, Apple Silicon | DMG를 열어 Owl을 응용 프로그램 폴더로 드래그하세요. ZIP은 압축을 푼 뒤 Owl.app을 옮기세요. |
+| Windows x64 | setup.exe를 실행하세요. 포터블 버전은 ZIP 전체를 풀고 DLL 파일을 그대로 둔 채 Owl.exe를 실행하세요. |
+
+Mac 버전은 아직 Apple Developer ID 서명과 공증을 받지 않아 실행이 차단될 수 있습니다. 배포 출처와 [설치 안내](../distribution.md)를 확인하세요.
+
+정식 버전은 실행 직후와 이후 12시간마다 안정 버전을 확인합니다. ‘设置 → 关于 Owl’에서 직접 확인하거나 자동 확인을 끌 수 있습니다. 다운로드와 설치는 각각 확인을 거칩니다. 설치 전에 데이터를 백업하세요. Windows 포터블 버전은 설치 마법사를 엽니다.
+
+## 메일에서 할 일까지
+
+1. ‘设置 → 邮箱管理 → 添加邮箱’에서 제공업체를 선택하거나 IMAP과 SMTP를 입력하세요. Gmail과 Outlook.com은 [OAuth 안내](../oauth.md)를 참고하세요.
+2. ‘启用并同步’를 선택하세요. 실행 중에는 5분마다 받은편지함과 인식한 보낸편지함에서 각각 최근 50통을 확인합니다. 서버에 변경 사항을 반영하려면 계정별로 활성화하세요.
+3. 서식 있는 텍스트나 Markdown으로 답장을 쓰고 미리 보세요. 메일로 할 일을 만들면 중요도와 긴급도에 따라 정리한 보드에서 원문으로 돌아갈 수 있습니다.
+
+![답장 작성](../screenshots/compose.png)
+![네 영역에 분류한 할 일](../screenshots/tasks.png)
+
+화면에는 가상 메일을 사용했습니다. 앱과 상세 설명서는 중국어 간체로 제공됩니다. AI와 자동화는 기본적으로 꺼져 있습니다. 외부 모델을 사용하면 허용한 내용이 제공업체로 전송되며 비용이 발생할 수 있습니다. 인증 정보는 암호화하지만 메일, 첨부 파일과 대화를 저장하는 SQLite 데이터베이스는 **암호화하지 않습니다**.
+
+## 빌드와 라이선스
+
+[Rust 1.100.0](../../rust-toolchain.toml), Python 3.9 이상, Xcode 명령줄 도구 또는 MSVC x64와 Windows SDK가 필요합니다. 저장소 루트에서 `cargo fetch --locked`와 `python3 scripts/dev.py`를 차례로 실행하세요. Windows 개발자 셸에서는 `python`을 사용하세요. 개발 버전의 데이터는 별도로 저장됩니다. 테스트는 `python3 scripts/test.py`, 패키지 생성은 `python3 scripts/build.py`로 실행합니다. Windows 설치 프로그램을 만들려면 Inno Setup 6.3 이상의 6.x 버전이 필요합니다.
+
+[PolyForm Noncommercial 또는 Internal Use](../../LICENSE) 중 하나를 선택하세요. Internal Use는 재배포 권한을 부여하지 않습니다. [상업용 라이선스](../../COMMERCIAL.md), [제3자 고지](../../NOTICE), [기여 안내](../../CONTRIBUTING.md)도 참고하세요.

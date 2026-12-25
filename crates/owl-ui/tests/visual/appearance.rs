@@ -254,6 +254,15 @@ pub(super) fn run(out: &Path) {
     let night = capture(&mut app, "night");
     click(&mut app, "settings".into());
     capture(&mut app, "settings");
+    // 开发身份提供手动检查入口，但不能启用正式版后台任务。
+    click(&mut app, ("preferences", 9usize).into());
+    capture(&mut app, "updates");
+    app.update_window(window, |_, w, _| {
+        assert!(w.find("update-action").visible());
+        assert!(w.find("update-releases").visible());
+        assert!(w.try_find("update-auto").is_none());
+    })
+    .unwrap();
     click(&mut app, ("preferences", 7usize).into());
     capture(&mut app, "appearance");
     for (index, skin, name) in [

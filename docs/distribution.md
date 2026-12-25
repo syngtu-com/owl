@@ -6,7 +6,20 @@ Owl 1.0.0 的正式版和开发版分别使用独立的数据目录与系统凭�
 
 ## 安装与升级
 
-在 [GitHub Releases](https://github.com/syngtu-com/owl/releases) 按系统下载一个 Owl 安装包。macOS Apple Silicon 对应 Owl-v版本-macos-arm64.zip，Windows x64 对应 Owl-v版本-windows-x64.zip。对照同一版本的 SHA256SUMS.txt 核验下载文件。macOS 可使用 shasum -a 256，Windows 可使用 Get-FileHash。
+从 [GitHub Releases](https://github.com/syngtu-com/owl/releases) 选择对应平台。请核对同一发布页中的同名 `.sha256` 或 `SHA256SUMS.txt`。macOS 使用 `shasum -a 256 文件名`，Windows 使用 `Get-FileHash 文件名`。
+
+| 平台 | 安装版 | 压缩版 |
+| --- | --- | --- |
+| macOS 13+ Apple Silicon | 打开 `Owl-v版本-macos-arm64.dmg`，将 Owl 拖入“应用程序” | 解压 `Owl-v版本-macos-arm64.zip` 后移动 Owl.app |
+| Windows x64 | 运行 `Owl-v版本-windows-x64-setup.exe`，安装到当前用户的 Programs 目录 | 完整解压 `Owl-v版本-windows-x64.zip`，运行 Owl.exe |
+
+### 应用内升级
+
+正式版在启动约 15 秒后、此后每 12 小时请求一次 GitHub 的最新稳定版元数据。在「设置 → 关于 Owl」关闭自动检查后仍可手动检查。请求不包含邮箱地址、邮件内容、凭据或设备标识。开发版仅可手动查询并查看发布页。
+
+发现新版时点击状态栏「有新版本」，或在关于页选择「下载更新」。应用按当前平台匹配 DMG 或安装 EXE，并核对 GitHub 记录的 SHA-256、独立校验文件、实际字节数和文件摘要。摘要只能校验内容一致性，不能替代独立签名。检查或下载失败时可重试或查看发布页。仅有 ZIP 的历史版本仍可手动安装。
+
+保存工作并备份数据后再确认安装。macOS 会只读挂载 DMG，并核对应用标识、版本、可执行文件名和代码签名，可写位置使用同卷交换后重启。在只读位置运行时请按提示手动安装。Windows 标准安装版等待原程序正常退出，升级完成后重新打开。便携副本启动交互安装向导，原目录不会自动删除，后续请使用开始菜单中的 Owl。
 
 ### macOS 下载提示
 
@@ -47,5 +60,5 @@ Owl 1.0.0 的正式版和开发版分别使用独立的数据目录与系统凭�
 1. 在仓库设置中限制 `v*` 标签的创建、修改和删除。设置 `public-release` 环境的版本标签限制和审批人。按需配置[桌面 OAuth](oauth.md)。发布使用当前仓库的临时令牌。核对 macOS 签名、公证和 Windows 运行库交付条件，构建通过不代表已完成公证。
 2. 从已审查的 `main` 提交构建。核对版本号、锁文件和[许可清单](commercial-release.md)，运行完整测试与双平台验收。手动运行 [Owl 客户端验证](../.github/workflows/build.yml) 只生成验收产物。核对空邮箱首次启动和已有版本升级。
 3. 获得发行授权后，在对应提交新建与 Cargo 版本完全一致的轻量标签，如 `v1.0.0`。[正式发布工作流](../.github/workflows/release.yml) 校验标签、版本与主分支历史，复用只读构建任务。移动或删除标签不会发布。普通提交、合并请求和手动验收没有发布权限。
-4. 两个平台从同一提交打包，安装包内的 `source.rev` 必须一致。汇总任务生成 `SHA256SUMS.txt`，检查目录白名单与摘要。汇总和发布时均对照标签对应的源码，逐项核验随包许可、第三方材料和图标。只有最后的发布作业申请 `contents: write`。它先创建草稿，核对两份 ZIP、校验文件与标签后再公开。
+4. 两个平台从同一提交打包，安装包内的 `source.rev` 必须一致。macOS 用 hdiutil 生成并回挂 DMG，Windows 用 Inno Setup 6.3+ 的 ISCC.exe 生成当前用户安装器，在临时运行器逐文件验证首次安装、覆盖安装并卸载。两个安装包均从已检查的 ZIP 派生。平台任务为四个文件分别生成 .sha256，汇总任务复算后生成 `SHA256SUMS.txt`。汇总和发布时均对照标签对应的源码，逐项核验随包许可、第三方材料和图标。只有最后的发布作业申请 `contents: write`。它先创建草稿，核对两份 ZIP、DMG、安装 EXE、五个校验文件与标签后再公开。
 5. 发现同名版本、已有草稿或校验冲突时停止。保留现场，核对标签、提交和上传记录。不要移动旧标签、覆盖历史发行或自动删除草稿。交付说明变更时复核 `DISTRIBUTION.md`，并按 LF 换行更新 `scripts/publish.py` 中的 `README_SHA`。

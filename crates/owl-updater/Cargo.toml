@@ -1,0 +1,22 @@
+[package]
+name = "owl-updater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+semver = "1"
+sha2 = "0.11"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

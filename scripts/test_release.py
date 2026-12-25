@@ -4,6 +4,7 @@
 """
 import hashlib
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -36,6 +37,23 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(document=document):
                 self.assertEqual(bundle.read(f'{prefix}/{document}'),
                                  (release.ROOT / document).read_bytes())
+
+    def test_readme_links_and_downloads(self):
+        """各语言互链完整，徽章指向本项目，截图及站内文档真实存在。"""
+        pages = {release.ROOT / 'README.md'} | {
+            release.ROOT / 'docs/readme' / f'{lang}.md' for lang in ('en', 'zh-Hant', 'ja', 'ko')}
+        for page in pages:
+            with self.subTest(page=page.name):
+                source = page.read_text(encoding='utf-8')
+                self.assertIn('github.com/syngtu-com/owl/releases/latest', source)
+                self.assertIn('img.shields.io/github/v/release/syngtu-com/owl', source)
+                links = set()
+                for url in re.findall(r'(?:href="|src="|\]\()([^")#]+)', source):
+                    if '://' not in url:
+                        path = (page.parent / url).resolve()
+                        self.assertTrue(path.is_dir() if url.endswith('/') else path.is_file(), url)
+                        links.add(path)
+                self.assertTrue(pages - {page} <= links)
 
     def test_release_rejects_development(self):
         """无论是否提供程序，开发身份都不得经过发行归档路径。"""
@@ -99,10 +117,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(actual.strip(), version)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for target in ('macos-arm64', 'windows-x64'):
-                (root / f'Owl-v{version}-{target}.zip').write_bytes(target.encode())
+            for suffix in ('macos-arm64.zip', 'windows-x64.zip', 'macos-arm64.dmg', 'windows-x64-setup.exe'):
+                path = root / f'Owl-v{version}-{suffix}'
+                path.write_bytes(suffix.encode())
+                release.write_digest(path)
             subprocess.run([*command, 'checksums', '--directory', folder], check=True)
-            self.assertEqual(len((root / 'SHA256SUMS.txt').read_text().splitlines()), 2)
+            self.assertEqual(len((root / 'SHA256SUMS.txt').read_text().splitlines()), 4)
 
     def test_tag_must_match_package_version(self):
         """允许无标签检查与精确版本标签，拒绝错误版本和缺少 v 前缀。"""
@@ -254,9 +274,18 @@ class ReleaseTests(unittest.TestCase):
                 release.write_checksums(root, '0.4.0')
             macos = root / 'Owl-v0.4.0-macos-arm64.zip'
             macos.write_bytes(b'macos-fixture')
+            with self.assertRaises(ValueError):
+                release.write_checksums(root, '0.4.0')
+            dmg = root / 'Owl-v0.4.0-macos-arm64.dmg'
+            setup = root / 'Owl-v0.4.0-windows-x64-setup.exe'
+            dmg.write_bytes(b'dmg')
+            setup.write_bytes(b'setup')
+            packages = sorted([macos, windows, dmg, setup])
+            for path in packages:
+                release.write_digest(path)
             release.write_checksums(root, '0.4.0')
             expected = ''.join(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n'
-                               for path in [macos, windows])
+                               for path in packages)
             self.assertEqual((root / 'SHA256SUMS.txt').read_text(), expected)
             (root / 'Owl-v0.3.0-windows-x64.zip').write_bytes(b'old-version')
             with self.assertRaises(ValueError):

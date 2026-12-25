@@ -95,6 +95,11 @@ impl Store {
         })
     }
 
+    /// 正式版允许关闭自动检查，不存储下载链接或安装指令。
+    pub fn updates_disabled(&self) -> oneshot::Receiver<Result<bool>> {
+        self.read_layout("updates_disabled")
+    }
+
     /// 从本机偏好队列恢复外观，不访问邮件或凭据。
     pub fn appearance(&self) -> oneshot::Receiver<Result<Appearance>> {
         self.read_layout("appearance")
@@ -216,5 +221,20 @@ fn appearance_is_independent_and_survives_restart() -> Result<()> {
         .blocking_recv()??;
     assert_eq!(db.appearance().blocking_recv()??, Appearance::default());
     assert_eq!(db.main_layout().blocking_recv()??, MainLayout::default());
+    Ok(())
+}
+
+/// 既有安装默认检查，选择关闭后重启仍须尊重该偏好。
+#[test]
+fn updates_opt_out_survives_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("updates.sqlite");
+    let (db, _, _) = Store::open(&path)?;
+    assert!(!db.updates_disabled().blocking_recv()??);
+    db.save_preference("updates_disabled", true)
+        .blocking_recv()??;
+    drop(db);
+    let (db, _, _) = Store::open(&path)?;
+    assert!(db.updates_disabled().blocking_recv()??);
     Ok(())
 }

@@ -1,0 +1,64 @@
+<p align="center">
+  <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
+</p>
+
+<h1 align="center">Owl</h1>
+
+<p align="center"><strong>All your inboxes together. Turn a message into the next task.</strong><br>Desktop email in Simplified Chinese · macOS Apple Silicon / Windows x64</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
+  <a href="https://github.com/syngtu-com/owl/releases"><img src="https://img.shields.io/github/downloads/syngtu-com/owl/total?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Downloads"></a>
+  <a href="https://github.com/syngtu-com/owl/stargazers"><img src="https://img.shields.io/github/stars/syngtu-com/owl?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Stars"></a>
+  <a href="https://github.com/syngtu-com/owl/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/syngtu-com/owl/build.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=253447" alt="CI"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-PolyForm-246B60?style=flat-square&amp;labelColor=253447" alt="PolyForm Noncommercial / Internal Use"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/badge/Download-246B60?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Releases"></a>
+  <a href="https://www.syngtu.com"><img src="https://img.shields.io/badge/Website-253447?style=for-the-badge&amp;logo=homepage&amp;logoColor=white" alt="Website"></a>
+  <a href="../../docs/user-guide.md"><img src="https://img.shields.io/badge/Docs-253447?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="User guide (中文)"></a>
+  <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Issues"></a>
+</p>
+
+<p align="center">
+  <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
+  <img src="https://img.shields.io/badge/%E2%9C%93%20English-246B60?style=flat" alt="✓ English" height="24">
+  <a href="../../docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
+  <a href="../../docs/readme/ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-253447?style=flat" alt="日本語" height="24"></a>
+  <a href="../../docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
+</p>
+
+![Owl’s unified inbox, with accounts on the left and the selected message on the right](../screenshots/inbox.png)
+
+Owl combines work and personal accounts in a three-pane inbox. Select one address or check several to filter the list. Replies use the receiving account. Search downloaded messages and attachments offline, save drafts on your computer and choose a light, dark or green theme.
+
+## Install and update
+
+Get a build from [GitHub Releases](https://github.com/syngtu-com/owl/releases). Check its SHA-256 against the matching `.sha256` file or `SHA256SUMS.txt`. Older releases may offer only ZIP files.
+
+| System | Installation |
+| --- | --- |
+| macOS 13+ on Apple Silicon | Open the DMG and drag Owl into Applications, or extract the ZIP and move Owl.app there. |
+| Windows x64 | Run the setup EXE. For portable use, extract the entire ZIP and keep the runtime libraries next to Owl.exe. |
+
+The current Mac build lacks Developer ID signing and notarization. macOS may block it. Check the source and [installation notes](../distribution.md) before proceeding.
+
+Release builds check for stable updates shortly after launch and every 12 hours. Open **设置 → 关于 Owl** to check manually or turn off automatic checks. Download and installation each require your confirmation. Back up local data before installing. Portable Windows copies open the setup wizard.
+
+## Read, reply and follow up
+
+1. Open **设置 → 邮箱管理 → 添加邮箱**. Choose a provider or enter IMAP and SMTP details. See [OAuth setup](../oauth.md) for Gmail and Outlook.com.
+2. Select **启用并同步**. While open, Owl checks the latest 50 messages in the inbox and recognized Sent folder every five minutes. Server-side changes are opt-in per account.
+3. Write in rich text or Markdown, preview the result and save reusable signatures. Turn a message into a task and return to the original from the priority board.
+
+![Composing a reply with an attachment](../screenshots/compose.png)
+![Tasks grouped by urgency and importance](../screenshots/tasks.png)
+
+The screenshots use fictional mail. The interface and detailed guides are in Simplified Chinese. AI and automation are off by default. A model is optional. External providers receive the content you authorize and may charge for requests. Credentials use an encrypted vault. The SQLite database containing messages, attachments and conversations is **not encrypted**.
+
+## Build and license
+
+Use [Rust 1.100.0](../../rust-toolchain.toml), Python 3.9+ and Xcode command line tools or MSVC x64 with the Windows SDK. Run `cargo fetch --locked` and `python3 scripts/dev.py` in the repository root. On Windows use `python` in a developer shell. The development profile has separate storage. Run `python3 scripts/test.py` to test and `python3 scripts/build.py` for local packages. Building the Windows installer also requires Inno Setup 6.3+ (6.x).
+
+Choose either PolyForm Noncommercial or PolyForm Internal Use under the [license](../../LICENSE). Internal Use does not grant redistribution rights. See [commercial licensing](../../COMMERCIAL.md), [third-party notices](../../NOTICE) and [contribution guidelines](../../CONTRIBUTING.md).

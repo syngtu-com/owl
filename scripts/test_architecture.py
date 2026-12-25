@@ -23,7 +23,7 @@ class ArchitectureTests(unittest.TestCase):
     def test_adapters_are_isolated(self):
         """限制模型、网络与存储适配器的直接使用方。"""
         allowed = {
-            'rig': {'owl-rig'}, 'reqwest': {'owl-rig', 'owl-oauth', 'owl-mail'}, 'owl-oauth': {'owl-app'}, 'keyring': {'owl-security'},
+            'rig': {'owl-rig'}, 'reqwest': {'owl-rig', 'owl-oauth', 'owl-mail', 'owl-updater'}, 'owl-updater': {'owl-app'}, 'owl-oauth': {'owl-app'}, 'keyring': {'owl-security'},
             'gpui-kit': {'owl-desktop', 'owl-platform', 'owl-ui'}, 'rusqlite': {'owl-storage', 'owl-security'}, 'chacha20poly1305': {'owl-security'},
             'owl-rig': {'owl'}, 'owl-desktop': {'owl'},
             'imap': {'owl-mail'}, 'lettre': {'owl-mail'},

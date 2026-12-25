@@ -6,6 +6,7 @@ pub mod credentials;
 pub use owl_oauth as oauth;
 pub mod assistant;
 pub use owl_tools as tools;
+pub use owl_updater as updates;
 pub use owl_workflow as automation;
 pub mod mail;
 pub mod sync;

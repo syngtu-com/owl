@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 owl-oauth.workspace = true
 owl-tools.workspace = true
+owl-updater.workspace = true
 dirs.workspace = true
 owl-ai.workspace = true
 owl-core.workspace = true

@@ -14,6 +14,7 @@ repository = "https://github.com/syngtu-com/owl"
 license-file = "LICENSE"
 
 [workspace.dependencies]
+owl-updater = { path = "crates/owl-updater" }
 owl-oauth = { path = "crates/owl-oauth" }
 owl-workflow = { path = "crates/owl-workflow" }
 owl-tools = { path = "crates/owl-tools" }

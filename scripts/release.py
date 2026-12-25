@@ -20,6 +20,7 @@ import tempfile
 import zipfile
 
 import licenses
+import installers
 import size_budget
 
 try:
@@ -299,14 +300,35 @@ def archive_hash(path):
     return digest.hexdigest()
 
 
+def write_digest(path):
+    """以标准的 SHA-256 和文件名格式写入单项摘要，所有系统使用 LF。"""
+    line = f'{archive_hash(path)}  {path.name}\n'.encode('ascii')
+    path.with_name(path.name + '.sha256').write_bytes(line)
+
+
+def native_package(archive, platform, version, smoke=False):
+    """从本次生成的 ZIP 派生原生包，为二者生成独立校验文件。"""
+    native = installers.build(archive, platform, version, smoke)
+    for path in (archive, native):
+        write_digest(path)
+    return native
+
+
 def write_checksums(directory, version, product=OFFICIAL):
-    """仅为同一版本的完整双平台归档生成确定顺序的校验清单。"""
-    expected = {f'{product.slug}-v{version}-{target}.zip' for target in ('macos-arm64', 'windows-x64')}
-    actual = {path.name for path in directory.glob('*.zip')}
-    if actual != expected:
+    """汇总两个平台的四个构建结果，核对原始单项摘要，禁止覆盖错误摘要。"""
+    suffixes = ('macos-arm64.zip', 'windows-x64.zip', 'macos-arm64.dmg', 'windows-x64-setup.exe')
+    names = {f'{product.slug}-v{version}-{suffix}' for suffix in suffixes}
+    expected = names | {name + '.sha256' for name in names}
+    actual = {p.name for p in directory.iterdir()} - {'SHA256SUMS.txt'}
+    if actual != expected or any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
         raise ValueError(f'发布包缺少 {sorted(expected - actual)}，额外包含 {sorted(actual - expected)}')
-    lines = [f'{archive_hash(directory / name)}  {name}\n' for name in sorted(expected)]
-    (directory / 'SHA256SUMS.txt').write_bytes(''.join(lines).encode('utf-8'))
+    lines = []
+    for name in sorted(names):
+        line = f'{archive_hash(directory / name)}  {name}\n'.encode('ascii')
+        if (directory / (name + '.sha256')).read_bytes() != line:
+            raise ValueError(f'平台摘要不一致 {name}')
+        lines.append(line)
+    (directory / 'SHA256SUMS.txt').write_bytes(b''.join(lines))
 
 
 def main():
@@ -318,6 +340,7 @@ def main():
     metadata.add_argument('--github-output', type=Path)
     archive = commands.add_parser('package')
     archive.add_argument('--revision')
+    archive.add_argument('--smoke-installer', action='store_true')
     archive.add_argument('--platform', choices=['windows-x64', 'macos-arm64'], required=True)
     archive.add_argument('--binary-dir', type=Path, default=ROOT / 'target/release')
     archive.add_argument('--output-dir', type=Path, default=ROOT / 'target/dist')
@@ -332,7 +355,8 @@ def main():
                 output.write(f'version={version}\n')
         print(version)
     elif args.command == 'package':
-        print(package(args.platform, version, args.binary_dir.resolve(), args.output_dir.resolve(), revision=args.revision))
+        path = package(args.platform, version, args.binary_dir.resolve(), args.output_dir.resolve(), revision=args.revision)
+        print(path, native_package(path, args.platform, version, args.smoke_installer))
     else:
         write_checksums(args.directory, version)
 

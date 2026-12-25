@@ -35,7 +35,7 @@ def metadata(tag, pin):
 
 
 # 对外交付说明经审核后的摘要，防止交付说明未经复核发生变化。
-README_SHA = '7c9ea67858ea08c121603babdc0f582485b3d40d69d1da5671140df24af0295a'
+README_SHA = 'd678b3d77d4666b2a1b99f7eaa22a08f2fb1577ce5f169cbf9966af20089612f'
 # 两种平台及应用资源目录都必须包含的许可文件。
 DOCUMENTS = (
     'LICENSE', 'COMMERCIAL.md', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_SOURCES.md',
@@ -101,18 +101,31 @@ def check_zip(path, pin, mac):
 
 
 def assets(root, tag, pin):
-    """核对两个平台和摘要清单，拒绝任何附加文件。"""
+    """独立按文件名、文件类型、内容白名单和两套摘要复核发行目录。"""
     dist = root / 'target/dist'
-    files = [dist / f'Owl-{tag}-{target}.zip' for target in ('macos-arm64', 'windows-x64')]
+    files = [dist / f'Owl-{tag}-{target}' for target in (
+        'macos-arm64.zip', 'windows-x64.zip', 'macos-arm64.dmg', 'windows-x64-setup.exe')]
+    sums = [path.with_name(path.name + '.sha256') for path in files]
     checksum = dist / SUMS
-    require(set(dist.iterdir()) == {*files, checksum}, '发布目录必须仅含两个 ZIP 和校验清单')
-    require(all(p.is_file() and not p.is_symlink() for p in files + [checksum]), '非法文件')
+    payload = files + sums + [checksum]
+    require(set(dist.iterdir()) == set(payload), '发布目录必须仅含四个包和五个校验文件')
+    require(all(p.is_file() and not p.is_symlink() for p in payload), '非法文件')
     lines = []
-    for path in files:
-        lines.append(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n')
-        check_zip(path, pin, path == files[0])
-    require(checksum.read_text(encoding='ascii') == ''.join(lines), 'SHA-256 不一致')
-    return files + [checksum]
+    for path in sorted(files):
+        require(0 < path.stat().st_size <= 192 * 1024 * 1024, '安装包大小异常')
+        data = path.read_bytes()
+        if path.suffix == '.zip':
+            check_zip(path, pin, path == files[0])
+        elif path.suffix == '.dmg':
+            require(data[-512:-508] == b'koly', 'DMG 格式异常')
+        else:
+            offset = int.from_bytes(data[60:64], 'little')
+            require(data.startswith(b'MZ') and data[offset:offset+4] == b'PE\0\0', 'EXE 格式异常')
+        line = f'{hashlib.sha256(data).hexdigest()}  {path.name}\n'.encode('ascii')
+        require(path.with_name(path.name + '.sha256').read_bytes() == line, '单项 SHA-256 不一致')
+        lines.append(line)
+    require(checksum.read_bytes() == b''.join(lines), 'SHA-256 不一致')
+    return payload
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -131,7 +144,8 @@ def github(method, path, payload=None):
     data = None
     if upload:
         data = payload.read_bytes()
-        headers['Content-Type'] = 'application/zip' if payload.suffix == '.zip' else 'text/plain'
+        headers['Content-Type'] = {'.zip': 'application/zip', '.dmg': 'application/x-apple-diskimage',
+                                   '.exe': 'application/octet-stream'}.get(payload.suffix, 'text/plain')
     elif payload is not None:
         data = json.dumps(payload).encode()
         headers['Content-Type'] = 'application/json'
@@ -174,6 +188,17 @@ def check_conflicts(api, tag):
         page += 1
 
 
+def download_table(tag):
+    """固定链接指向本次版本，避免历史发布页误导用户下载其他版本。"""
+    root = f'https://github.com/{PUBLIC}/releases/download/{tag}'
+    base = f'{root}/Owl-{tag}'
+    return ('| 平台 | 推荐安装 | ZIP 压缩包 |\n'
+            '| --- | --- | --- |\n'
+            f'| macOS 13+ Apple Silicon | [下载 DMG]({base}-macos-arm64.dmg) | [Mac ZIP]({base}-macos-arm64.zip) |\n'
+            f'| Windows x64 | [下载安装程序]({base}-windows-x64-setup.exe) | [Windows ZIP]({base}-windows-x64.zip) |\n\n'
+            f'请核对同名 `.sha256` 或 [SHA256SUMS.txt]({root}/{SUMS})，升级前备份数据。\n\n')
+
+
 def publish(api, tag, pin, files):
     """校验公开提交后创建草稿，所有上传结果核对成功才公开。"""
     repo = api('GET', '')
@@ -185,7 +210,7 @@ def publish(api, tag, pin, files):
     check_conflicts(api, tag)
     draft = api('POST', '/releases', {
         'tag_name': tag, 'target_commitish': pin, 'name': 'Owl ' + tag,
-        'body': ('请按平台下载 Owl 安装包并核对 SHA256SUMS.txt。\n\n'
+        'body': (download_table(tag) +
                  'macOS 包未使用 Apple Developer ID 签名和公证，系统可能阻止首次打开。'
                  '请核实来源并参阅 [Apple 安全说明](https://support.apple.com/zh-cn/102445)。\n\n'
                  f'公开源码对应提交 {pin}。授权范围见随包文件。'),
@@ -193,17 +218,19 @@ def publish(api, tag, pin, files):
     })
     require(draft['draft'] and draft['tag_name'] == tag, '创建草稿失败')
     path = '/releases/' + str(int(draft['id']))
+    expected = {}
     for file in files:
         result = api('POST', f'{path}/assets?name={file.name}', file)
         require(result['name'] == file.name and result['state'] == 'uploaded' and
                 result['size'] == file.stat().st_size, '上传结果异常')
-        if result.get('digest'):
-            require(result['digest'] == 'sha256:' + hashlib.sha256(file.read_bytes()).hexdigest(),
-                    '上传摘要不匹配')
+        digest = 'sha256:' + hashlib.sha256(file.read_bytes()).hexdigest()
+        require(result.get('digest') == digest, '上传摘要不匹配')
+        expected[file.name] = ('uploaded', file.stat().st_size, digest)
     check_tag(api, tag, pin)
     current = api('GET', path)
+    actual = {a['name']: (a['state'], a['size'], a.get('digest')) for a in current['assets']}
     require(current['draft'] and current['tag_name'] == tag and
-            sorted(a['name'] for a in current['assets']) == sorted(p.name for p in files), '草稿内容异常')
+            len(current['assets']) == len(expected) and actual == expected, '草稿内容异常')
     result = api('PATCH', path, {'draft': False})
     require(result['draft'] is False, '未完成发布')
 

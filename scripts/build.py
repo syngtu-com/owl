@@ -6,7 +6,7 @@ from check import check
 from compile_release import compile_release
 import package_macos
 from project import host, options, read, run
-from release import OFFICIAL, ROOT, archive_hash, package, project_version
+from release import OFFICIAL, ROOT, native_package, package, project_version
 
 
 def main():
@@ -23,9 +23,7 @@ def main():
     if platform == 'macos-arm64':
         package_macos.assemble(OFFICIAL, binary_dir, False)
     path = package(platform, project_version(), binary_dir, ROOT / 'target/dist', revision=revision)
-    digest = archive_hash(path)
-    path.with_suffix('.zip.sha256').write_text(f'{digest}  {path.name}\n', encoding='ascii')
-    print(path, digest, flush=True)
+    print(path, native_package(path, platform, project_version()), flush=True)
 
 
 if __name__ == '__main__':

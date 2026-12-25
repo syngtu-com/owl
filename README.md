@@ -1,17 +1,32 @@
 <p align="center">
-  <img src="assets/owl.png" width="92" height="92" alt="衔着信封的猫头鹰">
+  <img src="assets/owl.png" width="92" height="92" alt="Owl">
 </p>
 
 <h1 align="center">Owl</h1>
 
-<p align="center"><strong>多个邮箱，一处收信。读完就能安排下一步。</strong></p>
-<p align="center">中文桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>多个邮箱，一处收信。读完就能安排下一步。</strong><br>中文桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
-  <a href="#开始使用">安装与设置</a> ·
-  <a href="docs/user-guide.md">使用手册</a> ·
-  <a href="#从源码运行">从源码运行</a> ·
-  <a href="#许可与贡献">许可与贡献</a>
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
+  <a href="https://github.com/syngtu-com/owl/releases"><img src="https://img.shields.io/github/downloads/syngtu-com/owl/total?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Downloads"></a>
+  <a href="https://github.com/syngtu-com/owl/stargazers"><img src="https://img.shields.io/github/stars/syngtu-com/owl?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Stars"></a>
+  <a href="https://github.com/syngtu-com/owl/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/syngtu-com/owl/build.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=253447" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm-246B60?style=flat-square&amp;labelColor=253447" alt="PolyForm Noncommercial / Internal Use"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/badge/Download-246B60?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="下载与历史版本"></a>
+  <a href="https://www.syngtu.com"><img src="https://img.shields.io/badge/Website-253447?style=for-the-badge&amp;logo=homepage&amp;logoColor=white" alt="官网"></a>
+  <a href="docs/user-guide.md"><img src="https://img.shields.io/badge/Docs-253447?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="使用手册"></a>
+  <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="反馈问题"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/%E2%9C%93%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-246B60?style=flat" alt="✓ 简体中文" height="24">
+  <a href="docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
+  <a href="docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
+  <a href="docs/readme/ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-253447?style=flat" alt="日本語" height="24"></a>
+  <a href="docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
 </p>
 
 ![Owl 统一收件箱，左侧切换邮箱，中间查看邮件列表，右侧阅读冬季刊封面校样和图片附件](docs/screenshots/inbox.png)
@@ -47,12 +62,18 @@
 
 ## 开始使用
 
-当前源码版本为 **1.0.0**。请在 [GitHub Releases](https://github.com/syngtu-com/owl/releases) 查看已发布的安装包，按同一版本的 `SHA256SUMS.txt` 核对下载文件。如果页面暂无对应版本，可以先[从源码运行](#从源码运行)。
+请在 [GitHub Releases](https://github.com/syngtu-com/owl/releases) 选择安装包，核对同名 `.sha256` 或 `SHA256SUMS.txt`。旧版本可能只提供 ZIP。若尚无合适的版本，可以[从源码运行](#从源码运行)。
 
-| 平台 | 安装包 | 启动方式 |
+| 平台 | 推荐安装方式 | ZIP 便携包 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | `Owl-v版本-macos-arm64.zip` | 解压后将 `Owl.app` 移到“应用程序” |
-| Windows x64 | `Owl-v版本-windows-x64.zip` | 解压整个目录，保留同目录的运行库，打开 `Owl.exe` |
+| macOS 13 及以上，Apple Silicon | 打开 `Owl-v版本-macos-arm64.dmg`，将 Owl 拖入“应用程序” | 解压 `Owl-v版本-macos-arm64.zip` 后移动 Owl.app |
+| Windows x64 | 运行 `Owl-v版本-windows-x64-setup.exe`，按向导安装 | 完整解压 `Owl-v版本-windows-x64.zip` 后打开 Owl.exe，保留同目录运行库 |
+
+**应用内升级**　正式版启动后会自动检查稳定版，此后每 12 小时检查一次。点击「有新版本」或进入「设置 → 关于 Owl」，下载并校验后再确认安装。可关闭自动检查。Windows 便携版会打开安装向导。[查看升级与备份说明](docs/distribution.md#应用内升级)
+
+**外观**　右上角的调色板可切换晨雾白、夜枭黑、松石绿或跟随系统。侧栏、列表和阅读区共享配色，重启后保留选择。
+
+### 添加邮箱
 
 1. 在「设置 → 邮箱管理」中选择「添加邮箱」。可选择 QQ、网易、Gmail、Outlook.com、iCloud、飞书等预设，也可手动填写 IMAP 和 SMTP 服务器。
 2. 按服务商要求填写授权码或使用浏览器登录。Gmail 和 Outlook.com 的应用配置见 [OAuth 登录指南](docs/oauth.md)。
@@ -69,7 +90,7 @@
 
 ## 从源码运行
 
-本仓库包含完整客户端、测试、打包工具和[发行流程](docs/distribution.md#正式发布)。使用 rustup 安装仓库指定的 [Rust 1.100.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本。macOS 需要 Xcode 命令行工具，Windows 需要 MSVC x64 工具链和 Windows SDK。
+本仓库包含完整客户端、测试、打包工具和[发行流程](docs/distribution.md#正式发布)。使用 rustup 安装仓库指定的 [Rust 1.100.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本。macOS 需要 Xcode 命令行工具，Windows 需要 MSVC x64 工具链和 Windows SDK。制作 Windows 安装器还需 Inno Setup 6.3 或更高的 6.x 版本。
 
 在解压或检出的源码根目录执行以下命令。Windows 请使用 MSVC 开发者终端，将 `python3` 换成 `python`。
 
@@ -85,7 +106,7 @@ python3 scripts/dev.py
 | --- | --- |
 | `python3 scripts/check.py` | 检查公开文件范围、依赖和许可清单 |
 | `python3 scripts/test.py` | 运行格式、静态检查、Rust 测试和脚本测试 |
-| `python3 scripts/build.py` | 在 `target/dist` 生成当前平台的 Owl 安装包与 SHA-256 摘要 |
+| `python3 scripts/build.py` | 在 `target/dist` 生成当前平台的原生安装包、ZIP 和独立 SHA-256 摘要 |
 | `python3 scripts/smoke.py` | 在临时目录验证安装包、首次启动和空邮箱数据库 |
 
 使用 Cargo 时，`cargo run --locked` 在隔离的开发目录运行。`cargo build --release --locked` 编译正式程序，运行它会访问正式邮箱目录。生成可分发的安装包请使用 `python3 scripts/build.py`。

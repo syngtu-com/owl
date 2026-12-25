@@ -68,7 +68,7 @@ class GitHub:
                 self.uploads.append(entry)
                 return entry
         if method == 'PATCH' and path == '/releases/123':
-            assert len(self.uploads) == 3 and data == {'draft': False}
+            assert len(self.uploads) == 9 and data == {'draft': False}
             self.visible = True
             return data
         raise AssertionError((method, path))
@@ -106,6 +106,11 @@ class PublishTests(unittest.TestCase):
                 for folder in (['', 'Owl.app/Contents/Resources/'] if target == 'macos-arm64' else ['']):
                     for name, source in PRODUCT.sources().items():
                         bundle.write(source, base + '/' + folder + name)
+        (self.dist / f'Owl-{self.tag}-macos-arm64.dmg').write_bytes(b'koly' + bytes(508))
+        (self.dist / f'Owl-{self.tag}-windows-x64-setup.exe').write_bytes(
+            b'MZ' + bytes(58) + (64).to_bytes(4, 'little') + b'PE\0\0')
+        for package in list(self.dist.iterdir()):
+            release.write_digest(package)
         release.write_checksums(self.dist, self.tag[1:], PRODUCT)
         # 通过本地验收的两个安装包和摘要清单。
         self.files = publish.assets(self.root, self.tag, self.pin)
@@ -123,12 +128,14 @@ class PublishTests(unittest.TestCase):
                                              path.stem + '/Owl.app/Contents/Resources/' + name}:
                             data = b'changed'
                         archive.writestr(item, data)
+                release.write_digest(path)
                 release.write_checksums(self.dist, self.tag[1:], PRODUCT)
                 with self.assertRaisesRegex(ValueError, error):
                     publish.assets(self.root, self.tag, self.pin)
                 with zipfile.ZipFile(path, 'w') as archive:
                     for item, data in files:
                         archive.writestr(item, data)
+                release.write_digest(path)
 
     def test_draft_then_exact_assets_then_public(self):
         """仅在全部附件核对通过后才将草稿公开。"""
@@ -137,6 +144,8 @@ class PublishTests(unittest.TestCase):
         self.assertEqual([a['name'] for a in self.api.uploads], [f.name for f in self.files])
         self.assertIn(self.pin, self.api.release['body'])
         self.assertIn('Apple Developer ID', self.api.release['body'])
+        for file in [*self.files[:4], self.files[-1]]:
+            self.assertIn(f'/releases/download/{self.tag}/{file.name})', self.api.release['body'])
 
     def test_wrong_tag_release_or_unmerged_source_blocks_writes(self):
         """同名版本或未合入的源码提交必须阻止写入。"""
@@ -160,6 +169,19 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(self.api.visible)
         self.assertTrue(self.api.release['draft'])
 
+    def test_changed_draft_is_never_published(self):
+        """草稿中的同名附件在上传后遭到替换，必须停止发布。"""
+        def changed(method, path, data=None):
+            """模拟服务器返回与成功上传时不同的安装器摘要。"""
+            result = self.api(method, path, data)
+            if method == 'GET' and path == '/releases/123':
+                result['assets'][2]['digest'] = 'sha256:' + '0' * 64
+            return result
+
+        with self.assertRaisesRegex(ValueError, '草稿内容异常'):
+            publish.publish(changed, self.tag, self.pin, self.files)
+        self.assertFalse(self.api.visible)
+
     def test_no_unexpected_assets_or_hash_drift(self):
         """额外文件或过期校验值均不得进入发布流程。"""
         extra = self.dist / 'notes.txt'
@@ -175,9 +197,25 @@ class PublishTests(unittest.TestCase):
         """重新计算摘要不能让夹带的内部源码通过白名单。"""
         with zipfile.ZipFile(self.files[0], 'a') as archive:
             archive.writestr(self.files[0].stem + '/src/policy.rs', 'internal')
+        release.write_digest(self.files[0])
         release.write_checksums(self.dist, self.tag[1:], PRODUCT)
         with self.assertRaisesRegex(ValueError, '未审核文件'):
             publish.assets(self.root, self.tag, self.pin)
+
+    def test_reject_mismatched_installer(self):
+        """单项摘要与原生文件头分别校验，不能靠改写总表通过。"""
+        for path in self.files[2:4]:
+            with self.subTest(name=path.name):
+                original = path.read_bytes()
+                path.write_bytes(b'invalid')
+                with self.assertRaisesRegex(ValueError, '平台摘要'):
+                    release.write_checksums(self.dist, self.tag[1:], PRODUCT)
+                release.write_digest(path)
+                release.write_checksums(self.dist, self.tag[1:], PRODUCT)
+                with self.assertRaisesRegex(ValueError, '格式异常'):
+                    publish.assets(self.root, self.tag, self.pin)
+                path.write_bytes(original)
+                release.write_digest(path)
 
     def test_unlisted_vendor_license_is_rejected(self):
         """第三方目录只接受已明确审核的许可文件。"""

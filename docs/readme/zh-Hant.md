@@ -1,0 +1,64 @@
+<p align="center">
+  <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
+</p>
+
+<h1 align="center">Owl</h1>
+
+<p align="center"><strong>多個信箱，一處收信。讀完就能安排下一步。</strong><br>簡體中文桌面郵件用戶端 · macOS Apple Silicon / Windows x64</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
+  <a href="https://github.com/syngtu-com/owl/releases"><img src="https://img.shields.io/github/downloads/syngtu-com/owl/total?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Downloads"></a>
+  <a href="https://github.com/syngtu-com/owl/stargazers"><img src="https://img.shields.io/github/stars/syngtu-com/owl?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Stars"></a>
+  <a href="https://github.com/syngtu-com/owl/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/syngtu-com/owl/build.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=253447" alt="CI"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-PolyForm-246B60?style=flat-square&amp;labelColor=253447" alt="PolyForm Noncommercial / Internal Use"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/badge/Download-246B60?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="下載與歷史版本"></a>
+  <a href="https://www.syngtu.com"><img src="https://img.shields.io/badge/Website-253447?style=for-the-badge&amp;logo=homepage&amp;logoColor=white" alt="官網"></a>
+  <a href="../../docs/user-guide.md"><img src="https://img.shields.io/badge/Docs-253447?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="使用手冊"></a>
+  <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="回報問題"></a>
+</p>
+
+<p align="center">
+  <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
+  <a href="../../docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
+  <img src="https://img.shields.io/badge/%E2%9C%93%20%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-246B60?style=flat" alt="✓ 繁體中文" height="24">
+  <a href="../../docs/readme/ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-253447?style=flat" alt="日本語" height="24"></a>
+  <a href="../../docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
+</p>
+
+![Owl 三欄統一收件匣](../screenshots/inbox.png)
+
+在同一個視窗處理工作和私人信件。點選地址可單獨查看，勾選多個信箱即可合併檢視，回覆時會自動選用收到信件的帳號。已下載的信件可以離線搜尋，草稿留在本機。點右上角調色盤可切換三種配色或跟隨系統。
+
+## 安裝與更新
+
+請從 [GitHub Releases](https://github.com/syngtu-com/owl/releases) 下載，核對同名 `.sha256` 或 `SHA256SUMS.txt`。舊版可能只提供 ZIP。
+
+| 系統 | 安裝方式 |
+| --- | --- |
+| macOS 13 以上，Apple Silicon | 開啟 DMG，將 Owl 拖到「應用程式」，也可解壓縮 ZIP 後移動 Owl.app。 |
+| Windows x64 | 執行 setup.exe。免安裝版請完整解壓縮 ZIP，保留與 Owl.exe 同一目錄下的執行階段程式庫。 |
+
+Mac 版目前尚未使用 Apple Developer ID 簽署及公證，系統可能阻止首次開啟。請核對來源及[安裝說明](../distribution.md)。
+
+正式版啟動後會自動檢查穩定版，之後每 12 小時檢查一次。可在「设置 → 关于 Owl」手動檢查或關閉自動檢查。下載和安裝都需要確認，更新前請備份資料。Windows 免安裝版會開啟安裝精靈。
+
+## 收信、回覆與待辦事項
+
+1. 在「设置 → 邮箱管理 → 添加邮箱」選擇服務商，或手動填寫 IMAP 和 SMTP 設定。Gmail 與 Outlook.com 請參閱 [OAuth 指南](../oauth.md)。
+2. 選擇「启用并同步」。執行期間每五分鐘檢查收件匣與可識別的寄件備份，各取最近 50 封。變更伺服器上的信件狀態須另行開啟。
+3. 使用圖文編輯器或 Markdown 寫信並預覽版面。將信件轉成待辦事項，按重要性和急迫性分組，隨時從四象限回到原信。
+
+![回覆工作信件](../screenshots/compose.png)
+![以四象限整理待辦](../screenshots/tasks.png)
+
+畫面使用虛構信件，介面及詳細手冊為簡體中文。AI 與自動化預設關閉。外部模型服務商會收到您授權的內容，可能產生費用。憑證使用加密儲存庫，信件、附件及對話所在的 SQLite 資料庫**未加密**。
+
+## 建置與授權
+
+請準備 [Rust 1.100.0](../../rust-toolchain.toml)、Python 3.9 以上及 Xcode 命令列工具或 MSVC x64 與 Windows SDK。依序執行 `cargo fetch --locked`、`python3 scripts/dev.py`。Windows 開發者終端機請使用 `python`。開發版資料獨立儲存。測試及打包請執行 `python3 scripts/test.py`、`python3 scripts/build.py`。Windows 安裝程式需要 Inno Setup 6.3 以上的 6.x 版本。
+
+請依用途選擇 [PolyForm Noncommercial 或 Internal Use 授權](../../LICENSE)。Internal Use 不授予散布權。另請參閱[商業授權](../../COMMERCIAL.md)、[第三方聲明](../../NOTICE)及[貢獻指南](../../CONTRIBUTING.md)。

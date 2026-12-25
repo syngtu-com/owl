@@ -8004,6 +8004,7 @@ dependencies = [
  "owl-storage",
  "owl-tasks",
  "owl-tools",
+ "owl-updater",
  "owl-workflow",
  "tempfile",
  "tokio",
@@ -8193,6 +8194,20 @@ dependencies = [
  "tokio",
  "unicode-segmentation",
  "uuid",
+]
+
+[[package]]
+name = "owl-updater"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "reqwest 0.13.5",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
 ]
 
 [[package]]

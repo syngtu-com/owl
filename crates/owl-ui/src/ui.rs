@@ -373,6 +373,8 @@ pub struct Owl {
     extensions: Vec<crate::SettingsEntry>,
     /// 当前构建绑定的应用身份。
     product: owl_app::Product,
+    /// 当前窗口的升级任务与通知。
+    updater: view::updates::Updater,
     /// 模型调用和能力校验服务。
     assistant: owl_app::assistant::AssistantService,
     /// 助手会话、设置与任务状态。
@@ -532,6 +534,7 @@ impl Owl {
         let mut this = Self {
             extensions,
             product,
+            updater: view::updates::Updater::load(product, &db),
             assistant,
             ai: ai.unwrap_or_default(),
             outputs: Default::default(),
@@ -598,6 +601,7 @@ impl Owl {
             this.resume_scans(cx);
             Self::schedule_reports(cx);
         }
+        this.schedule_updates(cx);
         Self::schedule_maintenance(cx);
         Self::schedule(cx);
         Self::start_reminders(cx);

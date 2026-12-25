@@ -1,0 +1,64 @@
+<p align="center">
+  <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
+</p>
+
+<h1 align="center">Owl</h1>
+
+<p align="center"><strong>複数の受信箱をひとつに。メールからそのままタスクを作成。</strong><br>簡体字中国語のデスクトップメールアプリ · macOS Apple Silicon / Windows x64</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
+  <a href="https://github.com/syngtu-com/owl/releases"><img src="https://img.shields.io/github/downloads/syngtu-com/owl/total?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Downloads"></a>
+  <a href="https://github.com/syngtu-com/owl/stargazers"><img src="https://img.shields.io/github/stars/syngtu-com/owl?style=flat-square&amp;labelColor=253447&amp;color=246B60" alt="Stars"></a>
+  <a href="https://github.com/syngtu-com/owl/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/syngtu-com/owl/build.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=253447" alt="CI"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-PolyForm-246B60?style=flat-square&amp;labelColor=253447" alt="PolyForm Noncommercial / Internal Use"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/badge/Download-246B60?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="ダウンロード"></a>
+  <a href="https://www.syngtu.com"><img src="https://img.shields.io/badge/Website-253447?style=for-the-badge&amp;logo=homepage&amp;logoColor=white" alt="公式サイト"></a>
+  <a href="../../docs/user-guide.md"><img src="https://img.shields.io/badge/Docs-253447?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="使い方（中国語）"></a>
+  <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="問題を報告"></a>
+</p>
+
+<p align="center">
+  <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
+  <a href="../../docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
+  <a href="../../docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
+  <img src="https://img.shields.io/badge/%E2%9C%93%20%E6%97%A5%E6%9C%AC%E8%AA%9E-246B60?style=flat" alt="✓ 日本語" height="24">
+  <a href="../../docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
+</p>
+
+![Owl の統合受信箱](../screenshots/inbox.png)
+
+仕事と個人のメールを同じ画面で確認できます。アドレスをクリックして 1 つのアカウントに絞り込んだり、複数にチェックを入れてまとめて表示したりできます。返信には受信したアカウントが選ばれます。ダウンロード済みのメールはオフラインでも検索でき、下書きは端末に保存されます。配色は 3 種類から選ぶか、システムに合わせられます。
+
+## インストールと更新
+
+[GitHub Releases](https://github.com/syngtu-com/owl/releases) からダウンロードし、同名の `.sha256` または `SHA256SUMS.txt` で照合してください。古いバージョンには ZIP しかない場合があります。
+
+| 対応環境 | インストール方法 |
+| --- | --- |
+| macOS 13 以降、Apple Silicon | DMG を開き、Owl を「アプリケーション」にドラッグします。ZIP の場合は展開して Owl.app を移動します。 |
+| Windows x64 | setup.exe を実行します。ポータブル版は ZIP 全体を展開し、DLL を移動せずに Owl.exe を開きます。 |
+
+Mac 版は Apple Developer ID による署名と公証を受けていないため、起動がブロックされる場合があります。配布元と[インストール手順](../distribution.md)をご確認ください。
+
+リリース版は起動後とその後 12 時間ごとに安定版を確認します。「设置 → 关于 Owl」で手動確認や自動確認の停止ができます。ダウンロードとインストールにはそれぞれ確認が必要です。更新前にデータをバックアップしてください。Windows ポータブル版ではインストールウィザードが開きます。
+
+## メールからタスクへ
+
+1. 「设置 → 邮箱管理 → 添加邮箱」でサービスを選ぶか、IMAP と SMTP を入力します。Gmail と Outlook.com は [OAuth の設定](../oauth.md)をご覧ください。
+2. 「启用并同步」を選びます。起動中は 5 分ごとに受信箱と認識できた送信済みフォルダーから最新 50 件ずつ取得します。サーバーへの変更の反映はアカウントごとに有効化できます。
+3. リッチテキストや Markdown で返信し、送信前にプレビューできます。メールからタスクを作成すると、重要度と緊急度で分類したボードから元のメールに戻れます。
+
+![返信の作成](../screenshots/compose.png)
+![重要度と緊急度で分類したタスク](../screenshots/tasks.png)
+
+画像のメールは架空のものです。画面と詳しい説明書は簡体字中国語です。AI と自動化は初期状態で無効です。外部モデルには許可した内容が送られ、料金が発生する場合があります。認証情報は暗号化されますが、メール、添付ファイル、会話を保存する SQLite データベースは**暗号化されません**。
+
+## ビルドとライセンス
+
+[Rust 1.100.0](../../rust-toolchain.toml)、Python 3.9 以降、Xcode コマンドラインツールまたは MSVC x64 と Windows SDK を用意します。`cargo fetch --locked`、`python3 scripts/dev.py` の順に実行してください。Windows の開発者シェルでは `python` を使用します。開発版のデータは別に保存されます。テストは `python3 scripts/test.py`、パッケージ作成は `python3 scripts/build.py` です。Windows インストーラーには Inno Setup 6.3 以降の 6.x が必要です。
+
+[PolyForm Noncommercial または Internal Use](../../LICENSE) を選択してください。Internal Use に再配布権は含まれません。[商用利用](../../COMMERCIAL.md)、[第三者の権利](../../NOTICE)、[貢献方法](../../CONTRIBUTING.md)もご確認ください。
