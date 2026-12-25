@@ -1,7 +1,9 @@
 //! 在 Tokio 阻塞线程上执行 IMAP 增量拉取、用户选择的联动操作和 SMTP 投递。
 //! @author Andersen
 mod compose;
+mod proxy;
 pub use compose::preview_html;
+use owl_core::network::Route;
 mod html;
 pub use html::LayoutCache;
 pub mod link;
@@ -159,27 +161,28 @@ fn login<T: std::io::Read + std::io::Write>(
 pub fn receive(
     a: &Account,
     password: &MailAuth,
+    route: &Route,
     known: HashSet<String>,
     stop: &AtomicBool,
 ) -> Result<(Vec<Mail>, SyncInfo)> {
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
-    pull(connect_imap(a)?, a, password, known, stop)
+    pull(connect_imap(a, route)?, a, password, known, stop)
 }
 
 /// 建立安全的收件服务器连接。
-fn connect_imap(a: &Account) -> Result<native_tls::TlsStream<TcpStream>> {
+fn connect_imap(a: &Account, route: &Route) -> Result<native_tls::TlsStream<TcpStream>> {
     validate(a)?;
     let (host, port) = endpoint(&a.imap, 993)?;
-    let tcp = (host, port)
-        .to_socket_addrs()?
-        .find_map(|ip| TcpStream::connect_timeout(&ip, TIMEOUT).ok())
-        .context("无法连接 IMAP 服务器")?;
-    tcp.set_read_timeout(Some(TIMEOUT))?;
-    tcp.set_write_timeout(Some(TIMEOUT))?;
+    let tcp = proxy::connect(route, host, port)?;
     let tls = native_tls::TlsConnector::new()?
         .connect(host, tcp)
         .context("IMAP 加密连接失败")?;
     Ok(tls)
+}
+
+/// 仅验证指定邮箱的 IMAP 隧道与 TLS 证书，不读取凭据或登录。
+pub fn test_imap(account: &Account, route: &Route) -> Result<()> {
+    connect_imap(account, route).map(drop)
 }
 
 /// 分离加密连接和协议会话，方便在内存里回放服务器响应。
@@ -427,11 +430,14 @@ pub fn build(m: &Mail) -> Result<Message> {
     Ok(builder.multipart(compose::parts(m)?)?)
 }
 /// 经认证的发件服务器投递已确认邮件。
-pub fn send(a: &Account, password: &MailAuth, m: &Mail) -> Result<()> {
+pub fn send(a: &Account, password: &MailAuth, m: &Mail, route: &Route) -> Result<()> {
     ensure!(m.from == a.address(), "发件人与投递账号不一致");
     let message = build(m)?;
     ensure!(!a.email.is_empty(), "缺少发件邮箱");
     let (host, port) = endpoint(&a.smtp, 465)?;
+    if proxy::send(route, host, port, a, password, &message)? {
+        return Ok(());
+    }
     let client = if port == 587 {
         SmtpTransport::starttls_relay(host)?
     } else {

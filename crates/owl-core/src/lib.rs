@@ -2,6 +2,7 @@
 //! @author Andersen
 pub mod link;
 pub mod model;
+pub mod network;
 pub mod providers;
 pub mod safety;
 #[cfg(any(test, feature = "test-fixtures"))]

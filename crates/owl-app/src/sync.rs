@@ -45,14 +45,15 @@ pub async fn receive(
     stop: Arc<AtomicBool>,
     id: String,
 ) -> Result<(Vec<Mail>, protocol::SyncInfo)> {
+    let route = db.mail_route(&account).await??;
     fetch_one(
         db,
         rt,
         account.clone(),
         stop.clone(),
         move |a, known, flag| {
-            let secret = crate::oauth::load(a, &id)?;
-            protocol::receive(a, &secret, known, flag)
+            let secret = crate::oauth::load(a, &id, &route)?;
+            protocol::receive(a, &secret, &route, known, flag)
         },
     )
     .await
@@ -98,6 +99,7 @@ pub async fn write_one(
     let Some(job) = db.next_action(account.clone(), after).await?? else {
         return Ok(None);
     };
+    let route = db.mail_route(&job.account).await??;
     let seq = job.seq;
     let store = db.clone();
     let result = async {
@@ -105,8 +107,8 @@ pub async fn write_one(
             .spawn_blocking(move || -> Result<_> {
                 anyhow::ensure!(!stop.load(Ordering::Relaxed), "联动已取消");
                 let _active = Active::enter();
-                let secret = crate::oauth::load(&job.account, &job.credential)?;
-                let location = protocol::link::apply(&job, &secret, &stop, || {
+                let secret = crate::oauth::load(&job.account, &job.credential, &route)?;
+                let location = protocol::link::apply(&job, &secret, &route, &stop, || {
                     anyhow::ensure!(
                         !stop.load(Ordering::Relaxed)
                             && store.begin_submission(&job).blocking_recv()??,

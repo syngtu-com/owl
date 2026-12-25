@@ -14,6 +14,7 @@ use std::{
 mod cache;
 #[cfg(any(windows, test))]
 mod inventory;
+mod stable;
 pub use cache::{CacheUsage, cache_usage, clean_cache};
 
 #[cfg(target_os = "macos")]
@@ -182,8 +183,13 @@ async fn fetch(
 pub async fn check() -> Result<Option<Update>> {
     let target = suffix()?;
     let mut data = Vec::new();
-    fetch(&client(20)?, API, 1024 * 1024, &mut data, |_| {}).await?;
-    select(&data, env!("CARGO_PKG_VERSION"), target)
+    let current = env!("CARGO_PKG_VERSION");
+    match fetch(&client(15)?, API, 1024 * 1024, &mut data, |_| {}).await {
+        Ok(_) => {
+            select(&data, current, target).context("稳定版的安装包或校验信息不完整，请查看发布页")
+        }
+        Err(_) => stable::web(current, target).await,
+    }
 }
 
 impl Update {
@@ -352,4 +358,21 @@ pub fn maintain_installation() {
         #[cfg(target_os = "macos")]
         let _ = macos::maintain();
     }
+}
+
+/// 保持界面诊断固定，不把 URL、代理信息或原始服务器响应带到界面。
+pub fn check_message(error: &anyhow::Error) -> &'static str {
+    if let Some(e) = error.downcast_ref::<reqwest::Error>() {
+        if e.is_timeout() {
+            return "连接 GitHub 超时，请检查网络或系统代理后重试";
+        }
+        if e.is_connect() {
+            return "无法连接 GitHub，请检查网络、系统代理或 VPN";
+        }
+        return "GitHub 请求失败，请稍后重试或查看发布页";
+    }
+    if error.is::<stable::Unavailable>() {
+        return "GitHub 稳定版服务暂不可用，请稍后重试或查看发布页";
+    }
+    "稳定版的版本号、安装包或校验信息异常，请查看发布页"
 }

@@ -59,6 +59,13 @@ struct Recent {
 }
 
 impl PictureCache {
+    /// 只枚举邮件图片，避免影响图标、附件和写信窗口中的原始数据。
+    pub(super) fn pictures(&self) -> impl Iterator<Item = &Pictures> {
+        self.0
+            .iter()
+            .flat_map(|entry| entry.images.iter().map(|(_, pics)| pics))
+    }
+
     /// 根据同步结果调整可复用内容。
     pub(in crate::ui) fn synced(&mut self, mail: &Mail, source: Sources) {
         if mail.restricted()

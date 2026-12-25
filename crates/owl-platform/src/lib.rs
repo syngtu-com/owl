@@ -159,4 +159,4 @@ pub use mac_tray::Tray;
 #[cfg(windows)]
 mod win_tray;
 #[cfg(windows)]
-pub use win_tray::{Tray, activate_existing};
+pub use win_tray::{Instance, Tray, activate_existing};

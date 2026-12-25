@@ -13,7 +13,7 @@ publish = false
 owl-core.workspace = true
 anyhow.workspace = true
 owl-security.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["socks", "system-proxy"] }
 url.workspace = true
 sha2 = "0.11"
 base64 = "0.22"

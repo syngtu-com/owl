@@ -6461,10 +6461,13 @@ version = "0.11.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35263186e88019728d6587ceb8f70b0ce8fd1b9eb53de5b0707fbf9aecff237e"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "email-encoding",
  "email_address",
  "fastrand",
+ "futures-io",
+ "futures-util",
  "httpdate",
  "idna",
  "mime",
@@ -6474,6 +6477,7 @@ dependencies = [
  "quoted_printable",
  "socket2",
  "tokio",
+ "tokio-native-tls",
  "url",
 ]
 
@@ -7963,7 +7967,7 @@ dependencies = [
 
 [[package]]
 name = "owl"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "embed-resource",
  "owl-desktop",
@@ -7972,7 +7976,7 @@ dependencies = [
 
 [[package]]
 name = "owl-ai"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7990,7 +7994,7 @@ dependencies = [
 
 [[package]]
 name = "owl-app"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8012,7 +8016,7 @@ dependencies = [
 
 [[package]]
 name = "owl-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8026,7 +8030,7 @@ dependencies = [
 
 [[package]]
 name = "owl-desktop"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "flate2",
@@ -8039,10 +8043,11 @@ dependencies = [
 
 [[package]]
 name = "owl-mail"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "html5ever",
+ "hyper-util",
  "image",
  "imap",
  "lettre",
@@ -8052,12 +8057,13 @@ dependencies = [
  "reqwest 0.13.5",
  "sha2 0.11.1",
  "tokio",
+ "tokio-native-tls",
  "uuid",
 ]
 
 [[package]]
 name = "owl-oauth"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8075,7 +8081,7 @@ dependencies = [
 
 [[package]]
 name = "owl-platform"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "block2 0.6.2",
  "gpui-kit",
@@ -8089,7 +8095,7 @@ dependencies = [
 
 [[package]]
 name = "owl-rig"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8108,11 +8114,11 @@ dependencies = [
 
 [[package]]
 name = "owl-runtime"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "owl-security"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -8130,7 +8136,7 @@ dependencies = [
 
 [[package]]
 name = "owl-skills"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "cc",
@@ -8143,7 +8149,7 @@ dependencies = [
 
 [[package]]
 name = "owl-storage"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8162,7 +8168,7 @@ dependencies = [
 
 [[package]]
 name = "owl-tasks"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8174,7 +8180,7 @@ dependencies = [
 
 [[package]]
 name = "owl-tools"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8186,7 +8192,7 @@ dependencies = [
 
 [[package]]
 name = "owl-ui"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8203,7 +8209,7 @@ dependencies = [
 
 [[package]]
 name = "owl-updater"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "libc",
@@ -8213,12 +8219,13 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "owl-workflow"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",

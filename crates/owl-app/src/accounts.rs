@@ -17,6 +17,8 @@ use std::{
 use tokio::runtime::Runtime;
 /// 需要串行提交的邮箱变更。
 pub enum Change {
+    /// 仅更新邮箱网络选择，不替换凭据。
+    Network,
     /// 保存新增或编辑的账号。
     Save {
         /// 待验证的连接配置。
@@ -86,6 +88,7 @@ pub async fn update(
                 "授权登录参数无效"
             );
             if connect {
+                let route = next.network.route(account)?;
                 let grant = oauth.clone();
                 let known = db.known(account).await??;
                 let (a, code, flag) = (account.clone(), secret.clone(), stop.clone());
@@ -97,9 +100,9 @@ pub async fn update(
                         } else if !code.is_empty() {
                             crate::model::MailAuth::Password(code)
                         } else {
-                            crate::oauth::load(&a, &stored.unwrap_or_default())?
+                            crate::oauth::load(&a, &stored.unwrap_or_default(), &route)?
                         };
-                        protocol::receive(&a, &code, known, &flag)
+                        protocol::receive(&a, &code, &route, known, &flag)
                     })
                     .await??;
                 info = Some(summary.status(messages.len()));

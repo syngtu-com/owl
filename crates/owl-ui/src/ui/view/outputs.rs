@@ -228,6 +228,13 @@ impl Outputs {
             self.dirty = true;
         }
     }
+    /// 丢弃可重建的排版与摘要，恢复时重取列表并保留阅读模式。
+    pub(in crate::ui) fn release_view_cache(&mut self) {
+        self.previews = Default::default();
+        *self.layout_cache.get_mut() = Default::default();
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+    }
     /// 使旧的结果加载请求不再生效。
     pub(in crate::ui) fn invalidate(&mut self) {
         self.query = None;

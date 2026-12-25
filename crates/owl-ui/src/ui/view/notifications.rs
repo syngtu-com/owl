@@ -46,7 +46,7 @@ impl Owl {
                     .child(line())
                     .child(row("tray-close","关闭主窗口后继续运行",if cfg!(windows){"从系统托盘打开或退出，后台继续同步和提醒。"}else{"从菜单栏打开或退出，后台继续同步和提醒。"},prefs.close_to_tray))))
             .child(heading("系统权限").mt_3())
-            .child(text("首次开启时请允许通知。横幅、锁屏、通知中心和声音由系统管理。",12.5,palette().dim))
+            .child(text("首次收到系统授权提示时，请选择是否允许通知。横幅、锁屏、通知中心和声音由系统管理。",12.5,palette().dim))
             .child(h_flex().gap_2()
                 .child(Button::new("test-notification").small().label("发送测试通知").on_click(cx.listener(|this,_,_,cx|{
                     this.enable_notifications(cx);

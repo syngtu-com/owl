@@ -105,6 +105,39 @@ impl Preview {
 }
 
 impl Owl {
+    /// 释放 GPUI 的图片解码缓存，再撤销当前预览任务，避免隐藏后继续加载远端图片。
+    pub(in crate::ui) fn release_mail_view(&mut self, cx: &mut App) {
+        let preview = self.content_preview.take();
+        let current = preview.iter().flat_map(|p| {
+            p.embedded
+                .iter()
+                .chain(p.pictures.iter().map(|(_, pics)| pics))
+        });
+        for (_, image) in current.chain(self.picture_cache.pictures()).flatten() {
+            gpui_kit::ImageSource::from(image.clone()).remove_asset(cx);
+        }
+        self.invalidate_mail_images();
+    }
+
+    /// 在模拟窗口验证隐藏和恢复期间的资源与选区，不接入操作系统通知。
+    #[cfg(all(debug_assertions, feature = "visual-tests"))]
+    #[doc(hidden)]
+    pub fn visual_tray(&mut self, hide: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if hide {
+            let selected = self.selected;
+            let mut preview = Preview::new(&self.mails[0]);
+            let image = Arc::new(Image::from_bytes(ImageFormat::Png, vec![0; 1024]));
+            let weak = Arc::downgrade(&image);
+            preview.embedded = Some(vec![(0, image)]);
+            self.content_preview = Some(preview);
+            self.suspend_view(cx);
+            assert!(weak.upgrade().is_none());
+            assert_eq!(self.selected, selected);
+        } else {
+            self.desktop_action(desktop::DesktopAction::Show, w, cx);
+        }
+    }
+
     /// 使当前邮件已失效的图片结果退出展示。
     pub(in crate::ui) fn invalidate_mail_images(&mut self) {
         self.picture_cache = PictureCache::default();

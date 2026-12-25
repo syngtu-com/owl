@@ -8,6 +8,7 @@ mod chat_mail;
 mod credentials_view;
 mod dock;
 mod notifications;
+mod proxy;
 use dock::Dock;
 mod content;
 pub(super) mod content_preview;
@@ -1494,6 +1495,9 @@ impl Owl {
 impl Render for Owl {
     /// 根据主窗口状态绘制当前页面。
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.desktop.hidden {
+            return div().size_full().into_any_element();
+        }
         self.retain_content_preview();
         self.load_outputs(cx);
         if !self.outputs.library && !self.text_translation_only() {
@@ -1706,6 +1710,7 @@ impl Render for Owl {
             .when_some(self.planner.form.as_ref(), |e, f| {
                 e.child(self.task_dialog(f, f32::from(w.viewport_size().height) < 540., cx))
             })
+            .into_any_element()
     }
 }
 

@@ -239,18 +239,30 @@ fn updates_opt_out_survives_restart() -> Result<()> {
     Ok(())
 }
 
-/// 本地提醒与驻留设置，默认关闭窗口仍然退出。
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// 本地提醒与驻留设置，缺失的选项默认开启，保留明确关闭的选项。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopPreferences {
     /// 只拦截窗口关闭，不拦截显式退出或安装更新。
     pub close_to_tray: bool,
-    /// 允许新邮件提醒，首次使用时关闭。
+    /// 允许新邮件提醒。
     pub mail: bool,
     /// 允许已设提醒的待办发出系统通知。
     pub tasks: bool,
     /// 同时显示托盘和应用图标上的未读数字。
     pub badge: bool,
+}
+
+impl Default for DesktopPreferences {
+    /// 只对新配置和老版本未保存的字段生效。
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            mail: true,
+            tasks: true,
+            badge: true,
+        }
+    }
 }
 
 impl Store {
@@ -293,8 +305,15 @@ fn desktop_preferences_and_unread_scope() -> Result<()> {
     let (db, _, _) = Store::open(&path)?;
     assert_eq!(
         db.desktop_preferences().blocking_recv()??,
-        DesktopPreferences::default()
+        DesktopPreferences {
+            close_to_tray: true,
+            mail: true,
+            tasks: true,
+            badge: true
+        }
     );
+    let old: DesktopPreferences = serde_json::from_str(r#"{"mail":false}"#)?;
+    assert!(!old.mail && old.tasks && old.badge && old.close_to_tray);
     let prefs = DesktopPreferences {
         close_to_tray: true,
         mail: true,

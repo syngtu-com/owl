@@ -68,6 +68,10 @@ impl ui::DesktopTray for NativeTray {
 /// 恢复会话并激活模块，初始化失败时向启动入口返回错误。
 fn launch(desktop: Desktop) -> Result<()> {
     let product = desktop.product;
+    #[cfg(windows)]
+    let Some(instance) = desktop::Instance::claim(product.identifier, product.data_env)? else {
+        return Ok(());
+    };
     let opened = owl_app::Application::open_product(
         product,
         desktop.backend.clone(),
@@ -141,6 +145,8 @@ fn launch(desktop: Desktop) -> Result<()> {
                         desktop::Tray::new(
                             window,
                             product.name,
+                            #[cfg(windows)]
+                            instance,
                             Box::new(move |cmd| {
                                 send(match cmd {
                                     desktop::TrayCommand::Show => ui::DesktopAction::Show,

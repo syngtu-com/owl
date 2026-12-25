@@ -221,6 +221,8 @@ impl Drop for OAuthForm {
 }
 /// 新增或编辑邮箱的表单状态。
 struct Login {
+    /// 新登录和后续收发使用同一个代理选择。
+    use_proxy: bool,
     /// 个人选择的邮箱图标。
     custom_icon: model::MailIcon,
     /// 当前浏览器登录配置。
@@ -305,6 +307,8 @@ enum Action {
     Appearance,
     /// 打开本机通知与后台行为设置。
     Notifications,
+    /// 按邮箱配置网络路由。
+    Proxy,
     /// 回到此前的设置位置。
     ResumeSettings,
     /// 处理本地存储操作。
@@ -528,6 +532,7 @@ impl Owl {
                     if this.desktop.preferences.close_to_tray
                         && this.desktop.tray.as_ref().is_some_and(|tray| tray.hide())
                     {
+                        this.suspend_view(cx);
                         return false;
                     }
                     this.close_window(cx)
@@ -1073,6 +1078,7 @@ impl Owl {
                     | About
                     | Appearance
                     | Notifications
+                    | Proxy
                     | Extension(_)
                     | Credentials(_)
                     | Logs(_)
@@ -1099,6 +1105,7 @@ impl Owl {
                     | About
                     | Appearance
                     | Notifications
+                    | Proxy
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1125,6 +1132,7 @@ impl Owl {
                     | About
                     | Appearance
                     | Notifications
+                    | Proxy
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1151,6 +1159,7 @@ impl Owl {
             Settings
                 | Appearance
                 | Notifications
+                | Proxy
                 | About
                 | Extension(_)
                 | Credentials(_)
@@ -1168,6 +1177,7 @@ impl Owl {
                     | About
                     | Appearance
                     | Notifications
+                    | Proxy
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1249,6 +1259,7 @@ impl Owl {
                     | About
                     | Appearance
                     | Notifications
+                    | Proxy
                     | Extension(_)
                     | Credentials(_)
                     | Close
@@ -1464,11 +1475,14 @@ impl Owl {
             Storage(op) => self.storage_action(op, w, cx),
             Guard(op) => self.guard_action(op, w, cx),
             Logs(op) => self.logs_action(op, w, cx),
-            Settings | Appearance | Notifications | About | Configure(_) | ChooseProvider(_)
-            | SetMailIcon(_) | Authorize | LoginMethod | OAuthOptions | ServerOptions | Connect
-            | SaveAccount | Sync | Switch(_) | Filter(_) | All | Toggle(_) | ClearSecret(_)
-            | ConfirmRemoval(_) | Forget(_) => {
-                if matches!(action, Settings | Appearance | Notifications | About) {
+            Settings | Appearance | Notifications | Proxy | About | Configure(_)
+            | ChooseProvider(_) | SetMailIcon(_) | Authorize | LoginMethod | OAuthOptions
+            | ServerOptions | Connect | SaveAccount | Sync | Switch(_) | Filter(_) | All
+            | Toggle(_) | ClearSecret(_) | ConfirmRemoval(_) | Forget(_) => {
+                if matches!(
+                    action,
+                    Settings | Appearance | Notifications | Proxy | About
+                ) {
                     self.dismiss_assistant(cx);
                 }
                 if let Err(e) = self.account_action(action, w, cx) {

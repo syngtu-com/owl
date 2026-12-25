@@ -7,6 +7,7 @@ mod tests;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use owl_core::model::{Account, MailAuth, MailProvider};
+use owl_core::network::Route;
 use owl_security as vault;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -171,6 +172,8 @@ impl Authorized {
 }
 /// 一次浏览器授权所需的临时状态。
 pub struct Flow {
+    /// 仅当前授权流程使用，不写入令牌或凭据库。
+    route: Route,
     /// 正在授权的邮箱。
     account: Account,
     /// 仅接收本机回调的监听器。
@@ -259,6 +262,7 @@ impl Flow {
         Ok(Self {
             account: a.clone(),
             listener,
+            route: Route::Direct,
             redirect,
             state,
             verifier,
@@ -270,16 +274,24 @@ impl Flow {
             url,
         })
     }
+    /// 令牌兑换跟随邮箱网络配置，本机回调不走代理。
+    pub fn with_route(mut self, route: Route) -> Self {
+        self.route = route;
+        self
+    }
     /// Run on a blocking worker. Do not persist anything until IMAP verifies the account.
     pub fn finish(self, stop: &AtomicBool) -> Result<Authorized> {
         let code = callback::wait(&self.listener, &self.state, &self.redirect, stop)?;
         ensure!(!stop.load(Ordering::Relaxed), "已取消登录");
-        let (access, refresh) = self.client.exchange(&[
-            ("grant_type", "authorization_code"),
-            ("code", &code),
-            ("redirect_uri", &self.redirect),
-            ("code_verifier", &self.verifier),
-        ])?;
+        let (access, refresh) = self.client.exchange(
+            &self.route,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", &self.redirect),
+                ("code_verifier", &self.verifier),
+            ],
+        )?;
         let refresh = refresh.context("未取得离线授权，请撤销原授权后重新登录")?;
         Ok(Authorized {
             account: self.account,
@@ -305,7 +317,7 @@ struct Tokens {
 }
 impl Client {
     /// 完成本次授权码兑换。
-    fn exchange(&self, params: &[(&str, &str)]) -> Result<(Access, Option<String>)> {
+    fn exchange(&self, route: &Route, params: &[(&str, &str)]) -> Result<(Access, Option<String>)> {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("client_id", &self.id);
         if !self.secret.is_empty() {
@@ -314,23 +326,31 @@ impl Client {
         for &(k, v) in params {
             form.append_pair(k, v);
         }
-        tokio::runtime::Handle::current()
-            .block_on(exchange(self.provider.endpoints().1, form.finish()))
+        tokio::runtime::Handle::current().block_on(exchange(
+            self.provider.endpoints().1,
+            form.finish(),
+            route,
+        ))
     }
 }
 /// 向指定端点提交令牌交换请求。
-async fn exchange(endpoint: &str, form: String) -> Result<(Access, Option<String>)> {
+async fn exchange(endpoint: &str, form: String, route: &Route) -> Result<(Access, Option<String>)> {
     let start = Instant::now();
-    let mut res = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(25))
-        .build()?
-        .post(endpoint)
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(form)
-        .send()
-        .await
-        .map_err(|_| anyhow!("无法连接授权服务，请检查网络"))?;
+    let builder = reqwest::Client::builder();
+    let mut res = match route {
+        Route::Direct => builder.no_proxy(),
+        Route::System => builder,
+        Route::Proxy(url) => builder.no_proxy().proxy(reqwest::Proxy::all(url.clone())?),
+    }
+    .redirect(reqwest::redirect::Policy::none())
+    .timeout(Duration::from_secs(25))
+    .build()?
+    .post(endpoint)
+    .header("Content-Type", "application/x-www-form-urlencoded")
+    .body(form)
+    .send()
+    .await
+    .map_err(|_| anyhow!("无法连接授权服务，请检查网络"))?;
     let mut bytes = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(|_| anyhow!("无法读取授权响应"))? {
         ensure!(bytes.len() + chunk.len() <= 128 * 1024, "授权响应过大");
@@ -442,7 +462,7 @@ pub fn remove(id: &str) -> Result<()> {
     Ok(())
 }
 /// 恢复与当前账号匹配的授权。
-pub fn load(a: &Account, id: &str) -> Result<MailAuth> {
+pub fn load(a: &Account, id: &str, route: &Route) -> Result<MailAuth> {
     if !id.starts_with("oauth:") {
         return vault::load(a, id).map(MailAuth::Password);
     }
@@ -460,10 +480,13 @@ pub fn load(a: &Account, id: &str) -> Result<MailAuth> {
         .map_err(|_| anyhow!("授权记录不可用，请重新登录"))?;
     grant.client.provider.check(a)?;
     let rotate = vault::rotation(a, id)?;
-    let (access, new) = grant.client.exchange(&[
-        ("grant_type", "refresh_token"),
-        ("refresh_token", &grant.refresh),
-    ])?;
+    let (access, new) = grant.client.exchange(
+        route,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &grant.refresh),
+        ],
+    )?;
     if let Some(refresh) = new {
         grant.refresh.zeroize();
         grant.refresh = refresh;

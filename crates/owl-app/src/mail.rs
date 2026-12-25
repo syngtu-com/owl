@@ -1,7 +1,9 @@
 //! 先保存草稿，再尝试投递，最后记入已发送。投递成功后本地落盘失败不能触发重发。
 //! @author Andersen
 pub use crate::protocol::remote::normalize as inline_png;
-pub use crate::protocol::{LayoutCache, MAX_BYTES, preview_html, remote::Sources, validate};
+pub use crate::protocol::{
+    LayoutCache, MAX_BYTES, preview_html, remote::Sources, test_imap, validate,
+};
 use crate::{
     model::{Account, Folder, Mail},
     protocol,
@@ -62,9 +64,10 @@ pub async fn image_sources(
         return Sources::local(raw, &message_id, provider.image);
     }
     let (location, credential) = store.original_location(account.clone(), id).await??;
+    let route = store.mail_route(&account).await??;
     rt.spawn_blocking(move || {
-        let secret = crate::oauth::load(&account, &credential)?;
-        protocol::remote::read_sources(&account, &secret, &location, &message_id)
+        let secret = crate::oauth::load(&account, &credential, &route)?;
+        protocol::remote::read_sources(&account, &route, &secret, &location, &message_id)
     })
     .await?
 }
@@ -105,6 +108,11 @@ pub async fn save(
             let mut outgoing = m.clone();
             outgoing.markdown = None;
             let a = account.clone();
+            let route = if simulated(&a) {
+                crate::network::Route::Direct
+            } else {
+                store.mail_route(&a).await??
+            };
             rt.spawn_blocking(move || {
                 #[cfg(debug_assertions)]
                 if simulated(&a) {
@@ -118,8 +126,9 @@ pub async fn save(
                     &credential.ok_or_else(|| {
                         anyhow::anyhow!("请在邮箱管理中为 {} 登录或保存授权码", a.email)
                     })?,
+                    &route,
                 )?;
-                protocol::send(&a, &password, &outgoing)
+                protocol::send(&a, &password, &outgoing, &route)
             })
             .await??;
             delivered = true;

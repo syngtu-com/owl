@@ -190,6 +190,28 @@ def check_conflicts(api, tag):
 
 # 以标签绑定本次变更，后续版本不会沿用上一版说明。
 RELEASE_NOTES = {
+    'v1.0.3': (
+        '## 网络连接、后台运行与更新检查\n\n'
+        '- 新增「设置 → 代理设置」。可按邮箱选择系统代理、HTTP CONNECT 或 SOCKS5，'
+        '添加邮箱时即可启用，适用于授权令牌交换与刷新、收发邮件及服务器操作联动。'
+        '「测试收件」只检查 IMAP 加密连接，不登录邮箱。\n'
+        '- 修复 Windows 重复打开快捷方式时可能出现的目录锁报错。关闭到托盘后，再次打开快捷方式可唤回原窗口。\n'
+        '- 隐藏到托盘或菜单栏后暂停主界面渲染，释放邮件图片、预览和排版缓存，保留编辑状态、同步和提醒。\n'
+        '- 「设置 → 通知管理」中的新到未读邮件、待办到期、未读角标和关闭窗口后继续运行默认开启。'
+        '可逐项关闭，升级保留已保存的选择。系统通知仍需操作系统授权。\n'
+        '- GitHub API 限流或请求失败时，改从同一官方仓库的稳定版页面检查更新，保留安装包大小和 SHA-256 校验。\n\n'
+        '## 使用提示\n\n'
+        '手动代理仅支持免认证连接，失败时不会改为直连。系统代理不执行 PAC 脚本。'
+        '使用 VPN 请先在系统中连接，分流由系统控制。浏览器授权页使用浏览器自身的网络设置。\n\n'
+        '## 安装与升级 / Installation\n\n'
+        '请先备份数据并保存工作。可在「设置 → 关于 Owl」检查更新。'
+        '旧版若提示无法获取稳定版，请从下表手动下载安装包，核对摘要并从托盘或菜单栏退出旧版。'
+        'macOS 打开 DMG，将 Owl 拖入「应用程序」。Windows 运行安装程序，安装后从开始菜单打开，避免同时运行旧便携版。\n\n'
+        'Back up your data and save your work. Check for updates in Settings → About Owl. '
+        'If the old version cannot find the stable release, download the installer below, verify its checksum and quit Owl from the tray or menu bar. '
+        'On macOS, open the DMG and drag Owl to Applications. On Windows, run setup and launch Owl from the Start menu. '
+        'Do not run an older portable copy at the same time.\n\n'
+    ),
     'v1.0.2': (
         '## 本次更新\n\n'
         '- 修复 Windows 安装后重复启动遇到目录锁的问题。再次启动会尝试唤回已有窗口。\n'

@@ -81,6 +81,9 @@ async-stream-impl 0.3.6 | Windows, macOS | MIT | [21]
 async-task 4.8.0 | Windows, macOS | Apache-2.0 OR MIT | [2, 6]
   https://crates.io/crates/async-task/4.8.0
   Stjepan Glavina <stjepang@gmail.com>
+async-trait 0.1.92 | Windows, macOS | MIT OR Apache-2.0 | [15, 6]
+  https://crates.io/crates/async-trait/0.1.92
+  David Tolnay <dtolnay@gmail.com>
 atomic-waker 1.1.2 | Windows, macOS | Apache-2.0 OR MIT | [2, 6, 22]
   https://crates.io/crates/atomic-waker/1.1.2
   Stjepan Glavina <stjepang@gmail.com>, Contributors to futures-rs

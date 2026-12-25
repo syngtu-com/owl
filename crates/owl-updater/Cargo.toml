@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["socks", "system-proxy"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -23,3 +23,6 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tokio.workspace = true

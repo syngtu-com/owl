@@ -89,9 +89,12 @@ impl Owl {
                     }
                     let message = match result {
                         Ok((incoming, mut info)) => {
-                            for (id, src) in std::mem::take(&mut info.images).into_iter().rev() {
-                                if let Some(m) = incoming.iter().find(|m| m.id == id) {
-                                    this.picture_cache.synced(m, src);
+                            if !this.desktop.hidden {
+                                for (id, src) in std::mem::take(&mut info.images).into_iter().rev()
+                                {
+                                    if let Some(m) = incoming.iter().find(|m| m.id == id) {
+                                        this.picture_cache.synced(m, src);
+                                    }
                                 }
                             }
                             this.notify_incoming(&account, &incoming, info.initial, cx);

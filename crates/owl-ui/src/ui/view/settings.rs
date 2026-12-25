@@ -339,7 +339,7 @@ impl Owl {
                 A::Settings,
                 !extension
                     && !appearance
-                    && !matches!(page, Page::Notifications)
+                    && !matches!(page, Page::Notifications | Page::Proxy(_))
                     && !about
                     && !logs
                     && !storage
@@ -385,6 +385,12 @@ impl Owl {
                 A::Notifications,
                 matches!(page, Page::Notifications),
             ),
+            (
+                "代理设置",
+                G::Globe,
+                A::Proxy,
+                matches!(page, Page::Proxy(_)),
+            ),
             ("外观", G::Palette, A::Appearance, appearance),
             ("活动记录", G::ScrollText, A::Logs(LogAction::Open), logs),
             (
@@ -427,6 +433,7 @@ impl Owl {
             nav = nav.child(
                 h_flex()
                     .id(match &a {
+                        A::Proxy => "preferences-proxy".into(),
                         A::Notifications => ElementId::from("preferences-notifications"),
                         A::About => "preferences-about".into(),
                         A::Appearance => "preferences-appearance".into(),
@@ -535,6 +542,7 @@ impl Owl {
             Page::Guard(_) => unreachable!(),
             Page::Logs(panel) => ("runtime-logs", self.runtime_log_view(panel, cx)),
             Page::Extension(index, view) => (self.extensions[*index].id, div().child(view.clone())),
+            Page::Proxy(form) => ("proxy", self.proxy_page(form, cx)),
             Page::Notifications => ("notifications", self.notification_page(cx)),
             Page::Appearance => ("appearance", self.appearance_page(cx)),
             Page::About => ("about", self.about(cx)),
@@ -944,6 +952,34 @@ impl Owl {
         let Some(p) = f.provider else {
             return page.child(hint_box("选择后将自动填写收发服务器和端口。使用自建邮箱或其他服务商时，请选择「其他邮箱」。"));
         };
+        let vpn = self.profiles.network.mode == owl_app::network::ProxyMode::Vpn;
+        let page = page.child(
+            h_flex()
+                .gap_2()
+                .when(!vpn, |row| {
+                    row.child(
+                        Checkbox::new("login-proxy")
+                            .checked(f.use_proxy)
+                            .label("对此邮箱使用代理设置")
+                            .disabled(self.busy)
+                            .on_change(cx.listener(|this, value: &bool, _, cx| {
+                                if let Some(Page::Edit(form)) = &mut this.page {
+                                    form.use_proxy = *value;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                })
+                .child(text(
+                    if vpn {
+                        "使用系统路由，请在系统中连接 VPN"
+                    } else {
+                        "浏览器授权页使用浏览器自身网络"
+                    },
+                    12.,
+                    palette().dim,
+                )),
+        );
         if let Some(o) = &f.oauth
             && !o.password_mode
         {

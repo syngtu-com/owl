@@ -30,6 +30,17 @@ impl OAuthForm {
         })
     }
 }
+/// 代理页草稿。离开时不会写入未确认的设置。
+pub(super) struct ProxyForm {
+    /// 待保存的代理模式和账号范围。
+    pub(super) draft: owl_app::network::Network,
+    /// 只接受主机与端口。
+    pub(super) address: Field,
+    /// 最近一次保存或测试的结果。
+    pub(super) message: String,
+    /// 通过序号拒绝过期测试结果。
+    pub(super) testing: Option<uuid::Uuid>,
+}
 /// 主窗口可显示的设置及确认页。
 pub(super) enum Page {
     /// 邮箱管理列表。
@@ -56,6 +67,8 @@ pub(super) enum Page {
     Appearance,
     /// 按提醒种类配置通知和托盘。
     Notifications,
+    /// 邮箱代理配置。
+    Proxy(ProxyForm),
     /// 当前账号的编辑表单。
     Edit(Login),
     /// 移除邮箱前的确认界面。
@@ -84,6 +97,7 @@ impl Owl {
                 Some(A::Storage(StorageAction::Tab(self.storage_tab))),
             ),
             Page::Logs(_) => (A::Logs(LogAction::Open), None),
+            Page::Proxy(_) => (A::Proxy, None),
             Page::Notifications => (A::Notifications, None),
             Page::Appearance => (A::Appearance, None),
             Page::About => (A::About, None),
@@ -159,6 +173,7 @@ impl Owl {
         })
         .detach();
         let login = Login {
+            use_proxy: self.profiles.network.selected.contains(&a.key()),
             custom_icon: self.profiles.custom_icon(&a),
             oauth: provider.and_then(|p| OAuthForm::new(p, password_mode, w, cx)),
             provider,
@@ -196,10 +211,28 @@ impl Owl {
             self.focus.focus(w, cx);
         }
         match action {
-            A::Settings | A::Appearance | A::Notifications | A::About => {
+            A::Settings | A::Appearance | A::Notifications | A::Proxy | A::About => {
                 self.status = self.mailbox_status();
                 self.page = Some(if matches!(action, A::About) {
                     Page::About
+                } else if matches!(action, A::Proxy) {
+                    let address = field("127.0.0.1:7890", &next.network.endpoint, w, cx);
+                    cx.subscribe(&address, |this, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change)
+                            && let Some(Page::Proxy(form)) = &mut this.page
+                        {
+                            form.message.clear();
+                            form.testing = None;
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    Page::Proxy(ProxyForm {
+                        address,
+                        draft: next.network,
+                        message: String::new(),
+                        testing: None,
+                    })
                 } else if matches!(action, A::Notifications) {
                     Page::Notifications
                 } else if matches!(action, A::Appearance) {
@@ -339,6 +372,12 @@ impl Owl {
                     .provider
                     .ok_or_else(|| anyhow::anyhow!("请选择邮箱服务商"))?;
                 let i = next.save_provider(f.index, a.clone(), provider, f.custom_icon)?;
+                if f.use_proxy {
+                    next.network.selected.insert(a.key());
+                } else {
+                    next.network.selected.remove(&a.key());
+                }
+                let route = next.network.route(&a)?;
                 let secret = if oauth.is_some() {
                     String::new()
                 } else {
@@ -358,7 +397,8 @@ impl Owl {
                 }
                 if authorize && let Some(o) = oauth {
                     let flow = Flow::start(o.provider, &a, read(&o.id), read(&o.secret))
-                        .inspect_err(|e| self.db.error(LogEvent::OAuth, e))?;
+                        .inspect_err(|e| self.db.error(LogEvent::OAuth, e))?
+                        .with_route(route);
                     let stop = Arc::new(AtomicBool::new(false));
                     if let Some(Page::Edit(f)) = &mut self.page
                         && let Some(o) = &mut f.oauth
@@ -466,6 +506,8 @@ impl Owl {
                                 let key = a.key();
                                 if !next.enabled().any(|(_, x)| x == a)
                                     || next.links.get(&key) != this.profiles.links.get(&key)
+                                    || next.network.route(a).ok()
+                                        != this.profiles.network.route(a).ok()
                                     || previous.get(&key) != next.vault.get(&key)
                                 {
                                     writer.stop.store(true, Ordering::Relaxed);
@@ -473,6 +515,8 @@ impl Owl {
                             }
                             this.jobs.retain(|a, flag| {
                                 let keep = next.enabled().any(|(_, x)| x == a)
+                                    && next.network.route(a).ok()
+                                        == this.profiles.network.route(a).ok()
                                     && previous.get(&a.key()) == next.vault.get(&a.key());
                                 if !keep {
                                     flag.store(true, Ordering::Relaxed)
@@ -490,6 +534,20 @@ impl Owl {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.cancel_sync = None;
+                if matches!(change, Change::Network) {
+                    this.status = match result {
+                        Ok(_) => {
+                            this.profiles = next;
+                            "代理设置已保存，下次连接时生效".into()
+                        }
+                        Err(_) => "代理设置未能保存，请重试".into(),
+                    };
+                    if let Some(Page::Proxy(form)) = &mut this.page {
+                        form.message = this.status.clone();
+                    }
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(Updated {
                         mails: list,
@@ -553,7 +611,7 @@ impl Owl {
                                     "已保存邮箱配置".into()
                                 }
                             }
-                            Change::Link(_) => unreachable!(),
+                            Change::Link(_) | Change::Network => unreachable!(),
                             Change::Forget => "已移除邮箱，保留本地邮件".into(),
                             Change::Clear => "已清除登录凭据".into(),
                             Change::Switch => {

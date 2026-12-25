@@ -221,6 +221,15 @@ pub(super) fn enqueue(
 }
 
 impl Store {
+    /// 在数据库线程读取该账号最近一次已提交的网络设置。查询失败时停止连接。
+    pub fn mail_route(
+        &self,
+        account: &Account,
+    ) -> oneshot::Receiver<Result<owl_core::network::Route>> {
+        let account = account.clone();
+        self.run(move |db| profiles(db)?.network.route(&account))
+    }
+
     /// 在实际发出 UID STORE 或 MOVE 前执行最后一次授权检查并持久化提交意图。
     pub fn begin_submission(&self, job: &Pending) -> oneshot::Receiver<Result<bool>> {
         let (seq, key, op, reference) = (

@@ -231,9 +231,13 @@ pub(super) fn run(out: &Path) {
     let (db, _, _) = Store::open_managed(storage.path()).unwrap();
     session.db = db.clone();
     storage_fixture(&session).unwrap();
+    let accounts = session.profiles.accounts.clone();
+    let root = Rc::new(RefCell::new(None));
+    let handle = root.clone();
     let window = app
         .open_window(size(px(1280.), px(800.)), move |w, cx| {
             let owl = cx.new(|cx| owl_ui::Owl::new(session, vec![], Default::default(), w, cx));
+            handle.replace(Some(owl.clone()));
             cx.new(|cx| base::Root::new(owl, w, cx))
         })
         .unwrap()
@@ -255,6 +259,19 @@ pub(super) fn run(out: &Path) {
         app.run_until_parked();
     };
     let night = capture(&mut app, "night");
+    // 进入后台时不再渲染工具栏与阅读区，唤醒后复用同一窗口及其状态。
+    for hide in [true, false] {
+        app.update_window(window, |_, w, cx| {
+            root.borrow()
+                .as_ref()
+                .unwrap()
+                .update(cx, |owl, cx| owl.visual_tray(hide, w, cx));
+            w.render_frame(cx);
+            assert_eq!(w.try_find("settings").is_none(), hide);
+        })
+        .unwrap();
+        app.run_until_parked();
+    }
     click(&mut app, "settings".into());
     capture(&mut app, "settings");
     // 两个系统通知开关必须互相独立，测试在无系统托盘的隔离窗口执行。
@@ -263,18 +280,52 @@ pub(super) fn run(out: &Path) {
     let preferences = || db.desktop_preferences().blocking_recv().unwrap().unwrap();
     assert_eq!(preferences(), Default::default());
     for (id, mail, tasks) in [
-        ("mail-notify", true, false),
-        ("task-notify", true, true),
         ("mail-notify", false, true),
         ("task-notify", false, false),
+        ("mail-notify", true, false),
+        ("task-notify", true, true),
     ] {
         click(&mut app, id.into());
         let p = preferences();
         assert_eq!(
             (p.mail, p.tasks, p.badge, p.close_to_tray),
-            (mail, tasks, false, false)
+            (mail, tasks, true, true)
         );
     }
+    // 保存代理范围后读取实际数据库，确保另一个邮箱继续直连。
+    click(&mut app, "preferences-proxy".into());
+    click(&mut app, "proxy-socks".into());
+    capture(&mut app, "proxy-manual");
+    click(&mut app, "proxy-system".into());
+    click(&mut app, ("proxy-account", 0usize).into());
+    capture(&mut app, "proxy");
+    click(&mut app, "proxy-save".into());
+    for _ in 0..50 {
+        db.flush().unwrap();
+        app.run_until_parked();
+        if matches!(
+            db.mail_route(&accounts[0]).blocking_recv(),
+            Ok(Ok(owl_app::network::Route::System))
+        ) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        db.mail_route(&accounts[0])
+            .blocking_recv()
+            .unwrap()
+            .unwrap(),
+        owl_app::network::Route::System
+    );
+    assert_eq!(
+        db.mail_route(&accounts[1])
+            .blocking_recv()
+            .unwrap()
+            .unwrap(),
+        owl_app::network::Route::Direct
+    );
+    app.run_until_parked();
     // 开发身份提供手动检查入口，但不能启用正式版后台任务。
     click(&mut app, "preferences-about".into());
     capture(&mut app, "updates");

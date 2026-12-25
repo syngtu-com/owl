@@ -13,6 +13,7 @@ use std::{
 pub fn apply(
     job: &Pending,
     password: &MailAuth,
+    route: &Route,
     stop: &AtomicBool,
     before: impl FnOnce() -> Result<()>,
 ) -> Result<Option<Location>> {
@@ -20,7 +21,13 @@ pub fn apply(
         !job.account.email.is_empty() && !stop.load(Ordering::Relaxed),
         "联动已取消"
     );
-    execute(connect_imap(&job.account)?, job, password, stop, before)
+    execute(
+        connect_imap(&job.account, route)?,
+        job,
+        password,
+        stop,
+        before,
+    )
 }
 
 /// 确定移动操作对应的目标目录。

@@ -115,7 +115,11 @@ fn access_and_rotated_grants_are_separate() -> Result<()> {
             )
             .unwrap();
         });
-        let result = rt.block_on(exchange(&endpoint, "grant_type=refresh_token".into()));
+        let result = rt.block_on(exchange(
+            &endpoint,
+            "grant_type=refresh_token".into(),
+            &Route::Direct,
+        ));
         worker.join().unwrap();
         if status == 200 {
             let (access, refresh) = result?;
@@ -155,5 +159,37 @@ fn token_requires_matching_account_epoch_and_expiration() -> Result<()> {
     *s.cached.lock().unwrap() = Some(cached);
     invalidate("test-session");
     assert!(s.cached.lock().unwrap().is_none());
+    Ok(())
+}
+
+/// 令牌请求不能绕过指定代理，代理拒绝隧道时没有表单或明文凭据。
+#[test]
+fn exchange_uses_selected_proxy() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let route = Route::Proxy(format!("http://{}", listener.local_addr()?).parse()?);
+    let worker = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            bytes.push(byte[0]);
+        }
+        assert!(bytes.starts_with(b"CONNECT token.invalid:443 "));
+        assert!(!String::from_utf8_lossy(&bytes).contains("dummy-secret"));
+        stream
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+    });
+    let rt = tokio::runtime::Runtime::new()?;
+    assert!(
+        rt.block_on(exchange(
+            "https://token.invalid/token",
+            "refresh_token=dummy-secret".into(),
+            &route
+        ))
+        .is_err()
+    );
+    worker.join().unwrap();
     Ok(())
 }

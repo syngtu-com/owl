@@ -16,7 +16,9 @@ anyhow.workspace = true
 uuid.workspace = true
 imap.workspace = true
 native-tls.workspace = true
-lettre.workspace = true
+lettre = { workspace = true, features = ["tokio1-native-tls"] }
+tokio-native-tls = "0.3"
+hyper-util = { version = "0.1", features = ["client-proxy-system"] }
 mail-parser.workspace = true
 html5ever = "0.27"
 reqwest.workspace = true

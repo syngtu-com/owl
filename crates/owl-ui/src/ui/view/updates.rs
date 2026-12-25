@@ -26,7 +26,7 @@ enum State {
     /// 只读目录使用系统镜像。
     Manual(Package),
     /// 不向用户输出底层 URL 和本机路径。
-    Failed(&'static str),
+    Failed(String),
 }
 
 /// 保存运行时状态。开发版仅可手动查询正式发行信息。
@@ -115,7 +115,8 @@ impl Owl {
                 this.updater.state = match result {
                     Ok(Ok(Some(u))) => State::Available(u),
                     Ok(Ok(None)) => State::Current,
-                    _ => State::Failed("无法获取稳定版，请稍后重试或查看发布页"),
+                    Ok(Err(e)) => State::Failed(updates::check_message(&e).into()),
+                    Err(_) => State::Failed("更新检查中断，请重试".into()),
                 };
                 cx.notify();
             });
@@ -144,7 +145,7 @@ impl Owl {
             let _ = this.update(cx, |this, cx| {
                 this.updater.state = match result {
                     Ok(Ok(package)) => State::Ready(package),
-                    _ => State::Failed("下载或校验失败，原版本未改变"),
+                    _ => State::Failed("下载或校验失败，原版本未改变".into()),
                 };
                 cx.notify();
             });
@@ -178,18 +179,18 @@ impl Owl {
                             Ok(Finish::Restart(path)) => {
                                 cx.set_restart_path(path);
                                 cx.restart();
-                                State::Failed("已替换，请重新打开 Owl")
+                                State::Failed("已替换，请重新打开 Owl".into())
                             }
                             Ok(Finish::Quit) => {
                                 cx.quit();
                                 State::Installing
                             }
                             Ok(Finish::Manual(file)) => State::Manual(file),
-                            Err(_) => State::Failed("未能安装，请查看发布页手动更新"),
+                            Err(_) => State::Failed("未能安装，请查看发布页手动更新".into()),
                         }
                     }
-                    Ok(Ok(_)) => State::Failed("无法安全退出，请保存工作后重试"),
-                    _ => State::Failed("无法验证或准备安装，原版本未改变"),
+                    Ok(Ok(_)) => State::Failed("无法安全退出，请保存工作后重试".into()),
+                    _ => State::Failed("无法验证或准备安装，原版本未改变".into()),
                 };
                 cx.notify();
             });
@@ -241,7 +242,7 @@ impl Owl {
             ),
             State::Installing => ("正在准备安装…".into(), ""),
             State::Manual(p) => (format!("请退出后从磁盘映像安装 v{}", p.version()), ""),
-            State::Failed(msg) => ((*msg).into(), "重新检查"),
+            State::Failed(msg) => (msg.clone(), "重新检查"),
         };
         v_flex()
             .gap_2()

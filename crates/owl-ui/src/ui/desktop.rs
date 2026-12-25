@@ -28,6 +28,8 @@ pub enum DesktopAction {
 
 /// 仅保存会话中的临时通知映射。
 pub(super) struct DesktopState {
+    /// 窗口已隐藏，暂停正文与图片渲染。
+    pub(super) hidden: bool,
     /// 状态项失效时禁止隐藏主窗口。
     pub(super) tray: Option<Box<dyn DesktopTray>>,
     /// 与主题分开保存。
@@ -36,13 +38,13 @@ pub(super) struct DesktopState {
     tags: HashMap<String, String>,
     /// 记住本会话已同步过的空邮箱。
     initialized: std::collections::HashSet<String>,
-    /// 主动启用后注册一次系统回调。
+    /// 当前会话首次需要系统通知时注册回调。
     response: Option<tokio::sync::mpsc::UnboundedSender<DesktopAction>>,
     /// 最近一次成功查询的数字。
     unread: usize,
 }
 impl DesktopState {
-    /// 缺失偏好时保留关闭即退出。
+    /// 缺失偏好时使用默认值，托盘不可用时仍正常退出。
     pub(super) fn load(db: &Store) -> Self {
         let preferences = db
             .desktop_preferences()
@@ -51,6 +53,7 @@ impl DesktopState {
             .and_then(Result::ok)
             .unwrap_or_default();
         Self {
+            hidden: false,
             response: None,
             tray: None,
             preferences,
@@ -87,6 +90,13 @@ impl Owl {
                 let _ = menu.send(cmd);
             }),
         );
+        cx.observe_window_activation(w, |this, w, cx| {
+            if w.is_window_active() && this.desktop.hidden {
+                this.desktop.hidden = false;
+                cx.notify();
+            }
+        })
+        .detach();
         self.desktop.badge();
         self.desktop.response = Some(tx);
         self.configure_notifications(cx);
@@ -157,7 +167,7 @@ impl Owl {
             self.enable_notifications(cx);
         }
     }
-    /// 仅响应明确启用、恢复既有偏好或主动测试。系统拒绝后通过系统设置修改。
+    /// 根据通知偏好或主动测试注册。系统拒绝后通过系统设置修改。
     pub(super) fn enable_notifications(&mut self, cx: &App) {
         let Some(tx) = self.desktop.response.take() else {
             return;
@@ -167,12 +177,28 @@ impl Owl {
         });
     }
 
+    /// 仅回收可重建的视图数据，保留草稿、选区、同步与提醒任务。
+    pub(super) fn suspend_view(&mut self, cx: &mut Context<Self>) {
+        self.desktop.hidden = true;
+        self.release_mail_view(cx);
+        *self.layout_cache.get_mut() = Default::default();
+        self.outputs.release_view_cache();
+        cx.notify();
+    }
+
     /// 激活时保留未保存的写信、设置和待办表单。
-    fn desktop_action(&mut self, action: DesktopAction, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn desktop_action(
+        &mut self,
+        action: DesktopAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if matches!(action, DesktopAction::Sync) {
             self.sync_enabled(true, cx);
             return;
         }
+        self.desktop.hidden = false;
+        cx.notify();
         if let Some(tray) = &self.desktop.tray {
             tray.show()
         }
@@ -312,7 +338,7 @@ mod tests {
             });
         }
         let prefs = DesktopPreferences {
-            tasks: true,
+            mail: false,
             ..Default::default()
         };
         assert_eq!(mail_count(&added, false, prefs.mail), 0);

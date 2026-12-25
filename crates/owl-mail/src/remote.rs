@@ -271,11 +271,18 @@ impl Sources {
 /// 核对原信后重建访问来源。
 pub fn read_sources(
     account: &Account,
+    route: &super::Route,
     auth: &MailAuth,
     location: &Location,
     message_id: &str,
 ) -> Result<Sources> {
-    read(connect_imap(account)?, account, auth, location, message_id)
+    read(
+        connect_imap(account, route)?,
+        account,
+        auth,
+        location,
+        message_id,
+    )
 }
 
 /// 从原始邮件提取可访问的资源。

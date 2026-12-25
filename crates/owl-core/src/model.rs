@@ -51,6 +51,9 @@ impl Account {
 /// 邮件缓存继续沿用首版的地址与 IMAP 主机组合键。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Profiles {
+    /// 各邮箱的网络路由选择，不包含代理认证材料。
+    #[serde(default)]
+    pub network: crate::network::Network,
     /// 按配置顺序保存的账号。
     pub accounts: Vec<Account>,
     /// 当前账号的列表索引。
@@ -233,6 +236,7 @@ impl Profiles {
             links: HashMap::new(),
             providers: HashMap::new(),
             custom_icons: HashMap::new(),
+            network: Default::default(),
             accounts,
         }
     }
@@ -320,6 +324,7 @@ impl Profiles {
                 self.custom_icons.remove(&old.key());
                 self.vault.remove(&old.key());
                 self.links.remove(&old.key());
+                self.network.selected.remove(&old.key());
                 if self.selection.remove(&old.key()) {
                     self.selection.insert(account.key());
                 }
@@ -342,6 +347,7 @@ impl Profiles {
         let old = self.accounts.remove(index);
         self.disabled.remove(&old.key());
         self.links.remove(&old.key());
+        self.network.selected.remove(&old.key());
         self.providers.remove(&old.key());
         self.custom_icons.remove(&old.key());
         self.vault.remove(&old.key());

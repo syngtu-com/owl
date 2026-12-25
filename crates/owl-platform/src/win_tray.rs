@@ -20,6 +20,100 @@ thread_local! {
     static ACTIVE:RefCell<Weak<State>>=const{RefCell::new(Weak::new())};
 }
 
+/// 以产品与数据目录为边界，启动期间的重复打开也会保留一次唤醒。
+pub struct Instance(std::os::windows::io::OwnedHandle);
+
+impl Instance {
+    /// 只有首个进程可以进入数据库初始化。事件不接收外部路径或命令。
+    pub fn claim(identifier: &str, env: &str) -> std::io::Result<Option<Self>> {
+        use std::{
+            hash::{DefaultHasher, Hash, Hasher},
+            os::windows::io::FromRawHandle,
+        };
+        use windows_sys::Win32::{
+            Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+            System::Threading::{CreateEventW, SetEvent},
+        };
+        let mut hash = DefaultHasher::new();
+        if let Some(root) = std::env::var_os(env) {
+            let dir = std::path::absolute(root)?;
+            dir.to_string_lossy().to_lowercase().hash(&mut hash);
+        }
+        let name = dialog_text(&format!("Local\\{identifier}.show.{:016x}", hash.finish()));
+        // SAFETY: 名称以零结束。新建和打开的句柄均只交给 OwnedHandle 关闭一次。
+        unsafe {
+            let raw = CreateEventW(null(), 0, 0, name.as_ptr());
+            if raw.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+            let handle = std::os::windows::io::OwnedHandle::from_raw_handle(raw);
+            if !exists {
+                return Ok(Some(Self(handle)));
+            }
+            if SetEvent(raw) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(None)
+        }
+    }
+
+    /// 等待线程不轮询，窗口创建前到达的请求也会在此消费。
+    fn listen(self, hwnd: HWND) -> std::io::Result<Wake> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::WAIT_OBJECT_0,
+            System::Threading::{INFINITE, WaitForSingleObject},
+        };
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let event = self.0.try_clone()?;
+        let window = hwnd as usize;
+        let worker = std::thread::Builder::new()
+            .name("owl-activate".into())
+            .spawn(move || {
+                // SAFETY: 线程持有事件副本，仅向主窗口投递无指针消息。
+                unsafe {
+                    while WaitForSingleObject(event.as_raw_handle(), INFINITE) == WAIT_OBJECT_0 {
+                        if flag.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                        PostMessageW(window as HWND, TRAY_EVENT, 0, WM_LBUTTONUP as isize);
+                    }
+                }
+            })?;
+        Ok(Wake {
+            instance: self,
+            stop,
+            worker: Some(worker),
+        })
+    }
+}
+
+/// 保持单实例事件直至主窗口关闭。
+struct Wake {
+    /// 主线程持有的事件。
+    instance: Instance,
+    /// 退出标志，防止将停止请求转发给已销毁的窗口。
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// 窗口销毁时回收等待线程。
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl Drop for Wake {
+    /// 唤醒等待线程完成退出，释放系统句柄。
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        // SAFETY: 主线程仍持有相同事件的有效句柄。
+        unsafe {
+            windows_sys::Win32::System::Threading::SetEvent(self.instance.0.as_raw_handle());
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 /// 按 GPUI 窗口类和产品标题唤回已有实例，绝不删除或替换数据库锁。
 pub fn activate_existing(name: &str) -> bool {
     let title = dialog_text(&format!("{name} · 邮件"));
@@ -69,13 +163,14 @@ struct State {
     unread: Cell<usize>,
 }
 /// 拥有子类回调及系统图标的生命周期。
-pub struct Tray(Rc<State>);
+pub struct Tray(Rc<State>, #[allow(dead_code)] Wake);
 
 impl Tray {
     /// 获取当前线程的 Win32 句柄，安装失败时保留原始关闭行为。
     pub fn new(
         w: &gpui_kit::Window,
         name: &str,
+        instance: Instance,
         dispatch: Box<dyn Fn(TrayCommand)>,
     ) -> Option<Self> {
         let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(w).ok()?.as_raw()
@@ -83,6 +178,7 @@ impl Tray {
             return None;
         };
         let hwnd = handle.hwnd.get() as HWND;
+        let wake = instance.listen(hwnd).ok()?;
         // SAFETY: 子类回调不接收裸 Rust 指针，窗口销毁时移除。
         unsafe {
             if SetWindowSubclass(hwnd, Some(window_proc), 1, 0) == 0 {
@@ -99,7 +195,7 @@ impl Tray {
             });
             ACTIVE.with(|slot| slot.replace(Rc::downgrade(&state)));
             state.refresh();
-            Some(Self(state))
+            Some(Self(state, wake))
         }
     }
     /// 安装程序发起正常关闭时必须走草稿保存和退出路径。

@@ -41,11 +41,11 @@ Source: "{#Inventory}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\Owl"; Filename: "{app}\Owl.exe"
+Name: "{userprograms}\Owl"; AppUserModelID: "com.owl.desktop"; Filename: "{app}\Owl.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\Owl.exe"; Description: "打开 Owl / Open Owl"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Owl.exe"; Flags: nowait; Check: IsUpgrade
+Filename: "{app}\Owl.exe"; WorkingDir: "{app}"; Description: "打开 Owl / Open Owl"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Owl.exe"; WorkingDir: "{app}"; Flags: nowait; Check: IsUpgrade
 
 [Code]
 // 交互安装使用向导末页，只有客户端主动发起的静默更新才自动重启。
