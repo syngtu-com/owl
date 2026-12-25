@@ -18,7 +18,7 @@ fn card(title: &str) -> Div {
         .p_4()
         .gap_3()
         .flex_shrink_0()
-        .child(text(title.to_string(), 14., TEXT).font_weight(FontWeight::SEMIBOLD))
+        .child(text(title.to_string(), 14., palette().text).font_weight(FontWeight::SEMIBOLD))
         .child(line())
 }
 /// 绑定布尔保护条件的交互控件。
@@ -33,7 +33,7 @@ fn toggle(
     h_flex()
         .gap_3()
         .child(
-            text(label.to_string(), 13., SUB)
+            text(label.to_string(), 13., palette().sub)
                 .truncate()
                 .flex_1()
                 .min_w_0(),
@@ -82,7 +82,12 @@ impl Owl {
                 b.w(px(if wide { 256. } else { 148. })).max_w_full().px_3()
             })
             .accessibility_label(label.clone())
-            .child(text(label, 13., TEXT).truncate().max_w(px(232.)).min_w_0())
+            .child(
+                text(label, 13., palette().text)
+                    .truncate()
+                    .max_w(px(232.))
+                    .min_w_0(),
+            )
             .when(fixed, |b| b.child(spacer()))
             .child(icon(G::ChevronDown, 14.))
             .dropdown_menu(move |mut menu, _, _| {
@@ -115,7 +120,7 @@ impl Owl {
         let mut header = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(text("设置范围", 12., SUB))
+            .child(text("设置范围", 12., palette().sub))
             .child(self.select_policy("protect-owner", Pick::Privacy(owner), options, cx));
         let empty = ai::Privacy::default();
         let p = if let Some(i) = owner {
@@ -129,7 +134,7 @@ impl Owl {
                         "与全局取更严格的限制"
                     },
                     12.,
-                    DIM,
+                    palette().dim,
                 ))
                 .when(extra.is_some(), |e| {
                     e.child(self.button(
@@ -179,7 +184,11 @@ impl Owl {
         ));
         if let Some(set) = &p.targets {
             if self.ai.settings.keys.is_empty() {
-                dest = dest.child(text("暂无模型配置。未选中配置时禁止提供邮件。", 12., STAR));
+                dest = dest.child(text(
+                    "暂无模型配置。未选中配置时禁止提供邮件。",
+                    12.,
+                    palette().star,
+                ));
             }
             for (i, c) in self.ai.settings.keys.iter().enumerate() {
                 let label = format!(
@@ -200,14 +209,14 @@ impl Owl {
             dest = dest.child(text(
                 "同时绑定配置、服务商、接口地址和模型。变更后需重新选择。",
                 12.,
-                DIM,
+                palette().dim,
             ));
         }
         if mode == 1 {
             dest = dest.child(text(
                 "仅允许 localhost、127.0.0.1 和 [::1]。请确认本机服务不会转发数据。",
                 12.,
-                DIM,
+                palette().dim,
             ));
         }
         let mut hidden = h_flex().gap_2().flex_wrap();
@@ -254,9 +263,9 @@ impl Owl {
             },
         );
         v_flex().gap_3().child(header).child(dest)
-        .child(card("隐藏邮件字段").child(text("选中即隐藏。只会裁剪当前操作本来就能读取的字段。",12.,DIM)).child(hidden)
-            .child(text(format!("当前隐藏   {}   ·   {target}",if fields.is_empty(){"无"}else{&fields}),12.,SUB)))
-        .child(card("本机脱敏").child(text("默认遮盖常见验证码、重置链接、密钥、身份证号和银行卡号。",12.,SUB))
+        .child(card("隐藏邮件字段").child(text("选中即隐藏。只会裁剪当前操作本来就能读取的字段。",12.,palette().dim)).child(hidden)
+            .child(text(format!("当前隐藏   {}   ·   {target}",if fields.is_empty(){"无"}else{&fields}),12.,palette().sub)))
+        .child(card("本机脱敏").child(text("默认遮盖常见验证码、重置链接、密钥、身份证号和银行卡号。",12.,palette().sub))
             .child(toggle("protect-phone","遮盖电话号码",p.mask_phone,Pick::Phone,self.busy,cx))
             .child(toggle("protect-email","遮盖邮箱地址",p.mask_email,Pick::Email,self.busy,cx)))
         .child(hint_box("适用于对话、按需读信、收件规则和报告。多邮箱采用共同允许的范围。签名、引用和敏感信息按格式识别，可能误判或遗漏。仅限制邮件数据时仍可进行纯文字对话。"))
@@ -495,16 +504,16 @@ impl Owl {
                     format!("预计结果 · {}", result.decision.label()),
                     15.,
                     match result.decision {
-                        Decision::Allow => 0x74cba1,
-                        Decision::Ask => STAR,
-                        Decision::Deny => 0xff9385,
+                        Decision::Allow => palette().success,
+                        Decision::Ask => palette().star,
+                        Decision::Deny => palette().error,
                     },
                 )
                 .font_weight(FontWeight::SEMIBOLD),
             )
             .child(line());
         for reason in result.reasons {
-            details = details.child(text(reason, 12.5, SUB));
+            details = details.child(text(reason, 12.5, palette().sub));
         }
         if needs.contains(&C::Read) || needs.contains(&C::Analyze) {
             let privacy = &scope.access.controls.privacy;
@@ -519,12 +528,12 @@ impl Owl {
                 details = details.child(text(
                     format!("隐藏或遮盖 · {}", hidden.join("、")),
                     12.,
-                    DIM,
+                    palette().dim,
                 ));
             }
         }
         if needs.contains(&C::Send) {
-            details = details.child(text("必须由你在写信窗口核对并发送。", 12., STAR));
+            details = details.child(text("必须由你在写信窗口核对并发送。", 12., palette().star));
         }
         v_flex().gap_3().child(hint_box("按当前编辑中的权限即时检查。不会读取邮件、切换密钥或调用模型。实际执行时还会核对邮件内容、任务状态及授权。")).child(panel).child(details)
     }
@@ -562,9 +571,9 @@ impl Owl {
                 let tint = if max > 0
                     && used.saturating_mul(100) >= max.saturating_mul(b.warning.into())
                 {
-                    STAR
+                    palette().star
                 } else {
-                    DIM
+                    palette().dim
                 };
                 panel = panel.child(form_row(
                     ai::METRICS[i],
@@ -614,7 +623,7 @@ impl Owl {
         let mut row = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(text("日志保留", 12., SUB))
+            .child(text("日志保留", 12., palette().sub))
             .child(
                 self.select_policy(
                     "log-days",
@@ -637,7 +646,7 @@ impl Owl {
             .child(text(
                 format!("约 {:.1} KB", self.ai.log_bytes as f64 / 1024.),
                 12.,
-                DIM,
+                palette().dim,
             ))
             .child(spacer())
             .child(
@@ -666,6 +675,6 @@ impl Owl {
                 .disabled(changed || self.busy),
             );
         }
-        v_flex().gap_2().child(row).child(text("执行、审批和模型日志在保存设置和启动时按保留期清理。运行日志在「自动清理」设置。",12.,DIM)).when(f.protect.clear,|e|e.child(hint_box("确认后将永久清除全部已结束的执行、审批及模型调用记录，保留未完成任务、对话和用量。")))
+        v_flex().gap_2().child(row).child(text("执行、审批和模型日志在保存设置和启动时按保留期清理。运行日志在「自动清理」设置。",12.,palette().dim)).when(f.protect.clear,|e|e.child(hint_box("确认后将永久清除全部已结束的执行、审批及模型调用记录，保留未完成任务、对话和用量。")))
     }
 }

@@ -61,16 +61,20 @@ impl Owl {
             .child(text(
                 format!("{} · 仅本次预览", p.target.action()),
                 12.,
-                SUB,
+                palette().sub,
             ))
             .child(spacer());
         if !p.matches(e, self.ai.epoch) {
-            box_ = box_.child(text("正文、发件账号或权限已变化，请重新翻译。", 12., STAR));
+            box_ = box_.child(text(
+                "正文、发件账号或权限已变化，请重新翻译。",
+                12.,
+                palette().star,
+            ));
         } else {
             match &p.state {
                 State::Review => {
                     let model = self.ai.settings.current().map_or("", |c| &c.model);
-                    box_=box_.child(text(format!("仅向 {model} 提供选中内容或当前编辑正文，按权限过滤。可能产生费用，不发信，不保存译文。"),12.,SUB));
+                    box_=box_.child(text(format!("仅向 {model} 提供选中内容或当前编辑正文，按权限过滤。可能产生费用，不发信，不保存译文。"),12.,palette().sub));
                     row = row.child(
                         Button::new("translate-confirm")
                             .small()
@@ -87,15 +91,15 @@ impl Owl {
                             })),
                     );
                 }
-                State::Running => row = row.child(text("翻译中…", 12., DIM)),
-                State::Failed(msg) => box_ = box_.child(text(msg.clone(), 12., STAR)),
+                State::Running => row = row.child(text("翻译中…", 12., palette().dim)),
+                State::Failed(msg) => box_ = box_.child(text(msg.clone(), 12., palette().star)),
                 State::Ready(output) => {
                     box_ = box_.child(
                         div()
                             .id("draft-result")
                             .max_h(px(130.))
                             .overflow_y_scroll()
-                            .child(text(output.clone(), 14., TEXT).line_height(px(22.))),
+                            .child(text(output.clone(), 14., palette().text).line_height(px(22.))),
                     );
                     row = row.child(
                         Button::new("apply-translation")

@@ -82,7 +82,9 @@ impl Owl {
                     menu
                 });
         if state.mode != Mode::Original || state.show_original {
-            return h_flex().child(text(lang.label(), 12., SUB)).child(selector);
+            return h_flex()
+                .child(text(lang.label(), 12., palette().sub))
+                .child(selector);
         }
         h_flex()
             .child(
@@ -148,12 +150,12 @@ impl Owl {
     /// 在原信布局中呈现已核对的译文。
     pub(super) fn translated_body(&self, mut panel: Div, r: &Artifact, width: f32) -> Div {
         let Some(info) = &r.translation else {
-            panel = panel.child(text("旧版译文与摘要 · 未记录目标语言", 12., SUB));
+            panel = panel.child(text("旧版译文与摘要 · 未记录目标语言", 12., palette().sub));
             if self.outputs.mode == Mode::Both
                 && let Some(m) = self.selected_mail()
             {
                 panel = panel
-                    .child(text(m.display_body().to_string(), 14., SUB))
+                    .child(text(m.display_body().to_string(), 14., palette().sub))
                     .child(line());
             }
             return panel.child(answer::view(
@@ -175,7 +177,7 @@ impl Owl {
                 }
             ),
             12.,
-            SUB,
+            palette().sub,
         ));
         let display = if info.alignment.is_none() && !info.blocks.is_empty() {
             r.body
@@ -194,7 +196,7 @@ impl Owl {
         };
         let zoom = self.outputs.translation_zoom;
         let para = |s: &str, color| {
-            let factor = if color == TEXT {
+            let factor = if color == palette().text {
                 1. + 0.1 * f32::from(zoom)
             } else {
                 1.
@@ -204,18 +206,20 @@ impl Owl {
                 .min_w_0()
         };
         if self.outputs.mode != Mode::Both {
-            return panel.child(para(&display, TEXT));
+            return panel.child(para(&display, palette().text));
         }
         let wide = width >= 780.;
         if let Some(pairs) = self.aligned(r) {
             panel = paired_rows(panel, &pairs, target, wide, zoom);
             return panel;
         }
-        panel = panel.child(text("无法准确逐段对齐，按全文对照", 12., SUB));
+        panel = panel.child(text("无法准确逐段对齐，按全文对照", 12., palette().sub));
         if let Some(m) = self.selected_mail() {
-            panel = panel.child(para(&m.display_body(), SUB)).child(line())
+            panel = panel
+                .child(para(&m.display_body(), palette().sub))
+                .child(line())
         }
-        panel.child(para(&display, TEXT))
+        panel.child(para(&display, palette().text))
     }
 }
 /// 按来源顺序绘制段落对照。
@@ -227,7 +231,7 @@ pub(super) fn paired_rows(
     zoom: i8,
 ) -> Div {
     let para = |s: &str, color| {
-        let factor = if color == TEXT {
+        let factor = if color == palette().text {
             1. + 0.1 * f32::from(zoom)
         } else {
             1.
@@ -240,8 +244,8 @@ pub(super) fn paired_rows(
         panel = panel.child(
             h_flex()
                 .gap_4()
-                .child(text("原文 · 已按权限过滤", 12., DIM).flex_1())
-                .child(text(target, 12., DIM).flex_1()),
+                .child(text("原文 · 已按权限过滤", 12., palette().dim).flex_1())
+                .child(text(target, 12., palette().dim).flex_1()),
         )
     }
     for (idx, (src, dst)) in pairs.iter().enumerate() {
@@ -251,21 +255,21 @@ pub(super) fn paired_rows(
                 h_flex()
                     .items_start()
                     .gap_4()
-                    .child(para(src, SUB).flex_1())
-                    .child(para(dst, TEXT).flex_1())
+                    .child(para(src, palette().sub).flex_1())
+                    .child(para(dst, palette().text).flex_1())
             } else {
                 v_flex()
                     .gap_1()
-                    .child(para(src, SUB))
-                    .child(para(dst, TEXT))
+                    .child(para(src, palette().sub))
+                    .child(para(dst, palette().text))
                     .pb_2()
                     .border_b_1()
-                    .border_color(rgb(EDGE))
+                    .border_color(rgb(palette().edge))
             }
             .flex_shrink_0()
             .min_w_0()
             .id(("text-pair", idx))
-            .hover(|v| v.bg(rgb(HOVER)))
+            .hover(|v| v.bg(rgb(palette().hover)))
             .context_menu(move |menu, _, _| {
                 let value = value.clone();
                 menu.item(

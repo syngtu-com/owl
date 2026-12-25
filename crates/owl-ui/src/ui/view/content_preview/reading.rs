@@ -1095,7 +1095,11 @@ impl Owl {
             .h(px(26.))
             .px_1()
             .accessibility_label("阅读选项")
-            .child(text(if plain { "纯文本" } else { "原始排版" }, 12., SUB))
+            .child(text(
+                if plain { "纯文本" } else { "原始排版" },
+                12.,
+                palette().sub,
+            ))
             .child(icon(G::ChevronDown, 13.))
             .dropdown_menu(move |mut menu, _, _| {
                 for (i, name) in ["原始排版", "纯文本", "放大正文", "缩小正文", "恢复默认字号"]
@@ -1154,7 +1158,7 @@ impl Owl {
             ));
             if let Some(p) = preview.filter(|p| p.requested_html && !p.note.is_empty() && !waiting)
             {
-                bar = bar.child(text(p.note.clone(), 12., SUB).min_w_0());
+                bar = bar.child(text(p.note.clone(), 12., palette().sub).min_w_0());
             }
         }
         bar
@@ -1310,17 +1314,17 @@ impl Owl {
                                 .accessibility_label(format!("{status} · {label}"))
                                 .tooltip(status.clone())
                                 .child(icon(G::ShieldCheck, 14.).text_color(rgb(if quiet {
-                                    0x69cca7
+                                    palette().success
                                 } else if blocked > 0 {
-                                    STAR
+                                    palette().star
                                 } else {
-                                    SUB
+                                    palette().sub
                                 })))
                                 .when(!quiet && width > 550., |b| {
-                                    b.child(text(status, 12., SUB).truncate().min_w_0())
+                                    b.child(text(status, 12., palette().sub).truncate().min_w_0())
                                 })
                                 .when(width <= 550. && blocked > 0, |b| {
-                                    b.child(text(format!("已阻止 {blocked}"), 12., STAR))
+                                    b.child(text(format!("已阻止 {blocked}"), 12., palette().star))
                                 })
                                 .when(!quiet, |b| b.child(label))
                                 .child(icon(
@@ -1440,7 +1444,7 @@ impl Owl {
                     })
             }
             Some(Body::Fallback) => area
-                .child(text("无法安全还原排版，已显示纯文本。", 12., SUB))
+                .child(text("无法安全还原排版，已显示纯文本。", 12., palette().sub))
                 .child(self.plain_body(m, cx)),
             None if owl_app::link::Location::original(&m.id).is_some() => {
                 let waiting = preview.is_some_and(|p| p.loading.is_some());
@@ -1452,7 +1456,11 @@ impl Owl {
                     h_flex()
                         .gap_2()
                         .flex_wrap()
-                        .child(text(note.to_owned(), 12., SUB).flex_1().min_w(px(140.)))
+                        .child(
+                            text(note.to_owned(), 12., palette().sub)
+                                .flex_1()
+                                .min_w(px(140.)),
+                        )
                         .child(self.read_original_button(
                             m,
                             waiting,

@@ -137,7 +137,9 @@ impl Owl {
                     .accessibility_label(label)
                     .tooltip(label)
                     .when(active, |b| {
-                        b.bg(rgb(ACTIVE)).border_1().border_color(rgb(SUB))
+                        b.bg(rgb(palette().active))
+                            .border_1()
+                            .border_color(rgb(palette().sub))
                     })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(A::SetMailIcon(value), w, cx)),
@@ -154,7 +156,16 @@ impl Owl {
                     MailIcon { glyph: g, ..style },
                     active,
                 )
-                .child(glyph(g, &address, 17., if active { TEXT } else { SUB })),
+                .child(glyph(
+                    g,
+                    &address,
+                    17.,
+                    if active {
+                        palette().text
+                    } else {
+                        palette().sub
+                    },
+                )),
             );
         }
         let mut tones = h_flex().flex_wrap().gap(px(2.));

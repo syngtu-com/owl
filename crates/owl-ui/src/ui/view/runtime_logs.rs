@@ -10,9 +10,9 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 /// 按诊断级别选择提示颜色。
 fn color(level: Level) -> u32 {
     match level {
-        Level::Error => 0xff9385,
-        Level::Warning => STAR,
-        Level::Info => 0x81bdfa,
+        Level::Error => palette().error,
+        Level::Warning => palette().star,
+        Level::Info => palette().info,
     }
 }
 /// 构造活动记录的筛选条件。
@@ -30,7 +30,7 @@ fn filter(
         .h(px(ACTION_HEIGHT))
         .px_3()
         .accessibility_label(label)
-        .child(text(label, 13., TEXT))
+        .child(text(label, 13., palette().text))
         .child(icon(G::ChevronDown, 14.))
         .dropdown_menu(move |mut menu, _, _| {
             menu = menu.min_w(px(160.)).check_side(Side::Right);
@@ -69,7 +69,8 @@ impl Owl {
                     .h(px(ACTION_HEIGHT))
                     .label(label)
                     .when(p.activity == a, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(A::Logs(L::Activity(a)), w, cx)),
@@ -135,7 +136,7 @@ impl Owl {
                 Decisions,
                 r.action.clone(),
                 r.result.clone(),
-                ACCENT,
+                palette().accent,
             );
         }
         for r in &self.ai.stats.logs {
@@ -150,7 +151,11 @@ impl Owl {
                     r.ms,
                     r.trace.run
                 ),
-                if r.error.is_some() { STAR } else { SUB },
+                if r.error.is_some() {
+                    palette().star
+                } else {
+                    palette().sub
+                },
             );
         }
         for r in p.rows() {
@@ -212,21 +217,25 @@ impl Owl {
                                     .flex_wrap()
                                     .child(text(name, 12., *tint))
                                     .child(
-                                        text(action.clone(), 13., TEXT)
+                                        text(action.clone(), 13., palette().text)
                                             .min_w_0()
                                             .flex_1()
                                             .truncate(),
                                     )
-                                    .child(text(date(*at, true), 11.5, DIM)),
+                                    .child(text(date(*at, true), 11.5, palette().dim)),
                             )
-                            .child(text(detail.clone(), 12., SUB).truncate()),
+                            .child(text(detail.clone(), 12., palette().sub).truncate()),
                     ),
             );
         }
         let details = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(text(format!("本机最近记录 · {} 条", rows.len()), 12., DIM))
+            .child(text(
+                format!("本机最近记录 · {} 条", rows.len()),
+                12.,
+                palette().dim,
+            ))
             .child(spacer())
             .when(p.activity == Tasks, |e| {
                 e.child(self.button("run-details", G::Workflow, "执行详情", A::Logs(L::Runs), cx))
@@ -263,7 +272,7 @@ impl Owl {
                             "暂无匹配的活动"
                         },
                         13.,
-                        DIM,
+                        palette().dim,
                     )
                     .text_center()
                     .py_6(),
@@ -287,7 +296,7 @@ impl Owl {
             h_flex()
                 .gap_2()
                 .flex_wrap()
-                .child(text(format!("共 {n} 条运行日志"), 12., SUB))
+                .child(text(format!("共 {n} 条运行日志"), 12., palette().sub))
                 .child(spacer())
                 .child(
                     self.button("logs-export", G::Download, "导出", A::Logs(L::Export), cx)
@@ -330,7 +339,10 @@ impl Owl {
                         .h(px(ACTION_HEIGHT))
                         .px_3()
                         .accessibility_label(name)
-                        .when(active, |b| b.bg(rgb(SELECTED)).text_color(rgb(ACCENT)))
+                        .when(active, |b| {
+                            b.bg(rgb(palette().selected))
+                                .text_color(rgb(palette().accent))
+                        })
                         .when_some(level, |b, l| {
                             b.child(div().size(px(7.)).rounded_full().bg(rgb(color(l))))
                         })
@@ -409,8 +421,8 @@ impl Owl {
                     .items_center()
                     .py_8()
                     .gap_2()
-                    .child(icon(G::ScrollText, 24.).text_color(rgb(DIM)))
-                    .child(text(empty, 13., SUB)),
+                    .child(icon(G::ScrollText, 24.).text_color(rgb(palette().dim)))
+                    .child(text(empty, 13., palette().sub)),
             );
         }
         for (i, row) in rows.iter().take(p.limit).enumerate() {
@@ -460,11 +472,11 @@ impl Owl {
                                     .min_w_0()
                                     .gap_1()
                                     .child(
-                                        text(d.title, 13.5, TEXT)
+                                        text(d.title, 13.5, palette().text)
                                             .font_weight(FontWeight::MEDIUM)
                                             .truncate(),
                                     )
-                                    .child(text(meta, 12., DIM).truncate()),
+                                    .child(text(meta, 12., palette().dim).truncate()),
                             )
                             .child(
                                 icon(
@@ -475,7 +487,7 @@ impl Owl {
                                     },
                                     15.,
                                 )
-                                .text_color(rgb(SUB)),
+                                .text_color(rgb(palette().sub)),
                             ),
                     ),
             );
@@ -486,9 +498,9 @@ impl Owl {
                         .pb_3()
                         .gap_2()
                         .when(!row.context().is_empty(), |r| {
-                            r.child(text(row.context(), 13., TEXT))
+                            r.child(text(row.context(), 13., palette().text))
                         })
-                        .child(text(d.help, 13., SUB))
+                        .child(text(d.help, 13., palette().sub))
                         .child(
                             h_flex()
                                 .gap_2()
@@ -498,7 +510,7 @@ impl Owl {
                                         row.version, row.system, row.id
                                     ),
                                     12.,
-                                    DIM,
+                                    palette().dim,
                                 ))
                                 .child(spacer())
                                 .child(
@@ -516,6 +528,6 @@ impl Owl {
             }
         }
         view.child(list).when(n>p.limit,|v|v.child(self.button("logs-more",G::ChevronDown,"加载更多",A::Logs(L::More),cx).outline()))
-            .child(text("本机最多保留 30 天、1,000 条，可在本地存储设置更短期限。邮箱编号按当时的管理列表顺序显示。日志不保存邮箱地址、邮件内容或密钥。",12.,DIM))
+            .child(text("本机最多保留 30 天、1,000 条，可在本地存储设置更短期限。邮箱编号按当时的管理列表顺序显示。日志不保存邮箱地址、邮件内容或密钥。",12.,palette().dim))
     }
 }

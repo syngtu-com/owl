@@ -51,7 +51,7 @@ impl Owl {
                 "昨日未关联本机回复的星标、重要象限及重要客户来信。"
             },
             13.,
-            SUB,
+            palette().sub,
         ));
         let mut count = 0;
         for (i, a) in self
@@ -68,7 +68,12 @@ impl Owl {
                 h_flex()
                     .gap_2()
                     .child(self.mailbox_avatar(a, 20.))
-                    .child(text(a.address(), 13., TEXT).flex_1().min_w_0().truncate())
+                    .child(
+                        text(a.address(), 13., palette().text)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
                     .child(
                         self.button(
                             ("report-account", i),
@@ -78,7 +83,10 @@ impl Owl {
                             cx,
                         )
                         .disabled(reason.is_some() || busy)
-                        .when(picked, |b| b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))),
+                        .when(picked, |b| {
+                            b.bg(rgb(palette().selected))
+                                .text_color(rgb(palette().accent))
+                        }),
                     ),
             );
         }
@@ -87,7 +95,7 @@ impl Owl {
                 h_flex()
                     .gap_1()
                     .flex_wrap()
-                    .child(text("请选择可用邮箱", 12., STAR))
+                    .child(text("请选择可用邮箱", 12., palette().star))
                     .child(self.button(
                         "report-settings",
                         G::Settings,

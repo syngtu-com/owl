@@ -28,8 +28,12 @@ impl Owl {
                     .h(px(28.))
                     .px_2()
                     .accessibility_label(label.clone())
-                    .when(on, |b| b.bg(rgb(HOVER)))
-                    .child(text(label, 12.5, if on { TEXT } else { SUB }))
+                    .when(on, |b| b.bg(rgb(palette().hover)))
+                    .child(text(
+                        label,
+                        12.5,
+                        if on { palette().text } else { palette().sub },
+                    ))
                     .on_click(cx.listener(move |this, _, w, cx| this.act(A::Guard(act), w, cx))),
             );
         }
@@ -137,13 +141,13 @@ impl Owl {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(control(&p.query)))
                     .child(self.state_filter(p, cx))
-                    .child(text(format!("{} 封", rows.len()), 12., DIM)),
+                    .child(text(format!("{} 封", rows.len()), 12., palette().dim)),
             );
         if rows.is_empty() {
             return page.child(surface().py_6().items_center().child(text(
                 "当前范围没有匹配的受限内容",
                 13.,
-                SUB,
+                palette().sub,
             )));
         }
         let mut list = surface().px_3();
@@ -167,12 +171,16 @@ impl Owl {
                     text(
                         name,
                         11.5,
-                        if k == Kind::Image { 0x92c4fa } else { 0xffb88a },
+                        if k == Kind::Image {
+                            palette().info
+                        } else {
+                            palette().warning
+                        },
                     )
                     .rounded_md()
                     .px_2()
                     .py_1()
-                    .bg(rgb(HOVER)),
+                    .bg(rgb(palette().hover)),
                 );
             }
             let mut states = Vec::new();
@@ -189,21 +197,21 @@ impl Owl {
                     h_flex()
                         .gap_2()
                         .child(
-                            text(m.filtered(m.title()).into_owned(), 14., TEXT)
+                            text(m.filtered(m.title()).into_owned(), 14., palette().text)
                                 .font_weight(FontWeight::MEDIUM)
                                 .flex_1()
                                 .min_w_0()
                                 .truncate(),
                         )
-                        .child(text(date(m.time, true), 11.5, DIM)),
+                        .child(text(date(m.time, true), 11.5, palette().dim)),
                 )
-                .child(text(format!("{}  →  {address}", m.from), 12., SUB).truncate())
+                .child(text(format!("{}  →  {address}", m.from), 12., palette().sub).truncate())
                 .child(
                     h_flex()
                         .gap_2()
                         .flex_wrap()
                         .child(tags)
-                        .child(text(states.join(" · "), 12., SUB))
+                        .child(text(states.join(" · "), 12., palette().sub))
                         .child(spacer())
                         .child(self.button(
                             ("content-mail", i),
@@ -230,7 +238,7 @@ impl Owl {
         .child(text(
             "按邮件汇总。授权只适用于所选内容，不会恢复误报或更改黑白名单。",
             12.,
-            DIM,
+            palette().dim,
         ))
     }
     /// 显示规则所属邮箱。
@@ -294,11 +302,11 @@ impl Owl {
                 continue;
             }
             let (status, color) = if r.paused {
-                ("已暂停", DIM)
+                ("已暂停", palette().dim)
             } else if r.block {
-                ("阻止", 0xffac80)
+                ("阻止", palette().warning)
             } else {
-                ("允许", 0x80d3ac)
+                ("允许", palette().success)
             };
             let mut buttons = h_flex().gap_1().flex_wrap().justify_end();
             for (op, name) in [
@@ -350,13 +358,13 @@ impl Owl {
                         h_flex()
                             .gap_2()
                             .child(text(status, 12., color))
-                            .child(text(label, 13., TEXT).flex_1().min_w_0()),
+                            .child(text(label, 13., palette().text).flex_1().min_w_0()),
                     )
                     .child(buttons),
             );
         }
         page = page.child(list.when(n == 0, |e| {
-            e.child(text("暂无匹配的内容授权", 13., SUB).py_4())
+            e.child(text("暂无匹配的内容授权", 13., palette().sub).py_4())
         }));
         page.when(n > p.limit, |e| {
             e.child(self.button(
@@ -420,11 +428,13 @@ impl Owl {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(text(label, 13., TEXT).flex_1().min_w_0())
-                            .child(text(date(ev.at, true), 12., DIM)),
+                            .child(text(label, 13., palette().text).flex_1().min_w_0())
+                            .child(text(date(ev.at, true), 12., palette().dim)),
                     )
                     .when_some(mail, |e, m| {
-                        e.child(text(m.filtered(m.title()).into_owned(), 12., SUB).truncate())
+                        e.child(
+                            text(m.filtered(m.title()).into_owned(), 12., palette().sub).truncate(),
+                        )
                     }),
             );
         }
@@ -432,7 +442,7 @@ impl Owl {
             .gap_3()
             .child(control(&p.query))
             .child(list.when(n == 0, |e| {
-                e.child(text("暂无匹配的内容操作", 13., SUB).py_4())
+                e.child(text("暂无匹配的内容操作", 13., palette().sub).py_4())
             }))
             .when(n > p.limit, |e| {
                 e.child(self.button(
@@ -446,7 +456,7 @@ impl Owl {
             .child(text(
                 "本机保留最近 500 条内容操作。授权记录不保存链接参数、图片或二维码原文。",
                 12.,
-                DIM,
+                palette().dim,
             ))
     }
 }

@@ -77,7 +77,7 @@ fn menu(
                         text(
                             name,
                             if size == 15 { 13. } else { size as f32 * 0.72 },
-                            TEXT,
+                            palette().text,
                         )
                         .when(size > 15, |t| t.font_weight(FontWeight::SEMIBOLD))
                         .py_1()
@@ -114,7 +114,10 @@ fn tool(id: &'static str, g: G, disabled: bool, active: bool) -> Button {
         .tooltip(id)
         .h(px(29.))
         .w(px(30.))
-        .when(active, |b| b.bg(rgb(SELECTED)).text_color(rgb(ACCENT)))
+        .when(active, |b| {
+            b.bg(rgb(palette().selected))
+                .text_color(rgb(palette().accent))
+        })
         .child(icon(g, 15.))
 }
 /// 编辑待插入的表格内容。
@@ -231,10 +234,11 @@ impl Owl {
                     .child(self.input_row("链接地址", url));
             }
             Panel::Table(rows) => {
-                let mut tools = h_flex()
-                    .gap_1()
-                    .flex_wrap()
-                    .child(text("首行为表头", 12., DIM));
+                let mut tools =
+                    h_flex()
+                        .gap_1()
+                        .flex_wrap()
+                        .child(text("首行为表头", 12., palette().dim));
                 for (label, by_row, add) in [
                     ("＋ 行", true, true),
                     ("− 行", true, false),
@@ -449,7 +453,7 @@ impl Owl {
                                             .border_1()
                                             .border_color(rgb(0x858992)),
                                     )
-                                    .child(text(label, 13., TEXT))
+                                    .child(text(label, 13., palette().text))
                             })
                             .checked(color == f.color)
                             .on_click(move |_, w, cx| {
@@ -585,7 +589,7 @@ impl Owl {
                     .child(text(
                         "引用原邮件 · 已加载的图片将作为副本随信发出",
                         12.,
-                        SUB,
+                        palette().sub,
                     ))
                     .child(
                         Button::new("remove-quote")
@@ -612,7 +616,7 @@ impl Owl {
             } else {
                 "图片及特殊排版作为独立内容保留。切回富文本可调整原有排版。"
             };
-            area = area.child(text(note, 12., SUB).px_2());
+            area = area.child(text(note, 12., palette().sub).px_2());
         }
         area.child(self.paper(r, frozen, cx))
     }
@@ -622,13 +626,13 @@ impl Owl {
         let mut bar = h_flex()
             .w_full()
             .gap_1()
-            .child(icon(G::Eye, 15.).text_color(rgb(DIM)))
-            .child(text("邮件预览", 13., TEXT))
+            .child(icon(G::Eye, 15.).text_color(rgb(palette().dim)))
+            .child(text("邮件预览", 13., palette().text))
             .child(spacer());
         if r.doc.markdown && r.attach_source {
             bar = bar
                 .child(icon(G::Paperclip, 14.))
-                .child(text("message.md", 12., SUB))
+                .child(text("message.md", 12., palette().sub))
                 .child(separator());
         }
         for (label, g, narrow) in [("桌面", G::Monitor, false), ("手机", G::Smartphone, true)] {
@@ -639,7 +643,8 @@ impl Owl {
                     .h(px(29.))
                     .px_2()
                     .when(narrow == r.narrow_preview, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .accessibility_label(format!("{label}宽度预览"))
                     .child(icon(g, 15.))
@@ -700,9 +705,9 @@ fn toolbar(bar: Div) -> Div {
         .rounded(px(6.))
         .px_2()
         .py(px(7.))
-        .bg(rgb(SIDE))
+        .bg(rgb(palette().side))
         .border_1()
-        .border_color(rgb(EDGE))
+        .border_color(rgb(palette().edge))
 }
 /// 构造具有可读栏宽的正文画布。
 fn sheet(narrow: bool) -> Div {
@@ -721,7 +726,7 @@ fn sheet(narrow: bool) -> Div {
 
 /// 分隔功能不同的工具组。
 fn separator() -> Div {
-    div().h(px(17.)).w(px(1.)).mx_1().bg(rgb(EDGE))
+    div().h(px(17.)).w(px(1.)).mx_1().bg(rgb(palette().edge))
 }
 
 /// 绑定目标图片的拖动缩放状态。

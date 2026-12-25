@@ -9,7 +9,7 @@ impl Owl {
         let mut modes = h_flex()
             .gap(px(2.))
             .rounded(px(9.))
-            .bg(rgb(BAR))
+            .bg(rgb(palette().bar))
             .p(px(3.))
             .ml_2()
             .flex_shrink_0();
@@ -33,9 +33,17 @@ impl Owl {
                     .px(px(11.))
                     .rounded(px(7.))
                     .disabled(self.busy || r.panel.is_some() || r.marked.is_some())
-                    .when(active, |b| b.bg(rgb(ACTIVE)))
+                    .when(active, |b| b.bg(rgb(palette().active)))
                     .when(i == 2, |b| b.child(icon(G::Eye, 14.)))
-                    .child(text(label, 12.5, if active { TEXT } else { SUB }))
+                    .child(text(
+                        label,
+                        12.5,
+                        if active {
+                            palette().text
+                        } else {
+                            palette().sub
+                        },
+                    ))
                     .accessibility_label(action)
                     .tooltip(action)
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -165,7 +173,7 @@ impl Owl {
                 .accessibility_label("附带 Markdown 源文件")
                 .tooltip("另附 message.md，允许收件人获取源码")
                 .when(r.attach_source, |b| {
-                    b.bg(rgb(ACTIVE)).child(icon(G::Check, 14.))
+                    b.bg(rgb(palette().active)).child(icon(G::Check, 14.))
                 })
                 .child("附带 .md")
                 .on_click(cx.listener(|this, _, _, cx| {

@@ -32,7 +32,7 @@ impl Owl {
                     ))
                     .child(heading("操作联动"))
                     .child(
-                        text(account.address().to_string(), 13., SUB)
+                        text(account.address().to_string(), 13., palette().sub)
                             .truncate()
                             .min_w_0(),
                     )
@@ -59,13 +59,13 @@ impl Owl {
                                 .flex_1()
                                 .gap_1()
                                 .child(
-                                    text("同步本地操作到邮箱服务商", 14., TEXT)
+                                    text("同步本地操作到邮箱服务商", 14., palette().text)
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
                                 .child(text(
                                     "仅对保存后在 Owl 中进行的操作生效，其他设备也能看到这些变更。",
                                     12.,
-                                    DIM,
+                                    palette().dim,
                                 )),
                         )
                         .child(
@@ -142,13 +142,13 @@ impl Owl {
                         h_flex()
                             .size(px(30.))
                             .rounded(px(8.))
-                            .bg(rgb(HOVER))
+                            .bg(rgb(palette().hover))
                             .justify_center()
                             .child(icon(glyph, 16.).text_color(rgb(
                                 if checked && settings.enabled {
-                                    TEXT
+                                    palette().text
                                 } else {
-                                    DIM
+                                    palette().dim
                                 },
                             ))),
                     )
@@ -158,10 +158,18 @@ impl Owl {
                             .min_w_0()
                             .gap_1()
                             .child(
-                                text(label, 13.5, if settings.enabled { TEXT } else { SUB })
-                                    .font_weight(FontWeight::MEDIUM),
+                                text(
+                                    label,
+                                    13.5,
+                                    if settings.enabled {
+                                        palette().text
+                                    } else {
+                                        palette().sub
+                                    },
+                                )
+                                .font_weight(FontWeight::MEDIUM),
                             )
-                            .child(text(detail, 12., DIM)),
+                            .child(text(detail, 12., palette().dim)),
                     )
                     .when(checked && settings.enabled, |e| {
                         e.child(
@@ -173,7 +181,7 @@ impl Owl {
                                     this.act(A::Link(LinkAction::Set(confirm)), w, cx)
                                 })),
                         )
-                        .child(text("手动需确认", 12., SUB))
+                        .child(text("手动需确认", 12., palette().sub))
                     })
                     .child(
                         Switch::new(("link-operation", i))

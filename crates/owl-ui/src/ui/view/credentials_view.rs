@@ -22,7 +22,7 @@ fn category(kind: Kind) -> (&'static str, G, &'static str) {
 
 /// 生成不包含密钥明文的项目标题。
 fn title(value: impl Into<SharedString>) -> Div {
-    text(value, 14., TEXT)
+    text(value, 14., palette().text)
         .font_weight(FontWeight::SEMIBOLD)
         .line_height(px(20.))
 }
@@ -50,7 +50,7 @@ fn row() -> Div {
 
 /// 说明当前凭据使用方式。
 fn caption(value: impl Into<SharedString>) -> Div {
-    text(value, 12.5, DIM).line_height(px(19.))
+    text(value, 12.5, palette().dim).line_height(px(19.))
 }
 
 /// 根据检查结果显示状态标记。
@@ -77,7 +77,7 @@ impl Owl {
             (
                 "系统授权",
                 G::LockKeyhole,
-                ACCENT,
+                palette().accent,
                 format!(
                     "首次使用或升级后，系统可能请求访问 {}.vault。阅读本地邮件无需登录凭据。",
                     self.product.identifier
@@ -86,19 +86,19 @@ impl Owl {
             (
                 "凭据保留",
                 G::ShieldCheck,
-                0x85d8be,
+                palette().success,
                 "停用邮箱、切换密钥、迁移邮件目录或清空本地邮件时，凭据仍会保留。换机后需重新授权。".into(),
             ),
             (
                 "替换与清除",
                 G::ArrowRightLeft,
-                0xeac178,
+                palette().warning,
                 "保存新凭据会替换旧凭据。移除邮箱、清除登录信息、修改邮箱地址或服务器后保存、删除 API Key，都会清除对应的本机凭据。".into(),
             ),
             (
                 "撤销授权",
                 G::Unplug,
-                0xd2b9fb,
+                palette().accent,
                 "如需彻底撤销授权，请前往服务商的安全设置。请勿手动删除主密钥，以免凭据无法恢复。".into(),
             ),
         ];
@@ -123,14 +123,14 @@ impl Owl {
                             .child(icon(glyph, 15.).text_color(rgb(color))),
                     )
                     .child(
-                        text(name, 13., TEXT)
+                        text(name, 13., palette().text)
                             .w(px(80.))
                             .flex_shrink_0()
                             .font_weight(FontWeight::MEDIUM)
                             .line_height(px(20.)),
                     )
                     .child(
-                        text(detail, 13., SUB)
+                        text(detail, 13., palette().sub)
                             .line_height(px(20.))
                             .flex_1()
                             .min_w_0(),
@@ -174,30 +174,38 @@ impl Owl {
             .filter(|s| matches!(s, Status::Encrypted | Status::Cleanup))
             .count();
         let state = if total == 0 {
-            badge("暂无凭据", SUB, HOVER)
+            badge("暂无凭据", palette().sub, palette().hover)
         } else if encrypted == total {
-            badge(format!("已加密 {total} 项"), 0x86daba, 0x18342f)
+            badge(
+                format!("已加密 {total} 项"),
+                palette().success,
+                palette().hover,
+            )
         } else {
             v_flex()
                 .w(px(ACTION_WIDTH))
                 .gap_2()
                 .child(
-                    text(format!("已加密 {encrypted} / {total}"), 12., ACCENT)
-                        .text_center()
-                        .line_height(px(18.)),
+                    text(
+                        format!("已加密 {encrypted} / {total}"),
+                        12.,
+                        palette().accent,
+                    )
+                    .text_center()
+                    .line_height(px(18.)),
                 )
                 .child(
                     div()
                         .w_full()
                         .h(px(4.))
                         .rounded_full()
-                        .bg(rgb(0x384858))
+                        .bg(rgb(palette().active))
                         .when(encrypted > 0, |bar| {
                             bar.child(
                                 div()
                                     .h_full()
                                     .rounded_full()
-                                    .bg(rgb(ACCENT))
+                                    .bg(rgb(palette().accent))
                                     .w(relative(encrypted as f32 / total as f32)),
                             )
                         }),
@@ -206,8 +214,8 @@ impl Owl {
         let mut card = surface().overflow_hidden().child(
             row()
                 .py_4()
-                .bg(rgb(0x1e262f))
-                .child(symbol(G::KeyRound, ACCENT, 0x293e54))
+                .bg(rgb(palette().hover))
+                .child(symbol(G::KeyRound, palette().accent, palette().selected))
                 .child(
                     v_flex()
                         .min_w_0()
@@ -241,12 +249,12 @@ impl Owl {
                         .items_center()
                         .justify_between()
                         .child(
-                            text(label, 12.5, SUB)
+                            text(label, 12.5, palette().sub)
                                 .text_center()
                                 .w(px(58.))
                                 .line_height(px(18.)),
                         )
-                        .child(icon(G::ChevronRight, 14.).text_color(rgb(DIM))),
+                        .child(icon(G::ChevronRight, 14.).text_color(rgb(palette().dim))),
                 );
             card = card.child(line()).child(
                 row()
@@ -255,10 +263,10 @@ impl Owl {
                         h_flex()
                             .w(px(SYMBOL))
                             .justify_center()
-                            .child(icon(g, 16.).text_color(rgb(SUB))),
+                            .child(icon(g, 16.).text_color(rgb(palette().sub))),
                     )
                     .child(
-                        text(name, 13., TEXT)
+                        text(name, 13., palette().text)
                             .line_height(px(20.))
                             .w(px(CATEGORY_WIDTH)),
                     )
@@ -282,7 +290,7 @@ impl Owl {
         let mut card = surface().child(
             row()
                 .py_4()
-                .child(symbol(G::RefreshCw, 0xeac178, 0x3a3023))
+                .child(symbol(G::RefreshCw, palette().warning, palette().hover))
                 .child(
                     v_flex()
                         .flex_1()
@@ -290,7 +298,7 @@ impl Owl {
                         .gap_1()
                         .child(
                             h_flex().gap_2().child(title("旧版凭据迁移")).child(
-                                text(format!("{remaining} 项待处理"), 12., 0xeac178)
+                                text(format!("{remaining} 项待处理"), 12., palette().warning)
                                     .line_height(px(18.)),
                             ),
                         )
@@ -325,19 +333,28 @@ impl Owl {
                 "邮箱"
             };
             let (state, action) = if p.current == Some(i) {
-                (badge("处理中", ACCENT, SELECTED), "请稍候")
+                (
+                    badge("处理中", palette().accent, palette().selected),
+                    "请稍候",
+                )
             } else if *status == Status::Cleanup {
-                (badge("待清理", SUB, HOVER), "清理旧项")
+                (badge("待清理", palette().sub, palette().hover), "清理旧项")
             } else if p.failed == Some(i) {
-                (badge("已暂停", 0xeac178, 0x3a3023), "重试迁移")
+                (
+                    badge("已暂停", palette().warning, palette().hover),
+                    "重试迁移",
+                )
             } else {
-                (badge("待迁移", 0xeac178, 0x3a3023), "立即迁移")
+                (
+                    badge("待迁移", palette().warning, palette().hover),
+                    "立即迁移",
+                )
             };
             card = card.child(line()).child(
                 row()
                     .min_h(px(64.))
                     .py_2()
-                    .child(symbol(g, SUB, HOVER))
+                    .child(symbol(g, palette().sub, palette().hover))
                     .child(
                         v_flex()
                             .flex_1()
@@ -347,16 +364,20 @@ impl Owl {
                                 h_flex()
                                     .gap_3()
                                     .child(
-                                        text(name, 13., TEXT)
+                                        text(name, 13., palette().text)
                                             .w(px(CATEGORY_WIDTH))
                                             .line_height(px(20.)),
                                     )
                                     .child(caption(format!("{source} {}", item.position + 1))),
                             )
                             .child(
-                                text(format!("{}.{suffix}", self.product.identifier), 12., DIM)
-                                    .line_height(px(18.))
-                                    .truncate(),
+                                text(
+                                    format!("{}.{suffix}", self.product.identifier),
+                                    12.,
+                                    palette().dim,
+                                )
+                                .line_height(px(18.))
+                                .truncate(),
                             ),
                     )
                     .child(state)
@@ -383,7 +404,7 @@ impl Owl {
         card.child(line()).child(
             row()
                 .py_3()
-                .child(icon(G::CloudOff, 14.).text_color(rgb(DIM)))
+                .child(icon(G::CloudOff, 14.).text_color(rgb(palette().dim)))
                 .child(
                     caption("迁移仅在本机进行。遇到错误或离开页面时暂停。")
                         .flex_1()

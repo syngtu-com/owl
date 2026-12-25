@@ -279,11 +279,11 @@ impl Render for AssistantWindow {
         v_flex()
             .id("assistant-window")
             .size_full()
-            .bg(rgb(SIDE))
+            .bg(rgb(palette().side))
             .font_family(cx.theme().font_family.clone())
             .text_size(px(13.))
             .line_height(relative(1.45))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(palette().text))
             .on_action({
                 let f = dispatch(A::Quit);
                 move |_: &Quit, w, cx| f(w, cx)
@@ -310,19 +310,16 @@ impl Render for AssistantWindow {
             })
             .child(
                 TitleBar::new()
-                    .bg(rgb(BAR))
+                    .bg(rgb(palette().bar))
                     .h(px(40.))
                     .on_close_window(move |_, w, cx| {
                         if Self::close(&close_target, w, cx) {
                             w.remove_window();
                         }
                     })
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(img("owl.png").size(px(25.)))
-                            .child(text(self.name, 14., TEXT).font_weight(FontWeight::SEMIBOLD)),
-                    ),
+                    .child(h_flex().gap_2().child(img("owl.png").size(px(25.))).child(
+                        text(self.name, 14., palette().text).font_weight(FontWeight::SEMIBOLD),
+                    )),
             )
             .child(div().flex_1().min_h_0().children(panel))
     }

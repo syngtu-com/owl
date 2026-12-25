@@ -5,6 +5,9 @@
 fn main() {
     panic!("Mail visual tests require a debug build");
 }
+#[cfg(debug_assertions)]
+#[path = "visual/appearance.rs"]
+mod appearance;
 /// 组织邮件模板在不同阅读宽度下的视觉回归。
 #[cfg(debug_assertions)]
 fn main() {
@@ -43,6 +46,7 @@ mod regression {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let out = dir.join("../../target/mail-visual");
         std::fs::create_dir_all(&out).unwrap();
+        super::appearance::run(&out);
         let mut app = HeadlessAppContext::with_platform(
             platform::current_platform(true).text_system(),
             std::sync::Arc::new(assets::Assets),

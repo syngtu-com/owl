@@ -28,27 +28,27 @@ pub(super) fn typography(dark: bool, ink: u32, link: Option<u32>, gap: f32) -> T
     }
     style
         .with_strong(HighlightStyle {
-            color: Some(rgb(TEXT).into()),
+            color: Some(rgb(palette().text).into()),
             font_weight: Some(FontWeight::BOLD),
             ..Default::default()
         })
-        .with_muted_foreground(rgb(SUB).into())
-        .with_border(rgb(EDGE).into())
+        .with_muted_foreground(rgb(palette().sub).into())
+        .with_border(rgb(palette().edge).into())
         .with_list_style(
             StyleRefinement::default()
                 .gap_y(px(5.))
-                .text_color(rgb(SUB)),
+                .text_color(rgb(palette().sub)),
         )
         .with_blockquote_style(
             StyleRefinement::default()
-                .border_color(rgb(ACTIVE))
+                .border_color(rgb(palette().active))
                 .pl(px(12.))
                 .py(px(3.)),
         )
-        .with_code_background(rgb(BAR).into())
+        .with_code_background(rgb(palette().bar).into())
         .with_inline_code_style(
             StyleRefinement::default()
-                .bg(rgb(HOVER))
+                .bg(rgb(palette().hover))
                 .text_color(rgb(0xbddafd)),
         )
 }

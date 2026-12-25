@@ -21,10 +21,14 @@ pub(super) fn check_mark(checked: bool) -> Div {
         .flex_shrink_0()
         .rounded(px(5.))
         .border_1()
-        .border_color(rgb(if checked { TEXT } else { DIM }))
+        .border_color(rgb(if checked {
+            palette().text
+        } else {
+            palette().dim
+        }))
         .when(checked, |e| {
-            e.bg(rgb(TEXT))
-                .child(icon(G::Check, 13.).text_color(rgb(BAR)))
+            e.bg(rgb(palette().text))
+                .child(icon(G::Check, 13.).text_color(rgb(palette().bar)))
         })
 }
 
@@ -58,7 +62,7 @@ impl Owl {
             .min_h_0()
             .px_2();
         if rows.is_empty() {
-            list = list.child(text("当前邮箱范围内没有匹配的邮件", 12., DIM).p_3());
+            list = list.child(text("当前邮箱范围内没有匹配的邮件", 12., palette().dim).p_3());
         }
         for (i, m) in rows.into_iter().take(100) {
             let checked = session.linked(m);
@@ -73,12 +77,12 @@ impl Owl {
                     .flex_1()
                     .min_w_0()
                     .gap_1()
-                    .child(text(m.title().to_string(), 13., TEXT).truncate())
+                    .child(text(m.title().to_string(), 13., palette().text).truncate())
                     .child(
                         text(
                             format!("{} · {} · {}", m.contact(), account, date(m.time, false)),
                             11.5,
-                            DIM,
+                            palette().dim,
                         )
                         .truncate(),
                     ),
@@ -95,7 +99,7 @@ impl Owl {
                     ))
                     .tooltip(label)
                     .child(row)
-                    .when(checked, |b| b.bg(rgb(ACTIVE)))
+                    .when(checked, |b| b.bg(rgb(palette().active)))
                     .disabled(
                         self.busy
                             || session.pending
@@ -107,7 +111,14 @@ impl Owl {
             );
         }
         if total > 100 {
-            list = list.child(text("仅显示最近 100 封匹配邮件，请细化搜索。", 12., DIM).p_2());
+            list = list.child(
+                text(
+                    "仅显示最近 100 封匹配邮件，请细化搜索。",
+                    12.,
+                    palette().dim,
+                )
+                .p_2(),
+            );
         }
         v_flex()
             .flex_1()
@@ -126,7 +137,7 @@ impl Owl {
                     .child(text(
                         format!("{}/{MAX_CHAT_MAILS}", session.mails.len()),
                         12.,
-                        SUB,
+                        palette().sub,
                     ))
                     .child(
                         self.button("pick-done", G::Check, "完成", act(H::Picker(false)), cx)
@@ -134,7 +145,7 @@ impl Owl {
                     ),
             )
             .when(!chat.error.is_empty(), |e| {
-                e.child(text(chat.error.clone(), 12., SUB).px_3())
+                e.child(text(chat.error.clone(), 12., palette().sub).px_3())
             })
             .child(
                 h_flex()
@@ -143,13 +154,13 @@ impl Owl {
                     .py_2()
                     .flex_shrink_0()
                     .border_b_1()
-                    .border_color(rgb(EDGE))
+                    .border_color(rgb(palette().edge))
                     .child(
                         v_flex()
                             .gap_1()
                             .flex_1()
                             .min_w_0()
-                            .child(text("按需读取 · 所有会话", 13., TEXT))
+                            .child(text("按需读取 · 所有会话", 13., palette().text))
                             .child(text(
                                 if self.ai.settings.access.on_demand {
                                     "普通提问由模型按需请求邮件，仍需读取授权。"
@@ -157,7 +168,7 @@ impl Owl {
                                     "普通提问直接附带已获授权的邮件内容。"
                                 },
                                 12.,
-                                DIM,
+                                palette().dim,
                             )),
                     )
                     .child(
@@ -219,10 +230,10 @@ impl Owl {
             .py_1()
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .when(!bottom, |e| {
                 e.child(
-                    text(session.title().to_owned(), 14., TEXT)
+                    text(session.title().to_owned(), 14., palette().text)
                         .font_weight(FontWeight::MEDIUM)
                         .truncate()
                         .pt_1(),
@@ -231,7 +242,12 @@ impl Owl {
             .child(
                 h_flex()
                     .gap_1()
-                    .child(text(status, 12., SUB).truncate().min_w_0().flex_1())
+                    .child(
+                        text(status, 12., palette().sub)
+                            .truncate()
+                            .min_w_0()
+                            .flex_1(),
+                    )
                     .when_some(current, |e, i| {
                         e.child(
                             self.tool(
@@ -292,18 +308,26 @@ impl Owl {
                         .h(px(ACTION_HEIGHT))
                         .flex_shrink_0()
                         .rounded(px(6.))
-                        .bg(rgb(LIST))
+                        .bg(rgb(palette().list))
                         .pl_2()
-                        .child(text(format!("{:02}", i + 1), 11., DIM).w(px(18.)))
+                        .child(text(format!("{:02}", i + 1), 11., palette().dim).w(px(18.)))
                         .child(
-                            text(label.clone(), 12., if mail.is_some() { TEXT } else { STAR })
-                                .truncate()
-                                .flex_1()
-                                .min_w_0()
-                                .id(("attached-subject", i))
-                                .tooltip(move |w, cx| {
-                                    tooltip::Tooltip::new(detail.clone()).build(w, cx)
-                                }),
+                            text(
+                                label.clone(),
+                                12.,
+                                if mail.is_some() {
+                                    palette().text
+                                } else {
+                                    palette().star
+                                },
+                            )
+                            .truncate()
+                            .flex_1()
+                            .min_w_0()
+                            .id(("attached-subject", i))
+                            .tooltip(move |w, cx| {
+                                tooltip::Tooltip::new(detail.clone()).build(w, cx)
+                            }),
                         )
                         .child(
                             self.tool(

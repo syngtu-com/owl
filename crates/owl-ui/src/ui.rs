@@ -300,6 +300,8 @@ enum Action {
     Download(usize),
     /// 打开应用设置。
     Settings,
+    /// 打开本机外观设置。
+    Appearance,
     /// 回到此前的设置位置。
     ResumeSettings,
     /// 处理本地存储操作。
@@ -415,6 +417,8 @@ pub struct Owl {
     review_drafts: bool,
     /// 主窗口的尺寸与位置偏好。
     layout: crate::store::layout::MainLayout,
+    /// 仅用于本地渲染的主题和列表显示偏好。
+    appearance: crate::store::layout::Appearance,
     /// 合并连续窗口变动的延迟保存任务。
     layout_save: Option<gpui_kit::Task<()>>,
     /// 是否正在使用文件选择器。
@@ -480,6 +484,13 @@ impl Owl {
             runtime,
             assistant,
         } = app;
+        let appearance = db
+            .appearance()
+            .blocking_recv()
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        install(resolve(appearance.skin, w.appearance()), cx);
         let search = field("搜索邮件、报告或待办…", "", w, cx);
         cx.subscribe(&search, |this, state, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
@@ -546,6 +557,7 @@ impl Owl {
             ascending: false,
             review_drafts: false,
             layout,
+            appearance,
             layout_save: None,
             picker_open: false,
             editor: None,
@@ -1040,6 +1052,7 @@ impl Owl {
                 action,
                 Settings
                     | About
+                    | Appearance
                     | Extension(_)
                     | Credentials(_)
                     | Logs(_)
@@ -1064,6 +1077,7 @@ impl Owl {
                 action,
                 Settings
                     | About
+                    | Appearance
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1088,6 +1102,7 @@ impl Owl {
                 action,
                 Settings
                     | About
+                    | Appearance
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1111,7 +1126,14 @@ impl Owl {
         // 在模型、权限和自动化之间切换时保留助手的会话和已选邮件。
         if matches!(
             action,
-            Settings | About | Extension(_) | Credentials(_) | Storage(_) | Logs(_) | Guard(_)
+            Settings
+                | Appearance
+                | About
+                | Extension(_)
+                | Credentials(_)
+                | Storage(_)
+                | Logs(_)
+                | Guard(_)
         ) && let Some(id) = self.ai.resume.take()
         {
             self.ai.release_session(id);
@@ -1121,6 +1143,7 @@ impl Owl {
                 action,
                 Settings
                     | About
+                    | Appearance
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1200,6 +1223,7 @@ impl Owl {
                     | Guard(_)
                     | Ai(_)
                     | About
+                    | Appearance
                     | Extension(_)
                     | Credentials(_)
                     | Close
@@ -1415,11 +1439,11 @@ impl Owl {
             Storage(op) => self.storage_action(op, w, cx),
             Guard(op) => self.guard_action(op, w, cx),
             Logs(op) => self.logs_action(op, w, cx),
-            Settings | About | Configure(_) | ChooseProvider(_) | SetMailIcon(_) | Authorize
-            | LoginMethod | OAuthOptions | ServerOptions | Connect | SaveAccount | Sync
-            | Switch(_) | Filter(_) | All | Toggle(_) | ClearSecret(_) | ConfirmRemoval(_)
-            | Forget(_) => {
-                if matches!(action, Settings | About) {
+            Settings | Appearance | About | Configure(_) | ChooseProvider(_) | SetMailIcon(_)
+            | Authorize | LoginMethod | OAuthOptions | ServerOptions | Connect | SaveAccount
+            | Sync | Switch(_) | Filter(_) | All | Toggle(_) | ClearSecret(_)
+            | ConfirmRemoval(_) | Forget(_) => {
+                if matches!(action, Settings | Appearance | About) {
                     self.dismiss_assistant(cx);
                 }
                 if let Err(e) = self.account_action(action, w, cx) {

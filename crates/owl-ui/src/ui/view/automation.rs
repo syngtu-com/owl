@@ -14,17 +14,17 @@ fn list() -> Div {
 fn group_title(title: &'static str, detail: impl Into<SharedString>) -> Div {
     h_flex()
         .gap_2()
-        .child(text(title, 13., SUB).font_weight(FontWeight::MEDIUM))
+        .child(text(title, 13., palette().sub).font_weight(FontWeight::MEDIUM))
         .child(spacer())
-        .child(text(detail, 12., DIM))
+        .child(text(detail, 12., palette().dim))
 }
 /// 标识当前规则的启用或限制状态。
 fn badge(label: &'static str) -> Div {
-    text(label, 11., SUB)
+    text(label, 11., palette().sub)
         .px(px(6.))
         .py(px(2.))
         .rounded(px(4.))
-        .bg(rgb(HOVER))
+        .bg(rgb(palette().hover))
         .flex_shrink_0()
 }
 /// 自动化规则的可见描述。
@@ -159,8 +159,16 @@ impl Owl {
                     .size(px(32.))
                     .rounded(px(8.))
                     .flex_shrink_0()
-                    .bg(rgb(if on { ACTIVE } else { HOVER }))
-                    .child(icon(r.glyph, 17.).text_color(rgb(if on { TEXT } else { SUB }))),
+                    .bg(rgb(if on {
+                        palette().active
+                    } else {
+                        palette().hover
+                    }))
+                    .child(icon(r.glyph, 17.).text_color(rgb(if on {
+                        palette().text
+                    } else {
+                        palette().sub
+                    }))),
             )
             .child(
                 v_flex()
@@ -171,16 +179,18 @@ impl Owl {
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(text(r.title, 14., TEXT).font_weight(FontWeight::MEDIUM))
+                            .child(
+                                text(r.title, 14., palette().text).font_weight(FontWeight::MEDIUM),
+                            )
                             .when(!r.mode.is_empty(), |e| e.child(badge(r.mode))),
                     )
-                    .child(text(r.detail, 12., DIM))
+                    .child(text(r.detail, 12., palette().dim))
                     .when_some(warning, |e, hint| {
                         e.child(
                             h_flex()
                                 .gap_1()
                                 .flex_wrap()
-                                .child(text(hint, 11.5, STAR))
+                                .child(text(hint, 11.5, palette().star))
                                 .when(!missing.is_empty(), |el| {
                                     el.child(
                                         Button::new(("rule-grant", id as usize))
@@ -203,9 +213,17 @@ impl Owl {
                     .h(px(ACTION_HEIGHT))
                     .ghost()
                     .child(
-                        text(scope_title, 12., if scope.is_some() { TEXT } else { SUB })
-                            .max_w(px(148.))
-                            .truncate(),
+                        text(
+                            scope_title,
+                            12.,
+                            if scope.is_some() {
+                                palette().text
+                            } else {
+                                palette().sub
+                            },
+                        )
+                        .max_w(px(148.))
+                        .truncate(),
                     )
                     .child(icon(
                         if expanded {
@@ -286,7 +304,7 @@ impl Owl {
                             "点邮箱可单选或多选。只有「全部已启用邮箱」会自动包含以后新增的邮箱。"
                         },
                         12.,
-                        DIM,
+                        palette().dim,
                     )),
             );
         }
@@ -297,7 +315,7 @@ impl Owl {
                 .py_3()
                 .child(
                     h_flex()
-                        .child(text("全局权限", 13., TEXT))
+                        .child(text("全局权限", 13., palette().text))
                         .child(spacer())
                         .child(self.button(
                             "close-grant",
@@ -314,7 +332,7 @@ impl Owl {
                 let mut line = h_flex()
                     .gap_1()
                     .flex_wrap()
-                    .child(text(c.label(), 12., TEXT))
+                    .child(text(c.label(), 12., palette().text))
                     .child(spacer());
                 for d in [Decision::Deny, Decision::Ask, Decision::Allow] {
                     line = line.child(
@@ -323,7 +341,8 @@ impl Owl {
                             .ghost()
                             .label(d.label())
                             .when(f.access.decision(c) == d, |b| {
-                                b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                                b.bg(rgb(palette().selected))
+                                    .text_color(rgb(palette().accent))
                             })
                             .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, w, cx| {
@@ -344,7 +363,7 @@ impl Owl {
             .gap_2()
             .pl(px(44.))
             .pb_3()
-            .child(text("重要客户邮箱 · 精确匹配发件地址", 12., SUB))
+            .child(text("重要客户邮箱 · 精确匹配发件地址", 12., palette().sub))
             .child(control(&f.customers).disabled(self.busy))
     }
 
@@ -465,7 +484,7 @@ impl Owl {
                 .child(text(
                     "处理已有收件可在邮件自动化中执行，会同时应用已启用的防护规则。",
                     12.,
-                    DIM,
+                    palette().dim,
                 ));
         }
         let run = if self.ai.schedule.running() {
@@ -491,7 +510,7 @@ impl Owl {
                 text(
                     "仅处理当前视图内符合各条规则邮箱范围的收件，每次最多 50 封。",
                     12.,
-                    DIM,
+                    palette().dim,
                 )
                 .flex_1(),
             ),
@@ -566,7 +585,8 @@ impl Owl {
                     .label(name)
                     .disabled(self.busy)
                     .when(f.section == section, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.act(A::Ai(Op::Section(section)), w, cx)
@@ -615,7 +635,7 @@ impl Owl {
                         .flex_shrink_0(),
                     )
                     .child(spacer())
-                    .child(text(status, 12., SUB).truncate().min_w_0())
+                    .child(text(status, 12., palette().sub).truncate().min_w_0())
                     .child(
                         self.button(
                             "automation-perms",
@@ -671,7 +691,7 @@ impl Owl {
             .w_full()
             .max_w(px(820.))
             .border_t_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .child(
                 text(
                     if changed {
@@ -680,7 +700,11 @@ impl Owl {
                         "设置已保存"
                     },
                     12.,
-                    if changed { TEXT } else { DIM },
+                    if changed {
+                        palette().text
+                    } else {
+                        palette().dim
+                    },
                 )
                 .flex_1(),
             )

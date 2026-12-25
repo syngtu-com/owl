@@ -15,7 +15,7 @@ fn panel() -> Div {
 }
 /// 提供分组标题和补充说明。
 fn subtitle(label: impl Into<SharedString>) -> Div {
-    text(label, 14., TEXT).font_weight(FontWeight::MEDIUM)
+    text(label, 14., palette().text).font_weight(FontWeight::MEDIUM)
 }
 
 /// 按模型服务商选择图标。
@@ -45,12 +45,12 @@ fn usage_row(name: &str, provider: &str, active: bool, totals: &Totals) -> Div {
                         .gap_2()
                         .child(subtitle(name.to_owned()).truncate().min_w_0())
                         .when(name != provider, |r| {
-                            r.child(text(provider.to_owned(), 12., DIM).flex_shrink_0())
+                            r.child(text(provider.to_owned(), 12., palette().dim).flex_shrink_0())
                         })
                         .when(active, |r| {
                             r.child(
-                                text("使用中", 11., BAR)
-                                    .bg(rgb(TEXT))
+                                text("使用中", 11., palette().bar)
+                                    .bg(rgb(palette().text))
                                     .flex_shrink_0()
                                     .rounded(px(4.))
                                     .px_2()
@@ -64,7 +64,7 @@ fn usage_row(name: &str, provider: &str, active: bool, totals: &Totals) -> Div {
                         totals.calls, totals.errors, totals.missing
                     ),
                     12.,
-                    DIM,
+                    palette().dim,
                 )),
         )
         .child(
@@ -75,7 +75,7 @@ fn usage_row(name: &str, provider: &str, active: bool, totals: &Totals) -> Div {
                 .child(text(
                     format!("输入 {}  /  输出 {}", totals.input, totals.output),
                     12.,
-                    SUB,
+                    palette().sub,
                 )),
         )
 }
@@ -103,14 +103,14 @@ impl Owl {
                             .justify_center()
                             .size(px(44.))
                             .rounded_full()
-                            .bg(rgb(HOVER))
+                            .bg(rgb(palette().hover))
                             .child(icon(G::KeyRound, 21.)),
                     )
                     .child(subtitle("添加第一条 API Key"))
                     .child(text(
                         "同一供应商可添加多条密钥，每次只启用一条。",
                         12.5,
-                        SUB,
+                        palette().sub,
                     ))
                     .child(add),
             );
@@ -126,7 +126,7 @@ impl Owl {
             .child(text(
                 "切换成功后沿用全局模型权限。验证失败时，原密钥继续使用。",
                 12.,
-                DIM,
+                palette().dim,
             ));
         let mut rows = panel().p_0().gap_0();
         for (i, c) in keys.iter().enumerate() {
@@ -145,8 +145,8 @@ impl Owl {
                         .child(subtitle(c.name.clone()).truncate())
                         .when(active, |e| {
                             e.child(
-                                text("使用中", 11., BAR)
-                                    .bg(rgb(TEXT))
+                                text("使用中", 11., palette().bar)
+                                    .bg(rgb(palette().text))
                                     .flex_shrink_0()
                                     .rounded(px(4.))
                                     .px_2()
@@ -167,7 +167,7 @@ impl Owl {
                             }
                         ),
                         12.,
-                        DIM,
+                        palette().dim,
                     )
                     .truncate(),
                 );
@@ -225,7 +225,7 @@ impl Owl {
                                     "同时清除这条本机密钥，不影响其他配置。"
                                 },
                                 12.,
-                                SUB,
+                                palette().sub,
                             )
                             .flex_1(),
                         )
@@ -246,7 +246,7 @@ impl Owl {
         content.child(rows).child(text(
             "密钥在本机加密保存。验证仅发送测试文本，可能产生少量费用。",
             12.,
-            DIM,
+            palette().dim,
         ))
     }
     /// 展示模型检索与选择列表。
@@ -266,7 +266,7 @@ impl Owl {
             h_flex()
                 .gap_2()
                 .child(div().flex_1().min_w_0().child(control(&edit.model_filter)))
-                .child(text(format!("{} 个模型", n), 12., SUB))
+                .child(text(format!("{} 个模型", n), 12., palette().sub))
                 .child(
                     self.tool(
                         "models-prev",
@@ -310,7 +310,12 @@ impl Owl {
                         h_flex()
                             .w_full()
                             .gap_2()
-                            .child(text(id.clone(), 13., TEXT).flex_1().min_w_0().truncate())
+                            .child(
+                                text(id.clone(), 13., palette().text)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate(),
+                            )
                             .when(checked, |r| r.child(icon(G::Check, 14.))),
                     ),
             );
@@ -322,7 +327,7 @@ impl Owl {
                 "列表可能包含非对话模型，请选择支持 Chat Completions 的模型。"
             },
             12.,
-            DIM,
+            palette().dim,
         ))
     }
     /// 编辑服务地址、模型与认证参数。
@@ -341,7 +346,7 @@ impl Owl {
             .px_3()
             .accessibility_label("选择接入供应商")
             .child(provider_icon(&c.provider, 16.))
-            .child(text(c.provider.clone(), 13., TEXT))
+            .child(text(c.provider.clone(), 13., palette().text))
             .child(spacer())
             .child(icon(G::ChevronDown, 15.))
             .dropdown_menu(move |mut menu, _, _| {
@@ -419,7 +424,7 @@ impl Owl {
                     _ => "支持 OpenAI Chat Completions 协议，基础地址和完整接口地址均可。",
                 },
                 12.,
-                DIM,
+                palette().dim,
             ))
             .child(text(
                 if exists {
@@ -428,7 +433,7 @@ impl Owl {
                     "启用后沿用全局模型权限。验证只发送测试文本，可能产生少量费用。"
                 },
                 12.,
-                DIM,
+                palette().dim,
             ));
         v_flex()
             .gap_3()
@@ -493,15 +498,15 @@ impl Owl {
         let settings = &self.ai.settings;
         let stats = &self.ai.stats;
         let mut card = panel()
- .child(text("累计 Token", 12., DIM))
-            .child(text(stats.tokens().to_string(), 28., TEXT).font_weight(FontWeight::SEMIBOLD))
-            .child(text("按 API Key 分别统计，包含连接测试。只计入服务返回的用量，实际费用以供应商账单为准。", 12., SUB));
+ .child(text("累计 Token", 12., palette().dim))
+            .child(text(stats.tokens().to_string(), 28., palette().text).font_weight(FontWeight::SEMIBOLD))
+            .child(text("按 API Key 分别统计，包含连接测试。只计入服务返回的用量，实际费用以供应商账单为准。", 12., palette().sub));
         if settings.keys.is_empty() && stats.keys.is_empty() {
             card = card.child(line()).child(
                 text(
                     "暂无密钥。添加 API Key 后，可在这里查看每条密钥的用量。",
                     13.,
-                    DIM,
+                    palette().dim,
                 )
                 .py_3(),
             );
@@ -541,7 +546,7 @@ impl Owl {
             let mut history = panel().child(subtitle("历史用量")).child(text(
                 "旧版仅记录了供应商合计。这部分用量已计入累计 Token，无法拆分到具体密钥。",
                 12.,
-                SUB,
+                palette().sub,
             ));
             for (provider, totals) in &stats.legacy {
                 history = history
@@ -574,7 +579,8 @@ impl Owl {
                     .label(label)
                     .disabled(self.busy || self.ai.testing)
                     .when(f.tab == tab, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(A::Ai(Op::Tab(tab)), w, cx)),
@@ -591,7 +597,7 @@ impl Owl {
                     .gap_2()
                     .child(heading("AI 助手"))
                     .child(spacer())
-                    .child(text(current, 12., SUB).truncate().max_w(px(380.))),
+                    .child(text(current, 12., palette().sub).truncate().max_w(px(380.))),
             )
             .child(tabs);
         match f.tab {
@@ -613,7 +619,8 @@ impl Owl {
                             .label(style.label())
                             .disabled(self.busy)
                             .when(style == f.style, |b| {
-                                b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                                b.bg(rgb(palette().selected))
+                                    .text_color(rgb(palette().accent))
                             })
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.act(A::Ai(Op::Style(style)), w, cx)
@@ -622,8 +629,8 @@ impl Owl {
                 }
                 page=page.child(panel().child(subtitle("翻译风格")).child(styles).child(line()).child(subtitle("中英文固定译法"))
                     .when_some(f.terms.as_ref(),|e,input|e.child(control(input).disabled(self.busy)))
-                    .child(text("每对写作 中文=English，用分号分隔，最多 32 对。仅在本机双向匹配完整标题或短句，单段重译不套用。",12.,SUB))
-                    .child(text("设置对所有邮箱生效。词表以普通设置保存在本机，请勿填写敏感信息。",12.,DIM)))
+                    .child(text("每对写作 中文=English，用分号分隔，最多 32 对。仅在本机双向匹配完整标题或短句，单段重译不套用。",12.,palette().sub))
+                    .child(text("设置对所有邮箱生效。词表以普通设置保存在本机，请勿填写敏感信息。",12.,palette().dim)))
                     .child(h_flex().child(self.button("save-translation",G::Save,"保存设置",A::Ai(Op::Save),cx).primary().disabled(self.busy)));
             }
             Tab::Usage => {
@@ -634,7 +641,7 @@ impl Owl {
                             h_flex()
                                 .gap_2()
                                 .flex_wrap()
-                                .child(text("限额有未保存的更改", 12., STAR))
+                                .child(text("限额有未保存的更改", 12., palette().star))
                                 .child(spacer())
                                 .child(
                                     self.button(
@@ -679,10 +686,10 @@ impl Owl {
                     .child(text(
                         "仅保留本地调用信息，不记录邮件、对话、模型输出或密钥。",
                         12.,
-                        SUB,
+                        palette().sub,
                     ));
                 if self.ai.stats.logs.is_empty() {
-                    logs = logs.child(text("暂无调用记录", 13., DIM).py_4());
+                    logs = logs.child(text("暂无调用记录", 13., palette().dim).py_4());
                 }
                 for log in &self.ai.stats.logs {
                     let count =
@@ -707,13 +714,13 @@ impl Owl {
                                             log.model
                                         ),
                                         12.,
-                                        SUB,
+                                        palette().sub,
                                     )
                                     .truncate()
                                     .flex_1()
                                     .min_w_0(),
                                 )
-                                .child(text(date(log.time, true), 11., DIM)),
+                                .child(text(date(log.time, true), 11., palette().dim)),
                         )
                         .child(text(
                             format!(
@@ -724,7 +731,7 @@ impl Owl {
                                 count(log.output)
                             ),
                             12.,
-                            SUB,
+                            palette().sub,
                         ))
                         .when_some(log.trace.preparation_ms, |e, ms| {
                             let detail = match log.trace.reused_segments {
@@ -733,7 +740,7 @@ impl Owl {
                                 }
                                 _ => format!("本机处理 {ms} ms"),
                             };
-                            let e = e.child(text(detail, 11.5, DIM));
+                            let e = e.child(text(detail, 11.5, palette().dim));
                             // Keep ordinary entries compact. Only expose the breakdown for slow or interrupted setup.
                             if (ms >= 500 || log.trace.blocked)
                                 && let Some(t) = log.trace.timing
@@ -752,10 +759,10 @@ impl Owl {
                                         t.queue_ms, t.credential_ms, t.client_ms
                                     ),
                                 };
-                                let e=e.child(text(format!("{sync} · {stages}"), 11.5, DIM));
+                                let e=e.child(text(format!("{sync} · {stages}"), 11.5, palette().dim));
                                 if let (Some(db),Some(master))=(t.vault_db_ms,t.vault_unlock_ms){
                                     let read=t.record_us.map_or_else(||"未完成".into(), |n| format!("{n} μs"));
-                                    e.child(text(format!("本次会话初始化 · 打开库 {db} ms · 解锁和校验 {master} ms · 本次读取 {read}"),11.5,DIM))
+                                    e.child(text(format!("本次会话初始化 · 打开库 {db} ms · 解锁和校验 {master} ms · 本次读取 {read}"),11.5,palette().dim))
                                 } else {e}
                             } else {
                                 e
@@ -770,11 +777,11 @@ impl Owl {
                                     log.trace.run
                                 ),
                                 11.5,
-                                DIM,
+                                palette().dim,
                             ))
                         })
                         .when(!log.trace.notice.is_empty(), |e| {
-                            e.child(text(log.trace.notice.clone(), 12., STAR))
+                            e.child(text(log.trace.notice.clone(), 12., palette().star))
                         });
                 }
                 page = page.child(logs);
@@ -784,7 +791,11 @@ impl Owl {
             page = page.child(
                 h_flex()
                     .gap_2()
-                    .child(text(f.message.clone(), 12.5, SUB).min_w_0().flex_1())
+                    .child(
+                        text(f.message.clone(), 12.5, palette().sub)
+                            .min_w_0()
+                            .flex_1(),
+                    )
                     .when(self.ai.testing, |e| {
                         e.child(self.button(
                             "cancel-test",
@@ -836,30 +847,30 @@ impl Owl {
                     .py_3()
                     .rounded(px(9.))
                     .border_1()
-                    .border_color(rgb(EDGE))
-                    .bg(rgb(LIST))
+                    .border_color(rgb(palette().edge))
+                    .bg(rgb(palette().list))
                     .when(!disabled, |e| {
-                        e.cursor_pointer().hover(|e| e.bg(rgb(HOVER))).on_click(
-                            cx.listener(move |this, _, w, cx| {
+                        e.cursor_pointer()
+                            .hover(|e| e.bg(rgb(palette().hover)))
+                            .on_click(cx.listener(move |this, _, w, cx| {
                                 this.act(A::Ai(Op::Report(ty)), w, cx)
-                            }),
-                        )
+                            }))
                     })
                     .when(disabled, |e| e.opacity(0.55))
-                    .child(icon(g, 18.).text_color(rgb(ACCENT)))
+                    .child(icon(g, 18.).text_color(rgb(palette().accent)))
                     .child(
                         v_flex()
                             .gap_1()
                             .min_w_0()
                             .flex_1()
                             .child(subtitle(title))
-                            .child(text(description, 12., DIM)),
+                            .child(text(description, 12., palette().dim)),
                     )
-                    .child(icon(G::ChevronRight, 14.).text_color(rgb(SUB))),
+                    .child(icon(G::ChevronRight, 14.).text_color(rgb(palette().sub))),
             );
         }
         body = body
-            .child(text("选择报告，再确认邮箱范围", 12., SUB))
+            .child(text("选择报告，再确认邮箱范围", 12., palette().sub))
             .child(reports)
             .child(
                 h_flex()
@@ -905,16 +916,16 @@ impl Owl {
             .child(text(
                 "当前邮箱视图 · 每次最多 50 封，跳过已处理和受限邮件。不改变自动化开关。",
                 12.,
-                SUB,
+                palette().sub,
             ))
             .child(tools);
         if !self.ai.history_status.is_empty() {
-            history = history.child(text(self.ai.history_status.clone(), 12., SUB));
+            history = history.child(text(self.ai.history_status.clone(), 12., palette().sub));
         }
         if running || preview {
             let mut actions = h_flex().gap_2().flex_wrap();
             if preview {
-                history=history.child(text("按收件规则权限提供发件人、主题和正文片段，可能产生费用。安全检查和逐项审批仍生效。",12.,SUB));
+                history=history.child(text("按收件规则权限提供发件人、主题和正文片段，可能产生费用。安全检查和逐项审批仍生效。",12.,palette().sub));
                 actions = actions.child(
                     self.button(
                         "history-start",
@@ -1005,7 +1016,7 @@ impl Owl {
                         .map(|c| format!("{}  ·  {}", c.name, c.model))
                         .unwrap_or_else(|| "选择 API Key".into()),
                     12.,
-                    SUB,
+                    palette().sub,
                 )
                 .max_w(px(if bottom {
                     155.
@@ -1067,7 +1078,8 @@ impl Owl {
                         cx,
                     )
                     .when(chat.tab == tab, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .disabled(self.busy || self.ai.testing),
                 );
@@ -1078,9 +1090,9 @@ impl Owl {
             .px_2()
             .gap_1()
             .h(px(if bottom { 44. } else { BAR_HEIGHT }))
-            .child(icon(G::Sparkles, 16.).text_color(rgb(ACCENT)))
+            .child(icon(G::Sparkles, 16.).text_color(rgb(palette().accent)))
             .child(
-                text("AI 助手", 15., TEXT)
+                text("AI 助手", 15., palette().text)
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_shrink_0(),
             )
@@ -1161,7 +1173,7 @@ impl Owl {
                         .py_2()
                         .flex_shrink_0()
                         .border_b_1()
-                        .border_color(rgb(EDGE)),
+                        .border_color(rgb(palette().edge)),
                 )
             });
         match chat.tab {
@@ -1187,7 +1199,11 @@ impl Owl {
             context = context.child(
                 h_flex()
                     .gap_1()
-                    .child(text(format!("{} · 临时允许", grant.kind.label()), 12., SUB))
+                    .child(text(
+                        format!("{} · 临时允许", grant.kind.label()),
+                        12.,
+                        palette().sub,
+                    ))
                     .child(spacer())
                     .child(self.button(
                         "revoke-session",
@@ -1208,7 +1224,7 @@ impl Owl {
             .when(bottom, |e| e.py_2())
             .gap_4();
         if session.turns.is_none() && chat.error.is_empty() {
-            feed = feed.child(text("正在读取会话…", 13., DIM));
+            feed = feed.child(text("正在读取会话…", 13., palette().dim));
         }
         if turns.is_empty() && !waiting {
             let hint = if unavailable {
@@ -1236,7 +1252,7 @@ impl Owl {
                     .when(bottom, |e| e.gap_1())
                     .when(!bottom, |e| e.py_4().child(img("owl.png").size(px(44.))))
                     .child(heading("需要我帮你处理什么？"))
-                    .child(text(hint, 13., SUB).max_w(px(410.)).text_center())
+                    .child(text(hint, 13., palette().sub).max_w(px(410.)).text_center())
                     .when(!editing && !settings.available(Kind::Summary), |e| {
                         e.child(
                             self.button(
@@ -1275,10 +1291,10 @@ impl Owl {
                 .gap_2()
                 .child(
                     h_flex().justify_end().child(
-                        text(t.ask.clone(), 13., TEXT)
+                        text(t.ask.clone(), 13., palette().text)
                             .max_w(relative(0.88))
                             .min_w_0()
-                            .bg(rgb(SELECTED))
+                            .bg(rgb(palette().selected))
                             .rounded_lg()
                             .p_3(),
                     ),
@@ -1286,14 +1302,18 @@ impl Owl {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(icon(G::Sparkles, 14.).text_color(rgb(SUB)))
+                        .child(icon(G::Sparkles, 14.).text_color(rgb(palette().sub)))
                         .child(
-                            text(format!("{}  ·  {}", t.key_name, t.model), 12., DIM)
-                                .flex_1()
-                                .truncate()
-                                .min_w_0(),
+                            text(
+                                format!("{}  ·  {}", t.key_name, t.model),
+                                12.,
+                                palette().dim,
+                            )
+                            .flex_1()
+                            .truncate()
+                            .min_w_0(),
                         )
-                        .child(text(date(t.time, true), 11., DIM)),
+                        .child(text(date(t.time, true), 11., palette().dim)),
                 );
             if !t.answer.is_empty() {
                 row = row.child(answer::view(chat.id, i, source, display.as_ref()));
@@ -1302,7 +1322,7 @@ impl Owl {
                 row = row.child(text(
                     format!("历史关联 {} 封 · 未自动附带", t.sources.len()),
                     11.,
-                    DIM,
+                    palette().dim,
                 ));
             }
             for (j, key) in t.sources.iter().enumerate() {
@@ -1320,7 +1340,7 @@ impl Owl {
                     h_flex()
                         .gap_1()
                         .child(
-                            text(mail.title().to_string(), 12., SUB)
+                            text(mail.title().to_string(), 12., palette().sub)
                                 .min_w_0()
                                 .truncate()
                                 .flex_1(),
@@ -1394,7 +1414,7 @@ impl Owl {
                         ),
                 );
             } else if session.pending && i + 1 == turns.len() {
-                row = row.child(text("正在生成…", 13., DIM));
+                row = row.child(text("正在生成…", 13., palette().dim));
             } else {
                 row = row.child(
                     h_flex()
@@ -1402,7 +1422,7 @@ impl Owl {
                         .child(text(
                             t.error.clone().unwrap_or_else(|| "上次请求已中断".into()),
                             12.,
-                            SUB,
+                            palette().sub,
                         ))
                         .child(
                             self.button(
@@ -1425,7 +1445,7 @@ impl Owl {
                 text(
                     "模型、密钥或邮件上下文已变更。上方历史仅供查阅，不会随下一次提问发送。",
                     12.,
-                    DIM,
+                    palette().dim,
                 )
                 .text_center()
                 .py_2(),
@@ -1437,12 +1457,12 @@ impl Owl {
             .when(bottom, |e| e.py_2().gap_1())
             .flex_shrink_0()
             .border_t_1()
-            .border_color(rgb(EDGE));
+            .border_color(rgb(palette().edge));
         if restricted {
             input = input.child(text(
                 "数据保护禁止向此模型提供邮件。请切换模型或移除关联邮件。",
                 12.,
-                STAR,
+                palette().star,
             ));
         }
         if let Some(k) = active {
@@ -1453,11 +1473,11 @@ impl Owl {
                 &crate::ai::day(Local::now().timestamp()),
             );
             if !status.message.is_empty() {
-                input = input.child(text(status.message, 12., STAR));
+                input = input.child(text(status.message, 12., palette().star));
             }
         }
         if !chat.error.is_empty() {
-            input = input.child(text(chat.error.clone(), 12., SUB));
+            input = input.child(text(chat.error.clone(), 12., palette().sub));
         }
         let reader_has_actions = self.ai.window.is_none()
             && self.checked.is_none()
@@ -1572,7 +1592,7 @@ impl Owl {
                             .w(px(352.))
                             .min_h_0()
                             .border_l_1()
-                            .border_color(rgb(EDGE))
+                            .border_color(rgb(palette().edge))
                             .child(
                                 v_flex()
                                     .id("context-scroll")

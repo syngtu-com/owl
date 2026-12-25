@@ -64,8 +64,8 @@ impl Owl {
                         h_flex()
                             .w_full()
                             .gap_2()
-                            .child(text(name, 13., TEXT))
-                            .child(text(detail, 12., DIM))
+                            .child(text(name, 13., palette().text))
+                            .child(text(detail, 12., palette().dim))
                             .child(spacer())
                             .when(value == days, |e| e.child(icon(G::Check, 15.))),
                     )
@@ -85,10 +85,10 @@ impl Owl {
                     h_flex()
                         .w_full()
                         .gap_2()
-                        .child(text("自定义星期", 13., TEXT))
+                        .child(text("自定义星期", 13., palette().text))
                         .child(spacer())
                         .when(preset(days).is_none(), |e| e.child(icon(G::Check, 15.)))
-                        .child(icon(G::ChevronRight, 14.).text_color(rgb(DIM))),
+                        .child(icon(G::ChevronRight, 14.).text_color(rgb(palette().dim))),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let draft = if preset(days).is_some() {
@@ -141,9 +141,9 @@ impl Owl {
                                 this.repeat_panel(i, Some(RepeatPanel::Presets), cx)
                             })),
                     )
-                    .child(text("自定义星期", 13., TEXT).font_weight(FontWeight::MEDIUM))
+                    .child(text("自定义星期", 13., palette().text).font_weight(FontWeight::MEDIUM))
                     .child(spacer())
-                    .child(text("可多选", 12., DIM)),
+                    .child(text("可多选", 12., palette().dim)),
             )
             .child(choices)
             .child(line())
@@ -158,7 +158,7 @@ impl Owl {
                                 "请至少选择一天".into()
                             },
                             12.,
-                            SUB,
+                            palette().sub,
                         )
                         .flex_1(),
                     )
@@ -189,7 +189,7 @@ impl Owl {
         let trigger = Button::new(("select-repeat", i))
             .small()
             .ghost()
-            .bg(rgb(FIELD))
+            .bg(rgb(palette().field))
             .h(px(ACTION_HEIGHT))
             .px_2()
             .disabled(self.busy)
@@ -205,9 +205,9 @@ impl Owl {
                 h_flex()
                     .gap_2()
                     .min_w(px(114.))
-                    .child(text(label, 13., TEXT))
+                    .child(text(label, 13., palette().text))
                     .child(spacer())
-                    .child(icon(G::ChevronDown, 14.).text_color(rgb(SUB))),
+                    .child(icon(G::ChevronDown, 14.).text_color(rgb(palette().sub))),
             );
         let menu = Popover::new(("repeat-menu", i))
             .open(panel.is_some())
@@ -216,7 +216,7 @@ impl Owl {
             }))
             .trigger(trigger)
             .p_2()
-            .bg(rgb(LIST))
+            .bg(rgb(palette().list))
             .when_some(panel, |menu, p| match p {
                 RepeatPanel::Presets => menu.w(px(202.)).child(self.presets(i, days, cx)),
                 RepeatPanel::Custom(draft) => menu.w(px(288.)).child(self.weekdays(i, draft, cx)),
@@ -226,15 +226,23 @@ impl Owl {
             .pb_4()
             .gap_5()
             .flex_wrap()
-            .child(h_flex().gap_2().child(text("重复", 12.5, SUB)).child(menu))
             .child(
-                h_flex().gap_2().child(text("执行时间", 12.5, SUB)).child(
-                    div().w(px(104.)).child(
-                        control(&f.times[i])
-                            .prefix(icon(G::Clock, 14.))
-                            .disabled(self.busy),
+                h_flex()
+                    .gap_2()
+                    .child(text("重复", 12.5, palette().sub))
+                    .child(menu),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(text("执行时间", 12.5, palette().sub))
+                    .child(
+                        div().w(px(104.)).child(
+                            control(&f.times[i])
+                                .prefix(icon(G::Clock, 14.))
+                                .disabled(self.busy),
+                        ),
                     ),
-                ),
             )
     }
 }

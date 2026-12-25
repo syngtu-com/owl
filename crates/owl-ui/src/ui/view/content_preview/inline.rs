@@ -378,11 +378,21 @@ impl Owl {
             .gap_2()
             .flex_wrap()
             .child(
-                icon(if authorized { G::ShieldCheck } else { G::Mail }, 15.)
-                    .text_color(rgb(if authorized { 0x80d3ac } else { SUB })),
+                icon(if authorized { G::ShieldCheck } else { G::Mail }, 15.).text_color(rgb(
+                    if authorized {
+                        palette().success
+                    } else {
+                        palette().sub
+                    },
+                )),
             )
-            .child(text(status, 12., TEXT))
-            .child(text(host.clone(), 12., SUB).min_w_0().flex_1().truncate());
+            .child(text(status, 12., palette().text))
+            .child(
+                text(host.clone(), 12., palette().sub)
+                    .min_w_0()
+                    .flex_1()
+                    .truncate(),
+            );
         if !blocked && !unavailable && loaded < item.count && (!auto || (failed && !waiting)) {
             let name = if waiting {
                 "加载中…"
@@ -460,7 +470,7 @@ impl Owl {
                     "仅本次加载，可能向图片来源透露 IP 和阅读时间。"
                 }
             };
-            details.push(text(note.to_owned(), 11.5, SUB));
+            details.push(text(note.to_owned(), 11.5, palette().sub));
         }
         if let Some(book) = &self.content_book {
             for (n, r) in book
@@ -483,7 +493,7 @@ impl Owl {
                 let controls = h_flex()
                     .gap_1()
                     .flex_wrap()
-                    .child(text(scope, 12., SUB))
+                    .child(text(scope, 12., palette().sub))
                     .when(!compact, |e| e.child(spacer()))
                     .child(
                         Button::new(("inline-revoke", idx * book.rules.len() + n))

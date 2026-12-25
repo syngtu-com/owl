@@ -10,12 +10,6 @@ use owl_app::{
     ai::RuleId,
     safety::{RiskReview, SenderRule, Stage},
 };
-/// 需要注意的风险标识色。
-const ALERT: u32 = 0xffac80;
-/// 已完成复核的正向提示色。
-const OK: u32 = 0x80d3ac;
-/// 常规安全信息的提示色。
-const BLUE: u32 = 0x92c4fa;
 /// 将审阅命令绑定到交互控件。
 fn action(a: Act) -> A {
     A::Guard(a)
@@ -32,7 +26,7 @@ fn card(title: &'static str, value: usize, c: u32) -> Div {
             h_flex()
                 .gap_2()
                 .child(div().size(px(6.)).rounded_full().bg(rgb(c)))
-                .child(text(title, 12., SUB)),
+                .child(text(title, 12., palette().sub)),
         )
         .child(text(value.to_string(), 22., c).font_weight(FontWeight::SEMIBOLD))
 }
@@ -101,7 +95,11 @@ impl Owl {
                         this.select_risks(&check, *on, cx)
                     })),
             )
-            .child(text(format!("已选 {count} / {total} 封"), 12., SUB))
+            .child(text(
+                format!("已选 {count} / {total} 封"),
+                12.,
+                palette().sub,
+            ))
             .child(spacer())
             .when(count > 0, |e| {
                 e.child(
@@ -156,7 +154,7 @@ impl Owl {
             .outline()
             .h(px(30.))
             .accessibility_label("筛选安全中心邮箱")
-            .child(text(name, 12., TEXT).max_w(px(150.)).truncate())
+            .child(text(name, 12., palette().text).max_w(px(150.)).truncate())
             .child(icon(G::ChevronDown, 14.))
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.min_w(px(180.)).check_side(Side::Right);
@@ -212,7 +210,8 @@ impl Owl {
                     .px_3()
                     .accessibility_label(name)
                     .when(p.tab == tab || (p.tab.risk() && tab == Tab::Risk), |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .child(name)
                     .on_click(
@@ -245,10 +244,18 @@ impl Owl {
                 h_flex()
                     .gap_2()
                     .items_stretch()
-                    .child(card("已检测邮件", mails.len(), TEXT))
-                    .child(card("待复核", risk, if risk > 0 { ALERT } else { TEXT }))
-                    .child(card("含受限内容", contents.len(), BLUE))
-                    .child(card("已恢复", restored, OK)),
+                    .child(card("已检测邮件", mails.len(), palette().text))
+                    .child(card(
+                        "待复核",
+                        risk,
+                        if risk > 0 {
+                            palette().warning
+                        } else {
+                            palette().text
+                        },
+                    ))
+                    .child(card("含受限内容", contents.len(), palette().info))
+                    .child(card("已恢复", restored, palette().success)),
             )
             .child(tabs);
         if !p.message.is_empty() && !p.tab.risk() {
@@ -314,10 +321,11 @@ impl Owl {
             });
         }
         if p.tab == Tab::Stats {
-            let mut panel = surface()
-                .p_4()
-                .gap_3()
-                .child(text("防护覆盖 · 按邮件计数", 14., TEXT));
+            let mut panel =
+                surface()
+                    .p_4()
+                    .gap_3()
+                    .child(text("防护覆盖 · 按邮件计数", 14., palette().text));
             for (label, n) in [
                 (
                     "已知晓 · 仍拦截",
@@ -347,27 +355,31 @@ impl Owl {
                 panel = panel.child(
                     h_flex()
                         .gap_3()
-                        .child(text(label, 13., SUB).w(px(108.)))
+                        .child(text(label, 13., palette().sub).w(px(108.)))
                         .child(
                             div()
                                 .flex_1()
                                 .h(px(6.))
                                 .rounded_full()
-                                .bg(rgb(HOVER))
+                                .bg(rgb(palette().hover))
                                 .child(
                                     div()
                                         .h_full()
                                         .rounded_full()
-                                        .bg(rgb(BLUE))
+                                        .bg(rgb(palette().info))
                                         .w(relative(n as f32 / mails.len().max(1) as f32)),
                                 ),
                         )
-                        .child(text(format!("{n} 封"), 12., TEXT).w(px(60.)).text_right()),
+                        .child(
+                            text(format!("{n} 封"), 12., palette().text)
+                                .w(px(60.))
+                                .text_right(),
+                        ),
                 );
             }
             panel = panel
                 .child(line())
-                .child(text("受限内容 · 按邮件计数", 14., TEXT));
+                .child(text("受限内容 · 按邮件计数", 14., palette().text));
             for k in Kind::ALL {
                 let count = contents
                     .iter()
@@ -386,11 +398,11 @@ impl Owl {
                 panel = panel.child(
                     h_flex()
                         .gap_2()
-                        .child(text(k.label(), 13., SUB).flex_1())
+                        .child(text(k.label(), 13., palette().sub).flex_1())
                         .child(text(
                             format!("{count} 封   ·   含已授权来源 {allowed} 封"),
                             12.,
-                            TEXT,
+                            palette().text,
                         )),
                 );
             }
@@ -404,16 +416,16 @@ impl Owl {
             }
             panel = panel
                 .child(line())
-                .child(text("待复核原因", 14., TEXT))
+                .child(text("待复核原因", 14., palette().text))
                 .when(groups.is_empty(), |q| {
-                    q.child(text("当前范围没有待复核风险", 13., DIM))
+                    q.child(text("当前范围没有待复核风险", 13., palette().dim))
                 });
             for (name, n) in groups {
                 panel = panel.child(
                     h_flex()
                         .gap_2()
-                        .child(text(name, 13., SUB).flex_1())
-                        .child(text(format!("{n} 封"), 13., ALERT)),
+                        .child(text(name, 13., palette().sub).flex_1())
+                        .child(text(format!("{n} 封"), 13., palette().warning)),
                 );
             }
             return page.child(panel).child(hint_box(
@@ -423,8 +435,8 @@ impl Owl {
         if let Some((owner, id, release)) = &p.pending
             && let Some(m) = self.mails.iter().find(|m| &m.owner == owner && &m.id == id)
         {
-            page=page.child(surface().p_3().gap_2().child(text(m.filtered(m.title()).into_owned(),14.,TEXT).truncate())
-                .child(text(if *release{"确认误报后，原信外链将恢复显示，邮件可重新参与报告。不会信任发件人或自动重跑规则。"}else{"重新屏蔽外链，后续收件规则和报告将跳过这封邮件。"},12.,SUB))
+            page=page.child(surface().p_3().gap_2().child(text(m.filtered(m.title()).into_owned(),14.,palette().text).truncate())
+                .child(text(if *release{"确认误报后，原信外链将恢复显示，邮件可重新参与报告。不会信任发件人或自动重跑规则。"}else{"重新屏蔽外链，后续收件规则和报告将跳过这封邮件。"},12.,palette().sub))
                 .child(h_flex().gap_2().child(spacer()).child(self.button("guard-cancel",G::X,"取消",action(Act::Cancel),cx))
                     .child(self.button("guard-ok",G::Check,if *release{"确认恢复"}else{"确认拦截"},action(Act::Confirm),cx).primary())));
         }
@@ -476,7 +488,7 @@ impl Owl {
             h_flex()
                 .gap_2()
                 .child(div().flex_1().min_w_0().child(control(&p.query)))
-                .child(text(format!("{} 条", rows.len()), 12., DIM)),
+                .child(text(format!("{} 条", rows.len()), 12., palette().dim)),
         );
         if rows.is_empty() {
             page = page.child(
@@ -484,7 +496,7 @@ impl Owl {
                     .py_6()
                     .gap_2()
                     .items_center()
-                    .child(icon(G::ShieldCheck, 26.).text_color(rgb(SUB)))
+                    .child(icon(G::ShieldCheck, 26.).text_color(rgb(palette().sub)))
                     .child(text(
                         if !q.is_empty() {
                             "没有匹配的记录"
@@ -498,7 +510,7 @@ impl Owl {
                             "暂无待复核的邮件"
                         },
                         14.,
-                        TEXT,
+                        palette().text,
                     )),
             );
         } else {
@@ -536,15 +548,15 @@ impl Owl {
                     |e| e.stage.label(),
                 );
                 let color = if p.tab == Tab::Restored {
-                    OK
+                    palette().success
                 } else if p.tab == Tab::Acknowledged {
-                    SUB
+                    palette().sub
                 } else if event.map_or(f.blocked(), |e| e.stopped) {
-                    ALERT
+                    palette().warning
                 } else if event.is_some_and(|e| e.stage == Stage::Release) {
-                    OK
+                    palette().success
                 } else {
-                    BLUE
+                    palette().info
                 };
                 let mut reason = if f.risks.is_empty()
                     || event.is_some_and(|e| !e.stopped && e.stage == Stage::Local)
@@ -574,21 +586,21 @@ impl Owl {
                         h_flex()
                             .gap_2()
                             .child(
-                                text(m.filtered(m.title()).into_owned(), 13.5, TEXT)
+                                text(m.filtered(m.title()).into_owned(), 13.5, palette().text)
                                     .font_weight(FontWeight::MEDIUM)
                                     .flex_1()
                                     .min_w_0()
                                     .truncate(),
                             )
-                            .child(text(date(at, true), 11.5, DIM).flex_shrink_0()),
+                            .child(text(date(at, true), 11.5, palette().dim).flex_shrink_0()),
                     )
-                    .child(text(format!("{}  →  {address}", m.from), 12., DIM).truncate())
+                    .child(text(format!("{}  →  {address}", m.from), 12., palette().dim).truncate())
                     .child(
                         h_flex()
                             .gap_2()
                             .flex_wrap()
                             .child(text(label, 12., color))
-                            .child(text(reason, 12., SUB).flex_1().min_w_0()),
+                            .child(text(reason, 12., palette().sub).flex_1().min_w_0()),
                     )
                     .child(
                         h_flex()
@@ -648,7 +660,7 @@ impl Owl {
                         .when(selectable, |row| {
                             let key = (m.owner.clone(), m.id.clone());
                             let checked = p.selected.contains(&key);
-                            row.when(checked, |r| r.bg(rgb(HOVER))).child(
+                            row.when(checked, |r| r.bg(rgb(palette().hover))).child(
                                 Checkbox::new(("guard-select", row_id))
                                     .accessibility_label(format!("选择 {}", m.filtered(m.title())))
                                     .checked(checked)
@@ -692,12 +704,12 @@ impl Owl {
             } else {
                 "已开启"
             };
-            status = status.child(text(format!("{name} · {state}"), 12., DIM));
+            status = status.child(text(format!("{name} · {state}"), 12., palette().dim));
         }
         page.child(status).child(text(
             "本机缓存范围 · 实际执行取决于每条规则的邮箱范围与权限。可在邮件自动化中处理已有收件。",
             12.,
-            DIM,
+            palette().dim,
         ))
     }
     /// 管理发件人信任和阻止条目。
@@ -709,8 +721,8 @@ impl Owl {
                 .child(self.button("guard-trust",G::ShieldCheck,"加入白名单",action(Act::Add(SenderRule::Trust)),cx).outline().disabled(self.busy||p.rules.is_none())));
         if let Some(rules) = &p.rules {
             for (rule, title, color) in [
-                (SenderRule::Block, "黑名单", ALERT),
-                (SenderRule::Trust, "白名单", OK),
+                (SenderRule::Block, "黑名单", palette().warning),
+                (SenderRule::Trust, "白名单", palette().success),
             ] {
                 let mut list = surface().px_3().child(text(title, 13., color).py_3());
                 let mut n = 0;
@@ -730,9 +742,9 @@ impl Owl {
                                     "邮箱"
                                 },
                                 12.,
-                                DIM,
+                                palette().dim,
                             ))
-                            .child(text(name.clone(), 13., TEXT).flex_1().truncate())
+                            .child(text(name.clone(), 13., palette().text).flex_1().truncate())
                             .child(self.button(
                                 ("guard-remove", i),
                                 G::X,
@@ -743,7 +755,7 @@ impl Owl {
                     );
                 }
                 panel = panel.child(list.when(n == 0, |e| {
-                    e.child(text("尚未添加地址或域名", 12., DIM).pb_3())
+                    e.child(text("尚未添加地址或域名", 12., palette().dim).pb_3())
                 }));
             }
         }

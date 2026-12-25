@@ -52,6 +52,8 @@ pub(super) enum Page {
     Storage(Option<super::storage::Pending>),
     /// 客户端和许可信息。
     About,
+    /// 客户端配色和列表布局。
+    Appearance,
     /// 当前账号的编辑表单。
     Edit(Login),
     /// 移除邮箱前的确认界面。
@@ -80,6 +82,7 @@ impl Owl {
                 Some(A::Storage(StorageAction::Tab(self.storage_tab))),
             ),
             Page::Logs(_) => (A::Logs(LogAction::Open), None),
+            Page::Appearance => (A::Appearance, None),
             Page::About => (A::About, None),
             Page::Extension(i, _) => (A::Extension(*i), None),
             _ => (A::Settings, None),
@@ -190,10 +193,12 @@ impl Owl {
             self.focus.focus(w, cx);
         }
         match action {
-            A::Settings | A::About => {
+            A::Settings | A::Appearance | A::About => {
                 self.status = self.mailbox_status();
                 self.page = Some(if matches!(action, A::About) {
                     Page::About
+                } else if matches!(action, A::Appearance) {
+                    Page::Appearance
                 } else {
                     Page::Accounts
                 });

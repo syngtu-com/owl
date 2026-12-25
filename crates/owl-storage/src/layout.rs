@@ -3,6 +3,48 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
+/// 应用外观独立保存，损坏时不影响主窗口位置或账号状态。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    /// 配色方案，旧版没有该偏好时沿用深色。
+    pub skin: Skin,
+    /// 邮件列表纵向密度。
+    pub density: Density,
+    /// 隐藏列表发件人头像，多选框仍然可用。
+    pub hide_avatars: bool,
+}
+
+/// 只接受内置配色标识，忽略未知的新版本主题。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Skin {
+    /// 跟随操作系统浅色或深色外观。
+    System,
+    /// 中性浅色与蓝色操作。
+    Snow,
+    /// 浅松绿与暖白阅读面。
+    Pine,
+    /// 延续旧版深色。
+    #[default]
+    #[serde(other)]
+    Night,
+}
+
+/// 列表行间距和摘要显示策略。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    /// 紧凑模式省略普通摘要，风险提示仍显示。
+    Compact,
+    /// 更宽松的上下留白。
+    Comfortable,
+    /// 默认保留单行摘要。
+    #[default]
+    #[serde(other)]
+    Standard,
+}
+
 /// 主窗口的跨启动布局偏好。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,6 +93,16 @@ impl Store {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default())
         })
+    }
+
+    /// 从本机偏好队列恢复外观，不访问邮件或凭据。
+    pub fn appearance(&self) -> oneshot::Receiver<Result<Appearance>> {
+        self.read_layout("appearance")
+    }
+
+    /// 与其他布局写入顺序一致，快速连续切换时最后一次选择生效。
+    pub fn save_appearance(&self, value: Appearance) -> oneshot::Receiver<Result<()>> {
+        self.save_preference("appearance", value)
     }
 
     /// 查询主窗口上次布局。
@@ -128,4 +180,41 @@ fn layout_defaults_to_dock_and_round_trips_independently_of_sessions() {
         .unwrap()
         .unwrap();
     assert_eq!(read(), AssistantLayout::default());
+}
+
+/// 验证旧安装默认值、快速切换、跨重启恢复和未知主题回退。
+#[test]
+fn appearance_is_independent_and_survives_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("theme.sqlite");
+    let (db, _, _) = Store::open(&path)?;
+    assert_eq!(db.appearance().blocking_recv()??.skin, Skin::Night);
+    let mut choice = Appearance {
+        skin: Skin::Snow,
+        density: Density::Compact,
+        hide_avatars: true,
+    };
+    drop(db.save_appearance(choice));
+    choice.skin = Skin::Pine;
+    db.save_appearance(choice).blocking_recv()??;
+    drop(db);
+    let (db, _, _) = Store::open(&path)?;
+    assert_eq!(db.appearance().blocking_recv()??, choice);
+    db.save_preference(
+        "appearance",
+        serde_json::json!({"skin":"future","density":"compact"}),
+    )
+    .blocking_recv()??;
+    assert_eq!(
+        db.appearance().blocking_recv()??,
+        Appearance {
+            density: Density::Compact,
+            ..Default::default()
+        }
+    );
+    db.save_preference("appearance", "broken")
+        .blocking_recv()??;
+    assert_eq!(db.appearance().blocking_recv()??, Appearance::default());
+    assert_eq!(db.main_layout().blocking_recv()??, MainLayout::default());
+    Ok(())
 }

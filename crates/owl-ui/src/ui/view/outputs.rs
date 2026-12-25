@@ -689,9 +689,15 @@ impl Owl {
             .rounded(px(6.))
             .cursor_pointer()
             .accessibility_id("智能报告")
-            .text_color(rgb(if self.outputs.library { TEXT } else { SUB }))
-            .when(self.outputs.library, |e| e.bg(rgb(SELECTED)))
-            .when(!self.outputs.library, |e| e.hover(|e| e.bg(rgb(HOVER))))
+            .text_color(rgb(if self.outputs.library {
+                palette().text
+            } else {
+                palette().sub
+            }))
+            .when(self.outputs.library, |e| e.bg(rgb(palette().selected)))
+            .when(!self.outputs.library, |e| {
+                e.hover(|e| e.bg(rgb(palette().hover)))
+            })
             .on_click(cx.listener(|this, _, w, cx| this.act(act(OutputOp::Library), w, cx)))
             .child(icon(G::FileText, 16.))
             .when(!compact, |e| e.child("智能报告"))
@@ -732,7 +738,7 @@ impl Owl {
         let mut box_ = v_flex().w_full().min_w_0().gap_2().flex_shrink_0().child(
             h_flex()
                 .gap_1()
-                .child(text(info, 12., DIM).min_w_0().flex_1().truncate())
+                .child(text(info, 12., palette().dim).min_w_0().flex_1().truncate())
                 .child(self.tool(
                     ("copy-result", id.as_u128() as usize),
                     G::Copy,
@@ -753,7 +759,7 @@ impl Owl {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
-                    .child(text("永久删除此结果？保留原信和对话。", 12., SUB))
+                    .child(text("永久删除此结果？保留原信和对话。", 12., palette().sub))
                     .child(self.button(
                         "cancel-remove-output",
                         G::X,
@@ -789,8 +795,9 @@ impl Owl {
                 cx,
             ));
             if !self.outputs.detailed {
-                return box_
-                    .child(text(summary_preview(&item.body), 14., TEXT).line_height(px(22.)));
+                return box_.child(
+                    text(summary_preview(&item.body), 14., palette().text).line_height(px(22.)),
+                );
             }
         }
         box_.child(answer::view(
@@ -865,7 +872,7 @@ impl Owl {
             ));
         }
         if item.translation.as_ref().is_some_and(|v| v.partial) {
-            row = row.child(text("部分译文", 12., STAR));
+            row = row.child(text("部分译文", 12., palette().star));
         }
         row = row
             .child(spacer())
@@ -898,7 +905,7 @@ impl Owl {
             .gap_1()
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .child(row);
         if state.translation_info {
             let zoom = state.translation_zoom;
@@ -906,7 +913,7 @@ impl Owl {
                 h_flex()
                     .gap_1()
                     .flex_wrap()
-                    .child(text("译文字号", 12., SUB))
+                    .child(text("译文字号", 12., palette().sub))
                     .child(
                         self.output_chip(
                             "smaller-translation",
@@ -940,7 +947,7 @@ impl Owl {
                             .is_some_and(|t| !t.automatic && !t.blocks.is_empty())
                             && !state.translation_text
                             && !self.prefer_plain,
-                        |e| e.child(text("双语排版中右键段落可复制或重译", 12., SUB)),
+                        |e| e.child(text("双语排版中右键段落可复制或重译", 12., palette().sub)),
                     ),
             );
             bar = bar
@@ -988,8 +995,10 @@ impl Owl {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(icon(G::Sparkles, 15.).text_color(rgb(ACCENT)))
-                        .child(text("AI 摘要", 13., TEXT).font_weight(FontWeight::SEMIBOLD)),
+                        .child(icon(G::Sparkles, 15.).text_color(rgb(palette().accent)))
+                        .child(
+                            text("AI 摘要", 13., palette().text).font_weight(FontWeight::SEMIBOLD),
+                        ),
                 )
                 .child(self.result_body(r, width, cx))
                 .child(self.versions(r, cx));
@@ -1025,7 +1034,7 @@ impl Owl {
                 .child(text(
                     format!("第 {} / {} 版", same.len() - pos, same.len()),
                     12.,
-                    DIM,
+                    palette().dim,
                 ))
                 .child(
                     self.tool(
@@ -1070,7 +1079,7 @@ impl Owl {
             .gap_2()
             .flex_wrap()
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .flex_shrink_0();
         let selected = s
             .rows
@@ -1123,7 +1132,7 @@ impl Owl {
             .p_4()
             .flex_shrink_0();
         if !self.ai.report_message.is_empty() {
-            content = content.child(text(self.ai.report_message.clone(), 13., SUB));
+            content = content.child(text(self.ai.report_message.clone(), 13., palette().sub));
         }
         if !self.ai.pending.is_empty() {
             content = content.child(self.approval_link(false, cx));
@@ -1133,13 +1142,13 @@ impl Owl {
         } else if let Some(r) = selected {
             content = content
                 .child(heading(&r.title))
-                .child(text(mailbox(r), 13., SUB))
+                .child(text(mailbox(r), 13., palette().sub))
                 .child(line())
                 .child(self.result_body(r, 0., cx))
                 .child(line())
                 .child(heading("来源邮件"));
             if r.sources.is_empty() {
-                content = content.child(text("历史报告未记录来源邮件明细。", 13., DIM));
+                content = content.child(text("历史报告未记录来源邮件明细。", 13., palette().dim));
             }
             for (i, key) in r.sources.iter().enumerate() {
                 let source = self
@@ -1157,7 +1166,7 @@ impl Owl {
                                     .unwrap_or("本机暂无此邮件")
                                     .to_owned(),
                                 13.,
-                                SUB,
+                                palette().sub,
                             )
                             .truncate()
                             .flex_1()
@@ -1228,9 +1237,9 @@ impl Owl {
                         .child(
                             h_flex()
                                 .gap_2()
-                                .child(icon(G::FileText, 16.).text_color(rgb(ACCENT)))
+                                .child(icon(G::FileText, 16.).text_color(rgb(palette().accent)))
                                 .child(
-                                    text(r.title.clone(), 14., TEXT)
+                                    text(r.title.clone(), 14., palette().text)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .min_w_0()
                                         .flex_1()
@@ -1255,11 +1264,15 @@ impl Owl {
                                 r.origin.map(|o| o.label()).unwrap_or("历史归档")
                             ),
                             12.,
-                            DIM,
+                            palette().dim,
                         ))
                         .child(
-                            text(s.previews.get(&r.id).cloned().unwrap_or_default(), 13., SUB)
-                                .truncate(),
+                            text(
+                                s.previews.get(&r.id).cloned().unwrap_or_default(),
+                                13.,
+                                palette().sub,
+                            )
+                            .truncate(),
                         ),
                 );
             }

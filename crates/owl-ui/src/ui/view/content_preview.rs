@@ -326,12 +326,12 @@ impl Owl {
                         .gap_2()
                         .flex_wrap()
                         .child(icon(G::ShieldAlert, 16.).text_color(rgb(if m.restricted() {
-                            0xffac80
+                            palette().warning
                         } else {
-                            SUB
+                            palette().sub
                         })))
                         .child(
-                            text(format!("受限内容 · {labels}"), 12.5, SUB)
+                            text(format!("受限内容 · {labels}"), 12.5, palette().sub)
                                 .flex_1()
                                 .min_w(px(110.)),
                         )
@@ -631,7 +631,7 @@ impl Owl {
                     Button::new(("grant-owner", n))
                         .small()
                         .ghost()
-                        .when(key == r.owner, |b| b.bg(rgb(HOVER)))
+                        .when(key == r.owner, |b| b.bg(rgb(palette().hover)))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(r) = this
@@ -679,8 +679,8 @@ impl Owl {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.change_content_rule(old.clone(), Some(next.clone()), cx)
             }));
-        surface().p_3().gap_2().child(text(title,13.,TEXT))
-            .child(text(if r.kind==Kind::Image && !r.block {"阅读匹配的邮件时将自动加载此来源的普通图片，可能暴露 IP 和阅读时间。发件地址可能被冒用。"} else {"发件地址可能被冒用。可在信任管理中暂停或撤销。"},12.,SUB))
+        surface().p_3().gap_2().child(text(title,13.,palette().text))
+            .child(text(if r.kind==Kind::Image && !r.block {"阅读匹配的邮件时将自动加载此来源的普通图片，可能暴露 IP 和阅读时间。发件地址可能被冒用。"} else {"发件地址可能被冒用。可在信任管理中暂停或撤销。"},12.,palette().sub))
             .child(row.child(spacer()).child(cancel).child(save))
     }
 
@@ -705,9 +705,13 @@ impl Owl {
             });
         v_flex()
             .gap_1()
-            .child(text(link.address.clone(), 12., SUB).w_full())
+            .child(text(link.address.clone(), 12., palette().sub).w_full())
             .when(!visit, |e| {
-                e.child(text("仅供核对，禁止直接打开此目标。", 12., 0xffac80))
+                e.child(text(
+                    "仅供核对，禁止直接打开此目标。",
+                    12.,
+                    palette().warning,
+                ))
             })
             .when(visit, |e| {
                 e.child(
@@ -798,7 +802,7 @@ impl Owl {
                                 "读取原信仅联系邮箱。加载远程图片可能暴露 IP 和阅读时间。"
                             },
                             12.,
-                            SUB,
+                            palette().sub,
                         )
                         .flex_1()
                         .min_w(px(150.)),
@@ -820,7 +824,7 @@ impl Owl {
             );
         }
         if !p.note.is_empty() && p.inline.inflight.is_none() {
-            panel = panel.child(text(p.note.clone(), 12., SUB))
+            panel = panel.child(text(p.note.clone(), 12., palette().sub))
         }
         if p.once
             .iter()
@@ -872,21 +876,29 @@ impl Owl {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
-                    .child(text(kind.label(), 13., TEXT).font_weight(FontWeight::MEDIUM))
+                    .child(text(kind.label(), 13., palette().text).font_weight(FontWeight::MEDIUM))
                     .when(!item.host.is_empty(), |e| {
-                        e.child(text(item.host.clone(), 12., SUB))
+                        e.child(text(item.host.clone(), 12., palette().sub))
                     })
                     .when(item.count > 1, |e| {
-                        e.child(text(format!("{} 项", item.count), 12., DIM))
+                        e.child(text(format!("{} 项", item.count), 12., palette().dim))
                     })
                     .child(spacer())
-                    .child(text(status, 12., if allowed { 0x80d3ac } else { SUB })),
+                    .child(text(
+                        status,
+                        12.,
+                        if allowed {
+                            palette().success
+                        } else {
+                            palette().sub
+                        },
+                    )),
             );
             if d == Decision::Locked {
                 row = row.child(text(
                     "当前策略不允许访问。脚本、表单等活动内容不会在 Owl 中执行。",
                     12.,
-                    SUB,
+                    palette().sub,
                 ));
             } else {
                 let mut buttons = h_flex().flex_wrap().gap_2().justify_end();
@@ -910,21 +922,21 @@ impl Owl {
                                 .join("、")
                         ),
                         12.,
-                        0xffac80,
+                        palette().warning,
                     ))
                 }
                 if kind == Kind::Tracker {
                     row = row.child(text(
                         "尺寸、隐藏样式或路径疑似用于跟踪，无法据此确认用途。",
                         12.,
-                        0xffac80,
+                        palette().warning,
                     ))
                 }
                 if d == Decision::Block {
                     row = row.child(text(
                         "命中阻止规则。可在「信任管理 → 内容授权」中调整。",
                         12.,
-                        SUB,
+                        palette().sub,
                     ));
                 } else if kind.image() && !loadable {
                     row = row.child(text(
@@ -934,16 +946,16 @@ impl Owl {
                             "请先查看原信来源，核对后可选择加载。"
                         },
                         12.,
-                        DIM,
+                        palette().dim,
                     ));
                 } else if kind == Kind::Link && !links.iter().any(|l| l.host == item.host) {
                     row = row.child(text(
                         "本地仅有检测记录。若原信仍可用，可尝试读取隐藏链接。",
                         12.,
-                        SUB,
+                        palette().sub,
                     ));
                 } else if kind == Kind::Qr && !vision::AVAILABLE {
-                    row = row.child(text("当前平台暂不支持本机二维码解析。", 12., SUB));
+                    row = row.child(text("当前平台暂不支持本机二维码解析。", 12., palette().sub));
                 } else if loaded.is_none()
                     && (!allowed || kind.image() || (kind == Kind::Qr && p.codes.is_empty()))
                 {
@@ -1010,7 +1022,7 @@ impl Owl {
                                 row = row.child(text(
                                     code.chars().filter(|c| !c.is_control()).collect::<String>(),
                                     12.,
-                                    SUB,
+                                    palette().sub,
                                 ));
                             }
                         }
@@ -1028,7 +1040,7 @@ impl Owl {
                                 h_flex()
                                     .gap_2()
                                     .child(
-                                        text(f.name.clone(), 12., TEXT)
+                                        text(f.name.clone(), 12., palette().text)
                                             .flex_1()
                                             .min_w_0()
                                             .truncate(),

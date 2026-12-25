@@ -375,7 +375,7 @@ impl Reader {
         let mut p = Paragraph::default();
         let font = Font {
             size: Font::default().size.saturating_add_signed(zoom * 2),
-            color: 0xe8e8ea,
+            color: palette().text,
             ..Default::default()
         };
         p.append(s, font, None, None);
@@ -386,7 +386,7 @@ impl Reader {
                 line_height: 25u8.saturating_add_signed(zoom * 2),
                 ..Default::default()
             },
-            true,
+            palette().dark,
             None,
         )
     }

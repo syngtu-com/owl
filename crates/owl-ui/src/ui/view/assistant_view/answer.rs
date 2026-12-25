@@ -99,16 +99,16 @@ pub(in crate::ui) fn view(
 ) -> Div {
     let area = document::frame(13.5, 21.)
         .font_weight(FontWeight::NORMAL)
-        .text_color(rgb(0xe2e2e6));
+        .text_color(rgb(palette().text));
     let Some(display) = display else {
         return area.child(source.to_owned());
     };
     // 窄停靠栏优先折行，降到列宽下限后只在表格内部横向滚动。
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
-    let style = document::typography(true, 0xe2e2e6, None, 0.52)
+    let style = document::typography(palette().dark, palette().text, None, 0.52)
         .with_table(table)
-        .with_table_head(StyleRefinement::default().bg(rgb(HOVER)))
+        .with_table_head(StyleRefinement::default().bg(rgb(palette().hover)))
         .with_table_cell(
             StyleRefinement::default()
                 .px(px(6.))
@@ -125,10 +125,10 @@ pub(in crate::ui) fn view(
                     _ => 15.,
                 }))
                 .line_height(px(if level <= 2 { 28. } else { 24. }))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(palette().text))
                 .font_weight(FontWeight::SEMIBOLD)
         });
-    let key = SharedString::from(format!("answer-{id}-{index}"));
+    let key = SharedString::from(format!("answer-{id}-{index}-{}", palette().page));
     // Model links are untrusted. Never invoke the OS URL handler, even on middle click.
     let view = TextView::markdown(key, display.clone())
         .link(|link, _| model::reading::web_link(&link.url).map(gpui_kit::base::text::Link::new))

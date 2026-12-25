@@ -588,7 +588,7 @@ impl Owl {
                                 .child(text(
                                     format!("{}翻译已暂停 · {done}/{total} 段", lang.label()),
                                     12.,
-                                    SUB,
+                                    palette().sub,
                                 ))
                                 .child(
                                     self.button(
@@ -662,13 +662,13 @@ impl Owl {
                         _ => status,
                     };
                 }
-                bar = bar
-                    .child(text(status, 12., SUB))
-                    .child(close(if *k == K::TranslateMail {
+                bar = bar.child(text(status, 12., palette().sub)).child(close(
+                    if *k == K::TranslateMail {
                         "取消翻译"
                     } else {
                         "停止等待"
-                    }))
+                    },
+                ))
             }
             Quick::Error(k, err) => {
                 use owl_app::VaultPhase;
@@ -688,7 +688,7 @@ impl Owl {
                     err.clone()
                 };
                 bar = bar
-                    .child(text(message, 12., STAR))
+                    .child(text(message, 12., palette().star))
                     .child(
                         self.button(
                             "retry-quick",
@@ -702,15 +702,15 @@ impl Owl {
                     .child(close("关闭"))
             }
             Quick::Temporary(body, translation) => {
-                shell = shell.child(text("未授权保存 · 仅本次展示", 12., SUB));
+                shell = shell.child(text("未授权保存 · 仅本次展示", 12., palette().sub));
                 if s.preview.is_some() && !self.prefer_plain {
-                    shell = shell.child(text("已在正文中对照显示", 12., SUB));
+                    shell = shell.child(text("已在正文中对照显示", 12., palette().sub));
                 } else if let Some(meta) = translation
                     && let Some(pairs) = meta.0.pairs(&meta.1, body)
                 {
                     let label = Language::parse(&meta.0.target).map_or("译文", Language::label);
                     if meta.0.partial {
-                        shell = shell.child(text("仅翻译已提供的正文片段", 12., SUB));
+                        shell = shell.child(text("仅翻译已提供的正文片段", 12., palette().sub));
                     }
                     shell = bilingual::paired_rows(
                         shell,
@@ -720,7 +720,7 @@ impl Owl {
                         s.translation_zoom,
                     );
                 } else {
-                    shell = shell.child(text(body.clone(), 14., TEXT));
+                    shell = shell.child(text(body.clone(), 14., palette().text));
                 }
                 bar = bar
                     .child(self.button(
@@ -737,7 +737,11 @@ impl Owl {
                     shell = shell.child(
                         h_flex()
                             .gap_2()
-                            .child(text(t.title.clone(), 13., TEXT).min_w_0().flex_1())
+                            .child(
+                                text(t.title.clone(), 13., palette().text)
+                                    .min_w_0()
+                                    .flex_1(),
+                            )
                             .child(self.button(
                                 ("quick-proposal", i),
                                 G::Plus,
@@ -755,7 +759,7 @@ impl Owl {
                             "核对并保存后才会提醒"
                         },
                         12.,
-                        SUB,
+                        palette().sub,
                     ))
                     .child(close("关闭"));
             }

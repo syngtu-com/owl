@@ -70,7 +70,7 @@ impl Owl {
                 .ghost()
                 .h(px(32.))
                 .flex_1()
-                .child(icon(G::Sparkles, 16.).text_color(rgb(ACCENT)))
+                .child(icon(G::Sparkles, 16.).text_color(rgb(palette().accent)))
                 .child("展开 AI 助手")
                 .child(
                     text(
@@ -79,7 +79,7 @@ impl Owl {
                             .map(|s| s.title().to_owned())
                             .unwrap_or_default(),
                         12.,
-                        SUB,
+                        palette().sub,
                     )
                     .min_w_0()
                     .truncate(),
@@ -98,8 +98,8 @@ impl Owl {
                 .h(px(42.))
                 .px_3()
                 .border_t_1()
-                .border_color(rgb(EDGE))
-                .bg(rgb(SIDE))
+                .border_color(rgb(palette().edge))
+                .bg(rgb(palette().side))
                 .child(restore)
                 .child(self.tool("close-mini", G::X, "关闭助手", A::Ai(Op::Hide), cx));
         }
@@ -129,14 +129,14 @@ impl Owl {
             .left_0()
             .top_0()
             .occlude()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .when(bottom, |e| {
                 e.w_full().h(px(9.)).border_t_1().cursor_row_resize()
             })
             .when(!bottom, |e| {
                 e.h_full().w(px(9.)).border_l_1().cursor_col_resize()
             })
-            .hover(|e| e.border_color(rgb(SUB)))
+            .hover(|e| e.border_color(rgb(palette().sub)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -159,7 +159,7 @@ impl Owl {
             .min_w_0()
             .overflow_hidden()
             .flex_shrink_0()
-            .bg(rgb(SIDE));
+            .bg(rgb(palette().side));
         match dock {
             Dock::Right(width) => panel.w(px(width)).h_full(),
             Dock::Bottom(height) => panel.h(px(height)).w_full(),
@@ -219,11 +219,11 @@ impl Owl {
             .cursor_col_resize()
             .border_r_1()
             .border_color(rgb(if self.list_drag.is_some() {
-                ACCENT
+                palette().accent
             } else {
-                EDGE
+                palette().edge
             }))
-            .hover(|e| e.border_color(rgb(ACCENT)))
+            .hover(|e| e.border_color(rgb(palette().accent)))
             .tooltip(|w, cx| {
                 tooltip::Tooltip::new("拖动调整邮件列表，双击恢复自动宽度").build(w, cx)
             })

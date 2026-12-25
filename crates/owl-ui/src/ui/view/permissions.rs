@@ -19,9 +19,9 @@ fn chip(d: Decision) -> Div {
         .flex_shrink_0()
         .rounded_full()
         .bg(rgb(match d {
-            Decision::Allow => 0x74cba1,
-            Decision::Ask => STAR,
-            Decision::Deny => 0x898990,
+            Decision::Allow => palette().success,
+            Decision::Ask => palette().star,
+            Decision::Deny => palette().dim,
         }))
 }
 impl Owl {
@@ -46,7 +46,7 @@ impl Owl {
         h_flex()
             .gap_2()
             .flex_wrap()
-            .child(text("设置范围", 12., SUB))
+            .child(text("设置范围", 12., palette().sub))
             .child(
                 Button::new("access-scope")
                     .outline()
@@ -54,7 +54,7 @@ impl Owl {
                     .h(px(ACTION_HEIGHT))
                     .disabled(self.busy)
                     .accessibility_label("选择权限范围")
-                    .child(text(title, 13., TEXT).truncate().max_w(px(240.)))
+                    .child(text(title, 13., palette().text).truncate().max_w(px(240.)))
                     .child(icon(G::ChevronDown, 14.))
                     .dropdown_menu(move |mut menu, _, _| {
                         menu = menu.min_w(px(228.)).check_side(Side::Right);
@@ -82,7 +82,7 @@ impl Owl {
                     format!("{count} 项单独设置")
                 },
                 12.,
-                DIM,
+                palette().dim,
             ))
             .when(count > 0, |e| {
                 e.child(
@@ -107,7 +107,7 @@ impl Owl {
         let label = h_flex()
             .gap_2()
             .child(chip(d))
-            .child(text(d.label(), 12.5, SUB));
+            .child(text(d.label(), 12.5, palette().sub));
         h_flex()
             .gap_4()
             .py_3()
@@ -116,8 +116,8 @@ impl Owl {
                     .flex_1()
                     .min_w_0()
                     .gap_1()
-                    .child(text(c.label(), 13.5, TEXT).font_weight(FontWeight::MEDIUM))
-                    .child(text(c.detail(), 12., DIM)),
+                    .child(text(c.label(), 13.5, palette().text).font_weight(FontWeight::MEDIUM))
+                    .child(text(c.detail(), 12., palette().dim)),
             )
             .when(scoped && c.fixed().is_none(), |e| {
                 e.child(text(
@@ -127,7 +127,7 @@ impl Owl {
                         Some(_) => "单独设置".into(),
                     },
                     12.,
-                    DIM,
+                    palette().dim,
                 ))
             })
             .child(if c.fixed().is_some() {
@@ -137,7 +137,7 @@ impl Owl {
                     .px_3()
                     .child(label)
                     .child(spacer())
-                    .child(icon(G::ShieldCheck, 14.).text_color(rgb(DIM)))
+                    .child(icon(G::ShieldCheck, 14.).text_color(rgb(palette().dim)))
             } else {
                 div().w(px(118.)).flex_shrink_0().child(
                     Button::new(("policy-value", c as usize))
@@ -209,7 +209,7 @@ impl Owl {
             .w_full()
             .gap_2()
             .child(icon(g, 17.))
-            .child(text(title, 14., TEXT).font_weight(FontWeight::SEMIBOLD))
+            .child(text(title, 14., palette().text).font_weight(FontWeight::SEMIBOLD))
             .child(spacer())
             .child(text(
                 format!(
@@ -218,7 +218,7 @@ impl Owl {
                     count(Decision::Ask)
                 ),
                 12.,
-                DIM,
+                palette().dim,
             ))
             .when(r != Resource::Model, |e| {
                 e.child(icon(if open { G::ChevronUp } else { G::ChevronDown }, 15.))
@@ -265,7 +265,8 @@ impl Owl {
                     .h(px(ACTION_HEIGHT))
                     .label(preset.label())
                     .when(current == Some(preset), |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -291,20 +292,23 @@ impl Owl {
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(text("权限方案", 14., TEXT).font_weight(FontWeight::MEDIUM))
+                            .child(
+                                text("权限方案", 14., palette().text)
+                                    .font_weight(FontWeight::MEDIUM),
+                            )
                             .child(spacer())
                             .child(presets)
                             .when(current.is_none(), |e| {
                                 e.child(
-                                    text("自定义", 12., SUB)
+                                    text("自定义", 12., palette().sub)
                                         .px_2()
                                         .py_1()
-                                        .bg(rgb(ACTIVE))
+                                        .bg(rgb(palette().active))
                                         .rounded_md(),
                                 )
                             }),
                     )
-                    .child(text(hint, 12., DIM)),
+                    .child(text(hint, 12., palette().dim)),
             )
         });
         for r in [
@@ -331,7 +335,7 @@ impl Owl {
                 )
                 .disabled(disabled || self.busy || self.editor.is_some()),
             )
-            .child(text(format!("{n} 项等待决定"), 12., STAR))
+            .child(text(format!("{n} 项等待决定"), 12., palette().star))
         })
     }
     /// 展示待用户答复的操作集合。
@@ -354,7 +358,7 @@ impl Owl {
                         format!("已选 {selected} 项")
                     },
                     12.,
-                    SUB,
+                    palette().sub,
                 ))
                 .when(selected > 0, |e| {
                     e.child(spacer())
@@ -427,7 +431,11 @@ impl Owl {
                                         this.act(action(Op::CheckStep(id)), w, cx)
                                     })),
                                 )
-                                .child(text(format!("待审批 · {}", r.label()), 13.5, STAR))
+                                .child(text(
+                                    format!("待审批 · {}", r.label()),
+                                    13.5,
+                                    palette().star,
+                                ))
                                 .child(spacer())
                                 .child(text(
                                     r.remote.as_ref().map_or_else(
@@ -441,11 +449,15 @@ impl Owl {
                                         },
                                     ),
                                     12.,
-                                    DIM,
+                                    palette().dim,
                                 )),
                         )
-                        .child(text(format!("{account} · {}", r.target), 13., TEXT))
-                        .child(text(format!("运行编号 {}", r.run), 11.5, DIM))
+                        .child(text(
+                            format!("{account} · {}", r.target),
+                            13.,
+                            palette().text,
+                        ))
+                        .child(text(format!("运行编号 {}", r.run), 11.5, palette().dim))
                         .child(text(
                             if let Some(remote) = &r.remote {
                                 let host = self
@@ -464,7 +476,7 @@ impl Owl {
                                 format!("{} · 本次请求{}", provider, r.requested)
                             },
                             12.,
-                            SUB,
+                            palette().sub,
                         ))
                         .child(
                             h_flex()
@@ -523,11 +535,11 @@ impl Owl {
         let mut content = surface()
             .p_3()
             .gap_2()
-            .child(text(format!("确认本次操作 · {title}"), 14., TEXT))
+            .child(text(format!("确认本次操作 · {title}"), 14., palette().text))
             .child(text(
                 format!("{} · {} 封邮件", provider, r.mails.len()),
                 12.,
-                SUB,
+                palette().sub,
             ));
         for key in &r.mails {
             if let Some(mail) = self.resolve_mail(key) {
@@ -536,8 +548,9 @@ impl Owl {
                     .owner(mail)
                     .map(Account::address)
                     .unwrap_or_default();
-                content =
-                    content.child(text(format!("{owner} · {}", mail.title()), 12., DIM).truncate());
+                content = content.child(
+                    text(format!("{owner} · {}", mail.title()), 12., palette().dim).truncate(),
+                );
             }
         }
         content = content.child(text(
@@ -553,10 +566,10 @@ impl Owl {
                 }
             ),
             12.,
-            SUB,
+            palette().sub,
         ));
         if !draft {
-            content=content.child(text("临时允许仅用于本会话的相同操作和相同邮件。切换会话、增减邮件或关闭助手后失效。",12.,DIM))
+            content=content.child(text("临时允许仅用于本会话的相同操作和相同邮件。切换会话、增减邮件或关闭助手后失效。",12.,palette().dim))
                 .child(self.button("allow-session",G::Clock,"本会话允许 15 分钟",action(Op::AllowSession(r.id)),cx));
         }
         v_flex()
@@ -594,7 +607,11 @@ impl Owl {
     fn access_history(&self, changed: bool, cx: &Context<Self>) -> Div {
         let mut log = surface().px_4();
         if self.ai.audit.is_empty() {
-            log = log.child(text("暂无权限操作记录", 13., DIM).text_center().py_6());
+            log = log.child(
+                text("暂无权限操作记录", 13., palette().dim)
+                    .text_center()
+                    .py_6(),
+            );
         }
         for (i, item) in self.ai.audit.iter().enumerate() {
             log = log.when(i > 0, |e| e.child(line())).child(
@@ -606,14 +623,14 @@ impl Owl {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(text(item.action.clone(), 13., TEXT))
-                            .child(text(item.result.clone(), 12., SUB)),
+                            .child(text(item.action.clone(), 13., palette().text))
+                            .child(text(item.result.clone(), 12., palette().sub)),
                     )
-                    .child(text(date(item.time, true), 12., DIM)),
+                    .child(text(date(item.time, true), 12., palette().dim)),
             );
         }
         v_flex().gap_3().when(!self.ai.pending.is_empty(),|e|e.child(self.approvals(changed,cx)))
-            .child(text("最近 200 条授权决策和设置变更，仅保存在本机。模型执行结果可在 AI 助手的调用日志查看。",12.,DIM)).child(log)
+            .child(text("最近 200 条授权决策和设置变更，仅保存在本机。模型执行结果可在 AI 助手的调用日志查看。",12.,palette().dim)).child(log)
     }
     /// 组合访问控制和审阅区域。
     pub(super) fn permission_page(&self, f: &Form, cx: &Context<Self>) -> Div {
@@ -640,7 +657,8 @@ impl Owl {
                     .h(px(ACTION_HEIGHT))
                     .label(name)
                     .when(p == f.panel, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.act(action(Op::AccessPanel(p)), w, cx)
@@ -686,7 +704,7 @@ impl Owl {
             Panel::Data=>("model-access",v_flex().gap_3()
                 .child(hint_box("所有 API Key 共用。选择操作方案不会扩大模型可访问的数据。切换服务商前，请确认你信任目标服务。"))
                 .child(self.resource_group(f,Resource::Model,cx))
-                .child(text("需要同时开启「操作权限 → 读取邮件」。附件、授权码和 API Key 不作为邮件内容提供给模型。撤销权限无法收回已发送的数据。",12.,DIM))),
+                .child(text("需要同时开启「操作权限 → 读取邮件」。附件、授权码和 API Key 不作为邮件内容提供给模型。撤销权限无法收回已发送的数据。",12.,palette().dim))),
             Panel::Protection=>("privacy-panel",self.protection_page(f,cx)),
  Panel::Simulation=>("simulation-panel",self.simulation_page(f,cx)),
 
@@ -713,16 +731,20 @@ impl Owl {
             .max_w(px(820.))
             .gap_2()
             .border_t_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .py_3()
             .child(
-                text(info.to_string(), 12., SUB)
+                text(info.to_string(), 12., palette().sub)
                     .truncate()
                     .flex_1()
                     .min_w_0(),
             )
             .when(blocked > 0, |e| {
-                e.child(text(format!("{blocked} 条规则缺少权限"), 12., STAR))
+                e.child(text(
+                    format!("{blocked} 条规则缺少权限"),
+                    12.,
+                    palette().star,
+                ))
             })
             .when(changed, |e| {
                 e.child(self.button(

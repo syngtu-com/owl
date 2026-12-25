@@ -28,7 +28,7 @@ impl Owl {
             .gap_1();
         let mut group = None;
         if items.is_empty() {
-            list = list.child(text("没有匹配的会话", 12., DIM).p_3());
+            list = list.child(text("没有匹配的会话", 12., palette().dim).p_3());
         }
         for (i, s) in items.iter().enumerate() {
             let id = s.id;
@@ -37,11 +37,15 @@ impl Owl {
             if group != Some(pinned) {
                 group = Some(pinned);
                 list = list.child(
-                    text(if pinned { "置顶" } else { "最近会话" }, 11.5, DIM)
-                        .px_2()
-                        .pt_2()
-                        .pb_1()
-                        .flex_shrink_0(),
+                    text(
+                        if pinned { "置顶" } else { "最近会话" },
+                        11.5,
+                        palette().dim,
+                    )
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .flex_shrink_0(),
                 );
             }
             let target = cx.entity().downgrade();
@@ -51,7 +55,7 @@ impl Owl {
                 .size(px(26.))
                 .p_0()
                 .accessibility_label(format!("管理会话 {}", s.title()))
-                .child(icon(G::Ellipsis, 15.).text_color(rgb(SUB)))
+                .child(icon(G::Ellipsis, 15.).text_color(rgb(palette().sub)))
                 .dropdown_menu(move |mut menu, _, _| {
                     for (label, g, op) in [
                         (
@@ -85,8 +89,8 @@ impl Owl {
                     .flex_shrink_0()
                     .rounded(px(7.))
                     .pr_1()
-                    .when(active, |e| e.bg(rgb(ACTIVE)))
-                    .when(!active, |e| e.hover(|e| e.bg(rgb(HOVER))))
+                    .when(active, |e| e.bg(rgb(palette().active)))
+                    .when(!active, |e| e.hover(|e| e.bg(rgb(palette().hover))))
                     .child(
                         v_flex()
                             .id(("session-select", i))
@@ -99,14 +103,22 @@ impl Owl {
                                 this.act(action(H::Select(id)), w, cx)
                             }))
                             .child(
-                                text(s.title().to_owned(), 13., if active { TEXT } else { SUB })
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .truncate(),
+                                text(
+                                    s.title().to_owned(),
+                                    13.,
+                                    if active {
+                                        palette().text
+                                    } else {
+                                        palette().sub
+                                    },
+                                )
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate(),
                             )
                             .child(
                                 h_flex()
                                     .gap_1()
-                                    .text_color(rgb(DIM))
+                                    .text_color(rgb(palette().dim))
                                     .child(icon(
                                         if pinned {
                                             G::Pin
@@ -117,7 +129,11 @@ impl Owl {
                                         },
                                         12.,
                                     ))
-                                    .child(text(detail, 11., if active { SUB } else { DIM })),
+                                    .child(text(
+                                        detail,
+                                        11.,
+                                        if active { palette().sub } else { palette().dim },
+                                    )),
                             ),
                     )
                     .child(menu),
@@ -127,14 +143,14 @@ impl Owl {
         let mut footer = v_flex()
             .flex_shrink_0()
             .border_t_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .p_3()
             .gap_2();
         if let Some(manage) = &chat.manage {
             let label = match manage {
                 Manage::Rename(_, field) => {
                     footer = footer
-                        .child(text("重命名会话", 12., SUB))
+                        .child(text("重命名会话", 12., palette().sub))
                         .child(control(field));
                     "保存"
                 }
@@ -144,11 +160,13 @@ impl Owl {
                     } else {
                         "清空全部会话？".into()
                     };
-                    footer = footer.child(text(title, 13., TEXT).truncate()).child(text(
-                        "本机对话记录将永久删除。邮件和消耗统计会保留。",
-                        12.,
-                        SUB,
-                    ));
+                    footer = footer
+                        .child(text(title, 13., palette().text).truncate())
+                        .child(text(
+                            "本机对话记录将永久删除。邮件和消耗统计会保留。",
+                            12.,
+                            palette().sub,
+                        ));
                     "确认删除"
                 }
             };
@@ -169,8 +187,8 @@ impl Owl {
         } else {
             footer = footer.child(
                 h_flex()
-                    .child(icon(G::HardDrive, 14.).text_color(rgb(DIM)))
-                    .child(text("仅保存到本机", 11.5, DIM).ml_2())
+                    .child(icon(G::HardDrive, 14.).text_color(rgb(palette().dim)))
+                    .child(text("仅保存到本机", 11.5, palette().dim).ml_2())
                     .child(spacer())
                     .child(
                         self.tool(
@@ -196,11 +214,11 @@ impl Owl {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .bg(rgb(SIDE))
+            .bg(rgb(palette().side))
             .child(head)
             .child(list);
         if !chat.error.is_empty() {
-            footer = footer.child(text(chat.error.clone(), 12., SUB));
+            footer = footer.child(text(chat.error.clone(), 12., palette().sub));
         }
         if bottom {
             h_flex()

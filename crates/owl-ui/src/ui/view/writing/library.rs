@@ -186,14 +186,22 @@ impl Owl {
         let mut form = surface().p_3().gap_2().child(
             h_flex()
                 .gap_2()
-                .child(text(caption, 13., SUB).flex_1().min_w_0().truncate())
+                .child(
+                    text(caption, 13., palette().sub)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                )
                 .child(
                     tool("关闭面板", G::X, self.busy, false)
                         .on_click(cx.listener(move |this, _, w, cx| this.open_library(sig, w, cx))),
                 ),
         );
         if !sig {
-            let mut presets = h_flex().gap_2().flex_wrap().child(text("内置", 12., DIM));
+            let mut presets = h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(text("内置", 12., palette().dim));
             for (subject, body) in [
                 (
                     "会议邀请",
@@ -245,7 +253,11 @@ impl Owl {
             entries = entries.child(
                 h_flex()
                     .gap_2()
-                    .child(text(item.name.clone(), 13., TEXT).flex_1().truncate())
+                    .child(
+                        text(item.name.clone(), 13., palette().text)
+                            .flex_1()
+                            .truncate(),
+                    )
                     .child(
                         Button::new(("use-saved", id as usize))
                             .small()
@@ -290,7 +302,7 @@ impl Owl {
             form = form.child(text(
                 "先在正文中写好签名，选中后打开此面板保存。可以包含字体、链接和图片。",
                 12.,
-                DIM,
+                palette().dim,
             ));
         }
         form.child(

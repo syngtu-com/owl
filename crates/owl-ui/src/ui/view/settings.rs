@@ -1,6 +1,7 @@
 //! 侧栏仅提供快速切换。邮箱的增删改、连接和关于信息集中在设置页。
 //! @author Andersen
 use super::*;
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
     checkbox::Checkbox,
     menu::{DropdownMenu, PopupMenuItem},
@@ -86,7 +87,7 @@ impl Owl {
                         .size(px(30.))
                         .justify_center()
                         .rounded_full()
-                        .bg(rgb(ACTIVE))
+                        .bg(rgb(palette().active))
                         .child(icon(G::Mails, 16.)),
                 )
             })
@@ -98,8 +99,8 @@ impl Owl {
                     v_flex()
                         .min_w_0()
                         .flex_1()
-                        .child(text(title, 12.5, TEXT).truncate())
-                        .child(text(subtitle, 11., DIM).truncate()),
+                        .child(text(title, 12.5, palette().text).truncate())
+                        .child(text(subtitle, 11., palette().dim).truncate()),
                 )
                 .child(icon(G::ChevronsUpDown, 13.))
             });
@@ -119,9 +120,9 @@ impl Owl {
                     h_flex()
                         .px_2()
                         .h(px(28.))
-                        .child(text("查看邮箱", 12., SUB).font_weight(FontWeight::MEDIUM))
+                        .child(text("查看邮箱", 12., palette().sub).font_weight(FontWeight::MEDIUM))
                         .child(spacer())
-                        .child(text(format!("已选 {count} / {total}"), 11.5, DIM)),
+                        .child(text(format!("已选 {count} / {total}"), 11.5, palette().dim)),
                 )
                 .child(
                     Button::new("show-all")
@@ -136,10 +137,10 @@ impl Owl {
                                 .w_full()
                                 .gap_3()
                                 .child(icon(G::Mails, 16.))
-                                .child(text("全部邮箱", 13., TEXT))
+                                .child(text("全部邮箱", 13., palette().text))
                                 .child(spacer())
                                 .when(all, |e| e.child(icon(G::Check, 15.)))
-                                .when(!all, |e| e.child(text("全选", 12., SUB))),
+                                .when(!all, |e| e.child(text("全选", 12., palette().sub))),
                         ),
                 )
                 .child(line());
@@ -167,10 +168,18 @@ impl Owl {
                     .tooltip(format!("只看 {name}"))
                     .on_click(cx.listener(move |this, _, w, cx| this.act(A::Switch(i), w, cx)))
                     .child(
-                        text(name, 13., if checked { TEXT } else { SUB })
-                            .flex_1()
-                            .min_w_0()
-                            .truncate(),
+                        text(
+                            name,
+                            13.,
+                            if checked {
+                                palette().text
+                            } else {
+                                palette().sub
+                            },
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
                     );
                 rows = rows.child(
                     h_flex()
@@ -187,7 +196,7 @@ impl Owl {
             panel = panel
                 .child(rows)
                 .child(
-                    text("勾选可多选，点邮箱地址可单独查看", 11.5, DIM)
+                    text("勾选可多选，点邮箱地址可单独查看", 11.5, palette().dim)
                         .px_2()
                         .pb_1(),
                 )
@@ -215,7 +224,7 @@ impl Owl {
         Popover::new("mailbox-picker")
             .anchor(Anchor::BottomLeft)
             .w(px(288.))
-            .bg(rgb(BAR))
+            .bg(rgb(palette().bar))
             .p_2()
             .open(self.picker_open)
             .on_open_change(cx.listener(|this, open, _, cx| {
@@ -249,7 +258,7 @@ impl Owl {
                     e.child(self.mailbox_avatar(a, 18.))
                 })
                 .child(
-                    text(editor.mail.from.clone(), 13., TEXT)
+                    text(editor.mail.from.clone(), 13., palette().text)
                         .min_w_0()
                         .flex_1()
                         .truncate(),
@@ -268,10 +277,11 @@ impl Owl {
                         let view = target.clone();
                         menu = menu.item(
                             PopupMenuItem::element(move |_, _| {
-                                h_flex()
-                                    .gap_2()
-                                    .child(badge.render(&name, 18.))
-                                    .child(text(name.clone(), 13., TEXT).max_w(px(310.)).truncate())
+                                h_flex().gap_2().child(badge.render(&name, 18.)).child(
+                                    text(name.clone(), 13., palette().text)
+                                        .max_w(px(310.))
+                                        .truncate(),
+                                )
                             })
                             .checked(sender == index)
                             .on_click(move |_, w, cx| {
@@ -293,6 +303,7 @@ impl Owl {
         let assistant = matches!(page, Page::Ai(_)) && !permissions && !retention;
         let protection = matches!(page,Page::Automation(f) if f.section==crate::ui::assistant::Section::Protection);
         let automation = matches!(page, Page::Automation(_));
+        let appearance = matches!(page, Page::Appearance);
         let about = matches!(page, Page::About);
         let extension = matches!(page, Page::Extension(..));
         if let Page::Guard(panel) = page {
@@ -330,9 +341,9 @@ impl Owl {
             .w(px(if narrow { 56. } else { 188. }))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(SIDE))
+            .bg(rgb(palette().side))
             .border_r_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .p_2();
         for (i, (label, g, a, chosen)) in [
             (
@@ -340,6 +351,7 @@ impl Owl {
                 G::Mail,
                 A::Settings,
                 !extension
+                    && !appearance
                     && !about
                     && !logs
                     && !storage
@@ -379,6 +391,7 @@ impl Owl {
                 A::Ai(Op::Protection),
                 protection,
             ),
+            ("外观", G::Palette, A::Appearance, appearance),
             ("活动记录", G::ScrollText, A::Logs(LogAction::Open), logs),
             (
                 &format!("关于 {}", self.product.name) as &str,
@@ -406,7 +419,7 @@ impl Owl {
                         _ => "系统",
                     };
                     nav = nav.child(
-                        text(caption, 11.5, DIM)
+                        text(caption, 11.5, palette().dim)
                             .px_3()
                             .mt(px(if i == 0 { 8. } else { 16. }))
                             .mb_1()
@@ -420,6 +433,7 @@ impl Owl {
             nav = nav.child(
                 h_flex()
                     .id(("preferences", i))
+                    .test_support()
                     .accessibility_id(label.to_owned())
                     .when(narrow, |e| {
                         e.justify_center()
@@ -432,11 +446,12 @@ impl Owl {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .when(chosen, |e| {
-                        e.bg(rgb(SELECTED)).font_weight(FontWeight::SEMIBOLD)
+                        e.bg(rgb(palette().selected))
+                            .font_weight(FontWeight::SEMIBOLD)
                     })
-                    .when(!chosen, |e| e.hover(|e| e.bg(rgb(HOVER))))
+                    .when(!chosen, |e| e.hover(|e| e.bg(rgb(palette().hover))))
                     .on_click(cx.listener(move |this, _, w, cx| this.act(a, w, cx)))
-                    .child(icon(g, 16.).when(chosen, |i| i.text_color(rgb(ACCENT))))
+                    .child(icon(g, 16.).when(chosen, |i| i.text_color(rgb(palette().accent))))
                     .when(!narrow, |e| e.child(label.to_owned())),
             )
         }
@@ -520,6 +535,7 @@ impl Owl {
             Page::Guard(_) => unreachable!(),
             Page::Logs(panel) => ("runtime-logs", self.runtime_log_view(panel, cx)),
             Page::Extension(index, view) => (self.extensions[*index].id, div().child(view.clone())),
+            Page::Appearance => ("appearance", self.appearance_page(cx)),
             Page::About => ("about", self.about()),
         };
         let main = if automation || permissions {
@@ -603,7 +619,7 @@ impl Owl {
             .flex_shrink_0()
             .gap_1()
             .when(linked, |e| {
-                e.child(icon(G::RefreshCw, 13.).text_color(rgb(ACCENT)))
+                e.child(icon(G::RefreshCw, 13.).text_color(rgb(palette().accent)))
             })
             .child(action_cell(toggle, 74.))
             .child(action_cell(
@@ -629,7 +645,7 @@ impl Owl {
                 h_flex()
                     .gap_2()
                     .child(heading("邮箱管理"))
-                    .child(text(format!("{enabled} / {count} 已启用"), 13., DIM))
+                    .child(text(format!("{enabled} / {count} 已启用"), 13., palette().dim))
                     .child(spacer())
                     .child(
                         self.button("new-account", G::Plus, "添加邮箱", A::Configure(None), cx)
@@ -644,13 +660,13 @@ impl Owl {
                     "已启用的邮箱会合并显示，已登录的邮箱每 5 分钟自动同步。停用后保留本地邮件和登录凭据。"
                 },
                 13.,
-                SUB,
+                palette().sub,
             ));
         let mut rows = v_flex()
-            .bg(rgb(LIST))
+            .bg(rgb(palette().list))
             .rounded(px(11.))
             .border_1()
-            .border_color(rgb(EDGE));
+            .border_color(rgb(palette().edge));
         for (i, a) in self.profiles.accounts.iter().enumerate() {
             let enabled = self.profiles.enabled().any(|(j, _)| j == i);
             let hint = if !enabled {
@@ -694,11 +710,11 @@ impl Owl {
                         .flex_1()
                         .overflow_hidden()
                         .child(
-                            text(a.address().to_string(), 14., TEXT)
+                            text(a.address().to_string(), 14., palette().text)
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM),
                         )
-                        .child(text(hint, 12., DIM).truncate()),
+                        .child(text(hint, 12., palette().dim).truncate()),
                 )
                 .child(self.account_controls(
                     i,
@@ -714,18 +730,21 @@ impl Owl {
                 v_flex()
                     .gap_3()
                     .mt_3()
-                    .child(text("还没有添加个人邮箱", 14., TEXT).font_weight(FontWeight::MEDIUM))
+                    .child(
+                        text("还没有添加个人邮箱", 14., palette().text)
+                            .font_weight(FontWeight::MEDIUM),
+                    )
                     .child(text(
                         "选择服务商即可填入收发服务器，也可以选择「其他邮箱」手动配置。",
                         13.,
-                        DIM,
+                        palette().dim,
                     )),
             );
         } else {
             list = list.child(text(
                 "左下角可勾选多个邮箱，点击邮箱地址可单独查看。写信时可选择任一已启用的邮箱，回复默认使用收到邮件的邮箱。",
                 12.,
-                DIM,
+                palette().dim,
             ));
         }
         list
@@ -747,7 +766,7 @@ impl Owl {
         let mut form = surface()
             .p_4()
             .gap_3()
-            .child(text(preset.hint, 12.5, SUB))
+            .child(text(preset.hint, 12.5, palette().sub))
             .child(self.input_row("邮箱地址", &f.email))
             .child(
                 h_flex()
@@ -760,12 +779,16 @@ impl Owl {
                         )
                     })
                     .when(waiting, |r| {
-                        r.child(text("请在浏览器中完成授权，5 分钟内有效。", 13., TEXT))
-                            .child(
-                                self.button("stop-login", G::X, "取消登录", A::CancelLogin, cx)
-                                    .outline()
-                                    .disabled(false),
-                            )
+                        r.child(text(
+                            "请在浏览器中完成授权，5 分钟内有效。",
+                            13.,
+                            palette().text,
+                        ))
+                        .child(
+                            self.button("stop-login", G::X, "取消登录", A::CancelLogin, cx)
+                                .outline()
+                                .disabled(false),
+                        )
                     })
                     .when(google && !waiting, |r| {
                         r.child(self.button(
@@ -787,7 +810,7 @@ impl Owl {
                     }),
             )
             .when(!o.error.is_empty(), |r| {
-                r.child(text(o.error.clone(), 12.5, STAR))
+                r.child(text(o.error.clone(), 12.5, palette().star))
             })
             .child(line())
             .child(
@@ -803,7 +826,7 @@ impl Owl {
                                 "登录后自动验证并同步邮箱。"
                             },
                             12.5,
-                            SUB,
+                            palette().sub,
                         )
                         .flex_1()
                         .min_w_0(),
@@ -823,7 +846,7 @@ impl Owl {
         if o.options {
             form=form.child(self.input_row("客户端 ID",&o.id))
                 .when(google,|r|r.child(self.input_row("客户端密钥",&o.secret)))
-                .child(text(if google{"使用 Google Cloud 桌面应用的 OAuth 凭据。请勿填写邮箱密码或 Web 应用密钥。"}else{"使用 Microsoft Entra 应用程序 ID，选择移动和桌面应用平台，重定向 URI 为 http://localhost。"},12.,DIM));
+                .child(text(if google{"使用 Google Cloud 桌面应用的 OAuth 凭据。请勿填写邮箱密码或 Web 应用密钥。"}else{"使用 Microsoft Entra 应用程序 ID，选择移动和桌面应用平台，重定向 URI 为 http://localhost。"},12.,palette().dim));
         }
         if f.advanced {
             form = form.child(text(
@@ -832,7 +855,7 @@ impl Owl {
                     preset.imap, preset.smtp
                 ),
                 12.,
-                STAR,
+                palette().star,
             ));
         }
         v_flex().gap_3().child(form)
@@ -840,7 +863,7 @@ impl Owl {
             .child(h_flex().gap_2()
                 .child(self.button("cancel",G::X,"取消",A::Settings,cx))
                 .when(saved.is_some(),|r|r.child(self.button("clear-secret",G::Trash,"清除本机登录凭据",A::ClearSecret(f.index.unwrap()),cx))))
-            .child(text("移除邮箱、更改地址或服务器后保存会清除旧凭据。停用邮箱和清理缓存会保留授权。如需彻底撤销，请前往服务商的安全设置。",12.,DIM))
+            .child(text("移除邮箱、更改地址或服务器后保存会清除旧凭据。停用邮箱和清理缓存会保留授权。如需彻底撤销，请前往服务商的安全设置。",12.,palette().dim))
     }
     /// 编辑邮箱连接参数，保留登录方式差异。
     fn account_form(&self, f: &Login, width: f32, cx: &Context<Self>) -> Div {
@@ -867,7 +890,7 @@ impl Owl {
                     .gap_2()
                     .child(provider_badge(p, 26.))
                     .child(
-                        text(p.name, 13., TEXT)
+                        text(p.name, 13., palette().text)
                             .font_weight(FontWeight::MEDIUM)
                             .truncate()
                             .flex_1()
@@ -885,7 +908,10 @@ impl Owl {
                             .rounded(px(9.))
                             .disabled(self.busy)
                             .accessibility_label(p.name)
-                            .when(selected, |b| b.bg(rgb(ACTIVE)).border_color(rgb(0xc4c4c8)))
+                            .when(selected, |b| {
+                                b.bg(rgb(palette().active))
+                                    .border_color(rgb(palette().outline))
+                            })
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.act(A::ChooseProvider(p), w, cx)
                             }))
@@ -911,7 +937,7 @@ impl Owl {
             .child(
                 v_flex()
                     .gap_3()
-                    .child(text("选择邮箱服务商", 13., SUB))
+                    .child(text("选择邮箱服务商", 13., palette().sub))
                     .child(grid),
             );
         let Some(p) = f.provider else {
@@ -925,7 +951,7 @@ impl Owl {
         let mut form = surface()
             .p_4()
             .gap_3()
-            .child(text(p.hint, 12.5, SUB))
+            .child(text(p.hint, 12.5, palette().sub))
             .when(p == model::CUSTOM, |r| {
                 r.child(self.icon_picker(f, cx)).child(line())
             })
@@ -940,8 +966,13 @@ impl Owl {
             form = form.child(line()).child(
                 h_flex()
                     .gap_2()
-                    .child(text("收发服务器", 13., SUB).w(px(FORM_LABEL)))
-                    .child(text(summary, 12., DIM).flex_1().min_w_0().truncate())
+                    .child(text("收发服务器", 13., palette().sub).w(px(FORM_LABEL)))
+                    .child(
+                        text(summary, 12., palette().dim)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
                     .child(self.button(
                         "expand-servers",
                         if f.advanced {
@@ -962,10 +993,10 @@ impl Owl {
                 .child(text(
                     "默认使用 TLS 端口 993 和 465。SMTP 端口 587 使用 STARTTLS。",
                     12.,
-                    DIM,
+                    palette().dim,
                 ));
         }
-        form=form.child(text("「仅保存配置」将跳过连接验证，已填写的授权码也会保存。切换服务商会清空本次输入的授权码。",12.,DIM));
+        form=form.child(text("「仅保存配置」将跳过连接验证，已填写的授权码也会保存。切换服务商会清空本次输入的授权码。",12.,palette().dim));
         let mut actions = h_flex()
             .gap_2()
             .flex_wrap()
@@ -1004,18 +1035,18 @@ impl Owl {
                 e.child(text(
                     "修改邮箱地址或 IMAP 主机会切换本地缓存。旧缓存可在「本地存储」中查看和清理。",
                     12.,
-                    DIM,
+                    palette().dim,
                 ))
             })
-            .child(text("授权码在本机加密保存。邮箱和服务器不变时，留空沿用原码。更改地址或服务器后保存会清除旧码。详见「凭据安全」。",12.,DIM))
+            .child(text("授权码在本机加密保存。邮箱和服务器不变时，留空沿用原码。更改地址或服务器后保存会清除旧码。详见「凭据安全」。",12.,palette().dim))
     }
 
     /// 删除邮箱前显示影响范围并等待明确确认。
     fn confirm_removal(&self, i: usize, cx: &Context<Self>) -> Div {
         let email = self.profiles.accounts[i].email.clone();
-        v_flex().gap_4().child(heading("移除邮箱？")).child(text(email,15.,TEXT))
-            .child(text("将移除这项邮箱配置并清除本机保存的授权码。此操作不会撤销服务商处的授权。本地邮件、草稿和附件会保留，重新添加相同地址和 IMAP 主机后可以继续查看。服务器上的邮件不受影响。",13.,SUB))
-            .when(i==self.profiles.active,|e|e.child(text("移除后优先显示其他已启用邮箱。",13.,SUB)))
+        v_flex().gap_4().child(heading("移除邮箱？")).child(text(email,15.,palette().text))
+            .child(text("将移除这项邮箱配置并清除本机保存的授权码。此操作不会撤销服务商处的授权。本地邮件、草稿和附件会保留，重新添加相同地址和 IMAP 主机后可以继续查看。服务器上的邮件不受影响。",13.,palette().sub))
+            .when(i==self.profiles.active,|e|e.child(text("移除后优先显示其他已启用邮箱。",13.,palette().sub)))
             .child(h_flex().gap_2().child(self.button("cancel-forget",G::X,"取消",A::Settings,cx).outline())
                 .child(self.button("confirm-forget",G::Trash,"确认移除",A::Forget(i),cx).danger()))
     }
@@ -1029,11 +1060,11 @@ impl Owl {
             os => os,
         };
         let mut details = v_flex()
-            .bg(rgb(LIST))
+            .bg(rgb(palette().list))
             .rounded(px(11.))
             .px_5()
             .border_1()
-            .border_color(rgb(EDGE));
+            .border_color(rgb(palette().edge));
         for (i, (label, value)) in [
             ("版本", product.version.into()),
             (
@@ -1053,9 +1084,9 @@ impl Owl {
             details = details.child(
                 h_flex()
                     .py_3()
-                    .child(text(label, 13., DIM))
+                    .child(text(label, 13., palette().dim))
                     .child(spacer())
-                    .child(text(value, 13., TEXT)),
+                    .child(text(value, 13., palette().text)),
             )
         }
         v_flex()
@@ -1067,15 +1098,15 @@ impl Owl {
                     .gap_2()
                     .py_5()
                     .child(img("owl.png").size(px(92.)))
-                    .child(text(product.name, 24., TEXT).font_weight(FontWeight::BOLD))
-                    .child(text("中文桌面邮件客户端", 13., SUB)),
+                    .child(text(product.name, 24., palette().text).font_weight(FontWeight::BOLD))
+                    .child(text("中文桌面邮件客户端", 13., palette().sub)),
             )
             .child(details)
             .child(
                 v_flex()
                     .items_center()
                     .gap_2()
-                    .child(text(product.copyright, 12.5, SUB))
+                    .child(text(product.copyright, 12.5, palette().sub))
                     .child(
                         h_flex()
                             .justify_center()

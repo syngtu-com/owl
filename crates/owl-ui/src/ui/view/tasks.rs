@@ -10,7 +10,12 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 
 /// 按重要性和紧急程度区分颜色。
 fn accent(q: Q) -> u32 {
-    [0xff9286, 0x80baff, 0xeec169, 0x93c6af][q.index()]
+    [
+        palette().error,
+        palette().info,
+        palette().star,
+        palette().success,
+    ][q.index()]
 }
 /// 展示任务状态或象限标记。
 fn tag(q: Q) -> Div {
@@ -18,7 +23,7 @@ fn tag(q: Q) -> Div {
         .gap_1()
         .flex_shrink_0()
         .child(div().size(px(6.)).rounded_full().bg(rgb(accent(q))))
-        .child(text(q.label(), 11.5, SUB))
+        .child(text(q.label(), 11.5, palette().sub))
 }
 /// 构造任务区统一的内容面板。
 fn panel() -> Div {
@@ -96,15 +101,21 @@ impl Owl {
             .gap_3()
             .rounded(px(6.))
             .cursor_pointer()
-            .text_color(rgb(if self.planner.visible { TEXT } else { SUB }))
-            .when(self.planner.visible, |e| e.bg(rgb(SELECTED)))
-            .when(!self.planner.visible, |e| e.hover(|e| e.bg(rgb(HOVER))))
+            .text_color(rgb(if self.planner.visible {
+                palette().text
+            } else {
+                palette().sub
+            }))
+            .when(self.planner.visible, |e| e.bg(rgb(palette().selected)))
+            .when(!self.planner.visible, |e| {
+                e.hover(|e| e.bg(rgb(palette().hover)))
+            })
             .on_click(cx.listener(|this, _, w, cx| this.act(task(T::Open), w, cx)))
             .child(icon(G::ListTodo, 16.))
             .when(!compact, |e| {
-                e.child("待办事项")
-                    .child(spacer())
-                    .when(count > 0, |e| e.child(text(count.to_string(), 12., SUB)))
+                e.child("待办事项").child(spacer()).when(count > 0, |e| {
+                    e.child(text(count.to_string(), 12., palette().sub))
+                })
             })
             .when(compact, |e| {
                 e.tooltip(|w, cx| tooltip::Tooltip::new("待办事项").build(w, cx))
@@ -120,7 +131,7 @@ impl Owl {
             .gap_2()
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .when(!t.suggested, |e| {
                 e.child(self.tool(
                     ("task-check", index),
@@ -143,21 +154,34 @@ impl Owl {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, w, cx| this.act(task(T::Edit(id)), w, cx)))
                     .child(
-                        text(t.title.clone(), 13.5, if t.done { DIM } else { TEXT })
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate(),
+                        text(
+                            t.title.clone(),
+                            13.5,
+                            if t.done {
+                                palette().dim
+                            } else {
+                                palette().text
+                            },
+                        )
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate(),
                     )
                     .child(
                         h_flex()
                             .gap_1()
                             .when(
                                 t.due.is_some() && t.remind && !t.done && !t.suggested,
-                                |e| e.child(icon(G::Bell, 12.).text_color(rgb(DIM))),
+                                |e| e.child(icon(G::Bell, 12.).text_color(rgb(palette().dim))),
                             )
                             .when(late, |e| {
                                 e.child(text("已逾期", 11., accent(Q::Q1)).flex_shrink_0())
                             })
-                            .child(text(details(t), 11.5, DIM).truncate().flex_1().min_w_0()),
+                            .child(
+                                text(details(t), 11.5, palette().dim)
+                                    .truncate()
+                                    .flex_1()
+                                    .min_w_0(),
+                            ),
                     ),
             )
             .when(!compact, |e| e.child(tag(t.quadrant)))
@@ -209,7 +233,7 @@ impl Owl {
             .gap_2()
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().edge))
             .child(
                 v_flex()
                     .id(("board-mail", i))
@@ -218,12 +242,12 @@ impl Owl {
                     .min_w_0()
                     .flex_1()
                     .on_click(cx.listener(move |this, _, w, cx| this.act(task(T::Mail(i)), w, cx)))
-                    .child(text(m.title().to_owned(), 13., TEXT).truncate())
+                    .child(text(m.title().to_owned(), 13., palette().text).truncate())
                     .child(
                         text(
                             format!("{} · {}", m.sender(), date(m.time, false)),
                             11.5,
-                            DIM,
+                            palette().dim,
                         )
                         .truncate(),
                     ),
@@ -256,7 +280,11 @@ impl Owl {
             })
             .collect();
         rows.sort_by_key(|(_, t)| (t.due.unwrap_or(i64::MAX), std::cmp::Reverse(t.created)));
-        let mut modes = h_flex().gap_1().bg(rgb(SIDE)).rounded(px(7.)).p_1();
+        let mut modes = h_flex()
+            .gap_1()
+            .bg(rgb(palette().side))
+            .rounded(px(7.))
+            .p_1();
         for (i, (mode, label)) in [(Mode::List, "清单"), (Mode::Matrix, "待办四象限")]
             .into_iter()
             .enumerate()
@@ -268,7 +296,8 @@ impl Owl {
                     .ghost()
                     .label(label)
                     .when(p.mode == mode, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(task(T::Mode(mode)), w, cx)),
@@ -328,7 +357,7 @@ impl Owl {
                     text(
                         "右键邮件可调整象限，点击 + 转为待办。已读邮件仍保留分类，可从收件箱查看。",
                         12.,
-                        SUB,
+                        palette().sub,
                     )
                     .px_4()
                     .py_3(),
@@ -371,7 +400,8 @@ impl Owl {
                         .ghost()
                         .label(format!("{}  {}", f.label(), n))
                         .when(f == p.filter, |b| {
-                            b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                            b.bg(rgb(palette().selected))
+                                .text_color(rgb(palette().accent))
                         })
                         .on_click(
                             cx.listener(move |this, _, w, cx| this.act(task(T::Filter(f)), w, cx)),
@@ -379,7 +409,7 @@ impl Owl {
                 );
             }
             if p.filter == Filter::Alerts {
-                filters = filters.child(text(Filter::Alerts.label(), 12., STAR).px_2());
+                filters = filters.child(text(Filter::Alerts.label(), 12., palette().star).px_2());
             }
             board = board.child(filters);
             rows.retain(|(_, t)| p.filter.includes(t, now));
@@ -390,11 +420,11 @@ impl Owl {
                 .min_h_0()
                 .mx_4()
                 .mb_4()
-                .bg(rgb(LIST))
+                .bg(rgb(palette().list))
                 .rounded(px(9.))
                 .overflow_y_scroll();
             if unassigned.is_empty() {
-                list = list.child(text("当前没有未分类邮件", 13., DIM).p_4());
+                list = list.child(text("当前没有未分类邮件", 13., palette().dim).p_4());
             }
             for i in unassigned {
                 list = list.child(self.board_mail(i, cx));
@@ -410,7 +440,7 @@ impl Owl {
                 .mx_4()
                 .mb_4()
                 .rounded(px(9.))
-                .bg(rgb(LIST));
+                .bg(rgb(palette().list));
             if rows.is_empty() {
                 let (title, hint) = match p.filter {
                     Filter::Open if self.query.is_empty() => (
@@ -429,9 +459,9 @@ impl Owl {
                         .gap_3()
                         .py_5()
                         .flex_shrink_0()
-                        .child(icon(G::ListChecks, 36.).text_color(rgb(DIM)))
+                        .child(icon(G::ListChecks, 36.).text_color(rgb(palette().dim)))
                         .child(heading(title))
-                        .child(text(hint, 13., SUB)),
+                        .child(text(hint, 13., palette().sub)),
                 );
             }
             for (i, t) in rows {
@@ -483,7 +513,7 @@ impl Owl {
                                 "暂无待办"
                             },
                             12.,
-                            DIM,
+                            palette().dim,
                         )
                         .p_4(),
                     );
@@ -503,15 +533,20 @@ impl Owl {
                                     text(format!("Q{}", q.index() + 1), 12., accent(q))
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
-                                .child(text(q.label(), 14., TEXT).font_weight(FontWeight::SEMIBOLD))
                                 .child(
-                                    text(count.to_string(), 12., SUB)
+                                    text(q.label(), 14., palette().text)
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(
+                                    text(count.to_string(), 12., palette().sub)
                                         .px_1()
-                                        .bg(rgb(HOVER))
+                                        .bg(rgb(palette().hover))
                                         .rounded(px(4.)),
                                 )
                                 .child(spacer())
-                                .when(width >= 680., |e| e.child(text(q.hint(), 11.5, DIM)))
+                                .when(width >= 680., |e| {
+                                    e.child(text(q.hint(), 11.5, palette().dim))
+                                })
                                 .when(mode != Mode::Mail, |e| {
                                     e.child(self.tool(
                                         ("board-new", q.index()),
@@ -541,11 +576,11 @@ impl Owl {
             .max_w(px(568.))
             .when(short, |e| e.gap_2().py_3())
             .flex_shrink_0()
-            .bg(rgb(PAGE))
+            .bg(rgb(palette().page))
             .rounded(px(16.))
             .shadow_xl()
             .border_1()
-            .border_color(rgb(0x505055))
+            .border_color(rgb(palette().edge))
             .child(
                 h_flex()
                     .gap_2()
@@ -554,7 +589,7 @@ impl Owl {
                             .justify_center()
                             .size(px(30.))
                             .rounded(px(9.))
-                            .bg(rgb(ACTIVE))
+                            .bg(rgb(palette().active))
                             .child(icon(if f.confirm { G::Trash } else { G::ListTodo }, 17.)),
                     )
                     .child(heading(if f.confirm {
@@ -574,7 +609,7 @@ impl Owl {
                 .child(text(
                     "删除这项待办？原邮件会保留，此操作无法撤销。",
                     13.,
-                    SUB,
+                    palette().sub,
                 ))
                 .child(
                     h_flex()
@@ -600,10 +635,10 @@ impl Owl {
                         .px_3()
                         .py_2()
                         .rounded(px(8.))
-                        .bg(rgb(SIDE))
-                        .child(icon(G::Mail, 15.).text_color(rgb(DIM)))
+                        .bg(rgb(palette().side))
+                        .child(icon(G::Mail, 15.).text_color(rgb(palette().dim)))
                         .child(
-                            text(source.subject.clone(), 12., SUB)
+                            text(source.subject.clone(), 12., palette().sub)
                                 .truncate()
                                 .flex_1()
                                 .min_w_0(),
@@ -649,7 +684,7 @@ impl Owl {
                                         text(q.label(), 13., accent(q))
                                             .font_weight(FontWeight::SEMIBOLD),
                                     )
-                                    .child(text(q.hint(), 12., SUB))
+                                    .child(text(q.hint(), 12., palette().sub))
                                     .child(spacer())
                                     .when(selected, |e| {
                                         e.child(icon(G::Check, 16.).text_color(rgb(accent(q))))
@@ -694,7 +729,7 @@ impl Owl {
                 .child(field_row("截止时间", &f.due))
                 .child(quick.ml(px(LABEL + FORM_GAP)))
                 .child(line())
-                .child(text("时间管理四象限", 13., TEXT).font_weight(FontWeight::MEDIUM))
+                .child(text("时间管理四象限", 13., palette().text).font_weight(FontWeight::MEDIUM))
                 .child(qrow)
                 .child(
                     h_flex()
@@ -707,12 +742,12 @@ impl Owl {
                                     cx.listener(|this, _, w, cx| this.act(task(T::Remind), w, cx)),
                                 ),
                         )
-                        .child(text("到期提醒", 13., TEXT))
+                        .child(text("到期提醒", 13., palette().text))
                         .child(
                             text(
                                 "需设置截止时间。退出期间错过的提醒会在下次启动时补发。",
                                 12.,
-                                DIM,
+                                palette().dim,
                             )
                             .flex_1(),
                         ),
@@ -810,7 +845,7 @@ impl Owl {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(text(t.title.clone(), 13., TEXT))
+                            .child(text(t.title.clone(), 13., palette().text))
                             .child(
                                 h_flex().gap_2().child(tag(t.quadrant)).child(
                                     text(
@@ -828,14 +863,14 @@ impl Owl {
                                             }
                                         ),
                                         11.5,
-                                        DIM,
+                                        palette().dim,
                                     )
                                     .min_w_0()
                                     .truncate(),
                                 ),
                             ),
                     )
-                    .when(done, |e| e.child(text("已添加", 12., DIM)))
+                    .when(done, |e| e.child(text("已添加", 12., palette().dim)))
                     .when(!done, |e| {
                         e.child(self.button(
                             ("edit-proposal", idx),
@@ -865,12 +900,12 @@ impl Owl {
             .map(|t| t.title.as_str())
             .unwrap_or_default();
         h_flex()
-            .bg(rgb(ACTIVE))
+            .bg(rgb(palette().active))
             .gap_2()
             .px_4()
             .h(px(ALERT_HEIGHT))
             .flex_shrink_0()
-            .child(icon(G::Bell, 16.).text_color(rgb(STAR)))
+            .child(icon(G::Bell, 16.).text_color(rgb(palette().star)))
             .child(
                 text(
                     format!(
@@ -882,7 +917,7 @@ impl Owl {
                         }
                     ),
                     13.,
-                    TEXT,
+                    palette().text,
                 )
                 .min_w_0()
                 .flex_1()
@@ -898,7 +933,14 @@ impl Owl {
 /// 为建议提供编辑与导入入口。
 fn import_actions(owl: &Owl, turn: usize, count: usize, cx: &Context<Owl>) -> Div {
     h_flex()
-        .child(text("请核对负责人和截止时间，确认后启用到期提醒。", 11.5, DIM).flex_1())
+        .child(
+            text(
+                "请核对负责人和截止时间，确认后启用到期提醒。",
+                11.5,
+                palette().dim,
+            )
+            .flex_1(),
+        )
         .child(
             Button::new(("import-tasks", turn))
                 .small()

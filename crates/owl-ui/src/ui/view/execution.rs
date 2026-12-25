@@ -8,22 +8,22 @@ use uuid::Uuid;
 /// 将流程内部状态转换为可见说明。
 pub(super) fn status(s: &str) -> (&'static str, u32) {
     match s {
-        "queued" => ("排队中", SUB),
-        "running" => ("执行中", 0x7ab8fa),
-        "retrying" => ("等待重试", STAR),
-        "approved" => ("已批准", 0x7ab8fa),
-        "waiting" => ("待审批", STAR),
-        "submitting" => ("提交中", 0x7ab8fa),
-        "done" => ("已完成", 0x74cba1),
-        "rejected" => ("已拒绝", SUB),
-        "partial" => ("部分失败", STAR),
-        "failed" => ("失败", 0xff9385),
-        "expired" => ("已过期", DIM),
-        "uncertain" => ("需核对", STAR),
-        "interrupted" => ("已中断", STAR),
-        "cancelled" => ("已取消", DIM),
-        "skipped" => ("已跳过", DIM),
-        _ => ("未知状态", DIM),
+        "queued" => ("排队中", palette().sub),
+        "running" => ("执行中", palette().info),
+        "retrying" => ("等待重试", palette().star),
+        "approved" => ("已批准", palette().info),
+        "waiting" => ("待审批", palette().star),
+        "submitting" => ("提交中", palette().info),
+        "done" => ("已完成", palette().success),
+        "rejected" => ("已拒绝", palette().sub),
+        "partial" => ("部分失败", palette().star),
+        "failed" => ("失败", palette().error),
+        "expired" => ("已过期", palette().dim),
+        "uncertain" => ("需核对", palette().star),
+        "interrupted" => ("已中断", palette().star),
+        "cancelled" => ("已取消", palette().dim),
+        "skipped" => ("已跳过", palette().dim),
+        _ => ("未知状态", palette().dim),
     }
 }
 /// 格式化执行记录中的本地时间。
@@ -147,13 +147,13 @@ impl Owl {
                     rows.len()
                 ),
                 12.,
-                DIM,
+                palette().dim,
             ));
         if rows.is_empty() {
             return page.child(
                 surface()
                     .p_6()
-                    .child(text("暂无匹配的执行记录", 13., SUB).text_center()),
+                    .child(text("暂无匹配的执行记录", 13., palette().sub).text_center()),
             );
         }
         let mut list = surface().overflow_hidden().flex_shrink_0();
@@ -185,14 +185,17 @@ impl Owl {
                         .min_w_0()
                         .gap_1()
                         .child(
-                            text(subject.clone(), 13.5, TEXT)
+                            text(subject.clone(), 13.5, palette().text)
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM),
                         )
-                        .child(text(format!("{account} · {}", r.detail), 12., DIM).truncate()),
+                        .child(
+                            text(format!("{account} · {}", r.detail), 12., palette().dim)
+                                .truncate(),
+                        ),
                 )
                 .child(text(badge, 12., color))
-                .child(text(time(r.updated), 12., DIM))
+                .child(text(time(r.updated), 12., palette().dim))
                 .child(icon(if open { G::ChevronUp } else { G::ChevronDown }, 14.));
             list =
                 list.when(i > 0, |e| e.child(line())).child(
@@ -215,16 +218,24 @@ impl Owl {
                     detail = detail.child(
                         h_flex()
                             .gap_3()
-                            .child(text(time(ev.at), 12., DIM))
+                            .child(text(time(ev.at), 12., palette().dim))
                             .child(text(label, 12., tint).w(px(60.)))
-                            .child(text(ev.detail.clone(), 12.5, SUB).min_w_0().flex_1()),
+                            .child(
+                                text(ev.detail.clone(), 12.5, palette().sub)
+                                    .min_w_0()
+                                    .flex_1(),
+                            ),
                     );
                 }
                 let parent = r
                     .parent
                     .as_ref()
                     .map_or(String::new(), |p| format!(" · 本机任务 {}", &p[..8]));
-                detail = detail.child(text(format!("运行编号 {}{parent}", r.id), 12., DIM));
+                detail = detail.child(text(
+                    format!("运行编号 {}{parent}", r.id),
+                    12.,
+                    palette().dim,
+                ));
                 if r.state == "waiting" {
                     detail = detail.child(h_flex().child(self.button(
                         ("review-run", i),

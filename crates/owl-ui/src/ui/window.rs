@@ -38,6 +38,13 @@ impl Owl {
     /// 监听窗口尺寸和显示器变化。
     pub(super) fn track_main_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.capture_main_window(w, cx);
+        cx.observe_window_appearance(w, |this, w, cx| {
+            if this.appearance.skin == crate::store::layout::Skin::System {
+                install(resolve(this.appearance.skin, w.appearance()), cx);
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe_window_bounds(w, |this, w, cx| {
             this.capture_main_window(w, cx);
             this.layout_save = Some(cx.spawn(async move |this, cx| {

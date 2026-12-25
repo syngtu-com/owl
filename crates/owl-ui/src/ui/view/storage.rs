@@ -44,7 +44,7 @@ fn policy_menu(
     let view = cx.weak_entity();
     h_flex()
         .gap_2()
-        .child(text(title, 13., SUB).flex_1())
+        .child(text(title, 13., palette().sub).flex_1())
         .child(
             Button::new(id)
                 .outline()
@@ -53,7 +53,7 @@ fn policy_menu(
                 .h(px(ACTION_HEIGHT))
                 .px_3()
                 .accessibility_label(format!("{} · {}", title, label(current)))
-                .child(text(label(current), 13., TEXT))
+                .child(text(label(current), 13., palette().text))
                 .child(spacer())
                 .child(icon(G::ChevronDown, 14.))
                 .dropdown_menu(move |mut menu, _, _| {
@@ -95,7 +95,7 @@ fn card() -> Div {
 }
 /// 格式化存储项目的说明文字。
 fn label(value: &'static str) -> Div {
-    text(value, 14., TEXT).font_weight(FontWeight::MEDIUM)
+    text(value, 14., palette().text).font_weight(FontWeight::MEDIUM)
 }
 
 impl Owl {
@@ -112,7 +112,7 @@ impl Owl {
                         "无法获取存储信息，请检查目录权限。"
                     },
                     13.,
-                    SUB,
+                    palette().sub,
                 ))
                 .child(self.button("retry-usage", G::RefreshCw, "刷新", A::Storage(S::Show), cx));
         };
@@ -143,12 +143,12 @@ impl Owl {
                 Pending::Pictures(key)=>("清除该邮箱的图片缓存？",format!("仅清除 {} 的远程图片副本，保留邮件、附件与授权。",key.split('|').next().unwrap_or_default()),"清除图片"),
                 Pending::Clean(Cleanup::Mailbox(key)) => {
                     let Some(row)=u.mailboxes.iter().find(|row|&row.key==key) else {
-                        return page.child(text("邮箱信息已变化，请刷新统计。",13.,SUB));
+                        return page.child(text("邮箱信息已变化，请刷新统计。",13.,palette().sub));
                     };
                     let (email,host)=row.address();
                     page=page.child(heading("清除这个邮箱的缓存？"))
-                        .child(card().child(label("仅清理以下邮箱")).child(text(email.to_owned(),16.,TEXT))
-                        .child(text(format!("IMAP · {host}"),12.,DIM)));
+                        .child(card().child(label("仅清理以下邮箱")).child(text(email.to_owned(),16.,palette().text))
+                        .child(text(format!("IMAP · {host}"),12.,palette().dim)));
                     ("",format!("将清除该邮箱从服务器下载的约 {} 封邮件及本地标记，包括已归档、已删除和已发送的缓存。保留其他邮箱的数据、本机草稿、本机发件副本及仍被引用的附件。",row.cached),"仅清除此邮箱缓存")
                 }
                 Pending::Clean(Cleanup::Cache) => ("清除全部邮箱的缓存？",
@@ -157,21 +157,19 @@ impl Owl {
                     format!("将永久删除所有邮箱的本地邮件（约 {} 封）和附件（约 {} 个），包括停用或已移除邮箱的缓存、本机草稿和已发送副本。同时清空审批、任务执行记录和工作流去重记录。本机独有的内容无法恢复。",u.messages,u.attachments),"确认清空本地邮件"),
             };
             let mut details = card()
-                .child(text(detail, 14., TEXT))
+                .child(text(detail, 14., palette().text))
                 .child(line())
-                .child(text("当前位置", 12., DIM))
-                .child(text(current, 13., SUB));
+                .child(text("当前位置", 12., palette().dim))
+                .child(text(current, 13., palette().sub));
             if let Pending::Move(dir) = op {
-                details = details.child(text("新位置", 12., DIM)).child(text(
-                    dir.display().to_string(),
-                    13.,
-                    TEXT,
-                ));
+                details = details
+                    .child(text("新位置", 12., palette().dim))
+                    .child(text(dir.display().to_string(), 13., palette().text));
             } else if matches!(
                 op,
                 Pending::Clean(Cleanup::Cache | Cleanup::All | Cleanup::Mailbox(_))
             ) {
-                details=details.child(line()).child(text("保留邮箱设置、授权码、待办、四象限分类、AI 结果和会话。待办和会话可能含邮件内容，可在相应页面单独删除。不删除服务器邮件或已另存的文件。下次同步只会重新检查收件箱和已发送各最近 50 封，较早邮件可能无法恢复。",13.,SUB));
+                details=details.child(line()).child(text("保留邮箱设置、授权码、待办、四象限分类、AI 结果和会话。待办和会话可能含邮件内容，可在相应页面单独删除。不删除服务器邮件或已另存的文件。下次同步只会重新检查收件箱和已发送各最近 50 封，较早邮件可能无法恢复。",13.,palette().sub));
             }
             let destructive = matches!(
                 op,
@@ -224,7 +222,8 @@ impl Owl {
                     .child(name)
                     .accessibility_label(name)
                     .when(self.storage_tab == tab, |b| {
-                        b.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+                        b.bg(rgb(palette().selected))
+                            .text_color(rgb(palette().accent))
                     })
                     .on_click(
                         cx.listener(move |this, _, w, cx| this.act(A::Storage(S::Tab(tab)), w, cx)),
@@ -265,7 +264,12 @@ impl Owl {
                             h_flex()
                                 .gap_3()
                                 .child(icon(G::HardDrive, 16.))
-                                .child(text(current, 13., SUB).flex_1().min_w_0().truncate())
+                                .child(
+                                    text(current, 13., palette().sub)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate(),
+                                )
                                 .child(self.button(
                                     "go-location",
                                     G::ChevronRight,
@@ -278,7 +282,7 @@ impl Owl {
                             c.child(text(
                                 "运行日志仍保存在默认目录，可在「存储位置」迁移。",
                                 12.,
-                                STAR,
+                                palette().star,
                             ))
                         }),
                 );
@@ -287,21 +291,21 @@ impl Owl {
             Tab::Location => {
                 let separate = u.log_home != u.home;
                 let location=card().child(h_flex().child(label("邮件数据")).child(spacer())
-                        .child(text(if u.root==u.home{"默认位置"}else{"自定义位置"},12.,DIM)))
-                    .child(text(current,13.,TEXT))
-                    .child(text("包含全部邮箱、邮件、附件、签名、模板、AI 会话、待办、自动化记录和偏好设置。",12.,SUB))
+                        .child(text(if u.root==u.home{"默认位置"}else{"自定义位置"},12.,palette().dim)))
+                    .child(text(current,13.,palette().text))
+                    .child(text("包含全部邮箱、邮件、附件、签名、模板、AI 会话、待办、自动化记录和偏好设置。",12.,palette().sub))
                     .child(line())
                     .child(h_flex().child(label("运行日志")).child(spacer())
-                        .child(text(if u.temporary{"临时内存"}else if separate{"仍在默认位置"}else{"与邮件统一存放"},12.,if separate||u.temporary{STAR}else{DIM})))
-                    .when(!u.temporary,|c|c.child(text(u.log_home.display().to_string(),13.,SUB)))
-                    .when(separate&&!u.temporary,|c|c.child(h_flex().gap_2().child(text("可单独将旧版日志迁入当前邮件目录。",12.,DIM).flex_1())
+                        .child(text(if u.temporary{"临时内存"}else if separate{"仍在默认位置"}else{"与邮件统一存放"},12.,if separate||u.temporary{palette().star}else{palette().dim})))
+                    .when(!u.temporary,|c|c.child(text(u.log_home.display().to_string(),13.,palette().sub)))
+                    .when(separate&&!u.temporary,|c|c.child(h_flex().gap_2().child(text("可单独将旧版日志迁入当前邮件目录。",12.,palette().dim).flex_1())
                         .child(self.button("unify-logs",G::HardDrive,"迁移日志",A::Storage(S::Join),cx).outline())))
                     .child(line())
                     .child(h_flex().gap_2().flex_wrap()
                         .child(self.button("choose-dir",G::HardDrive,"更改位置",A::Storage(S::Choose),cx).primary())
                         .child(self.button("open-dir",G::ExternalLink,"打开文件夹",A::Storage(S::Open),cx))
                         .when(u.root!=u.home,|e|e.child(self.button("default-dir",G::RefreshCw,"恢复默认位置",A::Storage(S::DefaultDir),cx))))
-                    .child(text("更改位置会一同迁移邮件库和运行日志。目录指针、启动锁、手动备份和已另存的文件保留原处。加密凭据库保留在初始目录。",12.,DIM));
+                    .child(text("更改位置会一同迁移邮件库和运行日志。目录指针、启动锁、手动备份和已另存的文件保留原处。加密凭据库保留在初始目录。",12.,palette().dim));
                 return page.child(location.child(self.button(
                     "credential-info",
                     G::KeyRound,
@@ -335,7 +339,7 @@ impl Owl {
             tools = tools.child(line()).child(
                 h_flex()
                     .gap_4()
-                    .child(text(hint, 12.5, SUB).flex_1().min_w_0())
+                    .child(text(hint, 12.5, palette().sub).flex_1().min_w_0())
                     .child(
                         self.button(id, G::Trash, title, A::Storage(mode), cx)
                             .w(px(116.))
@@ -442,7 +446,7 @@ impl Owl {
             .w_full()
             .rounded_full()
             .overflow_hidden()
-            .bg(rgb(EDGE));
+            .bg(rgb(palette().edge));
         for (_, color, n, _, _) in &rows {
             if *n > 0 {
                 bar = bar.child(
@@ -460,14 +464,17 @@ impl Owl {
                     .child(icon(G::HardDrive, 17.))
                     .child(label("本机占用"))
                     .child(spacer())
-                    .child(text(size_label(u.disk), 23., TEXT).font_weight(FontWeight::SEMIBOLD)),
+                    .child(
+                        text(size_label(u.disk), 23., palette().text)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    ),
             )
             .child(bar);
         if u.messages == 0 && u.attachments == 0 {
             summary = summary.child(text(
                 "没有本地邮件。空数据库、索引和运行文件也会占用空间。",
                 12.,
-                SUB,
+                palette().sub,
             ));
         }
         let mut fields = v_flex().gap_1();
@@ -482,10 +489,10 @@ impl Owl {
                         .flex_shrink_0()
                         .bg(rgb(color)),
                 )
-                .child(text(name, 13., TEXT).w(px(96.)).flex_shrink_0())
-                .child(text(hint, 12., DIM).min_w_0().flex_1())
+                .child(text(name, 13., palette().text).w(px(96.)).flex_shrink_0())
+                .child(text(hint, 12., palette().dim).min_w_0().flex_1())
                 .child(
-                    text(size_label(n), 13., SUB)
+                    text(size_label(n), 13., palette().sub)
                         .w(px(86.))
                         .text_right()
                         .flex_shrink_0(),
@@ -524,10 +531,10 @@ impl Owl {
             fields = fields.child(row);
         }
         summary.child(fields).child(line()).child(h_flex().gap_3().child(v_flex().gap_1().flex_1().min_w_0()
-            .child(text(format!("预计可回收 {}",size_label(u.unused_bytes+u.orphan_bytes)),13.,TEXT).font_weight(FontWeight::MEDIUM))
-            .child(text(format!("空闲页 {} · 未引用附件 {}，已包含在上方分类中。",size_label(u.unused_bytes),size_label(u.orphan_bytes)),12.,DIM)))
+            .child(text(format!("预计可回收 {}",size_label(u.unused_bytes+u.orphan_bytes)),13.,palette().text).font_weight(FontWeight::MEDIUM))
+            .child(text(format!("空闲页 {} · 未引用附件 {}，已包含在上方分类中。",size_label(u.unused_bytes),size_label(u.orphan_bytes)),12.,palette().dim)))
             .child(self.button("compact-db",G::RefreshCw,"整理空间",A::Storage(S::Compact),cx).outline()))
-            .child(text("按邮件库与日志库文件总大小统计。清理后的空闲页可复用，整理后才可能缩小文件。同一邮箱内相同的图片只计一次。",12.,DIM))
+            .child(text("按邮件库与日志库文件总大小统计。清理后的空闲页可复用，整理后才可能缩小文件。同一邮箱内相同的图片只计一次。",12.,palette().dim))
     }
 
     /// 编辑自动维护的范围和保留期限。
@@ -536,7 +543,7 @@ impl Owl {
         let dirty = p != u.policy;
         let mut form=card().child(h_flex().gap_3().child(label("自动清理")).child(spacer())
             .child(policy_toggle("maintenance","自动清理",p.enabled,Policy{enabled:!p.enabled,..p},cx)))
-            .child(text("开启后按保存的策略执行，首次在启动或保存后的空闲检查时运行，之后每隔 24 小时到期，空闲时执行。应用关闭期间不会执行。",12.,DIM));
+            .child(text("开启后按保存的策略执行，首次在启动或保存后的空闲检查时运行，之后每隔 24 小时到期，空闲时执行。应用关闭期间不会执行。",12.,palette().dim));
         if p.enabled {
             form = form
                 .child(line())
@@ -562,7 +569,7 @@ impl Owl {
                 .child(text(
                     "清理时先按时间删除，再从最早的日志开始回收，直到满足容量限制。",
                     12.,
-                    DIM,
+                    palette().dim,
                 ))
                 .child(line())
                 .child(label("AI 结果保留时间"))
@@ -593,7 +600,7 @@ impl Owl {
                 .child(text(
                     "按生成日期清理，包含旧归档迁移的结果。删除后无法恢复，保留原邮件。",
                     12.,
-                    DIM,
+                    palette().dim,
                 ))
                 .child(line())
                 .child(label("历史记录和附件"))
@@ -621,7 +628,7 @@ impl Owl {
                 .child(
                     h_flex()
                         .gap_3()
-                        .child(text("清理未被邮件引用的附件", 13., SUB).flex_1())
+                        .child(text("清理未被邮件引用的附件", 13., palette().sub).flex_1())
                         .child(policy_toggle(
                             "auto-orphan",
                             "清理未引用附件",
@@ -635,15 +642,15 @@ impl Owl {
                 );
         }
         form=form.child(line()).child(label("远程图片缓存"))
-            .child(text("独立于自动清理。只保存持续授权的普通图片，超限优先淘汰旧图片。关闭磁盘缓存会清除已保存的图片副本。",12.,DIM))
+            .child(text("独立于自动清理。只保存持续授权的普通图片，超限优先淘汰旧图片。关闭磁盘缓存会清除已保存的图片副本。",12.,palette().dim))
             .child(policy_menu("picture-size","磁盘容量",p.image_mib,&[0,64,128,256,512],true,move|v|Policy{image_mib:v,..p},cx))
             .when(p.image_mib>0,|f|f.child(policy_menu("picture-days","保留时间",p.image_days,&[1,7,14,30,90],false,move|v|Policy{image_days:v,..p},cx)));
-        form=form.child(line()).child(text("不自动删除邮件、草稿、会话、待办、授权或待审批任务。运行日志始终最多保留 30 天、1,000 条。权限管理中的记录保留限制仍生效。",12.,SUB))
+        form=form.child(line()).child(text("不自动删除邮件、草稿、会话、待办、授权或待审批任务。运行日志始终最多保留 30 天、1,000 条。权限管理中的记录保留限制仍生效。",12.,palette().sub))
             .child(h_flex().gap_2().flex_wrap()
                 .child(self.button("save-maintenance",G::Save,"保存设置",A::Storage(S::Save),cx).primary().disabled(!dirty||self.busy))
                 .when(dirty,|b|b.child(self.button("undo-maintenance",G::X,"撤销更改",A::Storage(S::Edit(u.policy)),cx)))
                 .when(u.policy.enabled&&!dirty,|b|b.child(self.button("run-policy",G::RefreshCw,"立即执行",A::Storage(S::Run),cx).outline()))
-                .child(spacer()).child(text(if dirty{"尚未保存".into()}else if u.last_run>0{format!("上次执行 · {}",date(u.last_run,true))}else if p.enabled{"等待首次执行".into()}else{"已关闭".into()},12.,DIM)));
+                .child(spacer()).child(text(if dirty{"尚未保存".into()}else if u.last_run>0{format!("上次执行 · {}",date(u.last_run,true))}else if p.enabled{"等待首次执行".into()}else{"已关闭".into()},12.,palette().dim)));
         form
     }
     /// 展示各邮箱独立的占用及清理操作。
@@ -652,7 +659,7 @@ impl Owl {
             h_flex()
                 .child(label("各邮箱占用"))
                 .child(spacer())
-                .child(text("按邮件、附件及图片统计", 12., DIM)),
+                .child(text("按邮件、附件及图片统计", 12., palette().dim)),
         );
         for (i, row) in u.mailboxes.iter().enumerate() {
             let (email, host) = row.address();
@@ -679,13 +686,13 @@ impl Owl {
                 .gap_2()
                 .when_some(configured, |e, a| e.child(self.mailbox_avatar(a, 18.)))
                 .child(
-                    text(email.to_owned(), 13.5, TEXT)
+                    text(email.to_owned(), 13.5, palette().text)
                         .truncate()
                         .min_w_0()
                         .font_weight(FontWeight::MEDIUM),
                 )
                 .when(!tag.is_empty(), |e| {
-                    e.child(text(tag, 11.5, DIM).truncate())
+                    e.child(text(tag, 11.5, palette().dim).truncate())
                 });
             let action = self
                 .button(
@@ -701,14 +708,11 @@ impl Owl {
             section = section.child(line()).child(
                 h_flex()
                     .gap_3()
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .flex_1()
-                            .min_w_0()
-                            .child(line1)
-                            .child(text(counts, 12., DIM)),
-                    )
+                    .child(v_flex().gap_1().flex_1().min_w_0().child(line1).child(text(
+                        counts,
+                        12.,
+                        palette().dim,
+                    )))
                     .child(
                         text(
                             size_label(
@@ -718,7 +722,7 @@ impl Owl {
                                     + row.result_bytes,
                             ),
                             13.5,
-                            TEXT,
+                            palette().text,
                         )
                         .font_weight(FontWeight::MEDIUM)
                         .flex_shrink_0(),
@@ -743,12 +747,12 @@ impl Owl {
             );
         }
         if u.mailboxes.is_empty() {
-            return section.child(text("暂无邮箱数据", 13., DIM));
+            return section.child(text("暂无邮箱数据", 13., palette().dim));
         }
         section.child(text(
             "同一份附件在每个引用它的邮箱中各计一次，合计附件大小时只计一次。",
             12.,
-            DIM,
+            palette().dim,
         ))
     }
 }
