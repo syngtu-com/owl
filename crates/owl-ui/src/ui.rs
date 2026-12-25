@@ -433,6 +433,8 @@ pub struct Owl {
     settings_route: Option<(Action, Option<Action>)>,
     /// 最近一次取得的磁盘用量快照。
     usage: Option<crate::store::storage::Usage>,
+    /// 正式版独立下载缓存的快照，读取失败时不影响邮箱统计。
+    update_usage: Option<owl_app::updates::CacheUsage>,
     /// 当前存储设置区域。
     storage_tab: storage::Tab,
     /// 尚可编辑的保留与清理策略。
@@ -567,6 +569,7 @@ impl Owl {
             page: None,
             settings_route: None,
             usage: None,
+            update_usage: None,
             storage_tab: Default::default(),
             maintenance: Default::default(),
             search,

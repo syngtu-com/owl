@@ -75,7 +75,7 @@ fn policy_menu(
 }
 
 /// 将字节数量换算为可读容量。
-fn size_label(n: u64) -> String {
+pub(in crate::ui) fn size_label(n: u64) -> String {
     let mut value = n as f64;
     for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
         if value < 1024. || unit == "TiB" {
@@ -123,6 +123,13 @@ impl Owl {
         };
         if let Some(op) = pending {
             let (title,detail,confirm) = match op {
+                Pending::Disposable(images) => {
+                    let amount = size_label(self.update_usage.map_or(0, |c| c.reclaimable));
+                    let preview = if *images {
+                        format!("远程图片副本 {}（{} 张），清理后再次打开可能需要联网加载。图片占用的数据库空间可复用。", size_label(u.image_bytes), u.images)
+                    } else { "保留远程图片缓存。".into() };
+                    ("清理可回收的缓存？",format!("可清理的升级文件约 {amount}。{preview} 仅移除 Owl 登记的闲置安装包和过期临时下载。保留邮件、草稿、附件、会话、凭据、个人设置和手动下载的文件。"), "确认清理")
+                }
                 Pending::Run=>("立即执行清理策略？","按已保存的时间和容量限制清理选中项目。删除后无法恢复，不影响邮件、会话、凭据和待审批任务。".to_string(),"立即执行"),
                 Pending::Category(c)=>match c{
                     Category::Pictures=>("清除全部图片缓存？","清除已信任的远程图片副本，保留邮件、附件与授权。下次打开时可能重新下载。".into(),"清除图片"),
@@ -151,16 +158,19 @@ impl Owl {
                         .child(text(format!("IMAP · {host}"),12.,palette().dim)));
                     ("",format!("将清除该邮箱从服务器下载的约 {} 封邮件及本地标记，包括已归档、已删除和已发送的缓存。保留其他邮箱的数据、本机草稿、本机发件副本及仍被引用的附件。",row.cached),"仅清除此邮箱缓存")
                 }
-                Pending::Clean(Cleanup::Cache) => ("清除全部邮箱的缓存？",
+                Pending::Clean(Cleanup::Cache) => ("清除全部邮箱的邮件缓存？",
                     format!("将清除全部邮箱中从服务器下载的约 {} 封邮件、关联的本地标记以及未被其他邮件使用的附件。保留本机草稿和本机发件副本。已归档和已删除的缓存也会清除。",u.cached),"清除全部邮箱缓存"),
                 Pending::Clean(Cleanup::All) => ("清空本地邮件？",
                     format!("将永久删除所有邮箱的本地邮件（约 {} 封）和附件（约 {} 个），包括停用或已移除邮箱的缓存、本机草稿和已发送副本。同时清空审批、任务执行记录和工作流去重记录。本机独有的内容无法恢复。",u.messages,u.attachments),"确认清空本地邮件"),
             };
-            let mut details = card()
-                .child(text(detail, 14., palette().text))
-                .child(line())
-                .child(text("当前位置", 12., palette().dim))
-                .child(text(current, 13., palette().sub));
+            let mut details = card().child(text(detail, 14., palette().text)).when(
+                !matches!(op, Pending::Disposable(_)),
+                |e| {
+                    e.child(line())
+                        .child(text("当前位置", 12., palette().dim))
+                        .child(text(current, 13., palette().sub))
+                },
+            );
             if let Pending::Move(dir) = op {
                 details = details
                     .child(text("新位置", 12., palette().dim))
@@ -320,7 +330,7 @@ impl Owl {
         for (id, title, hint, mode, disabled) in [
             (
                 "clear-cache",
-                "清除全部缓存",
+                "清除邮件缓存",
                 format!(
                     "清除 {} 封服务器邮件的本地副本，保留本机草稿和发件记录。",
                     u.cached
@@ -351,6 +361,24 @@ impl Owl {
     }
     /// 按内容类别显示实际占用。
     fn breakdown(&self, u: &Usage, cx: &Context<Self>) -> Div {
+        let cache = self.update_usage.unwrap_or_default();
+        let total = u.disk + cache.packages + cache.partial;
+        let hint = if !self.updater.official {
+            "开发版不访问正式版缓存".into()
+        } else if self.update_usage.is_none() {
+            "暂时无法统计，未计入总量".into()
+        } else {
+            format!(
+                "安装包 {} · 临时下载 {}{}",
+                size_label(cache.packages),
+                size_label(cache.partial),
+                if cache.skipped > 0 {
+                    " · 已跳过异常或占用文件"
+                } else {
+                    ""
+                }
+            )
+        };
         let rows = [
             (
                 "邮件及元数据",
@@ -372,6 +400,13 @@ impl Owl {
                 u.image_bytes,
                 format!("{} 张 · 持续信任的普通图片", u.images),
                 Some(("清除图片", S::Category(Category::Pictures))),
+            ),
+            (
+                "升级缓存",
+                0x46a891,
+                cache.packages + cache.partial,
+                hint,
+                Some(("清理升级缓存", S::Disposable(false))),
             ),
             (
                 "邮件分析",
@@ -452,7 +487,7 @@ impl Owl {
                 bar = bar.child(
                     div()
                         .h_full()
-                        .w(relative(*n as f32 / u.disk.max(1) as f32))
+                        .w(relative(*n as f32 / total.max(1) as f32))
                         .bg(rgb(*color)),
                 );
             }
@@ -465,11 +500,49 @@ impl Owl {
                     .child(label("本机占用"))
                     .child(spacer())
                     .child(
-                        text(size_label(u.disk), 23., palette().text)
+                        text(size_label(total), 23., palette().text)
                             .font_weight(FontWeight::SEMIBOLD),
                     ),
             )
-            .child(bar);
+            .child(bar)
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                text(
+                                    format!(
+                                        "可清理缓存 {}",
+                                        size_label(u.image_bytes + cache.reclaimable)
+                                    ),
+                                    13.5,
+                                    palette().text,
+                                )
+                                .font_weight(FontWeight::MEDIUM),
+                            )
+                            .child(text(
+                                "仅清理远程图片副本和闲置升级文件，保留邮件、附件与会话。",
+                                12.,
+                                palette().sub,
+                            )),
+                    )
+                    .child(
+                        self.button(
+                            "clean-disposable",
+                            G::Trash,
+                            "清理缓存",
+                            A::Storage(S::Disposable(true)),
+                            cx,
+                        )
+                        .outline()
+                        .disabled(self.busy || (u.images == 0 && cache.reclaimable == 0)),
+                    ),
+            )
+            .child(line());
         if u.messages == 0 && u.attachments == 0 {
             summary = summary.child(text(
                 "没有本地邮件。空数据库、索引和运行文件也会占用空间。",
@@ -499,6 +572,7 @@ impl Owl {
                 );
             if let Some((title, op)) = action {
                 let enabled = match op {
+                    S::Disposable(_) => cache.reclaimable > 0,
                     S::Category(Category::Orphans) => u.orphans > 0,
                     S::Category(Category::Pictures) => u.images > 0,
                     S::Category(Category::Analyses(_)) => u.analyses > 0,
@@ -531,10 +605,10 @@ impl Owl {
             fields = fields.child(row);
         }
         summary.child(fields).child(line()).child(h_flex().gap_3().child(v_flex().gap_1().flex_1().min_w_0()
-            .child(text(format!("预计可回收 {}",size_label(u.unused_bytes+u.orphan_bytes)),13.,palette().text).font_weight(FontWeight::MEDIUM))
+            .child(text(format!("数据库可整理约 {}",size_label(u.unused_bytes+u.orphan_bytes)),13.,palette().text).font_weight(FontWeight::MEDIUM))
             .child(text(format!("空闲页 {} · 未引用附件 {}，已包含在上方分类中。",size_label(u.unused_bytes),size_label(u.orphan_bytes)),12.,palette().dim)))
             .child(self.button("compact-db",G::RefreshCw,"整理空间",A::Storage(S::Compact),cx).outline()))
-            .child(text("按邮件库与日志库文件总大小统计。清理后的空闲页可复用，整理后才可能缩小文件。同一邮箱内相同的图片只计一次。",12.,palette().dim))
+            .child(text("按邮件库、日志库与升级下载文件统计。清理后的空闲页可复用，整理后才可能缩小文件。同一邮箱内相同的图片只计一次。",12.,palette().dim))
     }
 
     /// 编辑自动维护的范围和保留期限。
@@ -641,6 +715,8 @@ impl Owl {
                         )),
                 );
         }
+        form = form.child(line()).child(label("升级缓存"))
+            .child(text("正式版启动后自动回收已安装的更新包。中断或取消的下载保留至少 24 小时。正在使用和归属不明的文件会保留。此项独立于上方开关。", 12., palette().dim));
         form=form.child(line()).child(label("远程图片缓存"))
             .child(text("独立于自动清理。只保存持续授权的普通图片，超限优先淘汰旧图片。关闭磁盘缓存会清除已保存的图片副本。",12.,palette().dim))
             .child(policy_menu("picture-size","磁盘容量",p.image_mib,&[0,64,128,256,512],true,move|v|Policy{image_mib:v,..p},cx))

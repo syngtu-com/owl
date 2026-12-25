@@ -43,6 +43,8 @@ pub(super) enum StorageAction {
     DefaultDir,
     /// 回收数据库闲置空间。
     Compact,
+    /// 可回收的升级文件，按选择包含远程图片副本。
+    Disposable(bool),
     /// 清除服务器缓存。
     Cache,
     /// 只清除指定邮箱缓存。
@@ -56,6 +58,8 @@ pub(super) enum StorageAction {
 }
 /// 需要人工确认的待执行变更。
 pub(super) enum Pending {
+    /// 独立缓存操作，永远不调用邮件、附件或会话清理。
+    Disposable(bool),
     /// 待切换到的目标目录。
     Move(PathBuf),
     /// 待清理图片的邮箱键。
@@ -122,6 +126,12 @@ impl Owl {
             StorageAction::Join => *pending = Some(Pending::Move(usage.home.clone())),
             StorageAction::DefaultDir => *pending = Some(Pending::Move(usage.root.clone())),
             StorageAction::Compact => *pending = Some(Pending::Clean(Cleanup::Compact)),
+            StorageAction::Disposable(images) => {
+                let images = images && usage.images > 0;
+                if images || self.update_usage.is_some_and(|u| u.reclaimable > 0) {
+                    *pending = Some(Pending::Disposable(images));
+                }
+            }
             StorageAction::Cache => *pending = Some(Pending::Clean(Cleanup::Cache)),
             StorageAction::ClearAll => *pending = Some(Pending::Clean(Cleanup::All)),
             StorageAction::Pictures(index) => {
@@ -164,6 +174,10 @@ impl Owl {
             }
             StorageAction::Confirm => {
                 let Some(op) = pending.take() else { return };
+                if let Pending::Disposable(images) = op {
+                    self.clean_disposable(images, cx);
+                    return;
+                }
                 if matches!(op, Pending::Category(_) | Pending::Run) {
                     self.maintain_category(op, cx);
                     return;
@@ -209,7 +223,10 @@ impl Owl {
                     _ => (),
                 }
                 let task = match op {
-                    Pending::Category(_) | Pending::Run | Pending::Pictures(_) => unreachable!(),
+                    Pending::Category(_)
+                    | Pending::Run
+                    | Pending::Pictures(_)
+                    | Pending::Disposable(_) => unreachable!(),
                     Pending::Move(dir) => {
                         self.status = "正在迁移并验证邮件与日志库，请勿断开存储设备…".into();
                         self.db.relocate(dir, self.profiles.clone())
@@ -253,6 +270,53 @@ impl Owl {
                 .detach();
             }
         }
+    }
+
+    /// 两类可重建缓存分别提交。任一操作失败时保留另一项的真实结果。
+    fn clean_disposable(&mut self, images: bool, cx: &mut Context<Self>) {
+        let updates = self.updater.official && self.update_usage.is_some_and(|u| u.reclaimable > 0);
+        let task = updates.then(|| self.runtime.spawn_blocking(owl_app::updates::clean_cache));
+        let pictures = images.then(|| self.db.clear_category(Category::Pictures));
+        self.busy = true;
+        self.status = "正在核对并清理缓存…".into();
+        cx.spawn(async move |this, cx| {
+            let mut messages = Vec::new();
+            if let Some(task) = task {
+                messages.push(match task.await {
+                    Ok(Ok(u)) => format!(
+                        "升级缓存已回收 {}{}",
+                        view::storage::size_label(u.removed),
+                        if u.skipped > 0 {
+                            "，已跳过占用或异常文件"
+                        } else {
+                            ""
+                        }
+                    ),
+                    _ => "升级缓存清理失败".to_owned(),
+                });
+            }
+            let mut cleared = false;
+            if let Some(request) = pictures {
+                cleared = matches!(request.await, Ok(Ok(_)));
+                messages.push(
+                    if cleared {
+                        "图片缓存已清除，数据库空间可复用"
+                    } else {
+                        "图片缓存清理失败"
+                    }
+                    .into(),
+                );
+            }
+            let _ = this.update(cx, |this, cx| {
+                if cleared {
+                    this.invalidate_mail_images();
+                }
+                this.status = messages.join(" · ");
+                this.refresh_usage(false, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 提交指定类别的维护任务。
@@ -386,10 +450,19 @@ impl Owl {
         self.busy = true;
         self.usage = None;
         let task = self.db.usage();
+        let cache = self
+            .updater
+            .official
+            .then(|| self.runtime.spawn_blocking(owl_app::updates::cache_usage));
         cx.spawn(async move |this, cx| {
             let result: Result<_> = async { task.await? }.await;
+            let cache = match cache {
+                Some(job) => job.await.ok().and_then(Result::ok),
+                None => None,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
+                this.update_usage = cache;
                 match result {
                     Ok(stats) => {
                         this.maintenance = stats.policy;

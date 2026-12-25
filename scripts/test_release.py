@@ -3,6 +3,7 @@
 @author Andersen
 """
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -37,6 +38,19 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(document=document):
                 self.assertEqual(bundle.read(f'{prefix}/{document}'),
                                  (release.ROOT / document).read_bytes())
+
+    def test_runtime_inventory_excludes_personal_files(self):
+        """清单只记录当前包顶层运行库，禁止把个人数据交给升级清理。"""
+        with tempfile.TemporaryDirectory() as temp:
+            payload = Path(temp) / 'bundle'
+            payload.mkdir()
+            required = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']
+            for name in [*required, 'personal.dll', 'draft.eml', 'storage.json', 'credentials.sqlite']:
+                (payload / name).write_bytes(b'fixture')
+            manifest = release.installers.runtime_inventory(payload, '1.0.0')
+            self.assertEqual(manifest.name, 'owl-runtime-v1.0.0.json')
+            data = json.loads(manifest.read_bytes())
+            self.assertEqual(data['files'], {name: hashlib.sha256(b'fixture').hexdigest() for name in required})
 
     def test_readme_links_and_downloads(self):
         """各语言互链完整，徽章指向本项目，截图及站内文档真实存在。"""

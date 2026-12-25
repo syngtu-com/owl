@@ -226,8 +226,11 @@ pub(super) fn run(out: &Path) {
     app.update(gpui_kit::init);
     app.update(owl_ui::theme::apply);
     check_titlebar_settings(&mut app);
-    let session = fixture();
-    let db = session.db.clone();
+    let mut session = fixture();
+    let storage = tempfile::tempdir().unwrap();
+    let (db, _, _) = Store::open_managed(storage.path()).unwrap();
+    session.db = db.clone();
+    storage_fixture(&session).unwrap();
     let window = app
         .open_window(size(px(1280.), px(800.)), move |w, cx| {
             let owl = cx.new(|cx| owl_ui::Owl::new(session, vec![], Default::default(), w, cx));
@@ -263,6 +266,45 @@ pub(super) fn run(out: &Path) {
         assert!(w.try_find("update-auto").is_none());
     })
     .unwrap();
+    // 只在临时库验证缓存清理。取消后图片仍在，确认后邮件、附件及草稿保持不变。
+    let wait_storage = |app: &mut HeadlessAppContext| {
+        for _ in 0..60 {
+            db.flush().unwrap();
+            app.run_until_parked();
+            if app
+                .update_window(window, |_, w, cx| {
+                    w.render_frame(cx);
+                    w.try_find("clean-disposable").is_some()
+                })
+                .unwrap()
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("未显示缓存管理");
+    };
+    let usage = || db.usage().blocking_recv().unwrap().unwrap();
+    let before = usage();
+    assert_eq!(
+        (before.messages, before.attachments, before.images),
+        (2, 1, 1)
+    );
+    click(&mut app, ("preferences", 5usize).into());
+    wait_storage(&mut app);
+    capture(&mut app, "storage");
+    click(&mut app, "clean-disposable".into());
+    capture(&mut app, "storage-confirm");
+    click(&mut app, "storage-cancel".into());
+    wait_storage(&mut app);
+    assert_eq!(usage().images, 1);
+    click(&mut app, "clean-disposable".into());
+    click(&mut app, "storage-confirm".into());
+    wait_storage(&mut app);
+    let after = usage();
+    assert_eq!((after.messages, after.attachments, after.images), (2, 1, 0));
+    assert_eq!(before.attachment_bytes, after.attachment_bytes);
+    assert_eq!(before.message_bytes, after.message_bytes);
     click(&mut app, ("preferences", 7usize).into());
     capture(&mut app, "appearance");
     for (index, skin, name) in [
@@ -350,4 +392,47 @@ pub(super) fn run(out: &Path) {
         assert!(w.find("close-settings").visible());
     })
     .unwrap();
+}
+
+/// 使用受信任的静态图片、一封原信和带本机附件的草稿验证清理范围。
+fn storage_fixture(session: &owl_app::Application) -> anyhow::Result<()> {
+    use owl_app::{
+        model::{File, Folder, reading::WebDocument},
+        safety::content::{Item, Kind, Rule},
+        store::pictures::Document,
+    };
+    let account = &session.profiles.accounts[0];
+    let db = &session.db;
+    let mail = Mail {
+        owner: account.key(),
+        id: "imap-1".into(),
+        message_id: "preview-id".into(),
+        from: "news@example.org".into(),
+        web: Some(Arc::new(WebDocument::default())),
+        ..Default::default()
+    };
+    let item = Item::new(Kind::Image, "cdn.example.org");
+    db.set_content_rule(None, Rule::sender(&mail, &item))
+        .blocking_recv()??;
+    db.put(account, &mail).blocking_recv()??;
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.resize(64, 1);
+    db.put_pictures(
+        Document::new(&mail).unwrap(),
+        item,
+        vec![],
+        vec![(0, bytes)],
+    )
+    .blocking_recv()??;
+    let draft = Mail {
+        owner: account.key(),
+        id: "draft-one".into(),
+        folder: Folder::Drafts,
+        from: account.address().to_owned(),
+        body: "待发送的工作草稿".into(),
+        files: vec![File::new("请保留.txt", vec![42; 320])],
+        ..Default::default()
+    };
+    db.save_draft(account, &draft).blocking_recv()??;
+    Ok(())
 }

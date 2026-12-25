@@ -21,6 +21,7 @@ markdown = "=1.0.0"
 unicode-segmentation = "=1.13.3"
 
 [dev-dependencies]
+tempfile.workspace = true
 owl-core = { workspace = true, features = ["test-fixtures"] }
 
 [features]

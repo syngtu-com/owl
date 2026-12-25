@@ -27,7 +27,7 @@ mod writing;
 pub(super) use content_preview::Preview;
 pub(super) use writing::translate::Preview as DraftTranslation;
 mod settings;
-mod storage;
+pub(super) mod storage;
 mod tasks;
 mod timing;
 mod title_bar;

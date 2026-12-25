@@ -32,7 +32,7 @@ enum State {
 /// 保存运行时状态。开发版仅可手动查询正式发行信息。
 pub(in crate::ui) struct Updater {
     /// 当前应用是否属于正式身份。
-    official: bool,
+    pub(in crate::ui) official: bool,
     /// 用户允许定时检查。
     auto: bool,
     /// 进行中的任务。
@@ -58,6 +58,22 @@ impl Owl {
         if !self.updater.official {
             return;
         }
+        // 升级回收无需联网。等待首屏启动，给尚未退出的 Windows 安装器一次重试机会。
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let mut delay = 5;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(delay))
+                    .await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+                let _ = runtime.spawn_blocking(updates::maintain_installation).await;
+                delay = if delay == 5 { 60 } else { 3600 };
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let mut delay = Duration::from_secs(15);
             loop {

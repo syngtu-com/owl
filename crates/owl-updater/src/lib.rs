@@ -11,7 +11,10 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
-use tempfile::TempDir;
+mod cache;
+#[cfg(any(windows, test))]
+mod inventory;
+pub use cache::{CacheUsage, cache_usage, clean_cache};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -215,23 +218,43 @@ impl Update {
         )
         .await?;
         self.verify_sum(&sum)?;
-        let dir = tempfile::Builder::new().prefix("owl-update-").tempdir()?;
-        let path = dir.path().join(&self.name);
-        let file = File::create_new(&path)?;
+        let (dir, file) = cache::Download::start(&self)?;
         let n = fetch(&client(600)?, &url, self.size, file, progress).await?;
         ensure!(n == self.size, "下载不完整");
-        let package = Package { dir, update: self };
-        package.verify()?;
-        Ok(package)
+        dir.finish(&self)?;
+        Ok(Package { dir, update: self })
     }
 }
 
 /// 持有已下载的临时文件，退出或放弃安装时自动清理。
 pub struct Package {
     /// 私有临时目录。
-    dir: TempDir,
+    dir: cache::Download,
     /// 下载时固定的摘要和版本。
     update: Update,
+}
+
+/// 下载完成、安装前和回收历史安装器时复用有界的完整性检查。
+fn verify_file(file: File, expected: u64, hash: &str) -> Result<()> {
+    let mut file = file.take(expected + 1);
+    let mut digest = Sha256::new();
+    let mut buf = [0; 32768];
+    let mut size = 0;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buf[..n]);
+        size += n as u64;
+    }
+    let mut actual = String::new();
+    for byte in digest.finalize() {
+        use std::fmt::Write;
+        write!(&mut actual, "{byte:02x}")?;
+    }
+    ensure!(size == expected && actual == hash, "安装包校验失败");
+    Ok(())
 }
 
 impl Package {
@@ -243,27 +266,7 @@ impl Package {
     fn verify(&self) -> Result<PathBuf> {
         let path = self.dir.path().join(&self.update.name);
         ensure!(path.symlink_metadata()?.is_file(), "安装包不是普通文件");
-        let mut file = File::open(&path)?.take(self.update.size + 1);
-        let mut digest = Sha256::new();
-        let mut buf = [0; 32768];
-        let mut size = 0;
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            digest.update(&buf[..n]);
-            size += n as u64;
-        }
-        let mut actual = String::new();
-        for byte in digest.finalize() {
-            use std::fmt::Write;
-            write!(&mut actual, "{byte:02x}")?;
-        }
-        ensure!(
-            size == self.update.size && actual == self.update.hash,
-            "安装包校验失败"
-        );
+        verify_file(File::open(&path)?, self.update.size, &self.update.hash)?;
         Ok(path)
     }
     /// 仅在用户确认后调用，安装前在后台重新核验文件。
@@ -286,7 +289,7 @@ pub struct Prepared(Kind);
 enum Kind {
     /// 同卷暂存的应用、目标路径及当前文件标识。
     #[cfg(target_os = "macos")]
-    Bundle(TempDir, PathBuf, u64),
+    Bundle(tempfile::TempDir, PathBuf, u64),
     /// 无写入权限时打开已验证镜像供手动安装。
     #[cfg(target_os = "macos")]
     Manual(Package, PathBuf),
@@ -337,5 +340,16 @@ impl Prepared {
             #[cfg(windows)]
             Kind::Setup(package, path) => windows::launch(package, &path),
         }
+    }
+}
+
+/// 仅由正式版成功启动后调用，与联网检查及邮箱维护策略无关。
+pub fn maintain_installation() {
+    if !cfg!(debug_assertions) {
+        let _ = clean_cache();
+        #[cfg(windows)]
+        let _ = inventory::maintain();
+        #[cfg(target_os = "macos")]
+        let _ = macos::maintain();
     }
 }

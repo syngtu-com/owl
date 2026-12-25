@@ -21,7 +21,7 @@ pub(super) fn launch(package: Package, path: &Path) -> Result<Finish> {
     installer
         .arg(format!("/OWLPID={}", std::process::id()))
         .spawn()?;
-    // 退出后安装器仍需读取自身，使用系统临时目录留存到安装器结束。
-    let _ = package.dir.keep();
+    // 退出后安装器仍需读取自身，新版本启动后按归属记录回收。
+    package.dir.keep();
     Ok(Finish::Quit)
 }

@@ -64,6 +64,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='owl-validation-') as tmp:
         root = Path(tmp)
         env = os.environ.copy()
+        # 启动维护任务只能接触本次验收创建的缓存，避免访问本机正式升级缓存。
+        for key in ('TMPDIR', 'TEMP', 'TMP'):
+            env[key] = str(root)
         for identity in (OFFICIAL, DEVELOPMENT):
             env[identity.data_env] = str(root / identity.identity)
         exe = unpack(product, root)

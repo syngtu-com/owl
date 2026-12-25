@@ -81,7 +81,7 @@ fn redirects_are_restricted() {
 /// 检查独立文件、内容篡改、截断与临时目录回收。
 #[test]
 fn digest_and_download_are_bound() -> Result<()> {
-    let suf = "windows-x64-setup.exe";
+    let suf = suffix()?;
     let update = select(&serde_json::to_vec(&release(suf))?, "1.0.0", suf)?.unwrap();
     update.verify_sum(format!("{HASH}  {}\n", update.name).as_bytes())?;
     assert!(
@@ -89,10 +89,12 @@ fn digest_and_download_are_bound() -> Result<()> {
             .verify_sum(format!("{HASH}  other.exe\n").as_bytes())
             .is_err()
     );
-    let package = Package {
-        dir: tempfile::tempdir()?,
-        update,
-    };
+    let root = tempfile::tempdir()?;
+    let (dir, mut file) = cache::Download::create(root.path(), &update)?;
+    file.write_all(b"abc")?;
+    drop(file);
+    dir.finish(&update)?;
+    let package = Package { dir, update };
     let path = package.dir.path().join(&package.update.name);
     std::fs::write(&path, b"abc")?;
     assert_eq!(package.verify()?, path);
@@ -100,6 +102,7 @@ fn digest_and_download_are_bound() -> Result<()> {
         std::fs::write(&path, invalid)?;
         assert!(package.verify().is_err());
     }
+    std::fs::write(&path, b"abc")?;
     drop(package);
     assert!(!path.exists());
     Ok(())

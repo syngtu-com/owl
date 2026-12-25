@@ -25,6 +25,7 @@ RestartApplications=no
 WizardStyle=modern
 
 [Files]
+Source: "{#Inventory}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

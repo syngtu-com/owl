@@ -2,7 +2,10 @@
 
 @author Andersen
 """
+import hashlib
+import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -40,12 +43,31 @@ def disk_image(payload, output):
             mount.rmdir()
 
 
+def runtime_inventory(payload, version):
+    """仅给安装版记录顶层 MSVC 文件，便携包和用户文件不参与旧版清理。"""
+    files = {}
+    for path in payload.iterdir():
+        name = path.name.lower()
+        if not re.fullmatch(r'(msvcp|vcruntime|concrt|vccorlib|vcomp)[0-9][0-9a-z_]*\.dll', name):
+            continue
+        if path.is_symlink() or not path.is_file() or name in files:
+            raise ValueError('运行库文件异常')
+        files[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if not {'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'} <= files.keys():
+        raise ValueError('缺少受管理的运行库')
+    path = payload.parent / f'owl-runtime-v{version}.json'
+    path.write_text(json.dumps(dict(product='com.owl.desktop', version=version, files=files),
+                               sort_keys=True), encoding='ascii')
+    return path
+
+
 def windows_setup(payload, output, version, smoke):
     """用 Inno Setup 6 打包，流水线在一次性 Windows 运行器验证安装及覆盖升级。"""
     compiler = shutil.which('ISCC.exe') or Path(os.environ['ProgramFiles(x86)']) / 'Inno Setup 6/ISCC.exe'
     if not Path(compiler).is_file():
         raise ValueError('需要 Inno Setup 6.3 或更高版本的 ISCC.exe')
-    subprocess.run([compiler, '/Qp', f'/DOwlVersion={version}', f'/DPayload={payload}',
+    manifest = runtime_inventory(payload, version)
+    subprocess.run([compiler, '/Qp', f'/DInventory={manifest}', f'/DOwlVersion={version}', f'/DPayload={payload}',
                     f'/DOutputFolder={output.parent}', Path(__file__).with_name('owl.iss')], check=True)
     if smoke:
         if os.environ.get('OWL_INSTALLER_RUNNER') != 'github-hosted':
@@ -55,6 +77,8 @@ def windows_setup(payload, output, version, smoke):
         for _ in range(2):
             subprocess.run(args, timeout=120, check=True)
             compare(payload, dest)
+            if (dest / manifest.name).read_bytes() != manifest.read_bytes():
+                raise ValueError('运行库清单安装失败')
             marker = subprocess.check_output([dest / 'Owl.exe', '--build-info'], text=True, timeout=30)
             if marker.strip() != f'owl-build/official/{version}/end':
                 raise ValueError('安装后的程序身份错误')

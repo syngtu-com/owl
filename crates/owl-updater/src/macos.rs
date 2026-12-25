@@ -8,6 +8,7 @@ use std::{
     path::Path,
     process::Command,
 };
+use tempfile::TempDir;
 
 /// 只读复制 Owl.app，任何异常均先尝试卸载，不递归清理仍在挂载的目录。
 fn copy_app(image: &Path, dest: &Path) -> Result<()> {
@@ -84,7 +85,8 @@ pub(super) fn stage(package: Package, image: PathBuf) -> Result<Prepared> {
         return Ok(Prepared(Kind::Manual(package, image)));
     }
     let Ok(staging) = tempfile::Builder::new()
-        .prefix(".owl-update-")
+        .prefix(STAGE)
+        .rand_bytes(16)
         .tempdir_in(parent)
     else {
         return Ok(Prepared(Kind::Manual(package, image)));
@@ -93,6 +95,9 @@ pub(super) fn stage(package: Package, image: PathBuf) -> Result<Prepared> {
     let dest = staging.path().join("Owl.app");
     copy_app(&image, &dest)?;
     inspect(&dest, &package.version())?;
+    if register(&staging, app, &package.version()).is_err() {
+        return Ok(Prepared(Kind::Manual(package, image)));
+    }
     Ok(Prepared(Kind::Bundle(staging, app.to_owned(), ino)))
 }
 
@@ -108,7 +113,157 @@ pub(super) fn replace(stage: TempDir, app: &Path, ino: u64) -> Result<Finish> {
     if unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_SWAP) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // 旧程序只由新版本正常启动后的维护任务回收，禁止 TempDir 递归删除旧包。
+    let _ = stage.keep();
     Ok(Finish::Restart(app.to_owned()))
+}
+
+/// 同卷暂存目录的固定前缀。
+const STAGE: &str = ".owl-update-";
+/// 链接到旧包和新包文件身份的同卷记录。
+const SWAP: &str = "owl-swap-v1.json";
+
+/// 路径根据已运行的应用和固定文件名推导，不从记录读取。
+#[derive(serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Swap {
+    /// 先前程序的版本和目录编号。
+    previous: String,
+    /// 原安装目录编号。
+    old: u64,
+    /// 目标发行版本。
+    target: String,
+    /// 新安装目录编号。
+    new: u64,
+    /// 登记暂存目录自身的编号。
+    staging: u64,
+}
+
+/// 交换前复核旧应用并登记，异常时引导用户手动安装。
+fn register(stage: &TempDir, app: &Path, target: &str) -> Result<()> {
+    let previous = env!("CARGO_PKG_VERSION");
+    inspect(app, previous)?;
+    let next = stage.path().join("Owl.app");
+    let mut entries = Vec::new();
+    collect(app, &next, 0, &mut entries)?;
+    let swap = Swap {
+        previous: previous.into(),
+        target: target.into(),
+        old: cache::plain(app, true)?.ino(),
+        new: cache::plain(&next, true)?.ino(),
+        staging: cache::plain(stage.path(), true)?.ino(),
+    };
+    let mut file = fs::File::create_new(stage.path().join(SWAP))?;
+    serde_json::to_writer(&mut file, &swap)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// 校验目录树并按子项在前的次序收集，拒绝链接、额外文件和跨卷路径。
+fn collect(
+    dir: &Path,
+    reference: &Path,
+    depth: usize,
+    entries: &mut Vec<(PathBuf, u64, bool)>,
+) -> Result<()> {
+    let parent = cache::plain(dir, true)?;
+    cache::plain(reference, true)?;
+    ensure!(depth < 16, "目录层级异常");
+    for child in fs::read_dir(dir)? {
+        let child = child?;
+        let path = child.path();
+        let expected = reference.join(child.file_name());
+        let meta = path.symlink_metadata()?;
+        ensure!(
+            meta.dev() == parent.dev() && entries.len() < 2048,
+            "程序包边界异常"
+        );
+        if meta.is_dir() {
+            collect(&path, &expected, depth + 1, entries)?;
+        } else {
+            ensure!(meta.is_file() && meta.nlink() == 1, "跳过链接");
+            // 图标名包含构建时摘要，升级时允许文件名变化。
+            let icon = child.file_name().to_str().is_some_and(|s| {
+                dir.ends_with("Contents/Resources")
+                    && s.strip_prefix("Owl-")
+                        .and_then(|s| s.strip_suffix(".icns"))
+                        .is_some_and(|v| v.len() == 12 && v.bytes().all(|c| c.is_ascii_hexdigit()))
+            });
+            if !icon {
+                cache::plain(&expected, false)?;
+            }
+            entries.push((path, meta.ino(), false));
+        }
+    }
+    entries.push((dir.to_owned(), parent.ino(), true));
+    Ok(())
+}
+
+/// 只清除与当前安装匹配且签名仍有效的旧应用。异常中断的待安装副本至少保留一天。
+fn reclaim(stage: &Path, app: &Path) -> Result<()> {
+    let folder = cache::plain(stage, true)?;
+    let marker = stage.join(SWAP);
+    let meta = cache::plain(&marker, false)?;
+    ensure!(
+        meta.len() <= 1024 && meta.nlink() == 1 && fs::read_dir(stage)?.count() == 2,
+        "暂存内容异常"
+    );
+    let swap: Swap = serde_json::from_reader(File::open(&marker)?.take(1025))?;
+    ensure!(
+        swap.staging == folder.ino() && swap.old != swap.new,
+        "记录与目录不符"
+    );
+    let bundle = stage.join("Owl.app");
+    let retired = cache::plain(&bundle, true)?.ino();
+    let live = cache::plain(app, true)?.ino();
+    let version = env!("CARGO_PKG_VERSION");
+    if live == swap.new && retired == swap.old && swap.target == version {
+        inspect(&bundle, &swap.previous)?;
+    } else if live == swap.old
+        && retired == swap.new
+        && swap.previous == version
+        && meta
+            .modified()?
+            .elapsed()
+            .is_ok_and(|t| t >= Duration::from_secs(86400))
+    {
+        inspect(&bundle, &swap.target)?;
+    } else {
+        return Ok(());
+    }
+    inspect(app, version)?;
+    let mut entries = Vec::new();
+    collect(&bundle, app, 0, &mut entries)?;
+    for (path, ino, directory) in entries {
+        ensure!(
+            cache::plain(&path, directory)?.ino() == ino,
+            "暂存内容已改变"
+        );
+        if directory {
+            fs::remove_dir(path)?;
+        } else {
+            fs::remove_file(path)?;
+        }
+    }
+    fs::remove_file(marker)?;
+    fs::remove_dir(stage)?;
+    Ok(())
+}
+
+/// 仅检查当前正式应用同目录下的登记项，不搜索其他磁盘或邮箱位置。
+pub(super) fn maintain() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    if !exe.ends_with("Owl.app/Contents/MacOS/owl") || exe.starts_with("/Volumes") {
+        return Ok(());
+    }
+    let app = exe.ancestors().nth(3).context("缺少程序包")?;
+    for job in fs::read_dir(app.parent().context("缺少安装目录")?)? {
+        let job = job?;
+        if cache::valid_dir(&job.file_name().to_string_lossy(), STAGE) {
+            let _ = reclaim(&job.path(), app);
+        }
+    }
+    Ok(())
 }
 
 /// 用真实镜像替换临时目录里的模拟旧程序，绝不接触已安装的客户端。
@@ -120,18 +275,31 @@ fn upgrade_from_disk_image() -> Result<()> {
     let root = tempfile::tempdir()?;
     let app = root.path().join("Owl.app");
     let exe = app.join("Contents/MacOS/owl");
-    fs::create_dir_all(exe.parent().unwrap())?;
-    fs::write(&exe, b"previous")?;
+    copy_app(Path::new(&image), &app)?;
     let ino = fs::metadata(&exe)?.ino();
-    let staging = tempfile::tempdir_in(root.path())?;
+    let staging = tempfile::Builder::new()
+        .prefix(STAGE)
+        .rand_bytes(16)
+        .tempdir_in(root.path())?;
     let next = staging.path().join("Owl.app");
     copy_app(Path::new(&image), &next)?;
     inspect(&next, version)?;
     assert!(inspect(&next, "wrong-version").is_err());
-    assert_eq!(fs::read(&exe)?, b"previous");
+    let stage = staging.path().to_owned();
+    register(&staging, &app, version)?;
+    reclaim(&stage, &app)?;
+    assert!(next.is_dir());
     assert!(matches!(replace(staging, &app, ino)?, Finish::Restart(p) if p == app));
     inspect(&app, version)?;
     assert_ne!(fs::metadata(&exe)?.ino(), ino);
+    let unknown = stage.join("Owl.app/user-draft.eml");
+    fs::write(&unknown, b"personal")?;
+    assert!(reclaim(&stage, &app).is_err());
+    assert_eq!(fs::read(&unknown)?, b"personal");
+    fs::remove_file(unknown)?;
+    reclaim(&stage, &app)?;
+    assert!(!stage.exists());
+    inspect(&app, version)?;
     let stale = tempfile::tempdir_in(root.path())?;
     fs::create_dir(stale.path().join("Owl.app"))?;
     assert!(replace(stale, &app, ino).is_err());
