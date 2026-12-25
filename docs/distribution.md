@@ -2,7 +2,7 @@
 
 ## 版本与数据
 
-Owl 1.0.3 的正式版和开发版分别使用独立的数据目录与系统凭据域。安装不会自动导入、合并或删除其他目录。
+Owl 1.0.4 的正式版和开发版分别使用独立的数据目录与系统凭据域。安装不会自动导入、合并或删除其他目录。
 
 ## 安装与升级
 
@@ -19,7 +19,7 @@ Owl 1.0.3 的正式版和开发版分别使用独立的数据目录与系统凭�
 
 **邮箱网络**　在「设置 → 代理设置」选择系统代理、HTTP CONNECT 或 SOCKS5，勾选要使用代理的邮箱。使用 VPN 时由系统控制路由。详见[邮箱代理与登录](user-guide.md#邮箱代理与登录)。
 
-**通知与后台运行**　新到未读邮件、待办到期、未读数字和关闭窗口后继续运行默认开启。可在「设置 → 通知管理」逐项关闭，升级保留已保存的选择。关闭主窗口后可从托盘或菜单栏重新打开。横幅、声音和锁屏显示请在系统设置中调整。邮件通知只显示本轮新增数量，待办通知不显示标题。关闭系统通知不影响应用内到期提示。退出 Owl 后不再同步或检查到期事项。
+**通知与后台运行**　新到未读邮件、待办到期、未读数字和关闭窗口后继续运行默认开启。可在「设置 → 通知管理」逐项关闭，升级保留已保存的选择。关闭主窗口后，Owl 会在保存非空草稿后释放窗口资源，同步、提醒和已启用的自动化继续运行。可从托盘、菜单栏、程序坞或 Windows 快捷方式恢复会话。横幅、声音和锁屏显示请在系统设置中调整。邮件通知只显示本轮新增数量，待办通知不显示标题。关闭系统通知不影响应用内到期提示。退出 Owl 后不再同步或检查到期事项。
 
 ### Installation and notifications
 
@@ -27,7 +27,7 @@ Owl 1.0.3 的正式版和开发版分别使用独立的数据目录与系统凭�
 
 **Mail connections**  In Settings → Proxy Settings (设置 → 代理设置), choose the system proxy, HTTP CONNECT or SOCKS5 and select individual mailboxes. VPN routing is managed by your operating system. Browser sign-in follows the browser’s own settings.
 
-**Notifications**  New unread mail alerts, due task reminders, unread badges and background operation are on by default. Turn each off individually in Settings → Notification Management (设置 → 通知管理). Updates preserve saved preferences. Reopen the window from the system tray or menu bar. Use the test button to check delivery. Manage banners, sound and lock screen visibility in system settings. Mail notifications show a count and task alerts omit the title. In-app reminders still work when system alerts are off. Quitting Owl stops synchronization and reminders.
+**Notifications**  New unread mail alerts, due task reminders, unread badges and background operation are on by default. Turn each off individually in Settings → Notification Management (设置 → 通知管理). Updates preserve saved preferences. Owl saves nonempty drafts before releasing the window. Sync, reminders and enabled automation continue in the background. Reopen your session from the system tray, menu bar, Dock or Windows shortcut. Use the test button to check delivery. Manage banners, sound and lock screen visibility in system settings. Mail notifications show a count and task alerts omit the title. In-app reminders still work when system alerts are off. Quitting Owl stops synchronization and reminders.
 
 ### 应用内升级
 
@@ -46,7 +46,7 @@ Owl 在系统临时目录内单独管理升级下载。每个任务登记文件�
 
 ### macOS 下载提示
 
-v1.0.3 使用临时签名。后续 macOS 正式候选包使用独立的固定自签名证书，未使用 Apple Developer ID 签名和公证。固定证书用于保持跨版本的签名身份，不能保证消除钥匙串弹窗。无需安装或信任额外的根证书。下载后，macOS 可能提示无法验证开发者或阻止启动。核对下载来源、标签和摘要，按 [Apple 安全说明](https://support.apple.com/zh-cn/102445) 判断是否继续。摘要用于检查文件一致性，不能证明发布者身份。若提示软件会损坏电脑，请停止安装。
+v1.0.3 使用临时签名。从 v1.0.4 起，macOS 正式候选包使用独立的固定自签名证书，未使用 Apple Developer ID 签名和公证。固定证书用于保持跨版本的签名身份，不能保证消除钥匙串弹窗。无需安装或信任额外的根证书。下载后，macOS 可能提示无法验证开发者或阻止启动。核对下载来源、标签和摘要，按 [Apple 安全说明](https://support.apple.com/zh-cn/102445) 判断是否继续。摘要用于检查文件一致性，不能证明发布者身份。若提示软件会损坏电脑，请停止安装。
 
 ### 替换已有安装
 

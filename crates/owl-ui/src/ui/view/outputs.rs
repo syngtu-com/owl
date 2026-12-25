@@ -217,6 +217,11 @@ fn report_preview(body: &str) -> String {
     .collect()
 }
 impl Outputs {
+    /// 阅读区异步回调还需要原窗口处理结果。
+    pub(in crate::ui) fn window_busy(&self) -> bool {
+        matches!(self.quick, Quick::Running(..))
+    }
+
     /// 搜索条件变化时通知结果视图刷新。
     pub(in crate::ui) fn search_changed(&mut self) {
         self.selected = None;

@@ -56,7 +56,14 @@ impl Owl {
                 return;
             }
             self.db.note(LogEvent::NoAccount);
-            self.page = Some(Page::Accounts);
+            // 托盘同步不能覆盖尚未确认的设置或编辑中的草稿。
+            if !self.desktop.hidden
+                && self.page.is_none()
+                && self.editor.is_none()
+                && self.planner.form.is_none()
+            {
+                self.page = Some(Page::Accounts);
+            }
             self.status = "请启用邮箱并保存授权码".into();
             return;
         }

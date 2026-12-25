@@ -225,6 +225,26 @@ def check_conflicts(api, tag):
 
 # 以标签绑定本次变更，后续版本不会沿用上一版说明。
 RELEASE_NOTES = {
+    'v1.0.4': (
+        '## 关闭窗口后，Owl 继续处理邮件\n\n'
+        '- 开启「设置 → 通知管理」中的后台运行后，关窗会先隐藏界面、清理邮件预览和图片缓存。'
+        '约一秒后，Owl 会在保存非空草稿后释放主窗口和渲染资源。快速唤回可直接继续操作。\n'
+        '- 邮箱同步、未读角标、到期提醒和已启用的自动化规则及定时报告继续按原设置运行。'
+        '从托盘、菜单栏、Dock 或 Windows 快捷方式可恢复原会话。选择「退出」可停止后台运行。\n'
+        '- 恢复窗口后可以继续编辑邮件、待办和设置。草稿保存失败时会重新显示窗口并保留编辑内容。'
+        '正在处理附件时会等操作完成。输入法组字或扩展页面需要原窗口时，Owl 会暂时保留隐藏窗口。\n'
+        '- Windows 托盘和重复启动唤醒已独立于主窗口。安装程序也能识别只在后台运行的 Owl，并请求正常退出。\n\n'
+        '## 安装与升级 / Installation and updates\n\n'
+        '请先保存工作并备份本地数据。在「设置 → 关于 Owl」检查更新，或从下表下载并核对 SHA-256。'
+        '手动升级前，请从托盘或菜单栏退出旧版。macOS 打开 DMG，将 Owl 拖入「应用程序」。'
+        'Windows 运行安装程序，安装后从开始菜单启动，避免同时运行旧便携版。\n\n'
+        '从本版起，macOS 正式包使用固定自签名证书。从旧版升级时，系统仍可能再次请求钥匙串授权。'
+        '无需安装额外的根证书。\n\n'
+        'Save your work and back up your data. Check for updates in Settings → About Owl, or download the installer below and verify its SHA-256 checksum. '
+        'For a manual upgrade, quit Owl from the tray or menu bar first. On macOS, open the DMG and drag Owl to Applications. '
+        'The new self-signed certificate may prompt macOS to request Keychain access again. '
+        'On Windows, run setup and launch Owl from Start. Do not run an older portable copy at the same time.\n\n'
+    ),
     'v1.0.3': (
         '## 网络连接、后台运行与更新检查\n\n'
         '- 新增「设置 → 代理设置」。可按邮箱选择系统代理、HTTP CONNECT 或 SOCKS5，'

@@ -44,16 +44,17 @@ def check():
         if not user.RegisterClassW(ctypes.byref(cls)):
             raise ctypes.WinError(ctypes.get_last_error())
         user.CreateWindowExW.restype = win.HWND
-        window = user.CreateWindowExW(0, cls.name, 'Owl · 邮件', 0, 0, 0, 100, 100,
-                                      None, None, win.HINSTANCE(cls.instance), None)
-        if not window:
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            result = subprocess.run(args, timeout=45)
-            if result.returncode != 7 or dest.exists() or not user.IsWindow(win.HWND(window)):
-                raise ValueError(f'未保护旧窗口或已覆盖文件，安装器退出码 {result.returncode}')
-        finally:
-            user.DestroyWindow(win.HWND(window))
+        for name, caption in [(cls.name, 'Owl · 邮件'), ('Static', 'Owl · 托盘')]:
+            window = user.CreateWindowExW(0, name, caption, 0, 0, 0, 100, 100,
+                                          None, None, win.HINSTANCE(cls.instance), None)
+            if not window:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                result = subprocess.run(args, timeout=45)
+                if result.returncode != 7 or dest.exists() or not user.IsWindow(win.HWND(window)):
+                    raise ValueError(f'未保护 {caption} 或已覆盖文件，安装器退出码 {result.returncode}')
+            finally:
+                user.DestroyWindow(win.HWND(window))
         for _ in range(2):
             subprocess.run(args, timeout=45, check=True)
             if (dest / 'Owl.exe').read_bytes() != b'installer-only-test':

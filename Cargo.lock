@@ -7967,7 +7967,7 @@ dependencies = [
 
 [[package]]
 name = "owl"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "embed-resource",
  "owl-desktop",
@@ -7976,7 +7976,7 @@ dependencies = [
 
 [[package]]
 name = "owl-ai"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7994,7 +7994,7 @@ dependencies = [
 
 [[package]]
 name = "owl-app"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8016,7 +8016,7 @@ dependencies = [
 
 [[package]]
 name = "owl-core"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8030,7 +8030,7 @@ dependencies = [
 
 [[package]]
 name = "owl-desktop"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -8043,7 +8043,7 @@ dependencies = [
 
 [[package]]
 name = "owl-mail"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "html5ever",
@@ -8063,7 +8063,7 @@ dependencies = [
 
 [[package]]
 name = "owl-oauth"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8081,7 +8081,7 @@ dependencies = [
 
 [[package]]
 name = "owl-platform"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "block2 0.6.2",
  "gpui-kit",
@@ -8096,7 +8096,7 @@ dependencies = [
 
 [[package]]
 name = "owl-rig"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8115,11 +8115,11 @@ dependencies = [
 
 [[package]]
 name = "owl-runtime"
-version = "1.0.3"
+version = "1.0.4"
 
 [[package]]
 name = "owl-security"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -8137,7 +8137,7 @@ dependencies = [
 
 [[package]]
 name = "owl-skills"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "cc",
@@ -8150,7 +8150,7 @@ dependencies = [
 
 [[package]]
 name = "owl-storage"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8169,7 +8169,7 @@ dependencies = [
 
 [[package]]
 name = "owl-tasks"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8181,7 +8181,7 @@ dependencies = [
 
 [[package]]
 name = "owl-tools"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8193,7 +8193,7 @@ dependencies = [
 
 [[package]]
 name = "owl-ui"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8210,7 +8210,7 @@ dependencies = [
 
 [[package]]
 name = "owl-updater"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "libc",
@@ -8226,7 +8226,7 @@ dependencies = [
 
 [[package]]
 name = "owl-workflow"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "chrono",

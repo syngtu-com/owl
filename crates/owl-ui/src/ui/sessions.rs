@@ -325,6 +325,19 @@ impl Owl {
             .detach();
         search
     }
+    /// 重建窗口时为尚未提交的会话名重新绑定回车事件。
+    fn rename_input(title: &str, w: &mut Window, cx: &mut Context<Self>) -> Field {
+        let name = field("会话名称", title, w, cx);
+        cx.subscribe_in(&name, w, |this, _, e: &InputEvent, w, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.act(Action::Ai(Op::History(HistoryAction::Confirm)), w, cx)
+            }
+        })
+        .detach();
+        name.update(cx, |s, cx| s.focus(w, cx));
+        name
+    }
+
     /// 输入法和回车监听依赖所属窗口。移动时只重建输入控件，保留会话和请求。
     pub(super) fn rebind_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.ai.chat.as_mut() else {
@@ -334,7 +347,9 @@ impl Owl {
         let query = chat.search.read(cx).value().to_string();
         chat.input = Self::chat_input(chat.id, &draft, w, cx);
         chat.search = Self::chat_search(&query, w, cx);
-        if let Some(search) = &mut chat.picker {
+        if let Some(Manage::Rename(_, name)) = &mut chat.manage {
+            *name = Self::rename_input(&name.read(cx).value(), w, cx);
+        } else if let Some(search) = &mut chat.picker {
             let value = search.read(cx).value().to_string();
             *search = Self::mail_search(&value, w, cx);
             search.update(cx, |s, cx| s.focus(w, cx));
@@ -536,14 +551,7 @@ impl Owl {
                     .iter()
                     .find(|s| s.id == id)
                     .ok_or_else(|| anyhow!("会话不存在"))?;
-                let name = field("会话名称", s.title(), w, cx);
-                cx.subscribe_in(&name, w, |this, _, e: &InputEvent, w, cx| {
-                    if matches!(e, InputEvent::PressEnter { .. }) {
-                        this.act(Action::Ai(Op::History(Confirm)), w, cx)
-                    }
-                })
-                .detach();
-                name.update(cx, |s, cx| s.focus(w, cx));
+                let name = Self::rename_input(s.title(), w, cx);
                 chat.manage = Some(Manage::Rename(id, name));
             }
             Delete(id) => chat.manage = Some(Manage::Delete(id)),

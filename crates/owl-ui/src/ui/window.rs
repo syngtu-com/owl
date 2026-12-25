@@ -35,9 +35,109 @@ impl Owl {
         self.layout.maximized = matches!(w.window_bounds(), WindowBounds::Maximized(_));
     }
 
+    /// 只重建输入框的窗口监听。保留实体编号及其业务订阅、选区、掩码和未提交值。
+    /// 密码和密钥仍只在内存里，不为恢复窗口额外写入配置或访问钥匙串。
+    pub(super) fn rebind_inputs(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let mut bind = |input: &Field| {
+            input.update(cx, |state, cx| {
+                let style = state.presentation();
+                let selection = state.selections();
+                *state = InputState::new(w, cx)
+                    .placeholder(style.placeholder().clone())
+                    .masked(style.is_masked())
+                    .default_value(state.value());
+                state.set_selections(selection, cx);
+            });
+        };
+        bind(&self.search);
+        if let Some(editor) = &self.editor {
+            for input in [&editor.to, &editor.cc, &editor.subject] {
+                bind(input);
+            }
+            match &editor.rich.panel {
+                Some(rich::Panel::Link(label, address)) => {
+                    bind(label);
+                    bind(address);
+                }
+                Some(rich::Panel::Table(rows)) => rows.iter().flatten().for_each(&mut bind),
+                Some(rich::Panel::Library(_, name, _)) => bind(name),
+                None => {}
+            }
+        }
+        if let Some(form) = &self.planner.form {
+            bind(&form.title);
+            bind(&form.person);
+            bind(&form.due);
+        }
+        match &self.page {
+            Some(Page::Edit(form)) => {
+                for input in [&form.email, &form.password, &form.imap, &form.smtp] {
+                    bind(input);
+                }
+                if let Some(oauth) = &form.oauth {
+                    bind(&oauth.id);
+                    bind(&oauth.secret);
+                }
+            }
+            Some(Page::Proxy(form)) => bind(&form.address),
+            Some(Page::Logs(panel)) => bind(&panel.search),
+            Some(Page::Guard(g)) => {
+                bind(&g.input);
+                bind(&g.query);
+            }
+            Some(Page::Automation(form)) => {
+                bind(&form.customers);
+                form.times.iter().for_each(&mut bind);
+                if let Some(g) = &form.origin {
+                    bind(&g.input);
+                    bind(&g.query);
+                }
+            }
+            Some(Page::Ai(form)) => {
+                if let Some(edit) = &form.edit {
+                    for input in [
+                        &edit.alias,
+                        &edit.endpoint,
+                        &edit.model,
+                        &edit.key,
+                        &edit.model_filter,
+                    ] {
+                        bind(input);
+                    }
+                }
+                form.terms.iter().for_each(&mut bind);
+                form.protect.search.iter().for_each(&mut bind);
+                form.protect.fields.iter().flatten().for_each(&mut bind);
+            }
+            _ => {}
+        }
+    }
+
     /// 监听窗口尺寸和显示器变化。
     pub(super) fn track_main_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.capture_main_window(w, cx);
+        let entity = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            entity
+                .update(cx, |this, cx| {
+                    this.capture_main_window(w, cx);
+                    if this.desktop.preferences.close_to_tray
+                        && this.desktop.tray.as_ref().is_some_and(|tray| tray.hide())
+                    {
+                        this.background(cx);
+                        return false;
+                    }
+                    this.close_window(cx)
+                })
+                .unwrap_or(true)
+        });
+        cx.observe_window_activation(w, |this, w, cx| {
+            if w.is_window_active() && this.in_background() {
+                this.desktop.hidden = false;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe_window_appearance(w, |this, w, cx| {
             if this.appearance.skin == crate::store::layout::Skin::System {
                 install(resolve(this.appearance.skin, w.appearance()), cx);

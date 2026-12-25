@@ -1,4 +1,4 @@
-//! 在 GPUI 主线程复用主窗口接收通知区域事件，不创建第二个消息循环。
+//! 在 GPUI 主线程用独立的原生消息宿主接收托盘与单实例事件，不持有渲染窗口。
 //! @author Andersen
 use super::{TrayCommand, dialog_text};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -16,7 +16,7 @@ use windows_sys::Win32::{
 /// 托盘回调使用应用私有消息。
 const TRAY_EVENT: u32 = WM_APP + 712;
 thread_local! {
-    /// 每个 UI 线程一个主窗口。菜单重入期间只保留强引用副本。
+    /// 每个 UI 线程一个托盘宿主。菜单重入期间只保留强引用副本。
     static ACTIVE:RefCell<Weak<State>>=const{RefCell::new(Weak::new())};
 }
 
@@ -72,7 +72,7 @@ impl Instance {
         let worker = std::thread::Builder::new()
             .name("owl-activate".into())
             .spawn(move || {
-                // SAFETY: 线程持有事件副本，仅向主窗口投递无指针消息。
+                // SAFETY: 线程持有事件副本，仅向托盘宿主投递无指针消息。
                 unsafe {
                     while WaitForSingleObject(event.as_raw_handle(), INFINITE) == WAIT_OBJECT_0 {
                         if flag.load(std::sync::atomic::Ordering::Acquire) {
@@ -90,7 +90,7 @@ impl Instance {
     }
 }
 
-/// 保持单实例事件直至主窗口关闭。
+/// 保持单实例事件直至应用退出。
 struct Wake {
     /// 主线程持有的事件。
     instance: Instance,
@@ -147,8 +147,10 @@ fn restore(hwnd: HWND) {
 
 /// 菜单事件与窗口句柄只在所属线程使用。
 struct State {
-    /// 原生窗口句柄，不拥有窗口。
+    /// 无渲染器的隐藏顶层窗口，用于接收 Explorer 广播及安装器的关闭请求。
     hwnd: HWND,
+    /// 当前主窗口的借用句柄，在 WM_NCDESTROY 时清空。
+    main: Cell<HWND>,
     /// 产品名用于区分不同安装。
     name: String,
     /// 转发给 GPUI 主队列。
@@ -163,7 +165,7 @@ struct State {
     unread: Cell<usize>,
 }
 /// 拥有子类回调及系统图标的生命周期。
-pub struct Tray(Rc<State>, #[allow(dead_code)] Wake);
+pub struct Tray(Rc<State>, Option<Wake>);
 
 impl Tray {
     /// 获取当前线程的 Win32 句柄，安装失败时保留原始关闭行为。
@@ -173,19 +175,38 @@ impl Tray {
         instance: Instance,
         dispatch: Box<dyn Fn(TrayCommand)>,
     ) -> Option<Self> {
-        let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(w).ok()?.as_raw()
-        else {
-            return None;
-        };
-        let hwnd = handle.hwnd.get() as HWND;
-        let wake = instance.listen(hwnd).ok()?;
-        // SAFETY: 子类回调不接收裸 Rust 指针，窗口销毁时移除。
+        let caption = dialog_text(&format!("{name} · 托盘"));
+        // SAFETY: 系统 STATIC 类无自定义指针。使用顶层工具窗口接收广播，不创建任务栏按钮。
         unsafe {
-            if SetWindowSubclass(hwnd, Some(window_proc), 1, 0) == 0 {
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                windows_sys::w!("STATIC"),
+                caption.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if hwnd.is_null() {
                 return None;
             }
+            if SetWindowSubclass(hwnd, Some(window_proc), 1, 0) == 0 {
+                DestroyWindow(hwnd);
+                return None;
+            }
+            let Ok(wake) = instance.listen(hwnd) else {
+                RemoveWindowSubclass(hwnd, Some(window_proc), 1);
+                DestroyWindow(hwnd);
+                return None;
+            };
             let state = Rc::new(State {
                 hwnd,
+                main: Cell::new(null_mut()),
                 name: name.to_owned(),
                 dispatch,
                 active: Cell::new(false),
@@ -194,9 +215,31 @@ impl Tray {
                 taskbar: RegisterWindowMessageW(windows_sys::w!("TaskbarButtonCreated")),
             });
             ACTIVE.with(|slot| slot.replace(Rc::downgrade(&state)));
-            state.refresh();
-            Some(Self(state, wake))
+            let tray = Self(state, Some(wake));
+            tray.attach(w);
+            Some(tray)
         }
+    }
+    /// 每次重建时只绑定主窗口的任务栏角标与销毁通知。
+    pub fn attach(&self, w: &gpui_kit::Window) {
+        let Ok(handle) = HasWindowHandle::window_handle(w) else {
+            return;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return;
+        };
+        let main = handle.hwnd.get() as HWND;
+        // SAFETY: GPUI 窗口属于当前线程。未能观察销毁时不缓存句柄，也不允许隐藏。
+        unsafe {
+            let previous = self.0.main.replace(null_mut());
+            if !previous.is_null() {
+                RemoveWindowSubclass(previous, Some(window_proc), 1);
+            }
+            if SetWindowSubclass(main, Some(window_proc), 1, 0) != 0 {
+                self.0.main.set(main);
+            }
+        }
+        self.0.refresh();
     }
     /// 安装程序发起正常关闭时必须走草稿保存和退出路径。
     pub fn hide(&self) -> bool {
@@ -207,12 +250,16 @@ impl Tray {
                 CloseHandle(installer);
                 return false;
             }
-            self.0.active.get() && ShowWindowAsync(self.0.hwnd, SW_HIDE) != 0
+            let main = self.0.main.get();
+            self.0.active.get() && !main.is_null() && ShowWindowAsync(main, SW_HIDE) != 0
         }
     }
     /// 托盘左键和系统通知都可唤回主窗口。
     pub fn show(&self) {
-        restore(self.0.hwnd)
+        let main = self.0.main.get();
+        if !main.is_null() {
+            restore(main);
+        }
     }
     /// 同时更新任务栏与通知区域。
     pub fn set_unread(&self, count: usize) {
@@ -237,6 +284,7 @@ impl State {
             System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             UI::Shell::{ITaskbarList3, TaskbarList},
         };
+        let main = self.main.get();
         let n = self.unread.get();
         let tip = dialog_text(&if n == 0 {
             self.name.clone()
@@ -251,7 +299,6 @@ impl State {
         }
         // SAFETY: 资源 1 来自 app.rc，借用共享图标，不销毁。GPUI 已在 UI 线程初始化 COM。
         unsafe {
-            let badge = if n == 0 { null_mut() } else { number_icon(n) };
             // 托盘始终显示 Owl，未读数保留在悬浮提示和任务栏角标中。
             data.hIcon = LoadIconW(GetModuleHandleW(null()), 1usize as *const u16);
             if data.hIcon.is_null() {
@@ -260,15 +307,19 @@ impl State {
             let visible = (self.active.get() && Shell_NotifyIconW(NIM_MODIFY, &data) != 0)
                 || Shell_NotifyIconW(NIM_ADD, &data) != 0;
             self.active.set(visible);
-            if !visible && IsWindowVisible(self.hwnd) == 0 {
-                restore(self.hwnd)
+            if !visible && (main.is_null() || IsWindowVisible(main) == 0) {
+                (self.dispatch)(TrayCommand::Show);
             }
+            if main.is_null() {
+                return;
+            }
+            let badge = if n == 0 { null_mut() } else { number_icon(n) };
             if let Ok(list) =
                 CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
                 && list.HrInit().is_ok()
             {
                 let _ = list.SetOverlayIcon(
-                    windows::Win32::Foundation::HWND(self.hwnd),
+                    windows::Win32::Foundation::HWND(main),
                     windows::Win32::UI::WindowsAndMessaging::HICON(badge),
                     windows::core::PCWSTR(tip.as_ptr()),
                 );
@@ -335,7 +386,16 @@ impl State {
 impl Drop for Tray {
     /// 强引用释放前撤销注册。
     fn drop(&mut self) {
+        drop(self.1.take());
         self.0.remove();
+        // SAFETY: 在宿主所属线程先撤销主窗口回调，仅销毁自己创建的宿主。
+        unsafe {
+            let main = self.0.main.replace(null_mut());
+            if !main.is_null() {
+                RemoveWindowSubclass(main, Some(window_proc), 1);
+            }
+            DestroyWindow(self.0.hwnd);
+        }
     }
 }
 
@@ -349,7 +409,21 @@ unsafe extern "system" fn window_proc(
     _: usize,
 ) -> isize {
     let state = ACTIVE.with(|slot| slot.borrow().upgrade());
-    if let Some(state) = state.filter(|s| s.hwnd == hwnd) {
+    if let Some(state) = state.as_ref().filter(|s| s.main.get() == hwnd) {
+        if msg == WM_NCDESTROY {
+            state.main.set(null_mut());
+            // SAFETY: 销毁通知仍在所属线程，解除与此句柄关联的回调。
+            unsafe {
+                RemoveWindowSubclass(hwnd, Some(window_proc), 1);
+            }
+        } else if msg != 0 && msg == state.taskbar {
+            state.refresh();
+        }
+    } else if let Some(state) = state.filter(|s| s.hwnd == hwnd) {
+        if msg == WM_CLOSE {
+            (state.dispatch)(TrayCommand::Quit);
+            return 0;
+        }
         if msg == TRAY_EVENT {
             match lp as u32 {
                 WM_LBUTTONUP => (state.dispatch)(TrayCommand::Show),
@@ -360,10 +434,8 @@ unsafe extern "system" fn window_proc(
         }
         if msg == WM_NCDESTROY {
             state.remove()
-        } else if msg != 0 && (msg == state.restart || msg == state.taskbar) {
-            if msg == state.restart {
-                state.active.set(false);
-            }
+        } else if msg != 0 && msg == state.restart {
+            state.active.set(false);
             state.refresh();
         }
     }

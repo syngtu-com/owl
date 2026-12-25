@@ -59,10 +59,54 @@ impl ui::DesktopTray for NativeTray {
     fn show(&self) {
         self.0.show()
     }
+    /// Windows 托盘宿主独立于可重建的主窗口。
+    #[cfg(windows)]
+    fn attach(&self, window: &Window) {
+        self.0.attach(window);
+    }
     /// 数字为零时清空角标。
     fn set_unread(&self, count: usize) {
         self.0.set_unread(count)
     }
+}
+
+/// 会话由应用持有，窗口关闭不会中断同步、自动化、通知或凭据会话。
+struct Session(Entity<ui::Owl>);
+impl Global for Session {}
+
+/// 每次重建都按当前显示器范围约束上次保存的尺寸。
+fn main_options(layout: &owl_app::store::layout::MainLayout, cx: &App) -> WindowOptions {
+    let display =
+        ui::layout::display(cx, layout.display.as_deref()).or_else(|| cx.primary_display());
+    let visible = display
+        .as_ref()
+        .map(|d| d.visible_bounds())
+        .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(800.))));
+    let (initial, min) = desktop::window_geometry(visible);
+    let bounds = ui::layout::restore(visible, initial, min, layout.bounds);
+    let bounds = if layout.maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    };
+    WindowOptions {
+        display_id: display.map(|d| d.id()),
+        window_bounds: Some(bounds),
+        window_min_size: Some(min),
+        ..component::TitleBar::window_options()
+    }
+}
+
+/// 重建渲染根和窗口，不重复打开数据库、注册模块或启动调度器。
+fn reopen(
+    session: Entity<ui::Owl>,
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<ui::Owl>)>> {
+    let options = main_options(session.read(cx).main_layout(), cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        session.update(cx, |owl, cx| owl.attach_main(window, cx));
+        session
+    })
 }
 
 /// 恢复会话并激活模块，初始化失败时向启动入口返回错误。
@@ -92,7 +136,16 @@ fn launch(desktop: Desktop) -> Result<()> {
     }
     let mut app = opened?;
     let (pages, running) = desktop.activate(&app.db, &mut app.assistant)?;
-    gpui_kit::application().with_assets(Assets).run(move |cx| {
+    let application = gpui_kit::application()
+        .with_assets(Assets)
+        .with_quit_mode(QuitMode::Explicit);
+    #[cfg(target_os = "macos")]
+    application.on_reopen(|cx| {
+        if let Some(session) = cx.try_global::<Session>() {
+            session.0.read(cx).request_show();
+        }
+    });
+    application.run(move |cx| {
         let mut active = Some(running);
         #[cfg(target_os = "macos")]
         desktop::observe_screen_lock(owl_app::session_locked);
@@ -115,65 +168,48 @@ fn launch(desktop: Desktop) -> Result<()> {
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
-        let display =
-            ui::layout::display(cx, layout.display.as_deref()).or_else(|| cx.primary_display());
-        let visible = display
-            .as_ref()
-            .map(|d| d.visible_bounds())
-            .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(800.))));
-        let (initial, min) = desktop::window_geometry(visible);
-        let bounds = ui::layout::restore(visible, initial, min, layout.bounds);
-        let bounds = if layout.maximized {
-            WindowBounds::Maximized(bounds)
-        } else {
-            WindowBounds::Windowed(bounds)
-        };
         let log = app.db.clone();
-        let task = gpui_kit::open_window(
-            WindowOptions {
-                display_id: display.map(|d| d.id()),
-                window_bounds: Some(bounds),
-                window_min_size: Some(min),
-                ..component::TitleBar::window_options()
-            },
-            cx,
-            move |window, cx| {
-                window.set_window_title(&format!("{} · 邮件", product.name));
-                cx.new(|cx| {
-                    let mut owl = ui::Owl::new(app, pages, layout, window, cx);
-                    owl.connect_desktop(window, cx, |window, send| {
-                        desktop::Tray::new(
-                            window,
-                            product.name,
-                            #[cfg(windows)]
-                            instance,
-                            Box::new(move |cmd| {
-                                send(match cmd {
-                                    desktop::TrayCommand::Show => ui::DesktopAction::Show,
-                                    desktop::TrayCommand::Sync => ui::DesktopAction::Sync,
-                                    desktop::TrayCommand::Quit => ui::DesktopAction::Quit,
-                                })
-                            }),
-                        )
-                        .map(|tray| Box::new(NativeTray(tray)) as Box<dyn ui::DesktopTray>)
-                    });
-                    owl
-                })
-            },
-        );
+        let task = gpui_kit::open_window(main_options(&layout, cx), cx, move |window, cx| {
+            window.set_window_title(&format!("{} · 邮件", product.name));
+            cx.new(|cx| {
+                let mut owl = ui::Owl::new(app, pages, layout, window, cx);
+                owl.connect_desktop(window, cx, reopen, |window, send| {
+                    desktop::Tray::new(
+                        window,
+                        product.name,
+                        #[cfg(windows)]
+                        instance,
+                        Box::new(move |cmd| {
+                            send(match cmd {
+                                desktop::TrayCommand::Show => ui::DesktopAction::Show,
+                                desktop::TrayCommand::Sync => ui::DesktopAction::Sync,
+                                desktop::TrayCommand::Quit => ui::DesktopAction::Quit,
+                            })
+                        }),
+                    )
+                    .map(|tray| Box::new(NativeTray(tray)) as Box<dyn ui::DesktopTray>)
+                });
+                owl
+            })
+        });
         cx.spawn(async move |cx| {
             let result = task.await;
             cx.update(|cx| {
-                if let Err(e) = result {
-                    log.note(owl_app::store::diagnostics::Event::Window);
-                    let _ = log.flush();
-                    desktop::startup_notice(&format!("无法打开窗口：{e}"), true);
-                    cx.quit();
-                    return;
-                }
+                let session = match result {
+                    Ok((_, session)) => session,
+                    Err(e) => {
+                        log.note(owl_app::store::diagnostics::Event::Window);
+                        let _ = log.flush();
+                        desktop::startup_notice(&format!("无法打开窗口：{e}"), true);
+                        cx.quit();
+                        return;
+                    }
+                };
+                cx.set_global(Session(session));
                 log.note(owl_app::store::diagnostics::Event::Started);
                 cx.on_window_closed(|cx, _| {
-                    if cx.windows().is_empty() {
+                    if cx.windows().is_empty() && !cx.global::<Session>().0.read(cx).in_background()
+                    {
                         cx.quit()
                     }
                 })

@@ -72,7 +72,7 @@ define_class!(
     }
 );
 
-/// 主窗口独占的状态项。
+/// 由应用会话持有，主窗口销毁后仍可接收命令。
 pub struct Tray {
     /// 退出时从系统状态栏移除。
     item: Retained<NSStatusItem>,

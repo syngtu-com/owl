@@ -374,7 +374,7 @@ enum Action {
     /// 请求退出主程序。
     Quit,
 }
-/// 主窗口共享的界面与交互状态。
+/// 应用会话。窗口只借用此实体渲染，销毁主窗口不会释放后台服务。
 pub struct Owl {
     /// 静态注册的扩展设置入口。
     extensions: Vec<crate::SettingsEntry>,
@@ -524,21 +524,6 @@ impl Owl {
         .detach();
         let focus = cx.focus_handle();
         focus.focus(w, cx);
-        let entity = cx.entity().downgrade();
-        w.on_window_should_close(cx, move |w, cx| {
-            entity
-                .update(cx, |this, cx| {
-                    this.capture_main_window(w, cx);
-                    if this.desktop.preferences.close_to_tray
-                        && this.desktop.tray.as_ref().is_some_and(|tray| tray.hide())
-                    {
-                        this.suspend_view(cx);
-                        return false;
-                    }
-                    this.close_window(cx)
-                })
-                .unwrap_or(true)
-        });
         cx.on_app_quit(|this, cx| {
             this.close_window(cx);
             async {}
@@ -662,18 +647,15 @@ impl Owl {
         };
         self.list_scroll.set_offset(point(px(0.), px(0.)));
     }
-    /// 关闭窗口前处理当前编辑状态。
-    fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy || !self.risk_writes.is_empty() {
-            self.status = "请等待当前任务结束后再退出".into();
-            cx.notify();
-            return false;
-        }
-        if let Some(e) = &self.editor {
+    /// 将非空草稿写入原有事务，失败时保留编辑器、附件和撤销历史。
+    fn checkpoint_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(e) = &mut self.editor {
             let Some(sender) = self.profiles.sender(e.sender) else {
+                self.status = "请重新选择已启用的发件邮箱后保存草稿".into();
+                cx.notify();
                 return false;
             };
-            let mail = e.snapshot(cx);
+            let mut mail = e.snapshot(cx);
             let has_content = !mail.body.is_empty()
                 || !mail.to.is_empty()
                 || !mail.cc.is_empty()
@@ -690,6 +672,41 @@ impl Owl {
                 cx.notify();
                 return false;
             }
+            if has_content {
+                // 保存可能已在事务中切换邮箱。后续保存必须继续使用新归属。
+                let old = std::mem::replace(&mut e.mail.owner, sender.key());
+                mail.owner.clone_from(&e.mail.owner);
+                for file in &mut mail.files {
+                    file.bytes = None;
+                }
+                // 编辑器仍持有原始附件。更新列表快照，避免关闭编辑器后读到旧草稿。
+                if let Some(index) = self
+                    .mails
+                    .iter()
+                    .position(|m| m.owner == old && m.id == mail.id)
+                {
+                    if self.profiles.includes(sender) {
+                        self.mails[index] = mail;
+                    } else {
+                        self.mails.remove(index);
+                        self.first();
+                    }
+                } else if self.profiles.includes(sender) {
+                    self.mails.push(mail);
+                }
+            }
+        }
+        true
+    }
+    /// 关闭窗口前处理当前编辑状态。
+    fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.busy || !self.risk_writes.is_empty() {
+            self.status = "请等待当前任务结束后再退出".into();
+            cx.notify();
+            return false;
+        }
+        if !self.checkpoint_draft(cx) {
+            return false;
         }
         self.cancel_all();
         // 退出时即使仍在拖动或延迟计时，也在工作队列刷新前写入最终位置。

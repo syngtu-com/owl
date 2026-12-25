@@ -216,6 +216,129 @@ fn check_titlebar_settings(app: &mut HeadlessAppContext) {
     app.run_until_parked();
 }
 
+/// 在没有系统托盘的测试环境创建新的渲染根，复用应用会话。
+fn reopen(
+    session: Entity<owl_ui::Owl>,
+    cx: &mut App,
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<owl_ui::Owl>)>> {
+    gpui_kit::open_window(
+        WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        cx,
+        move |w, cx| {
+            session.update(cx, |owl, cx| owl.attach_main(w, cx));
+            session
+        },
+    )
+}
+
+/// 真实移除窗口，检查草稿落盘、无窗口同步命令、重复唤醒和失败保护。
+fn check_background(app: &mut HeadlessAppContext) {
+    use owl_ui::DesktopAction;
+    use std::time::Duration;
+
+    let session = fixture();
+    let db = session.db.clone();
+    let account = session.profiles.accounts[0].clone();
+    let mut draft = Mail::draft(&account);
+    draft.to = "qa@example.invalid".into();
+    draft.cc = "copy@example.invalid".into();
+    draft.subject = "保留未发送的主题".into();
+    draft.body = "第一行中文和 emoji 🦉".into();
+    draft
+        .files
+        .push(owl_app::model::File::new("test.txt", b"draft".to_vec()));
+    let state = Rc::new(RefCell::new(None));
+    let output = state.clone();
+    app.update(|cx| cx.set_quit_mode(QuitMode::Explicit));
+    let initial = app
+        .open_window(size(px(1280.), px(800.)), move |w, cx| {
+            let owl = cx.new(|cx| {
+                let mut owl = owl_ui::Owl::new(session, vec![], Default::default(), w, cx);
+                let owner = cx.weak_entity();
+                owl.connect_desktop(w, cx, reopen, |_, send| {
+                    output.replace(Some((owner, send)));
+                    None
+                });
+                owl
+            });
+            cx.new(|cx| base::Root::new(owl, w, cx))
+        })
+        .unwrap()
+        .into();
+    app.run_until_parked();
+    let (weak, send) = state.take().unwrap();
+    let session = weak.upgrade().unwrap();
+    let hide = |app: &mut HeadlessAppContext, handle, mail| {
+        app.update_window(handle, |_, w, cx| {
+            session.update(cx, |owl, cx| owl.visual_background(mail, w, cx));
+        })
+        .unwrap();
+        app.run_until_parked();
+    };
+    hide(app, initial, Some(draft.clone()));
+    send(DesktopAction::Show);
+    app.run_until_parked();
+    app.advance_clock(Duration::from_secs(2));
+    assert_eq!(app.update(|cx| cx.windows()), vec![initial]);
+
+    hide(app, initial, None);
+    app.advance_clock(Duration::from_secs(2));
+    app.run_until_parked();
+    assert!(app.update(|cx| cx.windows()).is_empty());
+    assert!(
+        db.known(&account)
+            .blocking_recv()
+            .unwrap()
+            .unwrap()
+            .contains(&draft.id)
+    );
+    assert_eq!(
+        db.data(draft.files[0].clone())
+            .blocking_recv()
+            .unwrap()
+            .unwrap(),
+        b"draft"
+    );
+    send(DesktopAction::Sync);
+    app.run_until_parked();
+    assert!(app.update(|cx| cx.windows()).is_empty());
+    send(DesktopAction::Notification("todo-offline".into()));
+    send(DesktopAction::Show);
+    app.run_until_parked();
+    let handles = app.update(|cx| cx.windows());
+    assert_eq!(handles.len(), 1);
+    assert_ne!(handles[0], initial);
+    let restored = app.update(|cx| session.read(cx).visual_draft(cx).unwrap());
+    assert_eq!(restored.id, draft.id);
+    assert_eq!(restored.subject, draft.subject);
+    assert_eq!(restored.to, draft.to);
+    assert_eq!(restored.cc, draft.cc);
+    assert_eq!(restored.body, draft.body);
+    assert_eq!(restored.files[0].id, draft.files[0].id);
+
+    // 模拟存储拒绝发件人不匹配的快照。编辑器和原有持久化记录必须仍在。
+    draft.from = "invalid@example.invalid".into();
+    draft.subject = "不能丢弃的修改".into();
+    hide(app, handles[0], Some(draft.clone()));
+    app.advance_clock(Duration::from_secs(2));
+    app.run_until_parked();
+    assert_eq!(app.update(|cx| cx.windows()), handles);
+    app.update(|cx| {
+        assert!(!session.read(cx).in_background());
+        assert_eq!(
+            session.read(cx).visual_draft(cx).unwrap().subject,
+            draft.subject
+        );
+    });
+    app.update_window(handles[0], |_, w, _| w.remove_window())
+        .unwrap();
+    app.run_until_parked();
+}
+
 /// 在同一 GPUI 窗口切换配色并核验保存及实际渲染。
 pub(super) fn run(out: &Path) {
     let mut app = HeadlessAppContext::with_platform(
@@ -226,6 +349,7 @@ pub(super) fn run(out: &Path) {
     app.update(gpui_kit::init);
     app.update(owl_ui::theme::apply);
     check_titlebar_settings(&mut app);
+    check_background(&mut app);
     let mut session = fixture();
     let storage = tempfile::tempdir().unwrap();
     let (db, _, _) = Store::open_managed(storage.path()).unwrap();

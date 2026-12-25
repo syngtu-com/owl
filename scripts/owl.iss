@@ -61,11 +61,18 @@ function WaitForSingleObject(Handle: THandle; Timeout: LongWord): LongWord;
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 
-// 用主窗口类和固定标题同时匹配安装版、便携版和隐藏到托盘的主窗口。
+// 按类名与完整标题匹配安装版、便携版及只剩托盘宿主的实例。
 function MainWindow(ClassName, Caption: String): HWND;
   external 'FindWindowW@user32.dll stdcall';
 function WindowProcess(Window: HWND; var Pid: LongWord): LongWord;
   external 'GetWindowThreadProcessId@user32.dll stdcall';
+
+// 兼容旧版主窗口和新版独立托盘宿主。
+function RunningOwl(): HWND;
+begin
+  Result := MainWindow('Zed::Window', 'Owl · 邮件');
+  if Result = 0 then Result := MainWindow('Static', 'Owl · 托盘');
+end;
 
 // 只请求正常退出。静默安装不代替用户做决定，不向其他进程发送关闭消息。
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -90,7 +97,7 @@ begin
       end;
     end;
   end;
-  Window := MainWindow('Zed::Window', 'Owl · 邮件');
+  Window := RunningOwl();
   if Window <> 0 then begin
     if WizardSilent then Exit;
     if MsgBox('Owl 仍在运行。保存好工作后，是否请求 Owl 正常退出并继续安装？' + #13#10 +
@@ -105,7 +112,7 @@ begin
     finally
       CloseHandle(Handle);
     end;
-    if MainWindow('Zed::Window', 'Owl · 邮件') <> 0 then Exit;
+    if RunningOwl() <> 0 then Exit;
   end;
   Result := '';
 end;
