@@ -94,6 +94,7 @@ impl Owl {
                                     this.picture_cache.synced(m, src);
                                 }
                             }
+                            this.notify_incoming(&account, &incoming, info.initial, cx);
                             let n = incoming.len();
                             this.enqueue_scan(
                                 incoming

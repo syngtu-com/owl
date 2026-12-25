@@ -48,6 +48,10 @@ Get a build from [GitHub Releases](https://github.com/syngtu-com/owl/releases). 
 
 The current Mac build lacks Developer ID signing and notarization. macOS may block it. Check the source and [installation notes](../distribution.md) before proceeding.
 
+**Installation and updates**  Verify the SHA-256 checksum, save your work and back up both your original and active data folders before updating. On macOS 13+ (Apple Silicon), quit Owl, open the DMG and drag Owl to Applications. This build is not signed with Developer ID or notarized. Check the source before opening it. On Windows x64, run the setup EXE. If Owl is running, allow setup to request a normal exit. If it cannot close, finish pending work, quit from the tray and retry. Launch Owl from the Start menu. For a portable copy, extract the entire ZIP and keep the runtime files together. Do not run both copies at once.
+
+**Notifications**  In Settings → Notification Management (设置 → 通知管理), enable new unread mail, due tasks, unread badges or background operation individually. All four are off by default. Use the test button to check delivery. Manage banners, sound and lock screen visibility in system settings. Mail notifications show a count and task alerts omit the title. In-app reminders still work when system alerts are off. Quitting Owl stops synchronization and reminders.
+
 Release builds check for stable updates shortly after launch and every 12 hours. Open **设置 → 关于 Owl** to check manually or turn off automatic checks. Download and installation each require your confirmation. Back up local data before installing. Portable Windows copies open the setup wizard.
 
 ## Read, reply and follow up

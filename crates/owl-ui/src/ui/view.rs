@@ -7,6 +7,7 @@ mod automation;
 mod chat_mail;
 mod credentials_view;
 mod dock;
+mod notifications;
 use dock::Dock;
 mod content;
 pub(super) mod content_preview;

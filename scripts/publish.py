@@ -35,7 +35,7 @@ def metadata(tag, pin):
 
 
 # 对外交付说明经审核后的摘要，防止交付说明未经复核发生变化。
-README_SHA = 'd678b3d77d4666b2a1b99f7eaa22a08f2fb1577ce5f169cbf9966af20089612f'
+README_SHA = '112927e220eaddd9b0f527145b162ba9e315f4eb1635cf2b1513d694dfce8952'
 # 两种平台及应用资源目录都必须包含的许可文件。
 DOCUMENTS = (
     'LICENSE', 'COMMERCIAL.md', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_SOURCES.md',
@@ -190,6 +190,18 @@ def check_conflicts(api, tag):
 
 # 以标签绑定本次变更，后续版本不会沿用上一版说明。
 RELEASE_NOTES = {
+    'v1.0.2': (
+        '## 本次更新\n\n'
+        '- 修复 Windows 安装后重复启动遇到目录锁的问题。再次启动会尝试唤回已有窗口。\n'
+        '- 新增 macOS 菜单栏和 Windows 系统托盘，可打开、同步和退出。\n'
+        '- 在「设置 → 通知管理」分别开启新到未读邮件、待办到期、未读角标与后台运行。四项默认关闭，待办系统提醒需要重新开启。\n'
+        '- macOS 安装镜像只显示 Owl 和应用程序入口，许可文件保留在应用内。\n\n'
+        '## 安装与升级 / Installation\n\n'
+        '请先备份数据、保存工作并退出旧版。macOS 打开 DMG，将 Owl 拖到应用程序。Windows 运行安装程序，按提示退出旧版，若退出失败请检查后台任务并从托盘退出后重试。安装后从开始菜单打开，勿同时运行旧便携版。\n\n'
+        'Back up your data, save your work and quit Owl. On macOS, open the DMG and drag Owl to Applications. '
+        'On Windows, run setup and allow Owl to exit. If needed, finish pending work, quit from the tray and retry. '
+        'Launch from the Start menu without running an older portable copy.\n\n'
+    ),
     'v1.0.1': (
         '## 本次更新\n\n'
         '- 修复 Windows 标题栏点击无响应的问题，设置、搜索、同步等按钮可以独立操作。\n'

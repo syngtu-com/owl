@@ -265,6 +265,7 @@ features = [
     "UNNotificationCategory",
     "UNNotificationContent",
     "UNNotificationRequest",
+    "UNNotificationSound",
     "UNNotificationResponse",
     "UNNotificationTrigger",
     "UNUserNotificationCenter",

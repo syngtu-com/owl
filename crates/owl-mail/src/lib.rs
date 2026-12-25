@@ -226,6 +226,8 @@ fn pull(
 /// 单次同步的补充状态。
 #[derive(Default)]
 pub struct SyncInfo {
+    /// 本轮开始时本地没有已知编号，避免把历史导入当成新信。
+    pub initial: bool,
     /// 仅在收信到阅读区之间传递，绝不序列化到邮件、日志或模型。
     pub images: Vec<(String, remote::Sources)>,
     /// 未能接收的项目数。

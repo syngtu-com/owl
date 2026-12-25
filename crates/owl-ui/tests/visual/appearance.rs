@@ -257,8 +257,26 @@ pub(super) fn run(out: &Path) {
     let night = capture(&mut app, "night");
     click(&mut app, "settings".into());
     capture(&mut app, "settings");
+    // 两个系统通知开关必须互相独立，测试在无系统托盘的隔离窗口执行。
+    click(&mut app, "preferences-notifications".into());
+    capture(&mut app, "notifications");
+    let preferences = || db.desktop_preferences().blocking_recv().unwrap().unwrap();
+    assert_eq!(preferences(), Default::default());
+    for (id, mail, tasks) in [
+        ("mail-notify", true, false),
+        ("task-notify", true, true),
+        ("mail-notify", false, true),
+        ("task-notify", false, false),
+    ] {
+        click(&mut app, id.into());
+        let p = preferences();
+        assert_eq!(
+            (p.mail, p.tasks, p.badge, p.close_to_tray),
+            (mail, tasks, false, false)
+        );
+    }
     // 开发身份提供手动检查入口，但不能启用正式版后台任务。
-    click(&mut app, ("preferences", 9usize).into());
+    click(&mut app, "preferences-about".into());
     capture(&mut app, "updates");
     app.update_window(window, |_, w, _| {
         assert!(w.find("update-action").visible());
@@ -290,7 +308,7 @@ pub(super) fn run(out: &Path) {
         (before.messages, before.attachments, before.images),
         (2, 1, 1)
     );
-    click(&mut app, ("preferences", 5usize).into());
+    click(&mut app, "preferences-storage".into());
     wait_storage(&mut app);
     capture(&mut app, "storage");
     click(&mut app, "clean-disposable".into());
@@ -305,7 +323,7 @@ pub(super) fn run(out: &Path) {
     assert_eq!((after.messages, after.attachments, after.images), (2, 1, 0));
     assert_eq!(before.attachment_bytes, after.attachment_bytes);
     assert_eq!(before.message_bytes, after.message_bytes);
-    click(&mut app, ("preferences", 7usize).into());
+    click(&mut app, "preferences-appearance".into());
     capture(&mut app, "appearance");
     for (index, skin, name) in [
         (1usize, Skin::Snow, "snow"),

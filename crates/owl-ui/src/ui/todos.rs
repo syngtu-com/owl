@@ -157,8 +157,7 @@ impl Owl {
             .iter()
             .any(|t| t.id == task.id && t.notified)
         {
-            cx.dismiss_system_notification(&format!("todo-{}", task.id))
-                .detach();
+            cx.dismiss_system_notification(&task_tag(task.id)).detach();
         }
         self.save_tasks(
             Change {
@@ -190,12 +189,14 @@ impl Owl {
             if t.needs_alert(now) {
                 let mut item = t.clone();
                 item.notified = true;
-                cx.show_system_notification(SystemNotification {
-                    tag: format!("todo-{}", t.id).into(),
-                    title: format!("{} · 待办到期", self.product.name).into(),
-                    body: t.title.clone().into(),
-                    actions: vec![],
-                });
+                if self.desktop.preferences.tasks {
+                    cx.show_system_notification(SystemNotification {
+                        tag: task_tag(t.id).into(),
+                        title: format!("{} · 待办到期", self.product.name).into(),
+                        body: "有一项待办已到期，点击查看".into(),
+                        actions: vec![],
+                    });
+                }
                 self.planner.alerts.push(t.id);
                 due.push(item);
             }
@@ -410,8 +411,7 @@ impl Owl {
                         let id = f.task.id;
                         self.planner.alerts.retain(|x| *x != id);
                         if f.task.notified {
-                            cx.dismiss_system_notification(&format!("todo-{id}"))
-                                .detach();
+                            cx.dismiss_system_notification(&task_tag(id)).detach();
                         }
                         self.save_tasks(
                             Change {
@@ -465,6 +465,11 @@ impl Owl {
         }
         Ok(())
     }
+}
+
+/// 沿用原有通知编号，更新后仍能撤销同一项提醒。
+pub(super) fn task_tag(id: Uuid) -> String {
+    format!("todo-{id}")
 }
 
 #[cfg(test)]

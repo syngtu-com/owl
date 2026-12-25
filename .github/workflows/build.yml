@@ -92,6 +92,20 @@ jobs:
           python -m unittest discover -s scripts -p 'test_*.py'
           python scripts/licenses.py
           cargo fmt --all --check
+      - name: 准备 Windows 安装器编译器
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --version=6.7.1 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: 验证安装器保护运行中的便携版及退出后重试
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref_type == 'branch'
+        env:
+          OWL_INSTALLER_RUNNER: ${{ runner.environment }}
+        run: python scripts/check_setup.py
       - name: 准备离线依赖检查
         run: cargo fetch --locked --target '${{ matrix.target }}'
       - name: 测试客户端和调试模拟隔离
@@ -117,15 +131,6 @@ jobs:
       - name: 安装 macOS 镜像布局工具
         if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || inputs.official)
         run: python -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-dmg.txt
-      - name: 准备 Windows 安装器编译器
-        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || inputs.official)
-        shell: pwsh
-        run: |
-          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $compiler)) {
-            choco install innosetup --version=6.7.1 --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
       - name: 打包 Owl
         if: github.event_name == 'workflow_dispatch' || inputs.official
         env:

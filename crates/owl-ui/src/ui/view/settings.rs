@@ -339,6 +339,7 @@ impl Owl {
                 A::Settings,
                 !extension
                     && !appearance
+                    && !matches!(page, Page::Notifications)
                     && !about
                     && !logs
                     && !storage
@@ -377,6 +378,12 @@ impl Owl {
                 G::ShieldAlert,
                 A::Ai(Op::Protection),
                 protection,
+            ),
+            (
+                "通知管理",
+                G::Bell,
+                A::Notifications,
+                matches!(page, Page::Notifications),
             ),
             ("外观", G::Palette, A::Appearance, appearance),
             ("活动记录", G::ScrollText, A::Logs(LogAction::Open), logs),
@@ -419,7 +426,13 @@ impl Owl {
             let name = label.to_owned();
             nav = nav.child(
                 h_flex()
-                    .id(("preferences", i))
+                    .id(match &a {
+                        A::Notifications => ElementId::from("preferences-notifications"),
+                        A::About => "preferences-about".into(),
+                        A::Appearance => "preferences-appearance".into(),
+                        A::Storage(_) => "preferences-storage".into(),
+                        _ => ("preferences", i).into(),
+                    })
                     .test_support()
                     .accessibility_id(label.to_owned())
                     .when(narrow, |e| {
@@ -522,6 +535,7 @@ impl Owl {
             Page::Guard(_) => unreachable!(),
             Page::Logs(panel) => ("runtime-logs", self.runtime_log_view(panel, cx)),
             Page::Extension(index, view) => (self.extensions[*index].id, div().child(view.clone())),
+            Page::Notifications => ("notifications", self.notification_page(cx)),
             Page::Appearance => ("appearance", self.appearance_page(cx)),
             Page::About => ("about", self.about(cx)),
         };

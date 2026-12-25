@@ -238,3 +238,123 @@ fn updates_opt_out_survives_restart() -> Result<()> {
     assert!(db.updates_disabled().blocking_recv()??);
     Ok(())
 }
+
+/// 本地提醒与驻留设置，默认关闭窗口仍然退出。
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DesktopPreferences {
+    /// 只拦截窗口关闭，不拦截显式退出或安装更新。
+    pub close_to_tray: bool,
+    /// 允许新邮件提醒，首次使用时关闭。
+    pub mail: bool,
+    /// 允许已设提醒的待办发出系统通知。
+    pub tasks: bool,
+    /// 同时显示托盘和应用图标上的未读数字。
+    pub badge: bool,
+}
+
+impl Store {
+    /// 读取与配色无关的桌面偏好。
+    pub fn desktop_preferences(&self) -> oneshot::Receiver<Result<DesktopPreferences>> {
+        self.read_layout("desktop_preferences")
+    }
+
+    /// 在串行数据库线程统计所有启用邮箱，与未读文件夹的过滤规则保持一致。
+    /// 账号范围不变时传入上次版本，空闲轮询跳过邮件查询。
+    pub fn desktop_unread(
+        &self,
+        keys: Vec<String>,
+        previous: Option<u64>,
+    ) -> oneshot::Receiver<Result<Option<(u64, usize)>>> {
+        self.run(move |db| {
+            let version = db.total_changes();
+            if previous == Some(version) {
+                return Ok(None);
+            }
+            let mut count = 0usize;
+            let mut query = db.prepare(
+                "SELECT count(*) FROM messages
+                 WHERE account=?1 AND json_extract(payload,'$.unread')=1
+                   AND json_extract(payload,'$.folder') NOT IN ('Spam','Trash')",
+            )?;
+            for key in keys {
+                count += query.query_row([key], |row| row.get::<_, i64>(0))? as usize;
+            }
+            Ok(Some((version, count)))
+        })
+    }
+}
+
+/// 关闭驻留默认不影响原退出流程。偏好重启生效，统计不包含垃圾邮件和回收站。
+#[test]
+fn desktop_preferences_and_unread_scope() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("desktop.sqlite");
+    let (db, _, _) = Store::open(&path)?;
+    assert_eq!(
+        db.desktop_preferences().blocking_recv()??,
+        DesktopPreferences::default()
+    );
+    let prefs = DesktopPreferences {
+        close_to_tray: true,
+        mail: true,
+        tasks: false,
+        badge: false,
+    };
+    db.save_preference("desktop_preferences", prefs)
+        .blocking_recv()??;
+    drop(db);
+    let (db, _, _) = Store::open(&path)?;
+    assert_eq!(db.desktop_preferences().blocking_recv()??, prefs);
+    db.run(|db| {
+        for (key, folder, unread) in [
+            ("a", "Inbox", true),
+            ("a", "Archive", true),
+            ("a", "Spam", true),
+            ("a", "Trash", true),
+            ("a", "Sent", false),
+            ("b", "Inbox", true),
+        ] {
+            let payload = serde_json::json!({"unread":unread,"folder":folder}).to_string();
+            db.execute(
+                "INSERT INTO messages(account,id,payload) VALUES(?,?,?)",
+                params![key, folder, payload],
+            )?;
+        }
+        Ok(())
+    })
+    .blocking_recv()??;
+    let (version, count) = db
+        .desktop_unread(vec!["a".into()], None)
+        .blocking_recv()??
+        .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(
+        db.desktop_unread(vec!["a".into()], Some(version))
+            .blocking_recv()??,
+        None
+    );
+    assert_eq!(
+        db.desktop_unread(vec!["a".into(), "b".into()], None)
+            .blocking_recv()??
+            .unwrap()
+            .1,
+        3
+    );
+    db.run(|db| {
+        db.execute(
+            "UPDATE messages SET payload=json_set(payload,'$.unread',0) WHERE account='a'",
+            [],
+        )?;
+        Ok(())
+    })
+    .blocking_recv()??;
+    assert_eq!(
+        db.desktop_unread(vec!["a".into()], Some(version))
+            .blocking_recv()??
+            .unwrap()
+            .1,
+        0
+    );
+    Ok(())
+}

@@ -6,6 +6,7 @@ use crate::store::diagnostics::Event as LogEvent;
 mod assistant;
 mod control;
 mod credentials;
+pub mod desktop;
 mod document;
 mod guard;
 mod link;
@@ -302,6 +303,8 @@ enum Action {
     Settings,
     /// 打开本机外观设置。
     Appearance,
+    /// 打开本机通知与后台行为设置。
+    Notifications,
     /// 回到此前的设置位置。
     ResumeSettings,
     /// 处理本地存储操作。
@@ -421,6 +424,8 @@ pub struct Owl {
     layout: crate::store::layout::MainLayout,
     /// 仅用于本地渲染的主题和列表显示偏好。
     appearance: crate::store::layout::Appearance,
+    /// 系统通知与托盘的主线程状态。
+    desktop: desktop::DesktopState,
     /// 合并连续窗口变动的延迟保存任务。
     layout_save: Option<gpui_kit::Task<()>>,
     /// 是否正在使用文件选择器。
@@ -488,6 +493,7 @@ impl Owl {
             runtime,
             assistant,
         } = app;
+        let desktop = desktop::DesktopState::load(&db);
         let appearance = db
             .appearance()
             .blocking_recv()
@@ -519,6 +525,11 @@ impl Owl {
             entity
                 .update(cx, |this, cx| {
                     this.capture_main_window(w, cx);
+                    if this.desktop.preferences.close_to_tray
+                        && this.desktop.tray.as_ref().is_some_and(|tray| tray.hide())
+                    {
+                        return false;
+                    }
                     this.close_window(cx)
                 })
                 .unwrap_or(true)
@@ -563,6 +574,7 @@ impl Owl {
             review_drafts: false,
             layout,
             appearance,
+            desktop,
             layout_save: None,
             picker_open: false,
             editor: None,
@@ -652,7 +664,6 @@ impl Owl {
             cx.notify();
             return false;
         }
-        self.cancel_all();
         if let Some(e) = &self.editor {
             let Some(sender) = self.profiles.sender(e.sender) else {
                 return false;
@@ -675,6 +686,7 @@ impl Owl {
                 return false;
             }
         }
+        self.cancel_all();
         // 退出时即使仍在拖动或延迟计时，也在工作队列刷新前写入最终位置。
         self.layout_save = None;
         drop(self.db.save_preference("main_layout", self.layout.clone()));
@@ -1060,6 +1072,7 @@ impl Owl {
                 Settings
                     | About
                     | Appearance
+                    | Notifications
                     | Extension(_)
                     | Credentials(_)
                     | Logs(_)
@@ -1085,6 +1098,7 @@ impl Owl {
                 Settings
                     | About
                     | Appearance
+                    | Notifications
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1110,6 +1124,7 @@ impl Owl {
                 Settings
                     | About
                     | Appearance
+                    | Notifications
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1135,6 +1150,7 @@ impl Owl {
             action,
             Settings
                 | Appearance
+                | Notifications
                 | About
                 | Extension(_)
                 | Credentials(_)
@@ -1151,6 +1167,7 @@ impl Owl {
                 Settings
                     | About
                     | Appearance
+                    | Notifications
                     | Extension(_)
                     | Credentials(_)
                     | Storage(_)
@@ -1231,6 +1248,7 @@ impl Owl {
                     | Ai(_)
                     | About
                     | Appearance
+                    | Notifications
                     | Extension(_)
                     | Credentials(_)
                     | Close
@@ -1446,11 +1464,11 @@ impl Owl {
             Storage(op) => self.storage_action(op, w, cx),
             Guard(op) => self.guard_action(op, w, cx),
             Logs(op) => self.logs_action(op, w, cx),
-            Settings | Appearance | About | Configure(_) | ChooseProvider(_) | SetMailIcon(_)
-            | Authorize | LoginMethod | OAuthOptions | ServerOptions | Connect | SaveAccount
-            | Sync | Switch(_) | Filter(_) | All | Toggle(_) | ClearSecret(_)
+            Settings | Appearance | Notifications | About | Configure(_) | ChooseProvider(_)
+            | SetMailIcon(_) | Authorize | LoginMethod | OAuthOptions | ServerOptions | Connect
+            | SaveAccount | Sync | Switch(_) | Filter(_) | All | Toggle(_) | ClearSecret(_)
             | ConfirmRemoval(_) | Forget(_) => {
-                if matches!(action, Settings | Appearance | About) {
+                if matches!(action, Settings | Appearance | Notifications | About) {
                     self.dismiss_assistant(cx);
                 }
                 if let Err(e) = self.account_action(action, w, cx) {

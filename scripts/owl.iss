@@ -1,4 +1,4 @@
-; Owl 当前用户安装程序。只管理发行目录，不读取或删除邮件目录。
+﻿; Owl 当前用户安装程序。只管理发行目录，不读取或删除邮件目录。
 ; @author Andersen
 [Setup]
 AppId=com.owl.desktop
@@ -22,7 +22,19 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
+SetupMutex=Local\OwlDesktopSetup
+DisableWelcomePage=no
 WizardStyle=modern
+
+[Messages]
+WelcomeLabel1=安装 Owl  /  Install Owl
+WelcomeLabel2=安装前请保存工作、备份数据并退出所有 Owl 窗口，包括便携版和托盘中的 Owl。%n%nSave your work, back up your data and quit Owl before installing. Check the system tray and any portable copies.%n%n安装完成后从开始菜单打开 Owl。%nLaunch Owl from the Start menu after installation.
+FinishedHeadingLabel=安装完成  /  Setup complete
+FinishedLabel=Owl 已安装。今后请从开始菜单打开，避免同时运行旧版。%n%nOwl is installed. Use the Start menu to launch it. Do not run the old copy at the same time.
+ButtonNext=下一步 / &Next
+ButtonInstall=安装 / &Install
+ButtonFinish=完成 / &Finish
+ButtonCancel=取消 / Cancel
 
 [Files]
 Source: "{#Inventory}"; DestDir: "{app}"; Flags: ignoreversion
@@ -32,7 +44,7 @@ Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cr
 Name: "{userprograms}\Owl"; Filename: "{app}\Owl.exe"
 
 [Run]
-Filename: "{app}\Owl.exe"; Description: "Open Owl"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Owl.exe"; Description: "打开 Owl / Open Owl"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\Owl.exe"; Flags: nowait; Check: IsUpgrade
 
 [Code]
@@ -49,21 +61,51 @@ function WaitForSingleObject(Handle: THandle; Timeout: LongWord): LongWord;
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 
-// 等待旧程序正常退出，超时保留现状，不强制结束进程。
+// 用主窗口类和固定标题同时匹配安装版、便携版和隐藏到托盘的主窗口。
+function MainWindow(ClassName, Caption: String): HWND;
+  external 'FindWindowW@user32.dll stdcall';
+function WindowProcess(Window: HWND; var Pid: LongWord): LongWord;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+
+// 只请求正常退出。静默安装不代替用户做决定，不向其他进程发送关闭消息。
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Pid: Integer;
+  Previous: Integer;
+  Pid: LongWord;
   Handle: THandle;
+  Window: HWND;
+  Retry: String;
 begin
-  Result := '';
-  Pid := StrToIntDef(ExpandConstant('{param:OWLPID|0}'), 0);
-  if Pid <= 0 then Exit;
-  Handle := OpenProcess($00100000, False, Pid);
-  if Handle = 0 then Exit;
-  try
-    if WaitForSingleObject(Handle, 60000) <> 0 then
-      Result := 'Close Owl before installing the update.';
-  finally
-    CloseHandle(Handle);
+  Retry := '请先保存工作并退出 Owl（包括托盘和便携版），再重试。' + #13#10 +
+    'Save your work and quit Owl, including tray and portable copies, then retry.';
+  Result := Retry;
+  Previous := StrToIntDef(ExpandConstant('{param:OWLPID|0}'), 0);
+  if Previous > 0 then begin
+    Handle := OpenProcess($00100000, False, Previous);
+    if Handle <> 0 then begin
+      try
+        if WaitForSingleObject(Handle, 60000) <> 0 then Exit;
+      finally
+        CloseHandle(Handle);
+      end;
+    end;
   end;
+  Window := MainWindow('Zed::Window', 'Owl · 邮件');
+  if Window <> 0 then begin
+    if WizardSilent then Exit;
+    if MsgBox('Owl 仍在运行。保存好工作后，是否请求 Owl 正常退出并继续安装？' + #13#10 +
+      'Owl is running. After saving your work, allow Owl to close and continue setup?',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
+    if WindowProcess(Window, Pid) = 0 then Exit;
+    Handle := OpenProcess($00100000, False, Pid);
+    if Handle = 0 then Exit;
+    try
+      if not PostMessage(Window, $0010, 0, 0) then Exit;
+      if WaitForSingleObject(Handle, 15000) <> 0 then Exit;
+    finally
+      CloseHandle(Handle);
+    end;
+    if MainWindow('Zed::Window', 'Owl · 邮件') <> 0 then Exit;
+  end;
+  Result := '';
 end;

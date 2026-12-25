@@ -140,3 +140,23 @@ mod tests {
         }
     }
 }
+
+/// 原生菜单只传递意图，由主窗口排队处理，避免系统回调重入。
+#[derive(Clone, Copy)]
+pub enum TrayCommand {
+    /// 恢复主窗口。
+    Show,
+    /// 同步已启用的邮箱。
+    Sync,
+    /// 走常规保存和退出流程。
+    Quit,
+}
+
+#[cfg(target_os = "macos")]
+mod mac_tray;
+#[cfg(target_os = "macos")]
+pub use mac_tray::Tray;
+#[cfg(windows)]
+mod win_tray;
+#[cfg(windows)]
+pub use win_tray::{Tray, activate_existing};

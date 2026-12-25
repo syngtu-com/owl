@@ -1,3 +1,4 @@
+//! Owl 本地修改 @author Andersen。注册响应时请求提醒、声音和角标授权。
 //! System notifications through the `UNUserNotificationCenter` API.
 //!
 //! Everything here runs lazily: nothing touches the notification center (and
@@ -37,6 +38,8 @@ type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationRespon
 
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum NotificationCommand {
+    /// 仅在用户主动注册通知响应时申请系统授权。
+    Authorize,
     Show(SystemNotification),
     Dismiss(SharedString),
 }
@@ -93,6 +96,9 @@ impl SystemNotificationState {
     ) {
         self.initialize(executor);
         *self.callback.borrow_mut() = Some(callback);
+        if let Some(commands) = &self.commands {
+            let _ = commands.send((NotificationCommand::Authorize, oneshot::channel().0));
+        }
     }
 
     fn initialize(&mut self, executor: &ForegroundExecutor) {
@@ -128,6 +134,7 @@ impl SystemNotificationState {
                 let mut center = autoreleasepool(|_| NotificationCenter::new());
                 for (command, completed) in pending_commands {
                     autoreleasepool(|_| match command {
+                        NotificationCommand::Authorize => center.request_authorization(),
                         NotificationCommand::Show(notification) => center.show(notification),
                         NotificationCommand::Dismiss(tag) => center.dismiss(&tag),
                     });
@@ -183,7 +190,8 @@ impl NotificationCenter {
             return;
         }
         self.authorization_requested = true;
-        let completion = RcBlock::new(|granted: Bool, error: *mut NSError| {
+        let (ready, wait) = channel();
+        let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
             // SAFETY: when non-null, `error` is a valid `NSError` for the
             // duration of the callback.
             if let Some(error) = unsafe { error.as_ref() } {
@@ -194,18 +202,22 @@ impl NotificationCenter {
             } else if !granted.as_bool() {
                 log::info!("system notification authorization denied");
             }
+            let _ = ready.send(());
         });
         self.center
             .requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
                 &completion,
             );
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(60));
     }
 
     fn show(&mut self, notification: SystemNotification) {
         self.request_authorization();
 
         let content = UNMutableNotificationContent::new();
+        content.setSound(Some(&objc2_user_notifications::UNNotificationSound::defaultSound()));
+        content.setThreadIdentifier(&NSString::from_str(if notification.tag.starts_with("todo-") { "owl-tasks" } else { "owl-mail" }));
         content.setTitle(&NSString::from_str(&notification.title));
         content.setBody(&NSString::from_str(&notification.body));
         if !notification.actions.is_empty() {
@@ -339,7 +351,8 @@ define_class!(
         ) {
             completion_handler
                 .call((UNNotificationPresentationOptions::Banner
-                    | UNNotificationPresentationOptions::List,));
+                    | UNNotificationPresentationOptions::List
+                    | UNNotificationPresentationOptions::Sound,));
         }
     }
 );

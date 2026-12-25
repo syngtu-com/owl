@@ -48,14 +48,45 @@ pub fn run(product: Product, backend: Arc<dyn Backend>, policy: Arc<dyn AiPolicy
         .run();
 }
 
+/// 仅在组合入口将平台能力注入界面。
+struct NativeTray(desktop::Tray);
+impl ui::DesktopTray for NativeTray {
+    /// 仅在系统状态项可用时隐藏。
+    fn hide(&self) -> bool {
+        self.0.hide()
+    }
+    /// 恢复主窗口。
+    fn show(&self) {
+        self.0.show()
+    }
+    /// 数字为零时清空角标。
+    fn set_unread(&self, count: usize) {
+        self.0.set_unread(count)
+    }
+}
+
 /// 恢复会话并激活模块，初始化失败时向启动入口返回错误。
 fn launch(desktop: Desktop) -> Result<()> {
     let product = desktop.product;
-    let mut app = owl_app::Application::open_product(
+    let opened = owl_app::Application::open_product(
         product,
         desktop.backend.clone(),
         desktop.policy.clone(),
-    )?;
+    );
+    #[cfg(windows)]
+    if opened
+        .as_ref()
+        .is_err_and(|error| error.is::<owl_app::store::storage::InstanceBusy>())
+    {
+        if !desktop::activate_existing(product.name) {
+            desktop::startup_notice(
+                "Owl 正在启动或退出。请稍候再试，或从托盘打开已有窗口。",
+                false,
+            );
+        }
+        return Ok(());
+    }
+    let mut app = opened?;
     let (pages, running) = desktop.activate(&app.db, &mut app.assistant)?;
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         let mut active = Some(running);
@@ -104,7 +135,24 @@ fn launch(desktop: Desktop) -> Result<()> {
             cx,
             move |window, cx| {
                 window.set_window_title(&format!("{} · 邮件", product.name));
-                cx.new(|cx| ui::Owl::new(app, pages, layout, window, cx))
+                cx.new(|cx| {
+                    let mut owl = ui::Owl::new(app, pages, layout, window, cx);
+                    owl.connect_desktop(window, cx, |window, send| {
+                        desktop::Tray::new(
+                            window,
+                            product.name,
+                            Box::new(move |cmd| {
+                                send(match cmd {
+                                    desktop::TrayCommand::Show => ui::DesktopAction::Show,
+                                    desktop::TrayCommand::Sync => ui::DesktopAction::Sync,
+                                    desktop::TrayCommand::Quit => ui::DesktopAction::Quit,
+                                })
+                            }),
+                        )
+                        .map(|tray| Box::new(NativeTray(tray)) as Box<dyn ui::DesktopTray>)
+                    });
+                    owl
+                })
             },
         );
         cx.spawn(async move |cx| {

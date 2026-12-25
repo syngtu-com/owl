@@ -1,8 +1,8 @@
 {
   "files": {
     "COMMERCIAL.md": "186127d218c4757d0f5ea03babe27822bba19897e147d2c4ffb89fd5bc79e03c",
-    "Cargo.lock": "de5ad5731145f07f66912ee9f714f337ba254ffbaad64a4e8b7f6e5682f6becf",
-    "Cargo.toml": "1093fbc280026a264a3b6f59199c07d15597459b7894674c9948db43ffcd5b47",
+    "Cargo.lock": "e6743dfbaec4e6068e93cd835fba436515561ed09671b372b97dbcd6ef29ff4e",
+    "Cargo.toml": "088f5ce00fccac7cfd27f2df98bc406f62fe74fe77880cf85ca5a08249f5f5e5",
     "LICENSE": "29934dc61ded899e488bc1c8e1aa212eca49b8945631982ccaf076c92ea68a2b",
     "NOTICE": "11a9e1fa548fe86be9ca7d1c5f2b84ee59747aadd98b19fc49774f89adac45a2",
     "THIRD_PARTY_LICENSES.txt": "92f735c37ed1216a3019d53f88b54a453d4fc9b62651e9ab757b9a54ad27d112",
@@ -13,7 +13,7 @@
     "crates/owl-desktop/Cargo.toml": "ae913db83681c2a5ea0e3a9180d0628f809a0690c7133fc318def0152bd4a8d3",
     "crates/owl-mail/Cargo.toml": "44e997faa321043fa3eff777163201405dabc9a2a73d399bb6ad5181efaa5725",
     "crates/owl-oauth/Cargo.toml": "06331e58163b2755ff7a83dfbf706d523765daaac55e28a6bb187805baa675fb",
-    "crates/owl-platform/Cargo.toml": "ab283113b233523d6cfa671ee16a96a5b0842db57d84721bcd2980dd8e0902c5",
+    "crates/owl-platform/Cargo.toml": "7260df6392ccc79fa0f21aa3ca445725e4d602ace27ea7eedb2a9fa88a04029c",
     "crates/owl-rig/Cargo.toml": "04cfe1abecb61a7b775ef51f549da9c1870811ef6e72333da0223189f9e0cc2c",
     "crates/owl-runtime/Cargo.toml": "7e6594195c9e689cae73813001d52e7fc3d8bb04744b26a0e47ac508c0b0138a",
     "crates/owl-security/Cargo.toml": "d603a4e3f80314f65e1a26ea7a6f46772659135f8e7c5bc909e88ad53046b684",

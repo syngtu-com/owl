@@ -73,7 +73,8 @@ async fn fetch_one(
 ) -> Result<(Vec<Mail>, protocol::SyncInfo)> {
     let known = db.known(&account).await??;
     let (a, flag) = (account.clone(), stop.clone());
-    let (incoming, info) = runtime
+    let initial = known.is_empty();
+    let (incoming, mut info) = runtime
         .spawn_blocking(move || {
             anyhow::ensure!(!flag.load(Ordering::Relaxed), "已取消");
             let _active = Active::enter();
@@ -81,6 +82,7 @@ async fn fetch_one(
         })
         .await??;
     anyhow::ensure!(!stop.load(Ordering::Relaxed), "已取消");
+    info.initial = initial;
     let added = db.ingest(account, incoming).await??;
     Ok((added, info))
 }

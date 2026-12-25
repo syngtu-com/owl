@@ -42,6 +42,34 @@ pub(super) struct Location {
     target_lock: Option<File>,
 }
 
+/// 同一资料目录已有实例持锁，调用方可尝试唤回既有窗口。
+#[derive(Debug)]
+pub struct InstanceBusy;
+impl std::fmt::Display for InstanceBusy {
+    /// 区分锁冲突与磁盘或权限故障。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("该目录已由其他 Owl 窗口使用")
+    }
+}
+
+/// 第二次启动能区分实例占用和权限错误，且不会破坏第一个实例的锁。
+#[test]
+fn instance_conflict_is_typed_and_released_normally() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let owner = lock(root.path())?;
+    for _ in 0..2 {
+        assert!(lock(root.path()).unwrap_err().is::<InstanceBusy>());
+    }
+    drop(owner);
+    drop(lock(root.path())?);
+    assert!(
+        !lock(&root.path().join("missing"))
+            .unwrap_err()
+            .is::<InstanceBusy>()
+    );
+    Ok(())
+}
+
 /// 以非阻塞方式阻止同一目录重复打开。
 fn lock(dir: &Path) -> Result<File> {
     let file = OpenOptions::new()
@@ -51,7 +79,12 @@ fn lock(dir: &Path) -> Result<File> {
         .write(true)
         .open(dir.join(".desktop-instance.lock"))
         .context("无法写入存储目录")?;
-    fs2::FileExt::try_lock_exclusive(&file).context("该目录已由其他 Owl 窗口使用")?;
+    if let Err(error) = fs2::FileExt::try_lock_exclusive(&file) {
+        if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+            return Err(error).context(InstanceBusy);
+        }
+        return Err(error).context("无法锁定存储目录");
+    }
     Ok(file)
 }
 

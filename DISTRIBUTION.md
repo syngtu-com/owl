@@ -7,5 +7,15 @@ macOS Apple Silicon 请打开 DMG，将 Owl.app 拖入“应用程序”。Windo
 
 首次使用可在设置中添加邮箱。升级前请退出原 Owl，备份实际邮件目录和初始目录（包括 storage.json 与 credentials.sqlite）。沿用现有 OWL_DATA_DIR、自定义存储路径和系统凭据域。系统可能再次请求访问授权。请勿清除系统主密钥，或让不同身份的程序共用数据库。
 
+**Windows 安装与升级**　先保存工作并备份数据。手动安装时，若提示 Owl 正在运行，确认后安装器会请求正常退出并等待。若未能退出，请检查写信窗口和后台任务，从托盘选择「退出 Owl」，再重试。安装器不会强制结束进程。安装后从开始菜单启动，不要同时运行旧便携版。
+
+**通知与后台运行**　在「设置 → 通知管理」分别开启新到未读邮件、待办到期、未读数字和关闭窗口后继续运行。四项默认关闭。开启后可发送测试通知，横幅、声音和锁屏显示请在系统设置中调整。邮件通知只显示本轮新增数量，待办通知不显示标题。关闭系统通知不影响应用内到期提示。退出 Owl 后不再同步或检查到期事项。
+
+## English
+
+**Installation and updates**  Verify the SHA-256 checksum, save your work and back up both your original and active data folders before updating. On macOS 13+ (Apple Silicon), quit Owl, open the DMG and drag Owl to Applications. This build is not signed with Developer ID or notarized. Check the source before opening it. On Windows x64, run the setup EXE. If Owl is running, allow setup to request a normal exit. If it cannot close, finish pending work, quit from the tray and retry. Launch Owl from the Start menu. For a portable copy, extract the entire ZIP and keep the runtime files together. Do not run both copies at once.
+
+**Notifications**  In Settings → Notification Management (设置 → 通知管理), enable new unread mail, due tasks, unread badges or background operation individually. All four are off by default. Use the test button to check delivery. Manage banners, sound and lock screen visibility in system settings. Mail notifications show a count and task alerts omit the title. In-app reminders still work when system alerts are off. Quitting Owl stops synchronization and reminders.
+
 本包与对应版本的[完整客户端源码](https://github.com/syngtu-com/owl)使用相同的功能和许可。发布页标签指向构建所用的公开提交。
 [两份许可任选其一](LICENSE) · [授权范围](COMMERCIAL.md) · [第三方声明](NOTICE) · [第三方许可](THIRD_PARTY_LICENSES.txt) · [对应源码](THIRD_PARTY_SOURCES.md)
