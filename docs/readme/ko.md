@@ -63,6 +63,6 @@ Mac 버전은 아직 Apple Developer ID 서명과 공증을 받지 않아 실행
 
 ## 빌드와 라이선스
 
-[Rust 1.100.0](../../rust-toolchain.toml), Python 3.9 이상, Xcode 명령줄 도구 또는 MSVC x64와 Windows SDK가 필요합니다. 저장소 루트에서 `cargo fetch --locked`와 `python3 scripts/dev.py`를 차례로 실행하세요. Windows 개발자 셸에서는 `python`을 사용하세요. 개발 버전의 데이터는 별도로 저장됩니다. 테스트는 `python3 scripts/test.py`, 패키지 생성은 `python3 scripts/build.py`로 실행합니다. Windows 설치 프로그램을 만들려면 Inno Setup 6.3 이상의 6.x 버전이 필요합니다.
+[Rust 1.100.0](../../rust-toolchain.toml), Python 3.9 이상, Xcode 명령줄 도구 또는 MSVC x64와 Windows SDK가 필요합니다. 저장소 루트에서 `cargo fetch --locked`와 `python3 scripts/dev.py`를 차례로 실행하세요. Windows 개발자 셸에서는 `python`을 사용하세요. 개발 버전의 데이터는 별도로 저장됩니다. 테스트는 `python3 scripts/test.py`, 패키지 생성은 `python3 scripts/build.py`로 실행합니다. DMG를 만들기 전에 [Finder 레이아웃 도구](../distribution.md#macos-镜像构建)를 설치하세요. Windows 설치 프로그램을 만들려면 Inno Setup 6.3 이상의 6.x 버전이 필요합니다.
 
 [PolyForm Noncommercial 또는 Internal Use](../../LICENSE) 중 하나를 선택하세요. Internal Use는 재배포 권한을 부여하지 않습니다. [상업용 라이선스](../../COMMERCIAL.md), [제3자 고지](../../NOTICE), [기여 안내](../../CONTRIBUTING.md)도 참고하세요.

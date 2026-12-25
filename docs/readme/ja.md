@@ -63,6 +63,6 @@ Mac 版は Apple Developer ID による署名と公証を受けていないた�
 
 ## ビルドとライセンス
 
-[Rust 1.100.0](../../rust-toolchain.toml)、Python 3.9 以降、Xcode コマンドラインツールまたは MSVC x64 と Windows SDK を用意します。`cargo fetch --locked`、`python3 scripts/dev.py` の順に実行してください。Windows の開発者シェルでは `python` を使用します。開発版のデータは別に保存されます。テストは `python3 scripts/test.py`、パッケージ作成は `python3 scripts/build.py` です。Windows インストーラーには Inno Setup 6.3 以降の 6.x が必要です。
+[Rust 1.100.0](../../rust-toolchain.toml)、Python 3.9 以降、Xcode コマンドラインツールまたは MSVC x64 と Windows SDK を用意します。`cargo fetch --locked`、`python3 scripts/dev.py` の順に実行してください。Windows の開発者シェルでは `python` を使用します。開発版のデータは別に保存されます。テストは `python3 scripts/test.py`、パッケージ作成は `python3 scripts/build.py` です。DMG の作成には [Finder レイアウト用ツール](../distribution.md#macos-镜像构建) が必要です。Windows インストーラーには Inno Setup 6.3 以降の 6.x が必要です。
 
 [PolyForm Noncommercial または Internal Use](../../LICENSE) を選択してください。Internal Use に再配布権は含まれません。[商用利用](../../COMMERCIAL.md)、[第三者の権利](../../NOTICE)、[貢献方法](../../CONTRIBUTING.md)もご確認ください。

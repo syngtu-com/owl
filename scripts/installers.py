@@ -2,12 +2,15 @@
 
 @author Andersen
 """
+from contextlib import contextmanager
+from importlib.util import find_spec
 import hashlib
 import json
 import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,24 +26,112 @@ def compare(payload, installed):
                 raise ValueError(f'安装内容不匹配 {path.name}')
 
 
-def disk_image(payload, output):
-    """构建带应用程序快捷入口的只读镜像，再挂载核对签名和内容。"""
-    (payload / 'Applications').symlink_to('/Applications', target_is_directory=True)
-    subprocess.run(['hdiutil', 'create', '-quiet', '-volname', 'Owl', '-format', 'UDZO',
-                    '-fs', 'HFS+', '-srcfolder', payload, output], check=True)
-    # 挂载点与构建临时目录分离，卸载失败时禁止递归清理挂载卷。
-    mount = Path(tempfile.mkdtemp(prefix='owl-volume-'))
+# Finder 内容区和图标中心均以点为单位，背景与图标共用坐标。
+WINDOW = (620, 340)
+ICON_Y = 150
+POSITIONS = {'Owl.app': (150, ICON_Y), 'Applications': (WINDOW[0] - 150, ICON_Y)}
+BACKGROUND = '.background/install.tiff'
+
+
+@contextmanager
+def mounted(image, *, writable=False):
+    """用独立挂载点处理镜像，避免同名卷冲突。卸载失败时禁止递归删除挂载卷。"""
+    mount = Path(tempfile.mkdtemp(prefix='owl-volume-')).resolve()
     try:
-        subprocess.run(['hdiutil', 'attach', '-quiet', '-readonly', '-nobrowse', '-noautoopen',
-                        '-mountpoint', mount, output], check=True)
+        subprocess.run(['hdiutil', 'attach', '-quiet', '-readwrite' if writable else '-readonly',
+                        '-nobrowse', '-noautoopen', '-mountpoint', mount, image], check=True)
         try:
-            compare(payload, mount)
-            subprocess.run(['codesign', '--verify', '--deep', '--strict', mount / 'Owl.app'], check=True)
+            yield mount
         finally:
             subprocess.run(['hdiutil', 'detach', '-quiet', mount], check=True)
     finally:
         if mount.is_dir() and not mount.is_mount():
             mount.rmdir()
+
+
+def stage_disk_image(payload, stage):
+    """仅移动本次解压出的签名应用，许可已在签名前放入应用资源目录。"""
+    app = payload / 'Owl.app'
+    if app.is_symlink() or not app.is_dir():
+        raise ValueError('缺少独立的 Owl.app')
+    revision = payload / 'source.rev'
+    if revision.is_symlink():
+        raise ValueError('源码版本文件不能是链接')
+    stage.mkdir()
+    app.rename(stage / app.name)
+    (stage / 'Applications').symlink_to('/Applications', target_is_directory=True)
+    if revision.is_file():
+        shutil.copyfile(revision, stage / revision.name)
+
+
+def finder_layout(volume):
+    """在已挂载卷内建立背景引用，避免嵌入临时目录路径或依赖 Finder 自动化。"""
+    from ds_store import DSStore
+    from mac_alias import Alias
+
+    alias = Alias.for_file(str(volume / BACKGROUND))
+    alias.volume.posix_path = '/Volumes/Owl'
+    with DSStore.open(str(volume / '.DS_Store'), 'w+') as store:
+        store['.']['vSrn'] = ('long', 1)
+        store['.']['icvl'] = ('type', b'icnv')
+        store['.']['bwsp'] = dict(
+            WindowBounds='{{160, 140}, {%d, %d}}' % WINDOW, ShowSidebar=False,
+            ShowToolbar=False, ShowStatusBar=False, ShowPathbar=False, ShowTabView=False,
+            ContainerShowSidebar=False, PreviewPaneVisibility=False, SidebarWidth=0,
+        )
+        store['.']['icvp'] = dict(
+            viewOptionsVersion=1, arrangeBy='none', iconSize=124.0, textSize=14.0,
+            gridOffsetX=0.0, gridOffsetY=0.0, gridSpacing=100.0, scrollPositionX=0.0,
+            scrollPositionY=0.0, labelOnBottom=True, showIconPreview=True, showItemInfo=False,
+            backgroundColorRed=1.0, backgroundColorGreen=1.0, backgroundColorBlue=1.0,
+            backgroundType=2, backgroundImageAlias=alias.to_bytes(),
+        )
+        for name, point in POSITIONS.items():
+            store[name]['Iloc'] = point
+
+
+def verify_disk_image(stage, volume):
+    """回挂成品后检查实际可见项、拖放目标、背景引用、图标坐标和应用内容。"""
+    from ds_store import DSStore
+    from mac_alias import Alias
+
+    visible = {p.name for p in volume.iterdir() if not p.name.startswith('.')
+               and not p.lstat().st_flags & stat.UF_HIDDEN}
+    link = volume / 'Applications'
+    if visible != set(POSITIONS) or not link.is_symlink() or os.readlink(link) != '/Applications':
+        raise ValueError('DMG 可见项目或应用程序快捷方式异常')
+    compare(stage, volume)
+    with DSStore.open(str(volume / '.DS_Store'), 'r') as store:
+        view = store['.']['icvp']
+        alias = Alias.from_bytes(view['backgroundImageAlias'])
+        if (store['.']['icvl'] != (b'type', b'icnv') or view['backgroundType'] != 2
+                or alias.target.posix_path != '/' + BACKGROUND
+                or alias.target.cnid != (volume / BACKGROUND).stat().st_ino
+                or any(store[name]['Iloc'] != point for name, point in POSITIONS.items())):
+            raise ValueError('DMG 背景或图标位置异常')
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', volume / 'Owl.app'], check=True)
+
+
+def disk_image(payload, output):
+    """先在可写镜像布置窗口，再转换成只读压缩镜像。所有工作均在打包临时目录完成。"""
+    if not find_spec('ds_store') or not find_spec('mac_alias'):
+        raise RuntimeError('请先按 docs/distribution.md 安装 scripts/requirements-dmg.txt 中的镜像布局工具')
+    stage = output.parent / 'volume'
+    stage_disk_image(payload, stage)
+    background = stage / BACKGROUND
+    background.parent.mkdir()
+    subprocess.run(['xcrun', 'swift', Path(__file__).with_name('dmg_background.swift'),
+                    *map(str, WINDOW), str(ICON_Y), background], check=True)
+    draft = output.parent / 'writable.dmg'
+    subprocess.run(['hdiutil', 'create', '-quiet', '-volname', 'Owl', '-format', 'UDRW',
+                    '-fs', 'HFS+', '-srcfolder', stage, draft], check=True)
+    with mounted(draft, writable=True) as volume:
+        if (stage / 'source.rev').is_file():
+            os.chflags(volume / 'source.rev', stat.UF_HIDDEN)
+        finder_layout(volume)
+    subprocess.run(['hdiutil', 'convert', '-quiet', draft, '-format', 'UDZO', '-o', output], check=True)
+    with mounted(output) as volume:
+        verify_disk_image(stage, volume)
 
 
 def runtime_inventory(payload, version):

@@ -63,6 +63,6 @@ Mac 版目前尚未使用 Apple Developer ID 簽署及公證，系統可能阻�
 
 ## 建置與授權
 
-請準備 [Rust 1.100.0](../../rust-toolchain.toml)、Python 3.9 以上及 Xcode 命令列工具或 MSVC x64 與 Windows SDK。依序執行 `cargo fetch --locked`、`python3 scripts/dev.py`。Windows 開發者終端機請使用 `python`。開發版資料獨立儲存。測試及打包請執行 `python3 scripts/test.py`、`python3 scripts/build.py`。Windows 安裝程式需要 Inno Setup 6.3 以上的 6.x 版本。
+請準備 [Rust 1.100.0](../../rust-toolchain.toml)、Python 3.9 以上及 Xcode 命令列工具或 MSVC x64 與 Windows SDK。依序執行 `cargo fetch --locked`、`python3 scripts/dev.py`。Windows 開發者終端機請使用 `python`。開發版資料獨立儲存。測試及打包請執行 `python3 scripts/test.py`、`python3 scripts/build.py`。製作 DMG 前請先[安裝鏡像佈局工具](../distribution.md#macos-镜像构建)。Windows 安裝程式需要 Inno Setup 6.3 以上的 6.x 版本。
 
 請依用途選擇 [PolyForm Noncommercial 或 Internal Use 授權](../../LICENSE)。Internal Use 不授予散布權。另請參閱[商業授權](../../COMMERCIAL.md)、[第三方聲明](../../NOTICE)及[貢獻指南](../../CONTRIBUTING.md)。

@@ -39,6 +39,35 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(bundle.read(f'{prefix}/{document}'),
                                  (release.ROOT / document).read_bytes())
 
+    @unittest.skipIf(os.name == 'nt', 'DMG 只在 macOS 制作，Windows 创建链接可能需要管理员权限')
+    def test_dmg_stages_only_signed_app_and_install_target(self):
+        """保留应用内部的许可和可选版本记录，禁止将 ZIP 外层文件复制到安装界面。"""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            payload = root / 'unpacked'
+            resources = Path('Owl.app/Contents/Resources')
+            release.copy_license_documents(payload / resources)
+            for name in ('README.md', 'LICENSE', 'NOTICE', 'other.txt'):
+                (payload / name).write_text('outer')
+            (payload / 'assets').mkdir()
+            (payload / 'source.rev').write_text('a' * 40)
+            stage = root / 'stage'
+            release.installers.stage_disk_image(payload, stage)
+            self.assertEqual({item.name for item in stage.iterdir()}, {'Owl.app', 'Applications', 'source.rev'})
+            self.assertEqual(os.readlink(stage / 'Applications'), '/Applications')
+            self.assertEqual((stage / 'source.rev').read_text(), 'a' * 40)
+            for name, source in release.OFFICIAL.sources().items():
+                self.assertEqual((stage / resources / name).read_bytes(), source.read_bytes())
+
+    @unittest.skipIf(os.name == 'nt', '仅验证 macOS 安装卷')
+    def test_dmg_rejects_linked_app(self):
+        """拒绝从 ZIP 的应用链接引入其他目录。"""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'Owl.app').symlink_to(root, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'Owl.app'):
+                release.installers.stage_disk_image(root, root / 'stage')
+
     def test_runtime_inventory_excludes_personal_files(self):
         """清单只记录当前包顶层运行库，禁止把个人数据交给升级清理。"""
         with tempfile.TemporaryDirectory() as temp:

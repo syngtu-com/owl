@@ -63,6 +63,6 @@ The screenshots use fictional mail. The interface and detailed guides are in Sim
 
 ## Build and license
 
-Use [Rust 1.100.0](../../rust-toolchain.toml), Python 3.9+ and Xcode command line tools or MSVC x64 with the Windows SDK. Run `cargo fetch --locked` and `python3 scripts/dev.py` in the repository root. On Windows use `python` in a developer shell. The development profile has separate storage. Run `python3 scripts/test.py` to test and `python3 scripts/build.py` for local packages. Building the Windows installer also requires Inno Setup 6.3+ (6.x).
+Use [Rust 1.100.0](../../rust-toolchain.toml), Python 3.9+ and Xcode command line tools or MSVC x64 with the Windows SDK. Run `cargo fetch --locked` and `python3 scripts/dev.py` in the repository root. On Windows use `python` in a developer shell. The development profile has separate storage. Run `python3 scripts/test.py` to test and `python3 scripts/build.py` for local packages. To build the DMG, [install the Finder layout tools](../distribution.md#macos-镜像构建) first. Building the Windows installer also requires Inno Setup 6.3+ (6.x).
 
 Choose either PolyForm Noncommercial or PolyForm Internal Use under the [license](../../LICENSE). Internal Use does not grant redistribution rights. See [commercial licensing](../../COMMERCIAL.md), [third-party notices](../../NOTICE) and [contribution guidelines](../../CONTRIBUTING.md).

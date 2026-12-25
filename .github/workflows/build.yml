@@ -114,6 +114,9 @@ jobs:
           OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
           OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.desktop_oauth }}
         run: python scripts/compile_release.py --target '${{ matrix.target }}'
+      - name: 安装 macOS 镜像布局工具
+        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || inputs.official)
+        run: python -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-dmg.txt
       - name: 准备 Windows 安装器编译器
         if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || inputs.official)
         shell: pwsh

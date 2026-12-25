@@ -94,7 +94,7 @@
 
 ## 从源码运行
 
-本仓库包含完整客户端、测试、打包工具和[发行流程](docs/distribution.md#正式发布)。使用 rustup 安装仓库指定的 [Rust 1.100.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本。macOS 需要 Xcode 命令行工具，Windows 需要 MSVC x64 工具链和 Windows SDK。制作 Windows 安装器还需 Inno Setup 6.3 或更高的 6.x 版本。
+本仓库包含完整客户端、测试、打包工具和[发行流程](docs/distribution.md#正式发布)。使用 rustup 安装仓库指定的 [Rust 1.100.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本。macOS 需要 Xcode 命令行工具，制作 DMG 前需[安装镜像布局工具](docs/distribution.md#macos-镜像构建)，Windows 需要 MSVC x64 工具链和 Windows SDK。制作 Windows 安装器还需 Inno Setup 6.3 或更高的 6.x 版本。
 
 在解压或检出的源码根目录执行以下命令。Windows 请使用 MSVC 开发者终端，将 `python3` 换成 `python`。
 

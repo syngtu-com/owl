@@ -13,6 +13,8 @@ Owl 1.0.1 的正式版和开发版分别使用独立的数据目录与系统凭�
 | macOS 13+ Apple Silicon | 打开 `Owl-v版本-macos-arm64.dmg`，将 Owl 拖入“应用程序” | 解压 `Owl-v版本-macos-arm64.zip` 后移动 Owl.app |
 | Windows x64 | 运行 `Owl-v版本-windows-x64-setup.exe`，安装到当前用户的 Programs 目录 | 完整解压 `Owl-v版本-windows-x64.zip`，运行 Owl.exe |
 
+新版 DMG 默认显示 Owl 和 Applications 两个图标。顺着箭头将 Owl 拖入 Applications 即可。要查阅许可与第三方声明，请在 Finder 中右键点按 Owl，选择“显示包内容”，打开 `Contents/Resources`。启用显示隐藏文件时，还可以看到镜像布局文件和正式包的源码版本记录。
+
 ### 应用内升级
 
 正式版在启动约 15 秒后、此后每 12 小时请求一次 GitHub 的最新稳定版元数据。在「设置 → 关于 Owl」关闭自动检查后仍可手动检查。请求不包含邮箱地址、邮件内容、凭据或设备标识。开发版仅可手动查询并查看发布页。
@@ -44,6 +46,21 @@ Owl 在系统临时目录内单独管理升级下载。每个任务登记文件�
 | --- | --- | --- | --- |
 | `python3 scripts/build.py` | com.owl.desktop | Owl | OWL_DATA_DIR |
 | `python3 scripts/dev.py` | com.owl.desktop.development | Owl Development | OWL_DEVELOPMENT_DATA_DIR |
+
+### macOS 镜像构建
+
+制作 DMG 前，在仓库根目录创建并启用独立的 Python 环境。后续构建可复用该环境。开发版及 Windows 构建无需安装这些工具。
+
+```sh
+python3 -m venv target/dmg-venv
+. target/dmg-venv/bin/activate
+python3 -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-dmg.txt
+python3 scripts/build.py
+```
+
+镜像沿用 ZIP 中已签名的 `Owl.app`。构建脚本使用 Xcode 命令行工具生成标准和 Retina 分辨率的箭头背景，用 `ds-store` 和 `mac-alias` 写入 Finder 视图和背景引用。工具仅在打包时使用。回挂只读成品时核验可见项目、快捷方式、图标坐标、背景引用、应用内容和签名。
+
+### 构建身份与路径
 
 默认 Cargo 调试构建与 `scripts/dev.py` 使用相同的开发身份，标准 Release 构建使用正式身份。测试时请使用开发版或临时目录。不要把不同身份指向同一目录，也不要手动搬移凭据库。两个实例同时连接相同邮箱可能重复触发自动化。
 
