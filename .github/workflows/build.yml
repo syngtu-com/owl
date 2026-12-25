@@ -1,6 +1,6 @@
 # Owl 维护的构建流程，原始脚本版权归 Andersen，许可见 NOTICE。
 # @author Andersen
-# 构建作业只读，正式标签流程复用相同的测试和打包步骤。
+# 构建全程只读。正式候选包在 main 验收一次，标签流程按提交号复用。
 name: Owl 客户端验证
 
 on:
@@ -8,20 +8,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      official:
-        type: boolean
-        required: true
-    secrets:
-      desktop_oauth:
-        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'latest' }}
   cancel-in-progress: true
 
 env:
@@ -31,7 +23,22 @@ env:
   RUSTUP_TOOLCHAIN: '1.100.0'
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 识别主分支发版提交
+        id: plan
+        run: python3 scripts/candidate.py plan
+
   build:
+    needs: plan
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -116,34 +123,37 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo test --locked -p core-text font_traits_compatibility_tests --target '${{ matrix.target }}'
       - name: 构建调试程序
-        if: github.event_name != 'workflow_dispatch' && !inputs.official
+        if: github.event_name != 'workflow_dispatch' && needs.plan.outputs.tag == ''
         run: cargo build --locked -p owl --target '${{ matrix.target }}'
       - name: 构建 Owl 验收包
         if: github.event_name == 'workflow_dispatch'
         run: python scripts/compile_release.py --target '${{ matrix.target }}'
       - name: 构建正式版
-        if: inputs.official && github.event_name == 'push' && github.ref_type == 'tag'
+        if: >-
+          github.repository == 'syngtu-com/owl' && !github.event.repository.private &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.plan.outputs.tag != ''
         env:
           OWL_MICROSOFT_CLIENT_ID: ${{ vars.OWL_MICROSOFT_CLIENT_ID }}
           OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
-          OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.desktop_oauth }}
+          OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.OWL_GOOGLE_CLIENT_SECRET }}
         run: python scripts/compile_release.py --target '${{ matrix.target }}'
       - name: 安装 macOS 镜像布局工具
-        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || inputs.official)
+        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-dmg.txt
       - name: 打包 Owl
-        if: github.event_name == 'workflow_dispatch' || inputs.official
+        if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != ''
         env:
           OWL_INSTALLER_RUNNER: ${{ runner.environment }}
         run: python scripts/release.py package --smoke-installer --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
       - name: 通过真实 DMG 验证 macOS 升级
-        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || inputs.official)
+        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
         run: |
           export OWL_TEST_DMG="$PWD/target/dist/Owl-v$(python scripts/release.py metadata)-macos-arm64.dmg"
           cargo test --locked -p owl-updater --target '${{ matrix.target }}' upgrade_from_disk_image -- --ignored
       - name: 从 Windows 验收包启动并核对程序身份
-        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || inputs.official)
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
         shell: bash
         run: |
           python - <<'PY'
@@ -169,19 +179,52 @@ jobs:
               print(identity)
           PY
       - name: 保存体积报告
-        if: always() && (github.event_name == 'workflow_dispatch' || inputs.official)
+        if: always() && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
         uses: actions/upload-artifact@v4
         with:
           name: size-report-owl-${{ matrix.platform }}
           path: target/metrics/*.size.json
           if-no-files-found: warn
+          overwrite: true
           retention-days: 30
       - name: 保存验收产物
-        if: github.event_name == 'workflow_dispatch' || inputs.official
+        if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != ''
         uses: actions/upload-artifact@v4
         with:
           name: owl-${{ matrix.platform }}
           path: target/dist/Owl-v*-${{ matrix.platform }}*
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
           retention-days: 14
+
+  candidate:
+    needs: [plan, build]
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: owl-*
+          merge-multiple: true
+          digest-mismatch: error
+          path: target/dist
+      - name: 核对双平台包、许可、源码版本及摘要
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          python3 scripts/release.py metadata --tag "$TAG"
+          python3 scripts/release.py checksums --directory target/dist
+          python3 -I scripts/publish.py --tag "$TAG" --revision "$GITHUB_SHA"
+      - name: 保存唯一正式候选包
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ needs.plan.outputs.tag }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: target/dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

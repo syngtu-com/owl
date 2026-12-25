@@ -15,6 +15,11 @@ concurrency:
 
 jobs:
   source:
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      verified: ${{ steps.verified.outputs.artifact-id }}
     if: >-
       github.repository == 'syngtu-com/owl' && !github.event.repository.private &&
       github.event.created && !github.event.deleted && !github.event.forced &&
@@ -34,44 +39,36 @@ jobs:
           test "$(git rev-parse "refs/tags/$TAG")" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
           python3 scripts/release.py metadata --tag "$TAG"
-
-  build:
-    needs: source
-    uses: ./.github/workflows/build.yml
-    with:
-      official: true
-    secrets:
-      desktop_oauth: ${{ secrets.OWL_GOOGLE_CLIENT_SECRET }}
-
-  checksums:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
+      - name: 锁定同一提交已通过验收的主分支候选包
+        id: candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/candidate.py select
+      - name: 按运行与产物编号下载原始文件
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: owl-*
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.candidate.outputs.run_id }}
+          artifact-ids: ${{ steps.candidate.outputs.artifact_id }}
           merge-multiple: true
+          digest-mismatch: error
           path: target/dist
-      - name: 核对双平台安装包、许可和源码版本
+      - name: 按标签源码复核原始归档和全部摘要
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          python3 scripts/release.py checksums --directory target/dist
-          python3 -I scripts/publish.py --tag "$TAG" --revision "$GITHUB_SHA"
+        run: python3 -I scripts/publish.py --tag "$TAG" --revision "$GITHUB_SHA"
+      # 在只读任务中完成跨运行下载，审批后按不可变编号读取本次已核对的九个文件。
       - uses: actions/upload-artifact@v4
+        id: verified
         with:
-          name: release-assets
+          name: release-assets-${{ github.run_attempt }}
           path: target/dist/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
 
   publish:
-    needs: checksums
+    needs: source
     if: github.event_name == 'push' && github.repository == 'syngtu-com/owl' && startsWith(github.ref, 'refs/tags/v')
     environment: public-release
     permissions:
@@ -101,9 +98,11 @@ jobs:
             /vendor/core-text/LICENSE-*
             /vendor/core-text/PATCHES.md
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
+          artifact-ids: ${{ needs.source.outputs.verified }}
+          merge-multiple: true
+          digest-mismatch: error
           path: target/dist
       - name: 复核归档并发布
         env:

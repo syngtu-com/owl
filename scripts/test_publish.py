@@ -261,7 +261,15 @@ class PublishTests(unittest.TestCase):
                 publish.check_event(dict(event, **change), self.tag, self.pin)
         workflow = (CLIENT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         build, deploy = workflow.split('\n  publish:\n')
-        self.assertNotIn('GITHUB_TOKEN', build)
+        self.assertIn('actions: read', build)
+        self.assertIn('python3 scripts/candidate.py select', build)
+        self.assertIn('run-id: ${{ steps.candidate.outputs.run_id }}', build)
+        self.assertIn('artifact-ids: ${{ steps.candidate.outputs.artifact_id }}', build)
+        self.assertIn('artifact-ids: ${{ needs.source.outputs.verified }}', deploy)
+        self.assertEqual(workflow.count('digest-mismatch: error'), 2)
+        for forbidden in ['build.yml', 'compile_release', 'release.py package', 'cargo build',
+                          'secrets.', 'runs-on: macos', 'runs-on: windows']:
+            self.assertNotIn(forbidden, workflow)
         self.assertNotIn('contents: write', build)
         self.assertIn('environment: public-release', deploy)
         self.assertIn("github.event_name == 'push'", deploy)

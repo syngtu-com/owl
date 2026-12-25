@@ -54,8 +54,15 @@ class ArchitectureTests(unittest.TestCase):
             self.assertNotIn(forbidden, workflow)
         self.assertEqual(workflow.count('secrets.'), 1)
         official = workflow.split('      - name: 构建正式版')[1].split('      - name: 打包 Owl')[0]
-        self.assertIn("inputs.official && github.event_name == 'push' && github.ref_type == 'tag'", official)
-        self.assertIn('secrets.desktop_oauth', official)
+        for gate in ["github.event_name == 'push'", "github.ref == 'refs/heads/main'",
+                     "github.repository == 'syngtu-com/owl'", "!github.event.repository.private",
+                     "needs.plan.outputs.tag != ''", 'secrets.OWL_GOOGLE_CLIENT_SECRET']:
+            self.assertIn(gate, official)
+        self.assertNotIn('workflow_call:', workflow)
+        self.assertIn('needs: [plan, build]', workflow)
+        self.assertIn('python3 scripts/candidate.py plan', workflow)
+        self.assertIn('python3 scripts/release.py checksums', workflow)
+        self.assertIn('candidate-${{ needs.plan.outputs.tag }}-${{ github.sha }}-${{ github.run_attempt }}', workflow)
         self.assertIn('Owl-v', workflow)
         self.assertEqual(release.OFFICIAL.identifier, 'com.owl.desktop')
         self.assertEqual(release.OFFICIAL.data_env, 'OWL_DATA_DIR')
