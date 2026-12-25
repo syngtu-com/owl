@@ -196,30 +196,17 @@ impl Owl {
             panel = panel
                 .child(rows)
                 .child(
-                    text("勾选可多选，点邮箱地址可单独查看", 11.5, palette().dim)
+                    text("勾选即生效，点邮箱地址可单独查看", 11.5, palette().dim)
                         .px_2()
                         .pb_1(),
                 )
                 .child(line());
         }
         panel = panel.child(
-            h_flex()
-                .pt_1()
-                .child(self.button("manage-accounts", G::Settings, "管理邮箱", A::Settings, cx))
+            self.button("manage-accounts", G::Settings, "管理邮箱", A::Settings, cx)
+                .w_full()
                 .child(spacer())
-                .child(
-                    Button::new("filter-done")
-                        .small()
-                        .primary()
-                        .h(px(ACTION_HEIGHT))
-                        .label("完成")
-                        .px_3()
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            this.picker_open = false;
-                            this.focus.focus(w, cx);
-                            cx.notify()
-                        })),
-                ),
+                .child(icon(G::ChevronRight, 13.).text_color(rgb(palette().dim))),
         );
         Popover::new("mailbox-picker")
             .anchor(Anchor::BottomLeft)

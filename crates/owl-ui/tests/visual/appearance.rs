@@ -319,4 +319,26 @@ pub(super) fn run(out: &Path) {
         db.appearance().blocking_recv().unwrap().unwrap().skin,
         Skin::System
     );
+
+    // 在浅色模式下勾选并等待内存库写入，确认多选不会关闭弹窗。
+    click(&mut app, ("appearance-skin", 1usize).into());
+    click(&mut app, "close-settings".into());
+    click(&mut app, "account".into());
+    click(&mut app, ("include", 1usize).into());
+    db.flush().unwrap();
+    capture(&mut app, "mailbox-picker");
+    app.update_window(window, |_, w, cx| {
+        assert_eq!(w.find(("include", 1usize)).checked(), Some(false));
+        assert!(w.try_find("filter-done").is_none());
+        w.press("escape", cx);
+        assert!(w.try_find("manage-accounts").is_none());
+        w.click("account", cx);
+        assert_eq!(w.find(("include", 1usize)).checked(), Some(false));
+        w.click("title-search", cx);
+        assert!(w.try_find("manage-accounts").is_none());
+        w.click("account", cx);
+        w.click("manage-accounts", cx);
+        assert!(w.find("close-settings").visible());
+    })
+    .unwrap();
 }
