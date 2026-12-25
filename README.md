@@ -2,9 +2,9 @@
   <img src="assets/owl.png" width="92" height="92" alt="Owl">
 </p>
 
-<h1 align="center">Owl</h1>
+<h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>多个邮箱，一处收信。读完就能安排下一步。</strong><br>中文桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>让 AI 整理来信、提取待办、起草回复。你决定它能读什么、做什么。</strong><br>中文桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -29,11 +29,15 @@
   <a href="docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
 </p>
 
+收到「请在周五前确认封面」的邮件？你可以只为工作邮箱开启[自动提取待办](docs/user-guide.md#新邮件处理)。AI 提取任务、负责人和截止时间，你确认后才会收到提醒。处理时，点一下待办旁的信封就能回到原信。
+
+你可以[按邮箱限制模型能读取的内容](docs/ai-permissions.md)，指定哪些操作需要审批，查看每次自动处理的记录。AI 和自动化默认关闭，日常收发无需配置模型。
+
 ![Owl 统一收件箱，左侧切换邮箱，中间查看邮件列表，右侧阅读冬季刊封面校样和图片附件](docs/screenshots/inbox.png)
 
 工作邮箱收到一封封面校样，个人邮箱里还有周末的拍摄邀约。Owl 把它们放进同一个收件箱，每封信都标明收件账号。选中校样就能看原信排版和附件，回复时自动选用收到这封信的邮箱。
 
-**收发邮件无需配置模型。** 已下载的邮件可以离线阅读、搜索，草稿保存在本机。AI 助手和自动化规则默认关闭。
+已下载的邮件可以离线阅读、搜索，草稿保存在本机。
 
 > 图中使用 macOS 开发版和虚构的「山野编辑部」邮件。开发版中的「模拟发送」只用于指定的演示账号，正式版首次启动时邮箱为空。
 

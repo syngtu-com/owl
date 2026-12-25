@@ -2,9 +2,9 @@
   <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
 </p>
 
-<h1 align="center">Owl</h1>
+<h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>All your inboxes together. Turn a message into the next task.</strong><br>Desktop email in Simplified Chinese · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>Let AI sort your mail, suggest tasks and draft replies. You decide what it can read and do.</strong><br>Desktop email in Simplified Chinese · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -28,6 +28,10 @@
   <a href="../../docs/readme/ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-253447?style=flat" alt="日本語" height="24"></a>
   <a href="../../docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
 </p>
+
+“Please approve the cover by Friday.” Enable [task extraction](../user-guide.md#新邮件处理) for your work inbox alone. AI suggests a task, an owner and a deadline. Reminders start only after you confirm. Click the envelope beside the task to reopen the message.
+
+Set [permissions for each inbox](../ai-permissions.md), choose which actions need approval and review the activity log. AI and automation are off by default. Sending and receiving mail requires no AI model.
 
 ![Owl’s unified inbox, with accounts on the left and the selected message on the right](../screenshots/inbox.png)
 

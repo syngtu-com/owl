@@ -2,9 +2,9 @@
   <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
 </p>
 
-<h1 align="center">Owl</h1>
+<h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>여러 계정의 메일을 한곳에서 읽고 바로 할 일로 옮기세요.</strong><br>중국어 간체 데스크톱 메일 앱 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>AI가 메일을 정리하고 할 일을 찾아 답장 초안을 작성합니다. 읽을 수 있는 내용과 수행할 작업은 직접 정하세요.</strong><br>중국어 간체 데스크톱 메일 앱 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -28,6 +28,10 @@
   <a href="../../docs/readme/ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-253447?style=flat" alt="日本語" height="24"></a>
   <img src="https://img.shields.io/badge/%E2%9C%93%20%ED%95%9C%EA%B5%AD%EC%96%B4-246B60?style=flat" alt="✓ 한국어" height="24">
 </p>
+
+“금요일까지 표지를 확인해 주세요.” 업무용 계정에서만 [할 일 자동 추출](../user-guide.md#新邮件处理)을 켜면 AI가 할 일과 담당자, 마감일을 제안합니다. 직접 확인한 뒤에만 알림이 활성화됩니다. 할 일 옆의 봉투를 클릭하면 원본 메일로 돌아갑니다.
+
+[계정별로 읽기 권한을 설정](../ai-permissions.md)하고 승인이 필요한 작업을 지정하거나 실행 기록을 확인할 수 있습니다. AI와 자동화는 기본적으로 꺼져 있습니다. 메일을 주고받는 데 AI 모델은 필요하지 않습니다.
 
 ![Owl 통합 받은편지함](../screenshots/inbox.png)
 

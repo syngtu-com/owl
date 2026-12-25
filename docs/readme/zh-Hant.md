@@ -2,9 +2,9 @@
   <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
 </p>
 
-<h1 align="center">Owl</h1>
+<h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>多個信箱，一處收信。讀完就能安排下一步。</strong><br>簡體中文桌面郵件用戶端 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>讓 AI 整理來信、擷取待辦、草擬回覆。由你決定它能讀取哪些內容、執行哪些操作。</strong><br>簡體中文桌面郵件用戶端 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -28,6 +28,10 @@
   <a href="../../docs/readme/ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-253447?style=flat" alt="日本語" height="24"></a>
   <a href="../../docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
 </p>
+
+收到「請在週五前確認封面」的信件？你可以只為工作信箱開啟[自動擷取待辦](../user-guide.md#新邮件处理)。AI 會列出任務、負責人和期限，等你確認後才啟用提醒。點選待辦旁的信封就能回到原信。
+
+你可以[為各信箱設定資料存取權限](../ai-permissions.md)，指定哪些操作需要核准，並查看執行紀錄。AI 與自動化功能預設關閉，日常收發信件無需設定模型。
 
 ![Owl 三欄統一收件匣](../screenshots/inbox.png)
 

@@ -2,9 +2,9 @@
   <img src="../../assets/owl.png" width="92" height="92" alt="Owl">
 </p>
 
-<h1 align="center">Owl</h1>
+<h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>複数の受信箱をひとつに。メールからそのままタスクを作成。</strong><br>簡体字中国語のデスクトップメールアプリ · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>メールの整理、タスクの抽出、返信の下書きを AI に。読み取れる内容も、実行できる操作も自分で決められます。</strong><br>簡体字中国語のデスクトップメールアプリ · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -28,6 +28,10 @@
   <img src="https://img.shields.io/badge/%E2%9C%93%20%E6%97%A5%E6%9C%AC%E8%AA%9E-246B60?style=flat" alt="✓ 日本語" height="24">
   <a href="../../docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
 </p>
+
+「金曜日までに表紙の確認をお願いします」というメールが届いたら。仕事用のアカウントだけで[タスクの自動抽出](../user-guide.md#新邮件处理)を有効にすると、AI が作業内容、担当者、期限を提案します。リマインダーは確認後に有効になります。タスク横の封筒をクリックすると元のメールに戻れます。
+
+[アカウントごとに閲覧範囲を設定](../ai-permissions.md)し、承認が必要な操作を選んで、実行履歴を確認できます。AI と自動化は初期設定ではオフです。メールの送受信に AI モデルは不要です。
 
 ![Owl の統合受信箱](../screenshots/inbox.png)
 
