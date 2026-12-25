@@ -25,9 +25,9 @@
 
 ## macOS 签名选择
 
-使用 `OWL_MACOS_SIGN_IDENTITY` 指定 Apple 签名证书的 40 位指纹会启用 Hardened Runtime 和时间戳。公证需要另行完成。未设置时，正式版和开发版优先使用本机仓库的 `owl.officialSigningCertificate`。未单独设置时回退到 `owl.macosSigningCertificate`。两者均使用 `git config --local` 保存 40 位证书指纹，不提交到源码。签名要求固定应用标识与叶证书，不更改系统信任。证书必须存在且对应私钥可用，配置错误会终止打包。CI 不读取本机签名配置。无配置时使用临时签名。
+使用 `OWL_MACOS_SIGN_IDENTITY` 指定 Apple 签名证书的 40 位指纹会启用 Hardened Runtime 和时间戳。公证需要另行完成。显式设置自签名指纹 `OWL_MACOS_SELF_SIGN_SHA1` 时不可同时配置 Apple 签名身份。两者均未设置时，本机构建优先使用仓库的 `owl.officialSigningCertificate`。未单独设置时回退到 `owl.macosSigningCertificate`。两者均使用 `git config --local` 保存 40 位证书指纹，不提交到源码。签名要求固定应用标识与叶证书，不更改系统信任。证书必须存在且对应私钥可用，配置错误会终止打包。CI 不读取本机签名配置。无配置时使用临时签名。
 
-自签名只用于本机或受控测试，不能替代 Apple Developer ID 及公证。更换证书、切换发行渠道或更新旧临时签名版本都可能需要系统重新授权。私钥不进入源码和安装包。
+后续正式候选使用[独立的固定自签名证书](distribution.md#macos-发行签名)，与本机开发证书隔离。自签名不能替代 Apple Developer ID 及公证，也不能保证不同 macOS 版本的钥匙串始终沿用授权。更换证书、切换发行渠道或更新旧临时签名版本都可能需要系统重新授权。私钥不进入源码和安装包。
 
 ## 翻译准备时间
 

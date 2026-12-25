@@ -52,8 +52,15 @@ class ArchitectureTests(unittest.TestCase):
         workflow = (release.ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
         for forbidden in ('contents: write', 'gh release', 'refs/tags/', 'github.token', 'tags:'):
             self.assertNotIn(forbidden, workflow)
-        self.assertEqual(workflow.count('secrets.'), 1)
-        official = workflow.split('      - name: 构建正式版')[1].split('      - name: 打包 Owl')[0]
+        self.assertEqual(workflow.count('secrets.'), 3)
+        sign = workflow.split('      - name: 固定自签名打包 Owl')[1].split('      - name: 打包 Owl')[0]
+        for gate in ["runner.os == 'macOS'", "github.event_name == 'push'", "github.ref == 'refs/heads/main'",
+                     "github.repository == 'syngtu-com/owl'", "!github.event.repository.private",
+                     "needs.plan.outputs.tag != ''", 'secrets.OWL_MACOS_P12 ', 'secrets.OWL_MACOS_P12_PASSWORD',
+                     'vars.OWL_MACOS_SELF_SIGN_SHA1', 'python -I scripts/sign_macos_ci.py']:
+            self.assertIn(gate, sign)
+        self.assertIn("'macos-signing' || 'build-checks'", workflow)
+        official = workflow.split('      - name: 构建正式版')[1].split('      - name: 安装 macOS 镜像布局工具')[0]
         for gate in ["github.event_name == 'push'", "github.ref == 'refs/heads/main'",
                      "github.repository == 'syngtu-com/owl'", "!github.event.repository.private",
                      "needs.plan.outputs.tag != ''", 'secrets.OWL_GOOGLE_CLIENT_SECRET']:

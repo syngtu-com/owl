@@ -53,8 +53,9 @@ class CandidateTests(unittest.TestCase):
                    head_sha=PIN, head_branch='main', status='completed', conclusion='success')
         jobs = [dict(name='candidate', conclusion='success', head_sha=PIN, run_attempt=2)]
         for name, test in candidate.ACCEPTANCE.items():
+            package = '固定自签名打包 Owl' if name == 'macos-arm64' else '打包 Owl'
             steps = [dict(name=s, conclusion='success')
-                     for s in ('构建正式版', '打包 Owl', test, '保存验收产物')]
+                     for s in ('构建正式版', package, test, '保存验收产物')]
             jobs.append(dict(name=name, conclusion='success', steps=steps, head_sha=PIN,
                              run_attempt=1 if name == 'windows-x64' else 2))
         origin = dict(id=71, repository_id=123, head_repository_id=123,

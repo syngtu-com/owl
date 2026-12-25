@@ -71,7 +71,8 @@ def select(api, tag, pin):
                 matches[0]['head_sha'] == pin, f'{name} 未通过同一提交验收')
         if name in ACCEPTANCE:
             passed = {s['name'] for s in matches[0]['steps'] if s['conclusion'] == 'success'}
-            require({'构建正式版', '打包 Owl', ACCEPTANCE[name], '保存验收产物'} <= passed,
+            package = '固定自签名打包 Owl' if name == 'macos-arm64' else '打包 Owl'
+            require({'构建正式版', package, ACCEPTANCE[name], '保存验收产物'} <= passed,
                     f'{name} 未完成正式编译和安装包验收')
     # 单平台重试可以沿用另一平台的成功作业，只允许本次汇总生成的产物。
     name = f'candidate-{tag}-{pin}-{attempt}'

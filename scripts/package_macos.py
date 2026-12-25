@@ -19,9 +19,26 @@ from release import (DEVELOPMENT, OFFICIAL, ROOT, MACOS_MIN_VERSION,
                      copy_license_documents, project_version, verify_binary, verify_identity)
 
 
+def fixed_signature(pin, identifier):
+    """固定证书和应用标识，二进制内容变化后仍沿用同一身份要求。"""
+    pin = pin.strip().upper()
+    if not re.fullmatch('[A-F0-9]{40}', pin) or not re.fullmatch('[a-zA-Z0-9.-]+', identifier):
+        raise ValueError('自签名证书指纹或应用标识无效')
+    rule = f'=designated => identifier "{identifier}" and certificate leaf = H"{pin}"'
+    return ['--sign', pin, '--requirements', rule, '--timestamp=none']
+
+
 def signing_args(root, identifier):
     """优先使用显式签名身份，其次验证本机固定证书，未配置时才使用临时签名。"""
     identity = os.getenv('OWL_MACOS_SIGN_IDENTITY', '').strip()
+    if 'OWL_MACOS_SELF_SIGN_SHA1' in os.environ:
+        if identity:
+            raise ValueError('请只配置一种 macOS 签名身份')
+        args = fixed_signature(os.environ['OWL_MACOS_SELF_SIGN_SHA1'], identifier)
+        keychain = os.environ.get('OWL_MACOS_SIGN_KEYCHAIN')
+        if keychain:
+            args.extend(['--keychain', keychain])
+        return args
     if identity:
         if not re.fullmatch(r'[A-Fa-f0-9]{40}', identity):
             raise ValueError('请提供 Apple 签名身份的 40 位证书指纹')
@@ -34,11 +51,7 @@ def signing_args(root, identifier):
             if result.returncode == 1:
                 continue
             result.check_returncode()
-            pin = result.stdout.strip()
-            if not re.fullmatch(r'[A-Fa-f0-9]{40}', pin) or not re.fullmatch(r'[a-zA-Z0-9.-]+', identifier):
-                raise ValueError('本机签名配置无效')
-            rule = f'=designated => identifier "{identifier}" and certificate leaf = H"{pin}"'
-            return ['--sign', pin, '--requirements', rule, '--timestamp=none']
+            return fixed_signature(result.stdout, identifier)
     return ['--sign', '-']
 
 

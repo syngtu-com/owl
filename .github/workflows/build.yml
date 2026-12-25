@@ -42,6 +42,14 @@ jobs:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    # 仅官方 macOS 候选作业可引用限制为 main 的独立签名环境。验证环境不存放任何密钥。
+    environment:
+      name: >-
+        ${{ matrix.platform == 'macos-arm64' && github.repository == 'syngtu-com/owl' &&
+            !github.event.repository.private && github.event_name == 'push' &&
+            github.ref == 'refs/heads/main' && needs.plan.outputs.tag != '' &&
+            'macos-signing' || 'build-checks' }}
+      deployment: false
     strategy:
       fail-fast: false
       matrix:
@@ -142,8 +150,19 @@ jobs:
         if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-dmg.txt
+      - name: 固定自签名打包 Owl
+        if: >-
+          runner.os == 'macOS' && github.repository == 'syngtu-com/owl' &&
+          !github.event.repository.private && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && needs.plan.outputs.tag != ''
+        env:
+          OWL_CANDIDATE_TAG: ${{ needs.plan.outputs.tag }}
+          OWL_MACOS_SELF_SIGN_SHA1: ${{ vars.OWL_MACOS_SELF_SIGN_SHA1 }}
+          OWL_MACOS_P12: ${{ secrets.OWL_MACOS_P12 }}
+          OWL_MACOS_P12_PASSWORD: ${{ secrets.OWL_MACOS_P12_PASSWORD }}
+        run: python -I scripts/sign_macos_ci.py
       - name: 打包 Owl
-        if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != ''
+        if: github.event_name == 'workflow_dispatch' || (runner.os == 'Windows' && needs.plan.outputs.tag != '')
         env:
           OWL_INSTALLER_RUNNER: ${{ runner.environment }}
         run: python scripts/release.py package --smoke-installer --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
