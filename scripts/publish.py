@@ -188,6 +188,21 @@ def check_conflicts(api, tag):
         page += 1
 
 
+# 以标签绑定本次变更，后续版本不会沿用上一版说明。
+RELEASE_NOTES = {
+    'v1.0.1': (
+        '## 本次更新\n\n'
+        '- 修复 Windows 标题栏点击无响应的问题，设置、搜索、同步等按钮可以独立操作。\n'
+        '- 保留三栏布局，新增晨雾白、夜枭黑、松石绿和跟随系统，支持调整列表密度与头像显示。\n'
+        '- 邮箱筛选勾选后立即生效，点击外部或按 Esc 收起。\n'
+        '- 新增应用内升级和升级缓存自动回收，可在「设置 → 本地存储」查看并清理缓存。\n\n'
+        '**从 v1.0.0 升级**　请先备份本地数据、退出 Owl，再手动安装下方对应平台的版本。'
+        '从 v1.0.1 开始，可在「设置 → 关于 Owl」检查后续稳定版，下载和安装均需确认。\n\n'
+        '## 下载与安装\n\n'
+    ),
+}
+
+
 def download_table(tag):
     """固定链接指向本次版本，避免历史发布页误导用户下载其他版本。"""
     root = f'https://github.com/{PUBLIC}/releases/download/{tag}'
@@ -210,7 +225,7 @@ def publish(api, tag, pin, files):
     check_conflicts(api, tag)
     draft = api('POST', '/releases', {
         'tag_name': tag, 'target_commitish': pin, 'name': 'Owl ' + tag,
-        'body': (download_table(tag) +
+        'body': (RELEASE_NOTES.get(tag, '') + download_table(tag) +
                  'macOS 包未使用 Apple Developer ID 签名和公证，系统可能阻止首次打开。'
                  '请核实来源并参阅 [Apple 安全说明](https://support.apple.com/zh-cn/102445)。\n\n'
                  f'公开源码对应提交 {pin}。授权范围见随包文件。'),
