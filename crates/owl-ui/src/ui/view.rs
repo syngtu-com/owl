@@ -30,6 +30,7 @@ mod settings;
 mod storage;
 mod tasks;
 mod timing;
+mod title_bar;
 use super::Action as A;
 use super::*;
 use chrono::{DateTime, Days};
@@ -350,101 +351,6 @@ impl Owl {
             .accessibility_label(label)
             .disabled(self.busy)
             .on_click(cx.listener(move |this, _, w, cx| this.act(a, w, cx)))
-    }
-    /// 构建应用标题及主要操作区。
-    fn title(&self, width: f32, cx: &Context<Self>) -> TitleBar {
-        let editing = self.editor.is_some() || self.page.is_some();
-        let keys = if cfg!(target_os = "macos") {
-            "⌘ K"
-        } else {
-            "Ctrl K"
-        };
-        TitleBar::new()
-            .bg(rgb(palette().bar))
-            .h(px(TITLE_HEIGHT))
-            .border_color(rgb(palette().edge))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .pr_3()
-                    .child(img("owl.png").size(px(25.)))
-                    .child(
-                        text(self.product.name, 16., palette().text).font_weight(FontWeight::BOLD),
-                    )
-                    .when(!editing, |el| {
-                        el.child(self.tool(
-                            "side",
-                            G::PanelLeft,
-                            if self.compact_sidebar(width) {
-                                "展开侧边栏"
-                            } else {
-                                "收起侧边栏"
-                            },
-                            A::Sidebar,
-                            cx,
-                        ))
-                    })
-                    .child(spacer())
-                    .when(!editing, |el| {
-                        el.child(
-                            h_flex().w(px((width * 0.36).min(500.))).child(
-                                control(&self.search)
-                                    .small()
-                                    .prefix(icon(G::Search, 15.))
-                                    .cleanable(true)
-                                    .when(self.query.is_empty(), |e| {
-                                        e.suffix(
-                                            text(keys, 11., palette().sub)
-                                                .rounded(px(4.))
-                                                .px_1()
-                                                .bg(rgb(palette().active)),
-                                        )
-                                    }),
-                            ),
-                        )
-                    })
-                    .child(spacer())
-                    .when(self.page.is_none(), |el| {
-                        el.child(
-                            self.tool(
-                                "ai-toggle",
-                                G::Sparkles,
-                                if self.ai.window.is_some() {
-                                    "显示助手窗口"
-                                } else if self.ai.chat.is_some() {
-                                    "收起 AI 助手"
-                                } else {
-                                    "打开 AI 助手"
-                                },
-                                A::Ai(Op::Open),
-                                cx,
-                            )
-                            .when(self.ai.chat.is_some(), |b| b.bg(rgb(palette().active))),
-                        )
-                    })
-                    .when(!editing, |el| {
-                        el.child(self.skin_menu(cx))
-                            .child(self.tool(
-                                "sync",
-                                G::RefreshCw,
-                                if self.only_simulated() {
-                                    "离线模拟邮箱无需同步"
-                                } else {
-                                    "同步已启用并登录的邮箱"
-                                },
-                                A::Sync,
-                                cx,
-                            ))
-                            .child(self.tool(
-                                "settings",
-                                G::Settings,
-                                "设置",
-                                A::ResumeSettings,
-                                cx,
-                            ))
-                    }),
-            )
     }
     /// 展示账号切换与邮件目录。
     fn sidebar(&self, compact: bool, short: bool, cx: &Context<Self>) -> Div {

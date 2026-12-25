@@ -11,7 +11,7 @@ use owl_app::{
         layout::{Density, Skin},
     },
 };
-use std::{borrow::Cow, path::Path, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
 /// 测试仅加载公开的程序图标和内置控件资源。
 struct Icons;
@@ -76,6 +76,146 @@ fn fixture() -> owl_app::Application {
     }
 }
 
+/// 在真实邮件窗口下放置只读命中探针，不参与鼠标事件处理。
+struct TitleProbe {
+    /// 保留被测客户端的全部界面和交互。
+    owl: Entity<owl_ui::Owl>,
+    /// 每次布局后记录位于控件后方的命中区域。
+    background: Rc<RefCell<Option<Hitbox>>>,
+}
+
+impl Render for TitleProbe {
+    /// Windows 标题栏和滚轮路由均查询完整命中列表，悬停样式不能证明点击有效。
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let background = self.background.clone();
+        let probe = canvas(
+            move |bounds, w, _| {
+                background.replace(Some(w.insert_hitbox(bounds, HitboxBehavior::Normal)));
+            },
+            |_, _, _, _| {},
+        );
+        div()
+            .size_full()
+            .relative()
+            .child(probe.absolute().size_full())
+            .child(self.owl.clone())
+    }
+}
+
+/// Windows 在标题栏按下事件继续传播时会接管拖动，不再向按钮发出松开事件。
+/// 按照该约定模拟空邮箱首次启动时的点击，防止普通合成点击掩盖问题。
+fn check_titlebar_settings(app: &mut HeadlessAppContext) {
+    let mut session = fixture();
+    session.profiles.accounts.clear();
+    session.profiles.unified = false;
+    session.mails.clear();
+    let background = Rc::new(RefCell::new(None));
+    let layer = background.clone();
+    let window = app
+        .open_window(size(px(1380.), px(880.)), move |w, cx| {
+            let owl = cx.new(|cx| owl_ui::Owl::new(session, vec![], Default::default(), w, cx));
+            let probe = cx.new(|_| TitleProbe {
+                owl,
+                background: layer,
+            });
+            cx.new(|cx| base::Root::new(probe, w, cx))
+        })
+        .unwrap()
+        .into();
+    app.run_until_parked();
+    app.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        // 空白处仍交给系统拖动。空邮箱下点击同步只会进入邮箱管理，不会连接邮件服务器。
+        let expanded = w.find("compose").bounds().size.width;
+        let gap = w.find("side").bounds().center() + point(px(48.), px(0.));
+        for id in [
+            None,
+            Some("side"),
+            Some("title-search"),
+            Some("ai-toggle"),
+            Some("skin-menu"),
+            Some("sync"),
+            Some("settings"),
+        ] {
+            let previous_focus = w.focused(cx);
+            let position = id.map_or(gap, |id| w.find(id).bounds().center());
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            w.render_frame(cx);
+            assert_eq!(
+                background
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .should_handle_scroll(w),
+                id.is_none(),
+                "控件与窗口拖动区重叠 {id:?}"
+            );
+            let down = w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            assert_eq!(
+                down.propagate,
+                id.is_none(),
+                "标题栏按下事件分派错误 {id:?}"
+            );
+            w.render_frame(cx);
+            let up = w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    modifiers: Modifiers::default(),
+                }),
+                cx,
+            );
+            if id.is_some() {
+                assert!(!up.propagate, "标题栏松开事件传给了系统 {id:?}");
+            }
+            w.render_frame(cx);
+            match id {
+                Some("side") => {
+                    assert!(w.find("compose").bounds().size.width < expanded);
+                    w.click("side", cx);
+                }
+                Some("title-search") => {
+                    assert!(w.focused(cx).is_some() && w.focused(cx) != previous_focus);
+                    w.input("owl", cx);
+                    w.press("escape", cx);
+                }
+                Some("ai-toggle") => {
+                    assert!(w.find("close-chat").visible());
+                    w.click("close-chat", cx);
+                }
+                Some("skin-menu") => {
+                    assert!(w.find("popup-menu").visible());
+                    w.press("escape", cx);
+                }
+                Some("sync" | "settings") => {
+                    assert!(w.find("close-settings").visible());
+                    w.click("close-settings", cx);
+                    assert!(w.find("settings").visible());
+                }
+                _ => {}
+            }
+        }
+        w.remove_window();
+    })
+    .unwrap();
+    app.run_until_parked();
+}
+
 /// 在同一 GPUI 窗口切换配色并核验保存及实际渲染。
 pub(super) fn run(out: &Path) {
     let mut app = HeadlessAppContext::with_platform(
@@ -85,6 +225,7 @@ pub(super) fn run(out: &Path) {
     );
     app.update(gpui_kit::init);
     app.update(owl_ui::theme::apply);
+    check_titlebar_settings(&mut app);
     let session = fixture();
     let db = session.db.clone();
     let window = app
