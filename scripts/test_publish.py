@@ -3,6 +3,8 @@
 @author Andersen
 """
 import hashlib
+from io import BytesIO
+from urllib.error import HTTPError
 import tempfile
 import unittest
 import zipfile
@@ -58,7 +60,8 @@ class GitHub:
                 return dict(self.release, assets=self.uploads)
         if method == 'POST':
             if path == '/releases':
-                assert data['draft'] and data['target_commitish'] == self.pin
+                assert data['draft'] and data['tag_name'] == self.tag
+                assert 'target_commitish' not in data
                 self.release = dict(data, id=123)
                 return self.release
             if path == '/releases/123/assets?name=' + data.name:
@@ -70,7 +73,7 @@ class GitHub:
         if method == 'PATCH' and path == '/releases/123':
             assert len(self.uploads) == 9 and data == {'draft': False}
             self.visible = True
-            return data
+            return dict(self.release, **data)
         raise AssertionError((method, path))
 
 
@@ -141,6 +144,7 @@ class PublishTests(unittest.TestCase):
         """仅在全部附件核对通过后才将草稿公开。"""
         publish.publish(self.api, self.tag, self.pin, self.files)
         self.assertTrue(self.api.visible)
+        self.assertNotIn('target_commitish', self.api.release)
         self.assertEqual([a['name'] for a in self.api.uploads], [f.name for f in self.files])
         self.assertIn(self.pin, self.api.release['body'])
         self.assertIn('Apple Developer ID', self.api.release['body'])
@@ -160,6 +164,73 @@ class PublishTests(unittest.TestCase):
             self.assertFalse(api.visible or api.uploads)
             if field != 'release':
                 self.assertIsNone(api.release)
+
+    def test_tag_lost_while_checking_conflicts(self):
+        """在检查草稿期间失去标签时不得向 GitHub 发送创建请求。"""
+        def deleted(method, path, data=None):
+            """只删除模拟引用。"""
+            result = self.api(method, path, data)
+            if path.startswith('/releases?'):
+                self.api.ref = None
+            return result
+
+        with self.assertRaisesRegex(ValueError, '标签'):
+            publish.publish(deleted, self.tag, self.pin, self.files)
+        self.assertIsNone(self.api.release)
+
+    def test_tag_moved_during_draft_creation(self):
+        """创建草稿后发现标签已移动，保留草稿并停止上传。"""
+        def moved(method, path, data=None):
+            """模拟草稿创建时远端标签发生变化。"""
+            result = self.api(method, path, data)
+            if method == 'POST' and path == '/releases':
+                self.api.ref = {'object': {'type': 'commit', 'sha': 'b' * 40}}
+            return result
+
+        with self.assertRaisesRegex(ValueError, '标签'):
+            publish.publish(moved, self.tag, self.pin, self.files)
+        self.assertTrue(self.api.release['draft'])
+        self.assertFalse(self.api.uploads or self.api.visible)
+
+    def test_stable_release_cannot_become_prerelease(self):
+        """禁止将已审查的稳定版以预发布状态公开。"""
+        def changed(method, path, data=None):
+            """模拟上传期间修改草稿的预发布标志。"""
+            result = self.api(method, path, data)
+            if method == 'GET' and path == '/releases/123':
+                result['prerelease'] = True
+            return result
+
+        with self.assertRaisesRegex(ValueError, '草稿内容异常'):
+            publish.publish(changed, self.tag, self.pin, self.files)
+        self.assertFalse(self.api.visible)
+
+    def test_tag_changed_after_verification(self):
+        """上传后最后读取草稿时若标签已变，不能公开。"""
+        def changed(method, path, data=None):
+            """模拟最终读取草稿时的竞态。"""
+            result = self.api(method, path, data)
+            if method == 'GET' and path == '/releases/123':
+                self.api.ref = None
+            return result
+
+        with self.assertRaisesRegex(ValueError, '标签'):
+            publish.publish(changed, self.tag, self.pin, self.files)
+        self.assertFalse(self.api.visible)
+
+    def test_github_error_redaction(self):
+        """识别授权和限流错误，未知响应、敏感字段及无效请求编号不出现在日志中。"""
+        headers = {'X-GitHub-Request-Id': 'ABCD:1234', 'Authorization': 'secret',
+                   'X-Accepted-GitHub-Permissions': 'contents=write,workflows=write'}
+        body = b'{"message":"Resource not accessible by integration","debug":"secret"}'
+        reason = publish.github_error(HTTPError('https://example.invalid', 403, '', headers, BytesIO(body)))
+        for text in ['integration', 'workflows=write', 'ABCD:1234']:
+            self.assertIn(text, reason)
+        self.assertNotIn('secret', reason)
+        headers = {'X-GitHub-Request-Id': 'secret', 'X-RateLimit-Remaining': '0'}
+        reason = publish.github_error(HTTPError('', 403, '', headers, BytesIO(b'secret')))
+        self.assertIn('限流', reason)
+        self.assertNotIn('secret', reason)
 
     def test_upload_failure_stays_draft(self):
         """上传摘要不符时保留草稿供人工复查。"""

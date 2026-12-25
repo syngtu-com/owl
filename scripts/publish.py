@@ -135,6 +135,39 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def github_error(exc):
+    """只报告可识别的错误类别及请求编号，不回显令牌、请求头或服务端原文。"""
+    try:
+        data = json.loads(exc.read(8192))
+    except (ValueError, OSError):
+        data = {}
+    message = str(data.get('message', '')).lower() if isinstance(data, dict) else ''
+    headers = exc.headers or {}
+    details = []
+    if exc.code == 429 or (exc.code == 403 and
+                           ('rate limit' in message or headers.get('X-RateLimit-Remaining') == '0')):
+        details.append('GitHub API 限流，请等待额度恢复后重试')
+    elif exc.code == 401:
+        details.append('令牌无效或已过期')
+    elif exc.code == 403:
+        if 'resource not accessible by integration' in message:
+            details.append('Resource not accessible by integration')
+        elif 'resource not accessible by personal access token' in message:
+            details.append('个人令牌无权访问该资源')
+        elif 'ruleset' in message or 'protected tag' in message:
+            details.append('仓库规则或标签保护拒绝操作')
+        details.append('请核对作业实际权限、仓库策略和标签状态')
+    elif exc.code == 422:
+        details.append('请求校验失败，请核对标签、同名草稿和附件')
+    permissions = headers.get('X-Accepted-GitHub-Permissions', '')
+    if re.search(r'\bworkflows=write\b', permissions):
+        details.append('接口列出了 workflows=write，请检查是否额外指定了工作流不同的提交')
+    request_id = headers.get('X-GitHub-Request-Id', '')
+    if re.fullmatch(r'[A-Fa-f0-9:]{4,100}', request_id):
+        details.append('GitHub 请求编号 ' + request_id)
+    return ' · '.join(details)
+
+
 def github(method, path, payload=None):
     """只访问指定的公开仓库，查询不存在的标签或发行版时返回空值。"""
     upload = isinstance(payload, Path)
@@ -157,7 +190,9 @@ def github(method, path, payload=None):
     except HTTPError as exc:
         if method == 'GET' and exc.code == 404 and path.startswith(('/git/ref/tags/', '/releases/tags/')):
             return None
-        raise RuntimeError(f'GitHub {method} {path} HTTP {exc.code}') from None
+        detail = github_error(exc)
+        endpoint = path.split('?', 1)[0]
+        raise RuntimeError(f'GitHub {method} {endpoint} HTTP {exc.code} {detail}'.rstrip()) from None
 
 
 def check_event(event, tag, pin):
@@ -267,15 +302,21 @@ def publish(api, tag, pin, files):
             comparison['base_commit']['sha'] == pin, '源码提交尚未进入公开 main')
     check_tag(api, tag, pin)
     check_conflicts(api, tag)
+    # 标签已存在。显式指定旧提交可能触发额外的工作流写权限检查。
+    # 只使用已核对的轻量标签，在每次改变发布状态前重新确认其指向。
+    check_tag(api, tag, pin)
+    prerelease = '-' in tag
     draft = api('POST', '/releases', {
-        'tag_name': tag, 'target_commitish': pin, 'name': 'Owl ' + tag,
+        'tag_name': tag, 'name': 'Owl ' + tag,
         'body': (RELEASE_NOTES.get(tag, '') + download_table(tag) +
                  'macOS 包未使用 Apple Developer ID 签名和公证，系统可能阻止首次打开。'
                  '请核实来源并参阅 [Apple 安全说明](https://support.apple.com/zh-cn/102445)。\n\n'
                  f'公开源码对应提交 {pin}。授权范围见随包文件。'),
-        'draft': True, 'prerelease': '-' in tag,
+        'draft': True, 'prerelease': prerelease,
     })
-    require(draft['draft'] and draft['tag_name'] == tag, '创建草稿失败')
+    require(draft['draft'] and draft['tag_name'] == tag and draft['prerelease'] is prerelease,
+            '创建草稿失败')
+    check_tag(api, tag, pin)
     path = '/releases/' + str(int(draft['id']))
     expected = {}
     for file in files:
@@ -288,10 +329,12 @@ def publish(api, tag, pin, files):
     check_tag(api, tag, pin)
     current = api('GET', path)
     actual = {a['name']: (a['state'], a['size'], a.get('digest')) for a in current['assets']}
-    require(current['draft'] and current['tag_name'] == tag and
+    require(current['draft'] and current['tag_name'] == tag and current['prerelease'] is prerelease and
             len(current['assets']) == len(expected) and actual == expected, '草稿内容异常')
+    check_tag(api, tag, pin)
     result = api('PATCH', path, {'draft': False})
-    require(result['draft'] is False, '未完成发布')
+    require(result['draft'] is False and result['tag_name'] == tag and result['prerelease'] is prerelease
+            and result['id'] == draft['id'], '发布结果异常，请核对远端发行记录')
 
 
 def main():
