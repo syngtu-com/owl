@@ -42,8 +42,25 @@ pub struct UnlockStatus {
     pub database_ms: u64,
     /// 系统解锁耗时，单位为毫秒。
     pub unlock_ms: u64,
+    /// 本次运行向系统请求主密钥的累计次数，包含被拒绝的请求。
+    pub master_reads: u64,
+    /// 本次运行向系统请求旧版凭据的累计次数。
+    pub legacy_reads: u64,
+    /// 本次运行清理旧版凭据的累计尝试次数。
+    pub cleanup_attempts: u64,
     /// 本次准备的起始时间。
     started: Option<std::time::Instant>,
+}
+
+/// 旧版系统条目只允许用户主动操作访问，设置页还需报告清理失败。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    /// 启动同步和后台写回。
+    Background,
+    /// 交互操作兼容旧凭据。
+    Interactive,
+    /// 设置页明确要求迁移或重试清理。
+    Migration,
 }
 
 /// 需要同步访问的解锁状态。
@@ -81,6 +98,12 @@ pub(super) struct CredentialManager<P> {
     ready: std::sync::Condvar,
     /// 独立保存的准备阶段统计。
     metrics: Mutex<UnlockStatus>,
+    /// 只统计系统调用，不记录条目标识、内容或授权结果。
+    master_reads: AtomicU64,
+    /// 读取旧系统条目的次数。
+    legacy_reads: AtomicU64,
+    /// 删除旧系统条目的次数。
+    cleanup_attempts: AtomicU64,
     /// 按业务入口控制再次尝试。
     retry: [AtomicU64; 2],
     /// 会话是否已暂停。
@@ -99,6 +122,9 @@ impl<P: Provider> CredentialManager<P> {
             inner: Mutex::default(),
             ready: Default::default(),
             metrics: Default::default(),
+            master_reads: Default::default(),
+            legacy_reads: Default::default(),
+            cleanup_attempts: Default::default(),
             retry: Default::default(),
             suspended: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
@@ -136,6 +162,9 @@ impl<P: Provider> CredentialManager<P> {
     /// 返回不涉及敏感值的耗时与状态。
     pub fn status(&self) -> UnlockStatus {
         let mut snapshot = *self.metrics.lock().unwrap();
+        snapshot.master_reads = self.master_reads.load(Ordering::Relaxed);
+        snapshot.legacy_reads = self.legacy_reads.load(Ordering::Relaxed);
+        snapshot.cleanup_attempts = self.cleanup_attempts.load(Ordering::Relaxed);
         if !self.available() {
             snapshot.phase = Phase::Locked;
         }
@@ -148,10 +177,6 @@ impl<P: Provider> CredentialManager<P> {
             }
         }
         snapshot
-    }
-    /// 在实际使用前准备加密库。
-    pub fn warm(&self) -> Result<()> {
-        self.run(None, |_, _, _| Ok(()))
     }
     /// 在有效会话中协调数据库和解锁操作。
     fn run<T>(
@@ -216,7 +241,8 @@ impl<P: Provider> CredentialManager<P> {
                 snapshot.phase = Phase::Unlocking;
                 snapshot.started = Some(Instant::now());
                 *self.metrics.lock().unwrap() = snapshot;
-                let cipher = Encryptor::unlock(&db, &self.provider, self.domain)?;
+                let cipher =
+                    Encryptor::unlock(&db, &self.provider, self.domain, &self.master_reads)?;
                 Ok((db, Arc::new(cipher)))
             }))
             .unwrap_or_else(|_| Err(anyhow!("凭据库初始化失败")));
@@ -266,6 +292,15 @@ impl<P: Provider> CredentialManager<P> {
             cipher.write(db, kind, id, &bytes, false)
         })
     }
+    /// 自动同步只读本地密文，缺失时不创建主密钥、不探测或清理旧系统条目。
+    pub fn load_background<T>(
+        &self,
+        kind: &str,
+        id: &str,
+        decode: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
+        self.read_record(kind, id, Access::Background, decode)
+    }
     /// 读取绑定的记录并按需升级历史格式。
     pub fn load<T>(
         &self,
@@ -273,29 +308,50 @@ impl<P: Provider> CredentialManager<P> {
         id: &str,
         decode: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
-        self.read_record(kind, id, false, decode)
+        self.read_record(kind, id, Access::Interactive, decode)
     }
     /// 在调用方提供的校验约束下读取记录。
     pub(super) fn read_record<T>(
         &self,
         kind: &str,
         id: &str,
-        manual: bool,
+        access: Access,
         decode: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
-        self.measured_record(kind, id, manual, &mut None, decode)
+        self.measured_record(kind, id, access, &mut None, decode)
     }
     /// 同时报告读取及解锁耗时。
     pub(super) fn measured_record<T>(
         &self,
         kind: &str,
         id: &str,
-        manual: bool,
+        access: Access,
         record_us: &mut Option<u64>,
         decode: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let _op = self.operation(kind)?;
+        let manual = access == Access::Migration;
+        let background = access == Access::Background;
+        let missing = || {
+            if kind == "ai" {
+                anyhow!("请在「设置 → 凭据安全」迁移旧版 AI 密钥")
+            } else {
+                anyhow!("请手动同步或在「设置 → 凭据安全」迁移旧版凭据")
+            }
+        };
+        // 冷启动先检查引用，避免只存在旧版凭据时创建新库并弹出授权框。
+        if background && self.status().phase == Phase::Cold {
+            let db = store::inspect(&self.path)?.ok_or_else(missing)?;
+            ensure!(
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM secrets WHERE kind=?1 AND id=?2)",
+                    [kind, id],
+                    |r| r.get::<_, bool>(0)
+                )?,
+                missing()
+            );
+        }
         let index = format!("{kind}/{id}");
         let active = || {
             ensure!(
@@ -312,6 +368,7 @@ impl<P: Provider> CredentialManager<P> {
             if record.is_some() {
                 *record_us = Some(tick.elapsed().as_micros() as u64);
             }
+            ensure!(!background || record.is_some(), missing());
             ensure!(
                 record.is_some() || !state.blocked.contains(&index),
                 "旧版凭据访问已暂停，请手动重试"
@@ -322,6 +379,7 @@ impl<P: Provider> CredentialManager<P> {
         let (result, pending) = match record {
             Some((bytes, pending)) => (decode(&bytes)?, pending),
             None => {
+                self.legacy_reads.fetch_add(1, Ordering::Relaxed);
                 let bytes = self.provider.legacy(kind, id).inspect_err(|_| {
                     if let Ok(mut state) = self.inner.lock() {
                         state.blocked.insert(index.clone());
@@ -345,6 +403,7 @@ impl<P: Provider> CredentialManager<P> {
         };
         // A crash on either side of deletion leaves a verified encrypted row.
         if pending
+            && !background
             && self
                 .inner
                 .lock()
@@ -353,6 +412,7 @@ impl<P: Provider> CredentialManager<P> {
                 .insert(index)
         {
             active()?;
+            self.cleanup_attempts.fetch_add(1, Ordering::Relaxed);
             match self.provider.remove(kind, id) {
                 Ok(()) => {
                     let state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
@@ -412,6 +472,7 @@ impl<P: Provider> CredentialManager<P> {
             .optional()?;
         if pending != Some(false) {
             drop(state);
+            self.cleanup_attempts.fetch_add(1, Ordering::Relaxed);
             self.provider.remove(kind, id)?;
             state = self.inner.lock().map_err(|_| anyhow!("凭据库状态异常"))?;
         }

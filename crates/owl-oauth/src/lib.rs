@@ -463,8 +463,21 @@ pub fn remove(id: &str) -> Result<()> {
 }
 /// 恢复与当前账号匹配的授权。
 pub fn load(a: &Account, id: &str, route: &Route) -> Result<MailAuth> {
+    load_with(a, id, route, vault::load)
+}
+/// 后台任务可以复用授权，但不触发旧钥匙串迁移。
+pub fn load_background(a: &Account, id: &str, route: &Route) -> Result<MailAuth> {
+    load_with(a, id, route, vault::load_background)
+}
+/// 密码和 OAuth 使用相同的访问范围，缓存与轮换规则保持一致。
+fn load_with(
+    a: &Account,
+    id: &str,
+    route: &Route,
+    read: fn(&Account, &str) -> Result<String>,
+) -> Result<MailAuth> {
     if !id.starts_with("oauth:") {
-        return vault::load(a, id).map(MailAuth::Password);
+        return read(a, id).map(MailAuth::Password);
     }
     let slot = slot(id);
     let mut cached = slot.cached.lock().unwrap();
@@ -476,7 +489,7 @@ pub fn load(a: &Account, id: &str, route: &Route) -> Result<MailAuth> {
         return Ok(auth);
     }
     *cached = None;
-    let mut grant: Grant = serde_json::from_str(&Zeroizing::new(vault::load(a, id)?))
+    let mut grant: Grant = serde_json::from_str(&Zeroizing::new(read(a, id)?))
         .map_err(|_| anyhow!("授权记录不可用，请重新登录"))?;
     grant.client.provider.check(a)?;
     let rotate = vault::rotation(a, id)?;

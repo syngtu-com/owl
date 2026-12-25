@@ -49,7 +49,7 @@ impl Reference {
     /// 在指定管理器内进行单项迁移。
     pub(super) fn migrate_with(&self, m: &CredentialManager<impl Provider>) -> Result<()> {
         let (kind, id) = self.index()?;
-        m.read_record(kind, id, true, |bytes| {
+        m.read_record(kind, id, super::manager::Access::Migration, |bytes| {
             let _secret = Zeroizing::new(match self {
                 Self::Mail(account, _) => decode(account, bytes)?,
                 Self::Ai(Some(url), _) => decode_ai(url, bytes)?,

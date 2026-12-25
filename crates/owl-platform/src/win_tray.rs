@@ -252,11 +252,8 @@ impl State {
         // SAFETY: 资源 1 来自 app.rc，借用共享图标，不销毁。GPUI 已在 UI 线程初始化 COM。
         unsafe {
             let badge = if n == 0 { null_mut() } else { number_icon(n) };
-            data.hIcon = if badge.is_null() {
-                LoadIconW(GetModuleHandleW(null()), 1usize as *const u16)
-            } else {
-                badge
-            };
+            // 托盘始终显示 Owl，未读数保留在悬浮提示和任务栏角标中。
+            data.hIcon = LoadIconW(GetModuleHandleW(null()), 1usize as *const u16);
             if data.hIcon.is_null() {
                 data.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
             }

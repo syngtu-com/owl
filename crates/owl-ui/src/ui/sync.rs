@@ -71,7 +71,7 @@ impl Owl {
             let rt = self.runtime.clone();
             cx.spawn(async move |this, cx| {
                 let result =
-                    owl_app::sync::receive(db, rt, account.clone(), stop.clone(), id).await;
+                    owl_app::sync::receive(db, rt, account.clone(), stop.clone(), id, manual).await;
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }

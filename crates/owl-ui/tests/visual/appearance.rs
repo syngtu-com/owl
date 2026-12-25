@@ -231,6 +231,13 @@ pub(super) fn run(out: &Path) {
     let (db, _, _) = Store::open_managed(storage.path()).unwrap();
     session.db = db.clone();
     storage_fixture(&session).unwrap();
+    // 与实际反馈一致，仅开启第二项。测试邮箱没有登录凭据，也不会触发模型调用。
+    let mut settings = ai::Settings::default();
+    settings.automation.enabled.insert(ai::RuleId::Quadrant);
+    db.save_preference("ai_config", settings)
+        .blocking_recv()
+        .unwrap()
+        .unwrap();
     let accounts = session.profiles.accounts.clone();
     let root = Rc::new(RefCell::new(None));
     let handle = root.clone();
@@ -385,6 +392,13 @@ pub(super) fn run(out: &Path) {
         let saved = db.appearance().blocking_recv().unwrap().unwrap();
         assert_eq!(saved.skin, skin);
         capture(&mut app, &format!("settings-{name}"));
+        click(&mut app, ("preferences", 2usize).into());
+        capture(&mut app, &format!("automation-{name}"));
+        app.update(|cx| {
+            let tokens = &component::Theme::global(cx).tokens;
+            assert_ne!(tokens.switch, tokens.primary, "{name} 的开关状态同色");
+        });
+        click(&mut app, "preferences-appearance".into());
         click(&mut app, "close-settings".into());
         let pixel = capture(&mut app, name);
         assert_eq!(night == pixel, skin == Skin::Night);

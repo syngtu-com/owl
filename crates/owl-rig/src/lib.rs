@@ -55,6 +55,7 @@ impl Api {
         config: &Config,
         override_key: Option<String>,
         url: Url,
+        background: bool,
         mut timing: Option<&mut TranslationTiming>,
     ) -> Result<Self> {
         let interactive = timing.is_some();
@@ -68,8 +69,9 @@ impl Api {
             Some(
                 prepare::worker(interactive.then_some(&prepare::VAULT), move || {
                     let mut record_us = None;
-                    let key = owl_security::ai_load_measured(&id, &bound_url, &mut record_us)
-                        .map(zeroize::Zeroizing::new);
+                    let key =
+                        owl_security::ai_load_measured(&id, &bound_url, background, &mut record_us)
+                            .map(zeroize::Zeroizing::new);
                     (key, start.elapsed().as_millis() as u64, record_us)
                 })
                 .await?,
@@ -255,8 +257,12 @@ async fn dispatch(mut request: Input, override_key: Option<String>, queued: Inst
             let url = request
                 .config
                 .validate(override_key.is_some() || request.config.secret.is_some())?;
+            let background = matches!(
+                request.log.trace.source,
+                Some(Source::Incoming | Source::Scheduled)
+            );
             let timing = translation.then(|| request.log.trace.timing.get_or_insert_default());
-            Api::connect(&request.config, override_key, url, timing).await
+            Api::connect(&request.config, override_key, url, background, timing).await
         };
         let mut api = if translation {
             let result =
@@ -358,6 +364,7 @@ mod cancel_tests {
                 &key,
                 Some("unused".into()),
                 key.validate(true).unwrap(),
+                false,
                 None,
             )
             .await

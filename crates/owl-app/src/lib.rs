@@ -110,7 +110,7 @@ impl Application {
         Self::open_product(Product::CURRENT, backend, policy)
     }
 
-    /// 按产品配置定位存储，仅在存在已绑定的联网邮箱时预热凭据库。
+    /// 按产品配置定位存储，凭据库留到首次实际使用时解锁。
     pub fn open_product(
         product: Product,
         backend: Arc<dyn ai::Backend>,
@@ -132,13 +132,6 @@ impl Application {
         }));
         let mut app = Self::open_at(&home, AssistantService::new(backend, policy))?;
         vault::configure(product.identifier, &home)?;
-        if app
-            .profiles
-            .enabled()
-            .any(|(_, a)| !mail::simulated(a) && app.profiles.vault.contains_key(&a.key()))
-        {
-            vault::prewarm();
-        }
         app.product = product;
         Ok(app)
     }

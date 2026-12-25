@@ -104,7 +104,15 @@ fn platform_roundtrip() -> Result<()> {
     let id = save(&a, fake.clone())?;
     suspend();
     resume();
-    let loaded = load(&a, &id);
+    let before = status();
+    let loaded = load_background(&a, &id);
+    for _ in 0..5 {
+        ensure!(load_background(&a, &id)? == fake, "后台回读不一致");
+    }
+    let after = status();
+    assert_eq!(after.master_reads - before.master_reads, 1);
+    assert_eq!(after.legacy_reads, before.legacy_reads);
+    assert_eq!(after.cleanup_attempts, before.cleanup_attempts);
     remove(&id)?;
     ensure!(loaded? == fake, "凭据回读不一致");
     ensure!(load(&a, &id).is_err(), "凭据未清除");
@@ -290,7 +298,67 @@ fn parallel_unlock_and_repeated_denial() -> Result<()> {
     assert_eq!(os.lock().unwrap().reads, 3);
     Ok(())
 }
-/// 中断的迁移在重启后只重试清理。
+/// 模拟全新进程，旧版缺项、待清理记录与并发读取均不得额外请求系统。
+#[test]
+fn startup_sync_reads_only_one_master_and_leaves_legacy_untouched() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let os = ProviderMock::default();
+    let new = || CredentialManager::new(path.clone(), "test", os.clone());
+    let seed = new();
+    os.lock().unwrap().legacy.insert("mail/old".into(), vec![3]);
+    assert!(seed.load_background("mail", "old", |_| Ok(())).is_err());
+    assert!(!path.exists());
+    assert!(os.lock().unwrap().master.is_none());
+    for kind in ["mail", "oauth", "ai"] {
+        seed.save(kind, "1", Zeroizing::new(vec![42]))?;
+    }
+    drop(seed);
+    store::open(&path)?.execute("UPDATE secrets SET pending=1 WHERE kind='oauth'", [])?;
+    os.lock().unwrap().reads = 0;
+    let m = new();
+    assert!(m.load_background("mail", "old", |_| Ok(())).is_err());
+    assert_eq!(m.status().master_reads, 0);
+    let read = |kind: &str| m.load_background(kind, "1", |v| Ok(v[0]));
+    std::thread::scope(|scope| {
+        for kind in ["mail", "oauth", "ai"].into_iter().cycle().take(24) {
+            scope.spawn(move || assert_eq!(read(kind).unwrap(), 42));
+        }
+    });
+    assert!(m.load_background("mail", "old", |_| Ok(())).is_err());
+    let stats = m.status();
+    assert_eq!(
+        (
+            stats.master_reads,
+            stats.legacy_reads,
+            stats.cleanup_attempts
+        ),
+        (1, 0, 0)
+    );
+    {
+        let state = os.lock().unwrap();
+        assert_eq!((state.reads, state.legacy_reads, state.deletes), (1, 0, 0));
+    }
+    assert_eq!(m.load("mail", "old", |v| Ok(v[0]))?, 3);
+    m.load("oauth", "1", |_| Ok(()))?;
+    let stats = m.status();
+    assert_eq!(
+        (
+            stats.master_reads,
+            stats.legacy_reads,
+            stats.cleanup_attempts
+        ),
+        (1, 1, 2)
+    );
+    m.suspend();
+    m.resume();
+    assert_eq!(m.status().master_reads, 1);
+    assert_eq!(read("mail")?, 42);
+    assert_eq!(read("oauth")?, 42);
+    assert_eq!(m.status().master_reads, 2);
+    Ok(())
+}
+/// 中断的迁移在重启后由交互操作重试清理。
 #[test]
 fn interrupted_migration_retries_cleanup_only_after_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -633,10 +701,10 @@ fn unlock_flight_does_not_hold_state_and_cannot_survive_lock() -> Result<()> {
         },
     );
     std::thread::scope(|scope| -> Result<()> {
-        let task = scope.spawn(|| m.warm());
+        let task = scope.spawn(|| m.load_background("ai", "1", |_| Ok(())));
         started.recv_timeout(std::time::Duration::from_secs(2))?;
         assert_eq!(m.status().phase, Phase::Unlocking);
-        m.remove("ai", "1")?;
+        m.remove("oauth", "other")?;
         m.suspend();
         assert_eq!(m.status().phase, Phase::Locked);
         m.resume();

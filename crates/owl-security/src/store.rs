@@ -96,7 +96,12 @@ pub(super) struct Encryptor {
 }
 impl Encryptor {
     /// 通过系统提供的主密钥准备读写。
-    pub fn unlock(db: &Connection, provider: &dyn Provider, domain: &str) -> Result<Self> {
+    pub fn unlock(
+        db: &Connection,
+        provider: &dyn Provider,
+        domain: &str,
+        reads: &std::sync::atomic::AtomicU64,
+    ) -> Result<Self> {
         let info = db
             .query_row(
                 "SELECT key_id,version,proof FROM vault WHERE singleton=1",
@@ -142,6 +147,7 @@ impl Encryptor {
                 proof
             }
         };
+        reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let key = provider.master(&id)?;
         let this = from_key(&key)?;
         this.decrypt("proof", "", &proof)?;

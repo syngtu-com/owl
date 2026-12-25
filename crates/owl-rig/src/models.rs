@@ -5,7 +5,7 @@ use super::*;
 /// 查询连接支持的模型目录。
 pub(super) async fn list(config: Config, key: Option<String>) -> Result<Vec<String>> {
     let url = config.validate_endpoint(key.is_some() || config.secret.is_some())?;
-    let api = Api::connect(&config, key, url, None).await?;
+    let api = Api::connect(&config, key, url, false, None).await?;
     let mut models = api.url.clone();
     let path = models
         .path()

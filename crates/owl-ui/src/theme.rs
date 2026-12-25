@@ -41,6 +41,8 @@ pub(crate) struct Palette {
     pub accent: u32,
     /// 主操作按钮前景。
     pub on_accent: u32,
+    /// 关闭的开关使用中性轨道，与开启的强调色分离。
+    pub switch_off: u32,
     /// 主操作悬停色。
     pub primary_hover: u32,
     /// 主操作按下色。
@@ -76,6 +78,7 @@ const NIGHT: Palette = Palette {
     sub: 0xc8cdd6,
     dim: 0xaeb8c7,
     accent: 0x94c9ff,
+    switch_off: 0x747c86,
     on_accent: 0x102237,
     primary_hover: 0xb0d7ff,
     primary_active: 0x79baff,
@@ -103,6 +106,7 @@ const SNOW: Palette = Palette {
     sub: 0x374963,
     dim: 0x4f5f73,
     accent: 0x1557ad,
+    switch_off: 0x79828d,
     on_accent: 0xffffff,
     primary_hover: 0x124b98,
     primary_active: 0x103d79,
@@ -130,6 +134,7 @@ const PINE: Palette = Palette {
     sub: 0x2d4d43,
     dim: 0x405d54,
     accent: 0x12543f,
+    switch_off: 0x737f7a,
     on_accent: 0xffffff,
     primary_hover: 0x164b39,
     primary_active: 0x0f3c30,
@@ -232,7 +237,8 @@ pub(crate) fn install(p: &'static Palette, cx: &mut App) {
         t.list_hover = t.secondary;
         t.list_active_border = t.primary;
         t.link = t.primary;
-        t.switch = t.primary;
+        // Switch 在开启时取 primary，关闭时才取 switch。
+        t.switch = rgb(p.switch_off).into();
         t.switch_thumb = t.primary_foreground;
     });
 }
@@ -255,6 +261,19 @@ mod tests {
             0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0) + 0.05
         };
         l(a).max(l(b)) / l(a).min(l(b))
+    }
+
+    /// 关闭的轨道、滑块和背景在各套皮肤下均可分辨。
+    #[test]
+    fn off_switch_is_neutral_and_visible() {
+        for p in [&NIGHT, &SNOW, &PINE] {
+            let [_, r, g, b] = p.switch_off.to_be_bytes();
+            assert!(r.max(g).max(b) - r.min(g).min(b) <= 24);
+            assert_ne!(p.switch_off, p.accent);
+            for bg in [p.page, p.list, p.hover, p.on_accent] {
+                assert!(contrast(p.switch_off, bg) >= 3., "{bg:06x}");
+            }
+        }
     }
 
     /// 保护文字、状态、选区和各级主按钮的可读性。

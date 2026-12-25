@@ -52,19 +52,6 @@ pub fn status() -> UnlockStatus {
         .map(CredentialManager::status)
         .unwrap_or_default()
 }
-/// 提前准备已有邮箱使用的凭据库。
-pub fn prewarm() {
-    if let Some(m) = MANAGER.get()
-        && m.path.is_file()
-        && m.status().phase == Phase::Cold
-    {
-        let _ = std::thread::Builder::new()
-            .name("owl-vault-unlock".into())
-            .spawn(move || {
-                let _ = m.warm();
-            });
-    }
-}
 /// 允许重新尝试邮箱凭据操作。
 pub fn retry_mail() {
     if let Some(m) = MANAGER.get() {
@@ -182,6 +169,11 @@ pub fn load(a: &Account, id: &str) -> Result<String> {
     let (kind, id) = parts(id)?;
     manager()?.load(kind, id, |b| decode(a, b))
 }
+/// 启动和后台同步限用已加密的本地记录。
+pub fn load_background(a: &Account, id: &str) -> Result<String> {
+    let (kind, id) = parts(id)?;
+    manager()?.load_background(kind, id, |b| decode(a, b))
+}
 /// 删除指定的邮箱凭据。
 pub fn remove(id: &str) -> Result<()> {
     let (kind, id) = parts(id)?;
@@ -210,8 +202,23 @@ fn decode_ai(url: &str, value: &[u8]) -> Result<String> {
     Ok(key)
 }
 /// 读取模型凭据并记录各阶段耗时。
-pub fn ai_load_measured(id: &str, url: &str, record_us: &mut Option<u64>) -> Result<String> {
-    manager()?.measured_record("ai", valid(id)?, false, record_us, |b| decode_ai(url, b))
+pub fn ai_load_measured(
+    id: &str,
+    url: &str,
+    background: bool,
+    record_us: &mut Option<u64>,
+) -> Result<String> {
+    manager()?.measured_record(
+        "ai",
+        valid(id)?,
+        if background {
+            manager::Access::Background
+        } else {
+            manager::Access::Interactive
+        },
+        record_us,
+        |b| decode_ai(url, b),
+    )
 }
 /// 读取指定配置的密钥。
 pub fn ai_load(id: &str, url: &str) -> Result<String> {

@@ -1,11 +1,57 @@
 //! 菜单栏和程序坞只接收总数，不接收邮箱信息。
 //! @author Andersen
 use super::TrayCommand;
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{
     NSApplication, NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
 };
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSData, NSObject, NSSize, NSString};
+
+/// 将现有黑底白色 Owl 标志转成透明模板，保留抗锯齿边缘，由菜单栏决定前景色。
+fn owl_mask() -> image::ImageResult<image::RgbaImage> {
+    let mut mark = image::load_from_memory_with_format(
+        include_bytes!("../../../assets/owl.png"),
+        image::ImageFormat::Png,
+    )?
+    .into_rgba8();
+    for pixel in mark.pixels_mut() {
+        let [white, _, _, alpha] = pixel.0;
+        *pixel = image::Rgba([
+            0,
+            0,
+            0,
+            ((u16::from(white) * u16::from(alpha) + 127) / 255) as u8,
+        ]);
+    }
+    Ok(mark)
+}
+
+/// 仅安装菜单栏项时生成一次模板，更新未读数时沿用同一图像。
+fn owl_image(name: &str) -> Option<Retained<NSImage>> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    owl_mask()
+        .ok()?
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png.get_ref()))?;
+    image.setSize(NSSize::new(20., 20.));
+    image.setTemplate(true);
+    image.setAccessibilityDescription(Some(&NSString::from_str(name)));
+    Some(image)
+}
+
+/// 避免错误地将整块黑底显示为实心方块，或因资源变化使图标完全不可见。
+#[test]
+fn tray_logo_has_a_transparent_background_and_visible_mark() {
+    let mark = owl_mask().unwrap();
+    assert_eq!(mark.get_pixel(0, 0)[3], 0);
+    let ink = mark.pixels().filter(|p| p[3] > 127).count();
+    let area = mark.pixels().len();
+    assert!((area / 8..area * 2 / 3).contains(&ink));
+    let image = owl_image("Owl").unwrap();
+    assert!(image.isTemplate());
+    assert_eq!(image.size(), NSSize::new(20., 20.));
+}
 
 define_class!(
     // SAFETY: 只有主线程创建菜单和接收点击，目标由 Tray 强引用。
@@ -79,10 +125,7 @@ impl Tray {
             menu.addItem(&action);
         }
         item.setMenu(Some(&menu));
-        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str("envelope.fill"),
-            Some(&NSString::from_str(name)),
-        ) {
+        if let Some(image) = owl_image(name) {
             button.setImage(Some(&image));
             button.setImagePosition(NSCellImagePosition::ImageLeft);
         } else {

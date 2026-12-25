@@ -167,6 +167,7 @@ impl Owl {
         } else {
             "系统凭据库"
         };
+        let access = owl_app::vault_status();
         let total = p.items.len();
         let encrypted = p
             .states
@@ -224,6 +225,10 @@ impl Owl {
                         .child(title("本机加密凭据库"))
                         .child(caption(format!(
                             "主密钥由 {system} 保管，刷新不会读取密钥。"
+                        )))
+                        .child(caption(format!(
+                            "本次运行 · 主密钥读取 {} 次 · 旧凭据读取 {} 次 · 旧项清理 {} 次",
+                            access.master_reads, access.legacy_reads, access.cleanup_attempts
                         ))),
                 )
                 .child(state),
