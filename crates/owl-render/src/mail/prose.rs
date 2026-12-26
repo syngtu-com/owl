@@ -74,6 +74,66 @@ fn marker(run: &Run) -> Option<&str> {
     Some(label)
 }
 
+/// 转换程序生成的可见列表前缀，不改写正文、选区和翻译键。
+fn display_marker(label: &str, kind: Option<model::reading::ListMarker>) -> String {
+    use model::reading::ListMarker::*;
+    let Some(kind) = kind else {
+        return label.into();
+    };
+    let number = label
+        .trim_end_matches('.')
+        .parse::<u16>()
+        .ok()
+        .filter(|n| *n > 0);
+    match (kind, number) {
+        (None, _) => String::new(),
+        (Circle, _) => "◦".into(),
+        (Square, _) => "▪".into(),
+        (Disc, _) => "•".into(),
+        (Padded, Some(n)) => format!("{n:02}."),
+        (Alpha(upper), Some(mut n)) => {
+            let mut out = String::new();
+            while n > 0 {
+                n -= 1;
+                out.insert(
+                    0,
+                    char::from((if upper { b'A' } else { b'a' }) + (n % 26) as u8),
+                );
+                n /= 26;
+            }
+            format!("{out}.")
+        }
+        (Roman(upper), Some(mut n)) if n <= 3999 => {
+            let mut out = String::new();
+            for (value, symbol) in [
+                (1000, "M"),
+                (900, "CM"),
+                (500, "D"),
+                (400, "CD"),
+                (100, "C"),
+                (90, "XC"),
+                (50, "L"),
+                (40, "XL"),
+                (10, "X"),
+                (9, "IX"),
+                (5, "V"),
+                (4, "IV"),
+                (1, "I"),
+            ] {
+                while n >= value {
+                    out.push_str(symbol);
+                    n -= value;
+                }
+            }
+            if !upper {
+                out.make_ascii_lowercase();
+            }
+            format!("{out}.")
+        }
+        _ => label.into(),
+    }
+}
+
 /// 收信解析器为 li 写入 "• " 或 "1. "，同一字体的后续文字可能合并到首个 Run。
 /// 只在 List 的直接子项中提取前缀。正文使用剩余宽度，续行和嵌套列表均从正文起点排。
 pub(super) fn item<'a>(
@@ -88,20 +148,23 @@ pub(super) fn item<'a>(
     let first = runs.first()?;
     let label = marker(first)?;
     let size = f32::from(first.font.size.clamp(10, 42));
-    let indent = if label == "•" {
+    let shown = display_marker(label, style.effects().and_then(|e| e.marker));
+    let indent = if shown.is_empty() {
+        0.
+    } else if shown.chars().count() == 1 {
         size * 1.5
     } else {
-        let extra_digits = (count.max(1).ilog10() as usize).max(label.len() - 2);
+        let extra_digits = (count.max(1).ilog10() as usize).max(shown.len().saturating_sub(2));
         size * (1.4 + extra_digits as f32 * 0.65)
     }
     .ceil();
-    let mark = text(label.to_owned(), size, first.font.color)
+    let mark = text(shown, size, first.font.color)
         .when_some(first.font.family, |v, f| v.font_family(family(f)))
         .when(first.font.bold, |v| v.font_weight(FontWeight::BOLD))
         .line_height(px(line_height(size, style)))
         .text_right()
         .w(px(indent))
-        .pr(px(size * 0.4))
+        .pr(px((size * 0.4).min(indent)))
         .flex_shrink_0();
     let mut body = v_flex().min_w_0().flex_1();
     let prefix = label.len() + 1;
@@ -158,6 +221,14 @@ mod tests {
         assert!(!spacer(&decorated));
     }
 
+    /// 字母进位和罗马数字仅影响标记本身。
+    #[test]
+    fn ordered_markers() {
+        use model::reading::ListMarker::*;
+        assert_eq!(super::display_marker("27.", Some(Alpha(true))), "AA.");
+        assert_eq!(super::display_marker("49.", Some(Roman(false))), "xlix.");
+        assert_eq!(super::display_marker("•", Some(None)), "");
+    }
     /// 占用同一片段的列表标记不得拆断链接。
     #[test]
     fn hanging_prefix_can_share_a_run_but_never_splits_a_link() {

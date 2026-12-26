@@ -101,7 +101,6 @@ impl Owl {
     pub(super) fn logs_action(&mut self, op: LogAction, w: &mut Window, cx: &mut Context<Self>) {
         use LogAction::*;
         if op == Open {
-            self.dismiss_assistant(cx);
             let search = field("搜索操作、模型、运行编号或错误码", "", w, cx);
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change)

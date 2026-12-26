@@ -225,6 +225,38 @@ def check_conflicts(api, tag):
 
 # 以标签绑定本次变更，后续版本不会沿用上一版说明。
 RELEASE_NOTES = {
+    'v1.0.5': (
+        '## 外观新增三套主题\n\n'
+        '- 新增黑紫配色的「曜夜紫」、冷色调的「深海蓝」和暖色调的「琥珀棕」，保留「晨雾白」「夜枭黑」和「跟随系统」。\n'
+        '- 点击右上角调色板或进入「设置 → 外观」即可切换。三栏同步换色，重启后保留选择。\n'
+        '- 选用「松石绿」的用户升级后会自动切换到浅色的「琥珀棕」，列表密度和头像偏好保持不变。\n\n'
+        '## 更快地连接邮箱\n\n'
+        '- 输入地址即可在本机识别常见邮箱。QQ、网易和 iCloud 等提供服务商入口、授权码提示和手动粘贴。\n'
+        '- 企业用户可主动查找配置。仅将域名发送到 Cloudflare DNS 与 Thunderbird，确认服务器后再登录。\n'
+        '- 添加前可单独选择代理，分别检查 IMAP 和 SMTP 加密连接。验证收件箱后在后台同步，可继续添加其他邮箱。\n'
+        '- 重复地址可更新原授权，保留原账号和草稿。同步出错时可从邮箱管理重新登录。\n'
+        '- 本版未预置官方 OAuth 应用。使用自有桌面配置可通过 Google 或 Microsoft 授权并识别地址。'
+        'Gmail 也可使用应用专用密码。组织账号须由管理员允许相应协议。\n\n'
+        '## 原生邮件阅读\n\n'
+        '- 修复 GitHub Actions 等多层表格通知直接退回纯文本的问题。改进通知卡片、账单、状态列、窄栏和简单矢量图形。独立链接按钮可点整个按钮区域。\n'
+        '- 改进会议邀请、多栏简报、验证码、配送进度和往来引用的排版。\n'
+        '- 图片未授权时保留正文排版，网址收起查询参数和过长路径。保留原有图片防护和链接确认。\n'
+        '- 自动重排可兼容的旧缓存。旧版只保留纯文本的邮件可点「读取 HTML」只读获取原信。隐藏到托盘释放重排缓存。\n'
+        '- 改进边框、字距、列表、深浅色模板和多分辨率图片。支持手动收起文末引用和签名。手动加载的小型 GIF 可播放，开启减少动态效果后显示静态图片。\n\n'
+        '## AI 回答与排版\n\n'
+        '- 独立原生渲染模块 owl-render。邮件和助手共享 GPUI Kit 的只读文字组件，保留原信链接确认、图片权限和双语对照。\n'
+        '- 普通对话支持逐步显示、长回答折叠、代码高亮与复制、常用公式和简单 Mermaid 图表。未支持的语法保留原文。\n\n'
+        '## 在设置中使用 AI 助手\n\n'
+        '- 进入设置保留已打开的助手和未发送输入，也可直接从标题栏打开。\n'
+        '- 「设置指南」支持离线查找，点「询问 AI」才调用当前模型。指南不附带邮件、表单内容或原对话，请勿输入凭据。\n\n'
+        '## 安装与升级 / Installation and updates\n\n'
+        '请先保存工作并备份本地数据。可在「设置 → 关于 Owl」检查更新，或下载并核对 SHA-256。'
+        '手动升级前从托盘或菜单栏退出旧版。macOS 将 Owl 拖入「应用程序」，Windows 运行安装程序。'
+        '已有邮箱无需重新添加。\n\n'
+        'Save your work and back up local data. Check for updates in Settings → About Owl or verify the downloaded installer against its SHA-256 checksum. '
+        'For manual upgrades, quit Owl from the tray or menu bar first. Drag Owl to Applications on macOS or run the Windows installer. '
+        'Existing accounts are retained. Browser sign-in requires your own desktop OAuth configuration.\n\n'
+    ),
     'v1.0.4': (
         '## 关闭窗口后，Owl 继续处理邮件\n\n'
         '- 开启「设置 → 通知管理」中的后台运行后，关窗会先隐藏界面、清理邮件预览和图片缓存。'

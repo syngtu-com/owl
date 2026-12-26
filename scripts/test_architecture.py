@@ -24,7 +24,7 @@ class ArchitectureTests(unittest.TestCase):
         """限制模型、网络与存储适配器的直接使用方。"""
         allowed = {
             'rig': {'owl-rig'}, 'reqwest': {'owl-rig', 'owl-oauth', 'owl-mail', 'owl-updater'}, 'owl-updater': {'owl-app'}, 'owl-oauth': {'owl-app'}, 'keyring': {'owl-security'},
-            'gpui-kit': {'owl-desktop', 'owl-platform', 'owl-ui'}, 'rusqlite': {'owl-storage', 'owl-security'}, 'chacha20poly1305': {'owl-security'},
+            'gpui-kit': {'owl-desktop', 'owl-platform', 'owl-ui', 'owl-render'}, 'rusqlite': {'owl-storage', 'owl-security'}, 'chacha20poly1305': {'owl-security'},
             'owl-rig': {'owl'}, 'owl-desktop': {'owl'},
             'imap': {'owl-mail'}, 'lettre': {'owl-mail'},
         }
@@ -83,7 +83,8 @@ class ArchitectureTests(unittest.TestCase):
             deps = self.deps[root] & self.packages.keys()
             self.assertTrue(deps <= {'owl-core'}, (root, deps))
         self.assertEqual(self.deps['owl-oauth'] & self.packages.keys(), {'owl-security', 'owl-core'})
-        self.assertEqual(self.deps['owl-ui'] & self.packages.keys(), {'owl-app'})
+        self.assertEqual(self.deps['owl-ui'] & self.packages.keys(), {'owl-app', 'owl-render'})
+        self.assertEqual(self.deps['owl-render'], {'owl-core', 'gpui-kit', 'markdown', 'unicode-segmentation'})
         self.assertFalse(self.deps['owl-core'] & self.packages.keys())
 
     def test_tools_skills_and_workflows_have_no_send_or_provider_adapter(self):
@@ -96,7 +97,7 @@ class ArchitectureTests(unittest.TestCase):
                 dep = pending.pop()
                 seen.add(dep)
                 pending.extend((self.deps[dep] & self.packages.keys()) - seen)
-            self.assertFalse(seen & {'owl-mail', 'owl-security', 'owl-rig', 'owl-ui'}, name)
+            self.assertFalse(seen & {'owl-mail', 'owl-security', 'owl-rig', 'owl-ui', 'owl-render'}, name)
 
     def test_workspace_licenses_and_version(self):
         """本地包共用版本和许可，不能被误计为第三方组件。"""

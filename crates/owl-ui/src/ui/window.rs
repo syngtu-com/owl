@@ -71,7 +71,13 @@ impl Owl {
         }
         match &self.page {
             Some(Page::Edit(form)) => {
-                for input in [&form.email, &form.password, &form.imap, &form.smtp] {
+                for input in [
+                    &form.setup.endpoint,
+                    &form.email,
+                    &form.password,
+                    &form.imap,
+                    &form.smtp,
+                ] {
                     bind(input);
                 }
                 if let Some(oauth) = &form.oauth {

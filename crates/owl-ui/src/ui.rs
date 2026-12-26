@@ -1,13 +1,15 @@
 //! 原生邮件工作台。主线程持有选择状态，SQLite 和网络结果按任务返回。
 //! @author Andersen
 mod accounts;
+mod guide;
+mod onboarding;
 mod rich;
 use crate::store::diagnostics::Event as LogEvent;
 mod assistant;
 mod control;
 mod credentials;
 pub mod desktop;
-mod document;
+use owl_render::document;
 mod guard;
 mod link;
 mod logs;
@@ -221,8 +223,8 @@ impl Drop for OAuthForm {
 }
 /// 新增或编辑邮箱的表单状态。
 struct Login {
-    /// 新登录和后续收发使用同一个代理选择。
-    use_proxy: bool,
+    /// 新增与编辑复用的连接助手。
+    setup: Box<onboarding::Setup>,
     /// 个人选择的邮箱图标。
     custom_icon: model::MailIcon,
     /// 当前浏览器登录配置。
@@ -333,6 +335,10 @@ enum Action {
     Configure(Option<usize>),
     /// 应用服务商预设。
     ChooseProvider(model::MailProvider),
+    /// 快捷添加、发现、诊断及重新授权。
+    Setup(onboarding::Step),
+    /// 在设置助手中查阅内置知识或提交单次问题。
+    Guide(guide::Command),
     /// 为当前邮箱选择图标。
     SetMailIcon(model::MailIcon),
     /// 开始浏览器授权。
@@ -1037,6 +1043,10 @@ impl Owl {
     /// 分派主窗口操作并同步界面反馈。
     fn act(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         use self::Action::*;
+        if let Guide(command) = action {
+            self.guide_action(command, w, cx);
+            return;
+        }
         if self.route_window_action(action, w, cx) {
             return;
         }
@@ -1063,6 +1073,7 @@ impl Owl {
                 && let Some(stop) = o.waiting.take()
             {
                 stop.store(true, Ordering::Relaxed);
+                f.setup.url = None;
                 self.busy = false;
                 self.status = "已取消授权登录".into();
                 cx.notify();
@@ -1170,23 +1181,6 @@ impl Owl {
             cx.notify();
             return;
         }
-        // 在模型、权限和自动化之间切换时保留助手的会话和已选邮件。
-        if matches!(
-            action,
-            Settings
-                | Appearance
-                | Notifications
-                | Proxy
-                | About
-                | Extension(_)
-                | Credentials(_)
-                | Storage(_)
-                | Logs(_)
-                | Guard(_)
-        ) && let Some(id) = self.ai.resume.take()
-        {
-            self.ai.release_session(id);
-        }
         if self.ai.testing
             && matches!(
                 action,
@@ -1282,6 +1276,7 @@ impl Owl {
                     | Close
                     | Link(_)
                     | Configure(_)
+                    | Setup(_)
                     | ChooseProvider(_)
                     | SetMailIcon(_)
                     | Authorize
@@ -1446,9 +1441,6 @@ impl Owl {
                 self.page = None;
                 self.focus.focus(w, cx);
                 self.status = self.mailbox_status();
-                if self.ai.resume.is_some() {
-                    self.ai_action(Op::Open, w, cx);
-                }
             }
             Sender(i) => {
                 if let (Some(editor), Some(account)) = (&mut self.editor, self.profiles.sender(i)) {
@@ -1482,7 +1474,6 @@ impl Owl {
             Extension(index) => {
                 if let Some(entry) = self.extensions.get(index) {
                     let view = (entry.page.open)(entry.preferences.clone(), w, cx);
-                    self.dismiss_assistant(cx);
                     self.focus.focus(w, cx);
                     self.status = self.mailbox_status();
                     self.page = Some(Page::Extension(index, view));
@@ -1492,17 +1483,14 @@ impl Owl {
             Storage(op) => self.storage_action(op, w, cx),
             Guard(op) => self.guard_action(op, w, cx),
             Logs(op) => self.logs_action(op, w, cx),
-            Settings | Appearance | Notifications | Proxy | About | Configure(_)
+            Settings | Appearance | Notifications | Proxy | About | Configure(_) | Setup(_)
             | ChooseProvider(_) | SetMailIcon(_) | Authorize | LoginMethod | OAuthOptions
             | ServerOptions | Connect | SaveAccount | Sync | Switch(_) | Filter(_) | All
             | Toggle(_) | ClearSecret(_) | ConfirmRemoval(_) | Forget(_) => {
-                if matches!(
-                    action,
-                    Settings | Appearance | Notifications | Proxy | About
-                ) {
-                    self.dismiss_assistant(cx);
-                }
                 if let Err(e) = self.account_action(action, w, cx) {
+                    if let Some(Page::Edit(f)) = &mut self.page {
+                        f.setup.message = e.to_string();
+                    }
                     if matches!(action, Authorize)
                         && let Some(Page::Edit(f)) = &mut self.page
                         && let Some(o) = &mut f.oauth

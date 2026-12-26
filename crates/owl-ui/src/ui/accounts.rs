@@ -4,7 +4,7 @@ use super::Action as A;
 use super::*;
 use owl_app::accounts::{Change, Progress, Updated};
 
-use owl_app::oauth::{Flow, Provider};
+use owl_app::oauth::Provider;
 impl OAuthForm {
     /// 根据现有账号或预设初始化编辑表单。
     fn new(
@@ -15,16 +15,26 @@ impl OAuthForm {
     ) -> Option<Self> {
         let provider = Provider::from_preset(p)?;
         let id = provider.client_id();
+        let app_id = field("桌面应用的客户端 ID", &id, w, cx);
+        let secret = cx.new(|cx| {
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder("Google 桌面应用配置中的 client_secret")
+        });
+        for input in [&app_id, &secret] {
+            cx.subscribe(input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         Some(Self {
             provider,
-            id: field("桌面应用的客户端 ID", &id, w, cx),
-            secret: cx.new(|cx| {
-                InputState::new(w, cx)
-                    .masked(true)
-                    .placeholder("Google 桌面应用配置中的 client_secret")
-            }),
+            id: app_id,
+            secret,
             password_mode: password_mode && provider == Provider::Google,
-            options: id.is_empty(),
+            options: false,
             waiting: None,
             error: String::new(),
         })
@@ -45,6 +55,8 @@ pub(super) struct ProxyForm {
 pub(super) enum Page {
     /// 邮箱管理列表。
     Accounts,
+    /// 账号已安全提交，后台同步状态来自同一个任务列表。
+    Connected(Account),
     /// 本机凭据安全概览。
     Credentials(super::credentials::Panel),
     /// 模块注册的附加界面。
@@ -164,18 +176,17 @@ impl Owl {
             .get(&a.key())
             .is_some_and(|id| !id.starts_with("oauth:"));
         let email = field("name@example.com", &a.email, w, cx);
-        cx.subscribe(&email, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && matches!(&this.page,Some(Page::Edit(f)) if f.provider==Some(model::CUSTOM))
-            {
-                cx.notify();
-            }
-        })
-        .detach();
         let login = Login {
-            use_proxy: self.profiles.network.selected.contains(&a.key()),
+            setup: Box::new(onboarding::Setup::new(&self.profiles.network, &a, w, cx)),
             custom_icon: self.profiles.custom_icon(&a),
-            oauth: provider.and_then(|p| OAuthForm::new(p, password_mode, w, cx)),
+            oauth: provider.and_then(|p| {
+                OAuthForm::new(
+                    p,
+                    password_mode || (!saved && !Provider::Google.configured()),
+                    w,
+                    cx,
+                )
+            }),
             provider,
             server_drafts: HashMap::new(),
             advanced: provider
@@ -192,6 +203,39 @@ impl Owl {
                 })
             }),
         };
+        for field in [
+            &login.email,
+            &login.imap,
+            &login.smtp,
+            &login.setup.endpoint,
+        ] {
+            cx.subscribe(field, |this, field, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(Page::Edit(f)) = &mut this.page
+                    && [&f.email, &f.imap, &f.smtp, &f.setup.endpoint].contains(&&field)
+                {
+                    f.setup.invalidate();
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        cx.subscribe_in(&login.email, w, |this, input, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && let Some(Page::Edit(f)) = &this.page
+                && f.email == *input
+                && f.provider.is_none()
+                && f.setup.discovering.is_none()
+                && model::MailProvider::suggest(&f.address(cx)).is_some()
+                && f.duplicate(&this.profiles, cx).is_none()
+            {
+                this.act(A::Setup(onboarding::Step::Detect), w, cx);
+            }
+        })
+        .detach();
+        if index.is_none() {
+            login.email.update(cx, |s, cx| s.focus(w, cx));
+        }
         if index.is_some() && login.oauth.as_ref().is_none_or(|o| o.password_mode) {
             login.password.update(cx, |s, cx| s.focus(w, cx));
         }
@@ -241,11 +285,13 @@ impl Owl {
                     Page::Accounts
                 });
             }
+            A::Setup(step) => self.setup_action(step, w, cx)?,
             A::Configure(index) => self.edit_account(index, w, cx),
             A::OAuthOptions | A::LoginMethod => {
                 if let Some(Page::Edit(f)) = &mut self.page
                     && let Some(o) = &mut f.oauth
                 {
+                    f.setup.message.clear();
                     o.error.clear();
                     if matches!(action, A::OAuthOptions) {
                         o.options ^= true;
@@ -269,6 +315,9 @@ impl Owl {
             }
             A::ChooseProvider(p) => {
                 if let Some(Page::Edit(f)) = &mut self.page {
+                    f.setup.invalidate();
+                    f.setup.pending = None;
+
                     if f.provider == Some(p) {
                         return Ok(());
                     }
@@ -303,10 +352,16 @@ impl Owl {
                             "请输入客户端授权码"
                         })
                     });
-                    f.oauth = OAuthForm::new(p, false, w, cx);
+                    f.oauth = OAuthForm::new(p, !Provider::Google.configured(), w, cx);
                     f.provider = Some(p);
 
-                    f.email.update(cx, |s, cx| s.focus(w, cx));
+                    if !f.email.read(cx).value().is_empty()
+                        && f.oauth.as_ref().is_none_or(|o| o.password_mode)
+                    {
+                        f.password.update(cx, |s, cx| s.focus(w, cx));
+                    } else {
+                        f.email.update(cx, |s, cx| s.focus(w, cx));
+                    }
                     self.status = format!(
                         "{} · {}",
                         p.name,
@@ -348,116 +403,9 @@ impl Owl {
                 next.remove(i)?;
                 self.update_accounts(next, Change::Forget, cx)
             }
-            A::Connect | A::SaveAccount | A::Authorize => {
-                let Some(Page::Edit(f)) = &self.page else {
-                    return Ok(());
-                };
-                let read = |s: &Field| s.read(cx).value().trim().to_string();
-                let authorize = matches!(action, A::Authorize);
-                let oauth = f.oauth.as_ref().filter(|o| !o.password_mode);
-                let mut a = Account {
-                    email: read(&f.email),
-                    imap: read(&f.imap),
-                    smtp: read(&f.smtp),
-                };
-                if authorize {
-                    let o = oauth.ok_or_else(|| anyhow::anyhow!("请选择授权登录"))?;
-                    anyhow::ensure!(!a.email.is_empty(), "请先填写要授权的邮箱地址");
-                    let preset = o.provider.preset();
-                    a.imap = preset.imap.into();
-                    a.smtp = preset.smtp.into();
-                }
-                protocol::validate(&a)?;
-                let provider = f
-                    .provider
-                    .ok_or_else(|| anyhow::anyhow!("请选择邮箱服务商"))?;
-                let i = next.save_provider(f.index, a.clone(), provider, f.custom_icon)?;
-                if f.use_proxy {
-                    next.network.selected.insert(a.key());
-                } else {
-                    next.network.selected.remove(&a.key());
-                }
-                let route = next.network.route(&a)?;
-                let secret = if oauth.is_some() {
-                    String::new()
-                } else {
-                    f.password.read(cx).value().to_string()
-                };
-                let connect = authorize || matches!(action, A::Connect);
-                if connect {
-                    anyhow::ensure!(
-                        authorize || !secret.is_empty() || next.vault.contains_key(&a.key()),
-                        "请填写授权码，或选择仅保存配置"
-                    );
-                    if !next.enabled().any(|(j, _)| j == i) {
-                        next.toggle(i)?;
-                    }
-                    next.select(i)?;
-                    next.all();
-                }
-                if authorize && let Some(o) = oauth {
-                    let flow = Flow::start(o.provider, &a, read(&o.id), read(&o.secret))
-                        .inspect_err(|e| self.db.error(LogEvent::OAuth, e))?
-                        .with_route(route);
-                    let stop = Arc::new(AtomicBool::new(false));
-                    if let Some(Page::Edit(f)) = &mut self.page
-                        && let Some(o) = &mut f.oauth
-                    {
-                        o.waiting = Some(stop.clone());
-                        o.error.clear();
-                    }
-                    self.busy = true;
-                    self.status = "请在系统浏览器中完成邮箱授权".into();
-                    cx.open_url(flow.url.as_str());
-                    let flag = stop.clone();
-                    let task = self.runtime.spawn_blocking(move || flow.finish(&flag));
-                    cx.spawn(async move |this, cx| {
-                        let result = task
-                            .await
-                            .unwrap_or_else(|_| Err(anyhow::anyhow!("登录任务中断")));
-                        let _ = this.update(cx, |this, cx| {
-                            if stop.load(Ordering::Relaxed) {
-                                return;
-                            }
-                            this.busy = false;
-                            if let Some(Page::Edit(f)) = &mut this.page
-                                && let Some(o) = &mut f.oauth
-                            {
-                                o.waiting = None;
-                                match result {
-                                    Err(e) => {
-                                        this.db.error(LogEvent::OAuth, &e);
-                                        o.error = e.to_string();
-                                        this.status = o.error.clone();
-                                    }
-                                    Ok(grant) => this.update_accounts(
-                                        next,
-                                        Change::Save {
-                                            account: a,
-                                            secret: String::new(),
-                                            connect: true,
-                                            oauth: Some(Arc::new(grant)),
-                                        },
-                                        cx,
-                                    ),
-                                }
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                    return Ok(());
-                }
-                self.update_accounts(
-                    next,
-                    Change::Save {
-                        account: a,
-                        secret,
-                        oauth: None,
-                        connect,
-                    },
-                    cx,
-                )
+            A::Authorize => self.begin_login(cx)?,
+            A::Connect | A::SaveAccount => {
+                self.submit_login(matches!(action, A::Connect), false, cx)?
             }
             A::Sync => self.sync_enabled(true, cx),
             _ => unreachable!(),
@@ -476,6 +424,7 @@ impl Owl {
         let rt = self.runtime.clone();
         let previous = self.profiles.vault.clone();
         let connect = matches!(change, Change::Save { connect: true, .. });
+        let added = next.accounts.len() > self.profiles.accounts.len();
         self.busy = true;
         self.status = if connect {
             "正在连接并验证邮箱…"
@@ -549,11 +498,7 @@ impl Owl {
                     return;
                 }
                 match result {
-                    Ok(Updated {
-                        mails: list,
-                        info,
-                        scan,
-                    }) => {
+                    Ok(Updated { mails: list }) => {
                         if let Change::Link(i) = change {
                             let account = next.accounts[i].clone();
                             this.profiles = next;
@@ -581,7 +526,7 @@ impl Owl {
                         this.ai.grant = None;
                         this.ai.chat_review = None;
                         this.refresh_reviews(cx);
-                        this.enqueue_scan(scan, cx);
+
                         this.reports.retain(|a, _| {
                             this.profiles.enabled().any(|(_, x)| a == x)
                                 && this.profiles.vault.contains_key(&a.key())
@@ -597,16 +542,14 @@ impl Owl {
                             } => {
                                 this.reports.remove(&account);
                                 if connect {
-                                    this.page = None;
-                                    this.reports.insert(
-                                        account,
-                                        Ok(format!(
-                                            "{} {}",
-                                            Local::now().format("%H:%M"),
-                                            info.unwrap_or_default()
-                                        )),
-                                    );
-                                    "已连接并同步".into()
+                                    this.page = Some(Page::Connected(account.clone()));
+                                    this.sync_target(false, Some(&account), cx);
+                                    if added {
+                                        "邮箱已添加"
+                                    } else {
+                                        "邮箱已验证并保存"
+                                    }
+                                    .into()
                                 } else {
                                     "已保存邮箱配置".into()
                                 }
@@ -626,11 +569,8 @@ impl Owl {
                     }
                     Err(e) => {
                         this.status = format!("邮箱操作失败 · {e:#}");
-                        if let Some(Page::Edit(f)) = &mut this.page
-                            && let Some(o) = &mut f.oauth
-                            && !o.password_mode
-                        {
-                            o.error = this.status.clone();
+                        if let Some(Page::Edit(f)) = &mut this.page {
+                            f.setup.message = this.status.clone();
                         }
                     }
                 }

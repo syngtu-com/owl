@@ -113,12 +113,19 @@ impl Owl {
         };
         let mut list = surface().px_4();
         if self.profiles.accounts.is_empty() {
-            list = list
-                .child(text("可以先保存代理，添加邮箱时再勾选使用。", 13., palette().dim).py_3());
+            list = list.child(
+                text(
+                    "可以先保存代理，添加邮箱时选择「共享设置」。",
+                    13.,
+                    palette().dim,
+                )
+                .py_3(),
+            );
         }
         for (i, a) in self.profiles.accounts.iter().enumerate() {
             let key = a.key();
-            let checked = form.draft.selected.contains(&key);
+            let own = form.draft.overrides.contains_key(&key);
+            let checked = form.draft.selected.contains(&key) || own;
             list = list.when(i > 0, |row| row.child(line())).child(
                 h_flex()
                     .py_2()
@@ -126,14 +133,14 @@ impl Owl {
                     .child(
                         Checkbox::new(("proxy-account", i))
                             .checked(checked)
-                            .disabled(busy || mode == Vpn)
+                            .disabled(busy || (mode == Vpn && !own))
                             .accessibility_label(a.email.clone())
                             .on_change(cx.listener(move |this, v: &bool, _, cx| {
                                 if let Some(Page::Proxy(form)) = &mut this.page {
                                     if *v {
                                         form.draft.selected.insert(key.clone());
                                     } else {
-                                        form.draft.selected.remove(&key);
+                                        form.draft.clear_account(&key);
                                     }
                                     form.message.clear();
                                     cx.notify();
@@ -146,7 +153,9 @@ impl Owl {
                             .flex_1(),
                     )
                     .child(text(
-                        if mode == Vpn {
+                        if own {
+                            "独立代理"
+                        } else if mode == Vpn {
                             "系统路由"
                         } else if checked {
                             "使用代理"
@@ -185,7 +194,7 @@ impl Owl {
             )
             .child(heading("适用邮箱").mt_3())
             .child(text(
-                "适用于收发邮件、邮箱授权和令牌刷新。浏览器登录页使用浏览器自身的网络设置。",
+                "共享设置适用于勾选的邮箱。独立代理请在邮箱管理中编辑，取消勾选可改为直连。",
                 12.5,
                 palette().dim,
             ))

@@ -118,19 +118,19 @@ impl Rule {
         })
     }
 
-    /// 位集记录每一层可匹配的祖先，避免重复类名造成回溯或漏匹配。树深由 Builder 限制在 24。
+    /// 位集记录每一层可匹配的祖先，避免重复类名造成回溯或漏匹配。树深由 Builder 限制在 48。
     pub fn matches(&self, parents: &[&Element], current: &Element) -> bool {
         let (last, rest) = self.steps.split_last().unwrap();
         if !last.matches(current) {
             return false;
         }
-        let mut positions = 1u32 << parents.len();
+        let mut positions = 1u64 << parents.len();
         let mut direct = last.direct;
         for step in rest.iter().rev() {
             let candidates = if direct {
                 positions >> 1
             } else {
-                (1u32 << (31 - positions.leading_zeros())) - 1
+                (1u64 << (63 - positions.leading_zeros())) - 1
             };
             positions = 0;
             for (i, e) in parents.iter().enumerate() {
@@ -152,33 +152,52 @@ impl Rule {
 }
 
 /// 按可用宽度判断媒体条件。
-fn media(query: &str) -> Option<(u16, u16)> {
-    let q = query.strip_prefix("@media")?.trim();
-    let q = q.strip_prefix("only ").unwrap_or(q);
+fn media(query: &str) -> Option<(u16, u16, Option<bool>)> {
+    let compact = query
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<String>();
+    let q = compact.strip_prefix("@media")?;
+    let q = q.strip_prefix("only").unwrap_or(q);
     let q = q
-        .strip_prefix("screen and ")
-        .or_else(|| q.strip_prefix("all and "))
+        .strip_prefix("screenand")
+        .or_else(|| q.strip_prefix("alland"))
         .unwrap_or(q);
     let mut range = (0, u16::MAX);
-    for part in q.split(" and ") {
+    let mut scheme = None;
+    for part in q.split("and") {
         let (key, value) = part
             .trim()
             .strip_prefix('(')?
             .strip_suffix(')')?
             .split_once(':')?;
+        if key == "prefers-color-scheme" {
+            scheme = Some(match value {
+                "light" => false,
+                "dark" => true,
+                _ => return None,
+            });
+            continue;
+        }
         let px = value
             .trim()
-            .strip_suffix("px")?
-            .trim()
-            .parse::<u16>()
-            .ok()?;
+            .strip_suffix("px")
+            .and_then(|n| n.parse::<u16>().ok())
+            .or_else(|| {
+                let n = value
+                    .strip_suffix("rem")
+                    .or_else(|| value.strip_suffix("em"))?
+                    .parse::<f32>()
+                    .ok()?;
+                (n.is_finite() && (0.0..=4095.0).contains(&n)).then_some((n * 16.).round() as u16)
+            })?;
         match key.trim() {
             "max-width" => range.1 = range.1.min(px),
             "min-width" => range.0 = range.0.max(px),
             _ => return None,
         }
     }
-    Some(range)
+    Some((range.0, range.1, scheme))
 }
 
 /// 拆分嵌套样式块。
@@ -212,7 +231,7 @@ pub(super) fn blocks(raw: &str, mut visit: impl FnMut(&str, &str)) {
 }
 
 /// 追加当前宽度下有效的规则。
-pub(super) fn extend(rules: &mut Vec<Rule>, raw: &str, width: Option<u16>) {
+pub(super) fn extend(rules: &mut Vec<Rule>, raw: &str, width: Option<u16>, dark: bool) {
     let mut add = |selector: &str, body: &str| {
         if body.len() > 2048 || body.contains('{') {
             return;
@@ -228,7 +247,8 @@ pub(super) fn extend(rules: &mut Vec<Rule>, raw: &str, width: Option<u16>) {
     };
     blocks(raw, |key, body| {
         if key.starts_with('@') {
-            if let (Some(w), Some((lo, hi))) = (width, media(key))
+            if let (Some(w), Some((lo, hi, scheme))) = (width, media(key))
+                && scheme.is_none_or(|v| v == dark)
                 && (lo..=hi).contains(&w)
             {
                 blocks(body, &mut add)
@@ -246,7 +266,10 @@ pub(crate) fn breakpoints(markup: &str) -> Vec<u16> {
     for css in markup.split("<style>").skip(1).take(32) {
         if let Some((sheet, _)) = css.split_once("</style>") {
             blocks(sheet, |key, _| {
-                if let Some((lo, hi)) = media(key) {
+                if let Some((lo, hi, scheme)) = media(key) {
+                    if scheme.is_some() {
+                        points.push(0);
+                    }
                     if lo != 0 {
                         points.push(lo)
                     }

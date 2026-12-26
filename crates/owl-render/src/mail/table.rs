@@ -3,7 +3,11 @@
 use super::{Block, Node, Width, span};
 
 /// 计算所有行共用的列边界。
-pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
+pub(super) fn tracks(
+    rows: &[Node],
+    available: f32,
+    measure: impl Fn(&super::Run) -> f32,
+) -> Vec<f32> {
     let [Node::Group(Block::Row, _, first), _, ..] = rows else {
         return vec![];
     };
@@ -12,6 +16,8 @@ pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
         return vec![];
     }
     let mut widths = vec![0.; count];
+    // 通知表经常让中间列声明 100%，两侧只放图标和短表头。
+    let mut fill = None;
     for row in rows {
         let Node::Group(Block::Row, _, cells) = row else {
             return vec![];
@@ -27,6 +33,10 @@ pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
             // 跨列的标题、合计行不决定单列宽度。优先采用每列最先声明的尺寸。
             if span(cell) == 1 && widths[index] == 0. {
                 widths[index] = match style.width {
+                    Some(Width::Percent(100)) => {
+                        fill = Some(index);
+                        1.
+                    }
                     Some(Width::Percent(n)) => f32::from(n) / 100.,
                     Some(Width::Px(n)) => f32::from(n) / available.max(1.),
                     None => 0.,
@@ -37,6 +47,47 @@ pub(super) fn tracks(rows: &[Node], available: f32) -> Vec<f32> {
         if index != count {
             return vec![];
         }
+    }
+    if let Some(i) = fill
+        && count <= 6
+        && widths.iter().filter(|w| **w >= 1.).count() == 1
+    {
+        let space = available.max(1.);
+        for (j, w) in widths.iter_mut().enumerate() {
+            if i != j {
+                // 限量抽取表头与明细，按字形、货币符号及内边距为短列留足空间。
+                let mut intrinsic = 0.0f32;
+                for row in rows.iter().take(8) {
+                    let Node::Group(_, _, cells) = row else {
+                        continue;
+                    };
+                    let mut start = 0;
+                    for cell in cells {
+                        if start == j
+                            && let Node::Group(Block::Cell(1), style, content) = cell
+                            && let [Node::Line(runs)] = content.as_slice()
+                            && let [run] = runs.as_slice()
+                            && run.text.len() <= 96
+                            && !run.text.contains('\n')
+                        {
+                            let width = measure(run)
+                                + f32::from(style.padding[1])
+                                + f32::from(style.padding[3]);
+                            intrinsic = intrinsic.max(width);
+                        }
+                        start += span(cell);
+                        if start > j {
+                            break;
+                        }
+                    }
+                }
+                if intrinsic == 0. {
+                    intrinsic = if *w == 0. { 96. } else { 56. };
+                }
+                *w = (*w).max(intrinsic.clamp(32., (space * 0.32).max(32.)) / space);
+            }
+        }
+        widths[i] = 0.;
     }
     normalize(widths)
 }
@@ -251,10 +302,27 @@ mod tests {
             row(vec![cell(2, None), cell(1, None)]),
         ];
         for w in [320., 600., 1200.] {
-            assert_eq!(tracks(&table, w), [0.5, 0.25, 0.25]);
+            assert_eq!(tracks(&table, w, |_| 0.), [0.5, 0.25, 0.25]);
         }
     }
 
+    /// 通知模板的整宽任务列与两侧短列均可见。
+    #[test]
+    fn fill_column_reserves_space_for_status_and_notes() {
+        let rows = [
+            row(vec![
+                cell(1, Some(Width::Px(24))),
+                cell(1, Some(Width::Percent(100))),
+                cell(1, None),
+            ]),
+            row(vec![cell(1, None), cell(1, None), cell(1, None)]),
+        ];
+        for width in [320., 480., 600., 1200.] {
+            let w = tracks(&rows, width, |_| 0.);
+            assert!((w.iter().sum::<f32>() - 1.).abs() < 0.001);
+            assert!(w[0] * width >= 55. && w[2] * width >= 95. && w[1] > w[2]);
+        }
+    }
     /// 固定列按比例分配空间且异常结构可降级。
     #[test]
     fn fixed_widths_share_space_and_irregular_rows_fall_back() {
@@ -262,9 +330,9 @@ mod tests {
             row(vec![cell(1, None), cell(1, None)]),
             row(vec![cell(1, Some(Width::Px(400))), cell(1, None)]),
         ];
-        assert_eq!(tracks(&rows, 800.), [0.5, 0.5]);
-        assert_eq!(tracks(&rows, 320.), [0.75, 0.25]);
+        assert_eq!(tracks(&rows, 800., |_| 0.), [0.5, 0.5]);
+        assert_eq!(tracks(&rows, 320., |_| 0.), [0.75, 0.25]);
         rows[0] = row(vec![cell(1, None)]);
-        assert!(tracks(&rows, 320.).is_empty());
+        assert!(tracks(&rows, 320., |_| 0.).is_empty());
     }
 }

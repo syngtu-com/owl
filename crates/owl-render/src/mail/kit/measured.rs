@@ -32,6 +32,15 @@ impl Part {
             image: Some((image, width, height)),
         }
     }
+    /// 控件的标签或图片缺省标记只负责选区和排版，不重复注册点击。
+    pub(super) fn label(text: SharedString, font: Font) -> Self {
+        Self {
+            text,
+            font,
+            image: None,
+            link: None,
+        }
+    }
     /// 追加具有共同样式的显示内容。
     pub(super) fn append(parts: &mut Vec<Self>, r: &Run, value: &str) {
         segments(value, r.anchor, r.href.as_deref(), |label, target| {
@@ -40,7 +49,7 @@ impl Part {
             }
             let mut font = r.font;
             if target.is_some() {
-                font.underline = true;
+                font.underline |= r.anchor.is_none() || font.background.is_none();
                 if r.anchor.is_none() || font.color == 0x2563c7 {
                     font.color = 0x1266d6;
                 }
@@ -86,6 +95,10 @@ struct Shaping {
     base: TextStyle,
     /// 当前段落的对齐方式。
     align: Align,
+    /// 字距仅在明确要求时拆分连续文本的绘制盒。
+    spaced: bool,
+    /// 允许西文单词内部在字素边界折行。
+    anywhere: bool,
 }
 /// 根据字体属性生成对应的文字排版参数。
 fn run(base: &TextStyle, font: Font, len: usize) -> TextRun {
@@ -123,6 +136,14 @@ impl Shaping {
             font_style: FontStyle::Normal,
             ..w.text_style()
         };
+        // 字距需逐字素绘制。长文及复杂连写文字保留系统塑形。
+        let tracking = style.effects().map_or(0, |e| e.tracking.min(12));
+        let spaced = tracking > 0
+            && parts.iter().map(|p| p.text.len()).sum::<usize>() <= 512
+            && parts
+                .iter()
+                .all(|p| p.text.chars().all(|c| c.is_ascii() || wrap::chinese(c)));
+        let anywhere = style.effects().is_some_and(|e| e.anywhere);
         for (part, p) in parts.iter().enumerate() {
             if let Some((_, width, height)) = &p.image {
                 units.push(Unit {
@@ -164,8 +185,13 @@ impl Shaping {
                     part,
                     bytes: start..end,
                     first: p.text[start..].chars().next().unwrap(),
-                    width: right - x,
-                    link: p.link.is_some(),
+                    width: right - x
+                        + if spaced && end < p.text.len() {
+                            f32::from(tracking)
+                        } else {
+                            0.
+                        },
+                    link: !anywhere && p.link.is_some(),
                 });
                 start = end;
                 x = right;
@@ -176,6 +202,8 @@ impl Shaping {
             units,
             metrics,
             base,
+            spaced,
+            anywhere,
             align: style.align,
         }
     }
@@ -183,7 +211,12 @@ impl Shaping {
     fn arrange(&self, width: f32, collect: bool) -> (Pixels, Vec<BoxItem>) {
         let mut boxes = Vec::new();
         let mut y = 0.;
-        for row in wrap::balanced(&self.units, width, self.align == Align::Center) {
+        for row in wrap::balanced(
+            &self.units,
+            width,
+            self.align == Align::Center,
+            self.anywhere,
+        ) {
             let units = &self.units[row];
             let mut above = 0f32;
             let mut below = 0f32;
@@ -204,7 +237,7 @@ impl Shaping {
                     Align::Right => 1.,
                     _ => 0.,
                 };
-            for span in units.chunk_by(|a, b| a.part == b.part) {
+            for span in units.chunk_by(|a, b| !self.spaced && a.part == b.part) {
                 let part = span[0].part;
                 let (a, b) = self.metrics[part];
                 let length = span.iter().map(|u| u.width).sum::<f32>();

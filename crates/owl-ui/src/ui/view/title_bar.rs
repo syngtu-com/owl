@@ -76,24 +76,22 @@ impl Owl {
                         )
                     })
                     .child(spacer())
-                    .when(self.page.is_none(), |el| {
-                        el.child(title_control(
-                            self.tool(
-                                "ai-toggle",
-                                G::Sparkles,
-                                if self.ai.window.is_some() {
-                                    "显示助手窗口"
-                                } else if self.ai.chat.is_some() {
-                                    "收起 AI 助手"
-                                } else {
-                                    "打开 AI 助手"
-                                },
-                                A::Ai(Op::Open),
-                                cx,
-                            )
-                            .when(self.ai.chat.is_some(), |b| b.bg(rgb(palette().active))),
-                        ))
-                    })
+                    .child(title_control(
+                        self.tool(
+                            "ai-toggle",
+                            G::Sparkles,
+                            if self.ai.window.is_some() {
+                                "显示助手窗口"
+                            } else if self.ai.chat.is_some() {
+                                "收起 AI 助手"
+                            } else {
+                                "打开 AI 助手"
+                            },
+                            A::Ai(Op::Open),
+                            cx,
+                        )
+                        .when(self.ai.chat.is_some(), |b| b.bg(rgb(palette().active))),
+                    ))
                     .when(!editing, |el| {
                         el.child(title_control(self.skin_menu(cx)))
                             .child(title_control(self.tool(

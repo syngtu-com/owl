@@ -159,6 +159,7 @@ impl Owl {
                     .child(line());
             }
             return panel.child(answer::view(
+                document_colors(),
                 r.id,
                 0,
                 &r.body,

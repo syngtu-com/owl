@@ -185,6 +185,7 @@ impl TranslationJob {
             preferences: plan.preferences.clone(),
             whole: envelope.get("主题").is_some(),
             base: Request {
+                preview: None,
                 translation: None,
                 trace: r.trace.clone(),
                 reads_current_mail: r.reads_current_mail,
@@ -252,6 +253,7 @@ impl TranslationJob {
         trace.run = Trace::new().run;
         trace.reused_segments = Some(self.end - start - batch.len());
         Request {
+            preview: None,
             translation: None,
             trace,
             reads_current_mail: base.reads_current_mail,

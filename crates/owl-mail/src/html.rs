@@ -5,6 +5,7 @@ mod reading;
 mod rebuild;
 pub use rebuild::LayoutCache;
 mod style;
+mod svg;
 mod web;
 use crate::remote::Sources;
 use html5ever::tokenizer::{
@@ -33,6 +34,62 @@ struct Collector {
     sources: Sources,
     /// 正在收集文字的链接。
     anchor: Option<(String, String)>,
+    /// 当前 picture 的首个可用后备源，仅在 img 到达时使用。
+    candidate: Option<String>,
+    /// 是否处于 picture 容器。
+    in_picture: bool,
+}
+/// 优先采用最接近双倍像素或常规邮件宽度的一个候选。不会请求未选中的地址。
+fn candidate(raw: &str) -> Option<&str> {
+    if raw.len() > 8192 || raw.contains("data:") {
+        return None;
+    }
+    raw.split(',')
+        .take(12)
+        .filter_map(|entry| {
+            let mut parts = entry.split_whitespace();
+            let url = parts.next()?;
+            if !(url.starts_with("https://") || url.starts_with("//"))
+                || url.len() > 4096
+                || content::tracking_path(url)
+            {
+                return None;
+            }
+            let desc = parts.next().unwrap_or("1x");
+            if parts.next().is_some() {
+                return None;
+            }
+            let scale = if let Some(w) = desc.strip_suffix('w') {
+                w.parse::<f32>().ok()? / 600.
+            } else {
+                desc.strip_suffix('x')?.parse::<f32>().ok()?
+            };
+            (scale.is_finite() && scale > 0. && scale <= 8.).then_some(((scale - 2.).abs(), url))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, url)| url)
+}
+/// 仅识别单个内联背景图片，不解析 CSS 表达式、变量、拼接或嵌套函数。
+fn background(tag: &Tag) -> Option<&str> {
+    if let Some(raw) = style::attr(tag, "style") {
+        for pair in raw.split(';').take(96) {
+            let Some((key, val)) = pair.split_once(':') else {
+                continue;
+            };
+            if matches!(key.trim(), "background-image" | "background")
+                && let Some(url) = val
+                    .trim()
+                    .strip_prefix("url(")
+                    .and_then(|v| v.strip_suffix(')'))
+            {
+                let url = url.trim().trim_matches(['"', '\'']);
+                if url.len() <= 4096 && !url.contains(['(', ')', '\\', '"', '\'']) {
+                    return Some(url);
+                }
+            }
+        }
+    }
+    style::attr(tag, "background")
 }
 impl Collector {
     /// 收尾当前标签并完成风险核对。
@@ -42,13 +99,19 @@ impl Collector {
         }
     }
     /// 登记图片来源与排版位置。
-    fn image(&mut self, value: &str, hidden: bool, tag: &Tag) {
+    fn image(&mut self, value: &str, hidden: bool, tag: &Tag, paint: bool) {
         let s = value.trim();
         if !hidden
-            && tag.name.as_ref() == "img"
+            && paint
             && let Some(cid) = s.strip_prefix("cid:")
             && let Some(&index) = self.embedded.get(cid.trim_matches(['<', '>']))
         {
+            if tag.name.as_ref() != "img" {
+                if self.builder.backdrop(ImageSource::Embedded, index) {
+                    self.web.backdrop(ImageSource::Embedded, index);
+                }
+                return;
+            }
             self.web.image(tag, ImageSource::Embedded, index);
             self.builder.picture(ImageSource::Embedded, index, tag);
             return;
@@ -70,19 +133,18 @@ impl Collector {
                 kind,
                 &content::domain(s).unwrap_or_default(),
             );
-            let mark = self.sources.mark_count();
-            self.sources.add(kind, s);
-            if self.sources.mark_count() > mark {
-                if !hidden
-                    && tag.name.as_ref() == "img"
-                    && let Some(src) = style::attr(tag, "src")
-                    && src == s
-                {
-                    self.web
-                        .image(tag, ImageSource::Remote(String::new()), mark);
+            if paint || kind == Kind::Tracker {
+                let mark = self.sources.mark_count();
+                self.sources.add(kind, s);
+                if paint && !hidden && self.sources.mark_count() > mark {
+                    let source = ImageSource::Remote(String::new());
+                    if tag.name.as_ref() == "img" {
+                        self.web.image(tag, source.clone(), mark);
+                        self.builder.picture(source, mark, tag);
+                    } else if self.builder.backdrop(source.clone(), mark) {
+                        self.web.backdrop(source, mark);
+                    }
                 }
-                self.builder
-                    .picture(ImageSource::Remote(String::new()), mark, tag);
             }
         }
         if !s
@@ -116,7 +178,17 @@ impl TokenSink for Collector {
                 if name == "a" {
                     self.close();
                 }
+                if name == "picture" {
+                    self.in_picture = tag.kind != EndTag;
+                    self.candidate = None;
+                }
                 if tag.kind == EndTag {
+                    if name == "svg"
+                        && let Some(shape) = self.builder.finish_icon()
+                    {
+                        self.web.icon(shape);
+                        return TokenSinkResult::Continue;
+                    }
                     self.web.end(name, self.builder.hidden());
                     self.builder.end(name);
                     return TokenSinkResult::Continue;
@@ -142,6 +214,43 @@ impl TokenSink for Collector {
                             || (style.contains("width:1px") && style.contains("height:1px"))
                     });
                 self.web.open(&tag, hidden);
+                let from_picture = (name == "img").then(|| self.candidate.take()).flatten();
+                let mut painted = None;
+                if name == "img" {
+                    let src = style::attr(&tag, "src");
+                    let selected = if src
+                        .is_some_and(|v| v.starts_with("cid:") || content::tracking_path(v))
+                    {
+                        src
+                    } else {
+                        style::attr(&tag, "srcset")
+                            .and_then(candidate)
+                            .or(from_picture.as_deref())
+                            .or(src)
+                    };
+                    painted = selected;
+                    if let Some(url) = selected {
+                        self.image(url, hidden, &tag, true);
+                    }
+                } else if name == "source"
+                    && self.in_picture
+                    && !hidden
+                    && self.candidate.is_none()
+                    && style::attr(&tag, "media").is_none()
+                    && style::attr(&tag, "type").is_none_or(|t| {
+                        matches!(t, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
+                    })
+                {
+                    self.candidate = style::attr(&tag, "srcset")
+                        .and_then(candidate)
+                        .map(str::to_owned);
+                }
+                if matches!(name, "div" | "td" | "th" | "section" | "table" | "body")
+                    && let Some(bg) = background(&tag)
+                {
+                    painted = Some(bg);
+                    self.image(bg, hidden, &tag, true);
+                }
                 for a in &tag.attrs {
                     let v = a.value.as_ref();
                     match (name, a.name.local.as_ref()) {
@@ -163,12 +272,17 @@ impl TokenSink for Collector {
                             self.anchor = self.facts.link(v).map(|h| (h, String::new()))
                         }
                         ("img" | "image" | "input", "src" | "href") | (_, "background") => {
-                            self.image(v, hidden, &tag)
+                            if Some(v) != painted {
+                                self.image(v, hidden, &tag, false);
+                            }
                         }
                         ("img" | "source", "srcset") => {
-                            for part in v.split(',') {
-                                if let Some(url) = part.split_whitespace().next() {
-                                    self.image(url, hidden, &tag);
+                            for part in v.split(',').take(48) {
+                                if let Some(url) = part.split_whitespace().next()
+                                    && Some(url) != painted
+                                    && !(name == "source" && self.candidate.as_deref() == Some(url))
+                                {
+                                    self.image(url, hidden, &tag, false);
                                 }
                             }
                         }
@@ -245,14 +359,17 @@ pub(super) fn parse(msg: &Message<'_>, parts: &[(usize, bool)]) -> (Option<Findi
         sink = parser.sink;
         sink.close();
         sink.builder.finish_part();
+        sink.candidate = None;
+        sink.in_picture = false;
     }
     sink.sources.reading = if sink.facts.risks.contains(&Risk::Incomplete) {
         owl_core::model::reading::Body::Fallback
     } else {
         sink.builder.finish(&sink.sources, html)
-    };
+    }
+    .into();
     if matches!(
-        sink.sources.reading,
+        sink.sources.reading.as_ref(),
         owl_core::model::reading::Body::Html(_)
     ) {
         sink.sources.web = sink.web.finish(&sink.sources).map(Into::into);
@@ -351,6 +468,116 @@ mod reading_tests {
     fn html(content: &str) -> Mail {
         decode(format!("Content-Type: text/html; charset=UTF-8\r\n\r\n{content}").as_bytes())
             .unwrap()
+    }
+
+    /// 检查深层布局不会把原信链接、追踪资源或排版深度带入缓存。
+    #[test]
+    fn deep_tables_keep_verified_button_rows_and_plain_alternative() {
+        let rows = "<table cellpadding='0' width='100%'><tr><td>".repeat(10);
+        let end = "</td></tr></table>".repeat(10);
+        let raw = format!(
+            r##"Content-Type: multipart/alternative; boundary=parts
+
+--parts
+Content-Type: text/plain
+
+AI text
+--parts
+Content-Type: text/html
+
+<html><body><style>body .go {{color:white!important}}</style>{rows}<a href="https://example.org/job?private" class="go" style="color:red;display:inline-block;background:#1f883d;padding:12px 20px;border-radius:6px">Open</a>{end}
+<table><thead><tr><th>A<th>B<tbody><tr><td>1<td>2<tr><td>3<td>4</table>
+<img src="https://img.example.org/icon.png" width="24"><img src="https://img.example.org/x.png" width="1" height="1"></body></html>
+--parts--
+"##
+        );
+        let (m, src) = crate::decode_indexed(raw.as_bytes()).unwrap();
+        assert_eq!(m.body.trim(), "AI text");
+        let web = m.web.unwrap();
+        assert_eq!(web.images.len(), 1);
+        assert!(!web.markup.contains("private"));
+        assert!(std::sync::Arc::ptr_eq(
+            m.reading.as_ref().unwrap(),
+            &src.reading
+        ));
+        let data = serde_json::to_vec(&src.reading).unwrap();
+        let Body::Html(nodes) = serde_json::from_slice(&data).unwrap() else {
+            panic!()
+        };
+        let mut next = vec![(&nodes, 0)];
+        let (mut buttons, mut rows) = (0, 0);
+        while let Some((children, depth)) = next.pop() {
+            assert!(depth <= 20);
+            for n in children {
+                if let Node::Group(k, s, c) = n {
+                    if *k == Block::Row {
+                        rows += 1;
+                        assert_eq!(c.len(), 2);
+                    }
+                    if s.background == Some(0x1f883d) {
+                        buttons += 1;
+                        assert_eq!(s.padding, [12, 20, 12, 20]);
+                        assert_eq!(s.radius, 6);
+                        let [Node::Line(r)] = c.as_slice() else {
+                            panic!()
+                        };
+                        assert_eq!(r[0].anchor, Some(0));
+                        assert_eq!(r[0].font.color, 0xffffff);
+                    }
+                    next.push((c, depth + 1));
+                }
+            }
+        }
+        assert_eq!((buttons, rows), (1, 3));
+    }
+
+    /// 复杂度软限只丢装饰，硬限、隐藏段和不完整安全扫描仍关闭排版。
+    #[test]
+    fn bounded_simplification_and_security_limits() {
+        let open = "<section>".repeat(40);
+        let m = html(&format!(
+            "<style>section .end{{color:red}}</style>{open}<b class=end>kept</b><div hidden>secret</div>"
+        ));
+        let data = serde_json::to_string(&m.reading).unwrap();
+        assert!(data.contains("kept") && !data.contains("secret"));
+        assert_eq!(data.matches("Group").count(), 20);
+        assert!(matches!(
+            serde_json::from_str::<Body>(&data),
+            Ok(Body::Html(_))
+        ));
+        for text in ["<br>".repeat(2401), "x".repeat(512 * 1024 + 1)] {
+            assert!(matches!(
+                html(&text).reading.as_deref(),
+                Some(Body::Fallback)
+            ));
+        }
+    }
+
+    /// 单色图形安全落入原生盒子，未知属性、外部引用和活动节点均不得绘制。
+    #[test]
+    fn vector_subset_drops_external_content_and_preserves_risk_signals() {
+        let m = html(
+            r##"<p>before</p><svg width="16" height="16"><circle cx="8" cy="8" r="8" fill="#aabbcc"/></svg>
+        <svg width="12" height="10"><rect width="12" height="10" rx="3" fill="#112233"/></svg>
+        <svg width="16" height="16" onload="bad"><circle cx="8" cy="8" r="8" fill="red"/></svg>
+        <svg width="16" height="16"><rect width="16" height="16" fill="url(https://blocked.invalid)"/></svg>
+        <svg width="16" height="16"><image href="https://blocked.invalid/x"/><script>bad</script></svg><p>after</p>"##,
+        );
+        let web = m.web.unwrap();
+        assert!(web.images.is_empty());
+        assert!(web.markup.contains("#aabbcc") && web.markup.contains("#112233"));
+        assert!(
+            !web.markup.contains("blocked")
+                && !web.markup.contains("bad")
+                && !web.markup.contains("svg")
+        );
+        assert!(m.html_signals.unwrap().risks.contains(&Risk::Active));
+        let Body::Html(nodes) = m.reading.as_deref().unwrap() else {
+            panic!()
+        };
+        assert_eq!(nodes.len(), 4);
+        assert!(matches!(&nodes[1],Node::Group(_,s,_) if s.radius==8));
+        assert!(matches!(&nodes[2],Node::Group(_,s,_) if s.radius==3));
     }
 
     /// 响应式内容的每个资源都需通过访问检查。
@@ -553,7 +780,7 @@ fn received_links_keep_only_stable_slots() {
     let src = sources(&msg);
     assert_eq!(src.links.len(), 2);
     assert!(!format!("{:?}", src.reading).contains("secret"));
-    let Body::Html(nodes) = src.reading else {
+    let Body::Html(nodes) = src.reading.as_ref() else {
         panic!()
     };
     let Node::Line(runs) = &nodes[0] else {

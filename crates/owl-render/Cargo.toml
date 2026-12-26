@@ -1,0 +1,19 @@
+[package]
+name = "owl-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+owl-core.workspace = true
+gpui-kit.workspace = true
+markdown = "=1.0.0"
+unicode-segmentation = "=1.13.3"
+
+[features]
+visual-tests = ["gpui-kit/test-support"]

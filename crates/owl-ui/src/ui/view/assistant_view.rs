@@ -1,13 +1,13 @@
 //! 组织模型配置、用量统计与助手对话界面。
 //! @author Andersen
 use super::*;
-pub(super) mod answer;
 use crate::{
     ai::{Kind, PRESETS, Totals},
     ui::assistant::{Form, KeyForm, Tab},
     ui::sessions::{AssistantTab, Chat, HistoryAction as H},
 };
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+pub(super) use owl_render::markdown as answer;
 
 /// 构造助手面板的统一容器。
 fn panel() -> Div {
@@ -974,7 +974,8 @@ impl Owl {
             linked && active.is_some_and(|k| !settings.access.controls.privacy.permits(k));
         let attached = linked && !restricted && !unavailable && settings.available(Kind::Summary);
         let turns = session.turns();
-        let reply = self.editor.is_none()
+        let reply = self.page.is_none()
+            && self.editor.is_none()
             && self
                 .session_mail(session)
                 .is_some_and(|m| !matches!(m.folder, Folder::Drafts | Folder::Trash))
@@ -1000,14 +1001,18 @@ impl Owl {
                 )
             })
             .collect();
-        let editing = self.editor.is_some();
+        // 避免助手头部的设置入口覆盖正在填写的凭据及登录表单。
+        let editing =
+            self.editor.is_some() || matches!(self.page, Some(Page::Edit(_) | Page::Ai(_)));
         let target = cx.entity().downgrade();
         let picker = Button::new("chat-key")
             .small()
             .ghost()
             .h(px(ACTION_HEIGHT))
             .px_1()
-            .disabled(waiting || (editing && items.is_empty()))
+            .disabled(
+                waiting || matches!(self.page, Some(Page::Ai(_))) || (editing && items.is_empty()),
+            )
             .tooltip("验证并切换 API Key，沿用全局模型权限并开始新对话")
             .when_some(active, |b, c| b.child(provider_icon(&c.provider, 15.)))
             .child(
@@ -1065,10 +1070,14 @@ impl Owl {
                 (AssistantTab::Chat, G::MessageSquare, "对话"),
                 (AssistantTab::History, G::Clock, "历史"),
                 (AssistantTab::Toolbox, G::Grid2x2, "工具箱"),
+                (AssistantTab::Guide, G::Info, "设置指南"),
             ]
             .into_iter()
             .enumerate()
             {
+                if tab == AssistantTab::Guide && self.page.is_none() && chat.tab != tab {
+                    continue;
+                }
                 row = row.child(
                     self.button(
                         ("assistant-tab", i),
@@ -1177,6 +1186,11 @@ impl Owl {
                 )
             });
         match chat.tab {
+            AssistantTab::Guide => {
+                return panel.when_some(chat.guide.as_ref(), |p, g| {
+                    p.child(self.guide_view(g, bottom, cx))
+                });
+            }
             AssistantTab::History => return panel.child(self.history_panel(chat, bottom, cx)),
             AssistantTab::Toolbox => return panel.child(self.toolbox(cx)),
             AssistantTab::Chat => {}
@@ -1220,6 +1234,9 @@ impl Owl {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&chat.scroll)
+            .when(turns.len() > 12, |e| {
+                e.on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            })
             .p_4()
             .when(bottom, |e| e.py_2())
             .gap_4();
@@ -1278,11 +1295,50 @@ impl Owl {
         // 仅在当前会话内复用排版。输入和窗口调整时无需反复解析整个历史。
         let mut answers = chat.answers.borrow_mut();
         answers.resize_with(turns.len(), Default::default);
+        // 只有消息行与滚动子项一一对应时才使用已测高度，保留前后两条缓冲区。
+        let first = chat.scroll.top_item().saturating_sub(2);
+        let last = chat.scroll.bottom_item().saturating_add(2);
         for (i, t) in turns.iter().enumerate() {
+            if turns.len() > 12
+                && i + 1 < turns.len()
+                && !(first..=last).contains(&i)
+                && let Some(bounds) = chat.scroll.bounds_for_item(i)
+                && bounds.size.height > px(0.)
+            {
+                answers[i] = Default::default();
+                feed = feed.child(div().w_full().flex_shrink_0().h(bounds.size.height));
+                continue;
+            }
             let (source, display) = &mut answers[i];
-            if source != &t.answer {
-                *display = answer::prepare(&t.answer);
-                source.clone_from(&t.answer);
+            let partial = if session.pending && i + 1 == turns.len() && t.answer.is_empty() {
+                chat.preview
+                    .as_ref()
+                    .map(|(_, s)| s.as_str())
+                    .unwrap_or_default()
+            } else {
+                ""
+            };
+            let full = if partial.is_empty() {
+                t.answer.as_str()
+            } else {
+                partial
+            };
+            let long =
+                partial.is_empty() && (full.len() > 12288 || full.lines().take(161).count() > 160);
+            let expanded = chat.expanded.borrow().contains(&i);
+            let visible = if long && !expanded {
+                let limit = full.floor_char_boundary(3072.min(full.len()));
+                let cut = full[..limit]
+                    .match_indices('\n')
+                    .nth(48)
+                    .map_or(limit, |(n, _)| n);
+                &full[..cut]
+            } else {
+                full
+            };
+            if source != visible {
+                *display = answer::prepare(visible);
+                *source = visible.to_owned();
             }
             let mut row = v_flex()
                 .min_w_0()
@@ -1315,8 +1371,36 @@ impl Owl {
                         )
                         .child(text(date(t.time, true), 11., palette().dim)),
                 );
-            if !t.answer.is_empty() {
-                row = row.child(answer::view(chat.id, i, source, display.as_ref()));
+            if !source.is_empty() {
+                row = row.child(answer::view(
+                    document_colors(),
+                    chat.id,
+                    i,
+                    source,
+                    display.as_ref(),
+                ));
+            }
+            if long {
+                let id = chat.id;
+                row = row.child(
+                    Button::new(("expand-answer", i))
+                        .small()
+                        .ghost()
+                        .label(if expanded {
+                            "收起回答"
+                        } else {
+                            "展开完整回答"
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(chat) = this.ai.chat.as_ref().filter(|c| c.id == id) {
+                                let mut open = chat.expanded.borrow_mut();
+                                if !open.remove(&i) {
+                                    open.insert(i);
+                                }
+                                cx.notify();
+                            }
+                        })),
+                );
             }
             if !t.sources.is_empty() && !bottom && t.sources != session.mails {
                 row = row.child(text(

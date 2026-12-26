@@ -26,7 +26,9 @@ impl AssetSource for Assets {
             "mail/feishu.svg" => include_bytes!("../../../assets/mail/feishu.svg"),
             "mail/gmail.svg" => include_bytes!("../../../assets/mail/gmail.svg"),
             "mail/icloud.svg" => include_bytes!("../../../assets/mail/icloud.svg"),
-            "mail/outlook.svg" => include_bytes!("../../../assets/mail/outlook.svg"),
+            "mail/outlook.svg" | "mail/m365.svg" => {
+                include_bytes!("../../../assets/mail/outlook.svg")
+            }
             "mail/qq.svg" => include_bytes!("../../../assets/mail/qq.svg"),
             "mail/tencent.svg" => include_bytes!("../../../assets/mail/tencent.svg"),
             "mail/yahoo.svg" => include_bytes!("../../../assets/mail/yahoo.svg"),

@@ -7,7 +7,9 @@ mod automation;
 mod chat_mail;
 mod credentials_view;
 mod dock;
+mod guide_view;
 mod notifications;
+mod onboarding_view;
 mod proxy;
 use dock::Dock;
 mod content;
@@ -1506,11 +1508,7 @@ impl Render for Owl {
             self.prepare_embedded(cx);
         }
         let width = f32::from(w.viewport_size().width);
-        let chat = self
-            .ai
-            .chat
-            .as_ref()
-            .filter(|_| self.page.is_none() && self.ai.window.is_none());
+        let chat = self.ai.chat.as_ref().filter(|_| self.ai.window.is_none());
         let compact = self.compact_sidebar(width);
         let alerts =
             !self.planner.alerts.is_empty() && self.page.is_none() && self.editor.is_none();
@@ -1525,7 +1523,7 @@ impl Render for Owl {
             Dock::fit(
                 width,
                 available_height,
-                compact,
+                compact || self.page.is_some(),
                 self.ai.layout.dock_width,
                 self.ai.layout.dock_height,
             )
@@ -1536,7 +1534,7 @@ impl Render for Owl {
         let work = if let Some(e) = &self.editor {
             self.compose(e, work_width, cx)
         } else if let Some(page) = &self.page {
-            self.settings(page, width, cx)
+            self.settings(page, work_width, cx)
         } else if self.outputs.library {
             h_flex()
                 .size_full()

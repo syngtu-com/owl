@@ -3,7 +3,7 @@
 use crate::model::Account;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// VPN 仅使用操作系统已有路由，不代表已建立隧道。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +29,8 @@ pub struct Network {
     pub endpoint: String,
     /// 允许使用上述模式的邮箱键。
     pub selected: HashSet<String>,
+    /// 本邮箱独立的代理，不受共享代理地址变更影响。
+    pub overrides: HashMap<String, (ProxyMode, String)>,
 }
 
 /// 每次网络任务取得独立快照，杜绝修改进程环境导致其他邮箱串用代理。
@@ -72,9 +74,21 @@ impl Network {
         );
         Ok(Route::Proxy(url))
     }
+    /// 清除本账号两类路由。
+    pub fn clear_account(&mut self, key: &str) {
+        self.selected.remove(key);
+        self.overrides.remove(key);
+    }
     /// 未选中邮箱不使用其他账号的网络配置。
     pub fn route(&self, a: &Account) -> Result<Route> {
-        if self.selected.contains(&a.key()) {
+        if let Some((mode, endpoint)) = self.overrides.get(&a.key()) {
+            Self {
+                mode: *mode,
+                endpoint: endpoint.clone(),
+                ..Default::default()
+            }
+            .configured()
+        } else if self.selected.contains(&a.key()) {
             self.configured()
         } else {
             Ok(Route::Direct)
@@ -115,6 +129,15 @@ fn per_account_routes_are_opt_in_and_scoped() {
     }
     p.network.endpoint = "[::1]:1080".to_owned();
     assert!(matches!(p.network.route(&a),Ok(Route::Proxy(u)) if u.scheme()=="socks5h"));
+    p.network
+        .overrides
+        .insert(b.key(), (ProxyMode::Http, "proxy.example.org:7890".into()));
+    assert!(matches!(p.network.route(&b),Ok(Route::Proxy(u)) if u.scheme()=="http"));
+    assert!(matches!(p.network.route(&a),Ok(Route::Proxy(u)) if u.scheme()=="socks5h"));
+    let mut updated = b.clone();
+    updated.imap = "imap.example.org:993".into();
+    p.upsert(Some(1), updated).unwrap();
+    assert!(p.network.overrides.is_empty());
     p.remove(0).unwrap();
     assert!(p.network.selected.is_empty());
 }

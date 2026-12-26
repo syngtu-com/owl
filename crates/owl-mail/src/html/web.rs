@@ -43,6 +43,11 @@ fn safe_tag(name: &str) -> bool {
             | "del"
             | "strike"
             | "code"
+            | "kbd"
+            | "samp"
+            | "mark"
+            | "ins"
+            | "time"
             | "pre"
             | "table"
             | "thead"
@@ -105,6 +110,7 @@ fn declarations(raw: &str) -> String {
                 | "margin-right"
                 | "margin-top"
                 | "margin-bottom"
+                | "mso-padding-alt"
                 | "padding"
                 | "padding-left"
                 | "padding-right"
@@ -118,6 +124,17 @@ fn declarations(raw: &str) -> String {
                 | "border-right"
                 | "border-top"
                 | "border-bottom"
+                | "border-top-color"
+                | "border-right-color"
+                | "border-bottom-color"
+                | "border-left-color"
+                | "background-image"
+                | "direction"
+                | "box-shadow"
+                | "border-top-left-radius"
+                | "border-top-right-radius"
+                | "border-bottom-right-radius"
+                | "border-bottom-left-radius"
                 | "border-radius"
                 | "border-collapse"
                 | "border-spacing"
@@ -156,10 +173,27 @@ fn declarations(raw: &str) -> String {
             continue;
         }
         let v = v.trim();
+        // font 简写只在明确的字号与行高之间接收一个斜线。其他属性仍禁止斜线和资源语法。
+        let font_ratio = key == "font"
+            && v.len() <= 240
+            && v.matches('/').count() == 1
+            && v.split_ascii_whitespace().any(|part| {
+                let Some((size, line)) = part.split_once('/') else {
+                    return false;
+                };
+                let number = |s: &str| {
+                    !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.')
+                };
+                ["px", "pt", "rem", "em", "%"]
+                    .iter()
+                    .any(|unit| size.strip_suffix(unit).is_some_and(number))
+                    && number(line.trim_end_matches("px").trim_end_matches('%'))
+            });
         if v.is_empty()
             || v.len() > 240
-            || v.chars()
-                .any(|c| !c.is_alphanumeric() && !" .,#%!-_()'".contains(c))
+            || v.chars().any(|c| {
+                !(c.is_alphanumeric() || " .,#%!-_()'".contains(c) || c == '/' && font_ratio)
+            })
         {
             continue;
         }
@@ -172,9 +206,17 @@ fn declarations(raw: &str) -> String {
             continue;
         }
         if v.contains(['(', ')'])
-            && !(["rgb(", "rgba(", "hsl(", "hsla(", "calc(", "repeat("]
-                .iter()
-                .any(|prefix| lower.starts_with(prefix))
+            && !([
+                "linear-gradient(",
+                "rgb(",
+                "rgba(",
+                "hsl(",
+                "hsla(",
+                "calc(",
+                "repeat(",
+            ]
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
                 && lower.ends_with(')')
                 && lower.matches('(').count() == 1
                 && lower.matches(')').count() == 1)
@@ -197,9 +239,11 @@ fn stylesheet(raw: &str, media: bool) -> String {
             return;
         }
         if media
-            && selector.starts_with("@media ")
-            && selector.contains("width")
-            && selector[7..]
+            && selector
+                .get(..6)
+                .is_some_and(|key| key.eq_ignore_ascii_case("@media"))
+            && (selector.contains("width") || selector.contains("prefers-color-scheme"))
+            && selector[6..]
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " .-():,".contains(c))
         {
@@ -244,10 +288,25 @@ impl Builder {
                 "alt" if tag.name.as_ref() == "img" => {
                     let _ = write!(out, " alt=\"{}\"", escape(val));
                 }
-                "colspan" | "rowspan" | "cellspacing" | "cellpadding" | "border" | "size"
-                | "start" => {
+                "colspan" | "rowspan" | "cellspacing" | "cellpadding" | "border" | "size" => {
                     if let Ok(n) = val.parse::<u16>() {
                         let _ = write!(out, " {name}=\"{}\"", n.min(64));
+                    }
+                }
+                "type"
+                    if matches!(tag.name.as_ref(), "ol" | "ul" | "li")
+                        && matches!(
+                            val,
+                            "a" | "A" | "i" | "I" | "1" | "square" | "circle" | "disc"
+                        ) =>
+                {
+                    let _ = write!(out, " type=\"{val}\"");
+                }
+                "start" | "value"
+                    if matches!((tag.name.as_ref(), name), ("ol", "start") | ("li", "value")) =>
+                {
+                    if let Ok(n) = val.parse::<u16>() {
+                        let _ = write!(out, " {name}=\"{}\"", n.clamp(1, 9999));
                     }
                 }
                 "width" | "height" | "align" | "valign" | "dir" | "bgcolor" | "color" | "face"
@@ -261,6 +320,16 @@ impl Builder {
                 }
                 _ => {}
             }
+        }
+    }
+    /// 静态缓存只记数值化的色块，不保留任何 SVG 属性。
+    pub fn icon(&mut self, shape: super::svg::Shape) {
+        if !self.full() {
+            let _ = write!(
+                self.doc.markup,
+                r#"<div style="width:{}px;height:{}px;background-color:#{:06x};border-radius:{}px"></div>"#,
+                shape.width, shape.height, shape.color, shape.radius
+            );
         }
     }
     /// 写入允许的起始标签。
@@ -324,6 +393,15 @@ impl Builder {
             }
         }
         self.doc.markup.push_str(&escape(&text[start..]));
+    }
+    /// 生成仅供重排的背景槽位，不接受原信提供的自定义属性。
+    pub fn backdrop(&mut self, source: ImageSource, index: usize) {
+        if self.full() {
+            return;
+        }
+        self.doc.markup.push_str("<img");
+        self.doc.images.push((self.doc.markup.len(), source, index));
+        self.doc.markup.push_str(" data-owl-bg=\"1\">");
     }
     /// 用槽位代替外部图片地址。
     pub fn image(&mut self, tag: &Tag, source: ImageSource, index: usize) {

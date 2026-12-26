@@ -117,33 +117,72 @@ const SNOW: Palette = Palette {
     error: 0xa32d35,
     info: 0x174f9b,
 };
-/// 松石绿使用暖白阅读面，安全提示沿用独立的橙、红色。
-const PINE: Palette = Palette {
-    dark: false,
-    bar: 0xe9f0e9,
-    side: 0xe1ece4,
-    list: 0xf3f6f0,
-    page: 0xfcfbf5,
-    edge: 0xd0ddd3,
-    hover: 0xdae9df,
-    field: 0xfffffb,
-    active: 0xcddfd5,
-    outline: 0x92ada0,
-    selected: 0xc6e4d6,
-    text: 0x15362d,
-    sub: 0x2d4d43,
-    dim: 0x405d54,
-    accent: 0x12543f,
-    switch_off: 0x737f7a,
+/// 墨黑背景搭配低饱和紫灰阅读面，仅选区和主操作使用亮紫。
+const VIOLET: Palette = Palette {
+    bar: 0x100e16,
+    side: 0x16131f,
+    list: 0x1c1926,
+    page: 0x211e2c,
+    edge: 0x383345,
+    hover: 0x2d283b,
+    field: 0x292535,
+    active: 0x39304b,
+    outline: 0x655a7c,
+    selected: 0x402f60,
+    text: 0xf6f3ff,
+    sub: 0xd8d1e8,
+    dim: 0xbdb4cf,
+    accent: 0xc8acff,
+    on_accent: 0x241438,
+    primary_hover: 0xdac7ff,
+    primary_active: 0xb699fb,
+    unread: 0xc5a3ff,
+    ..NIGHT
+};
+/// 深蓝分栏使用冰蓝色标出未读和主要操作。
+const OCEAN: Palette = Palette {
+    bar: 0x091521,
+    side: 0x0e1d2d,
+    list: 0x132436,
+    page: 0x182c40,
+    edge: 0x2d4156,
+    hover: 0x1e354a,
+    field: 0x1c3044,
+    active: 0x233e55,
+    outline: 0x4c6984,
+    selected: 0x1a435f,
+    text: 0xf1f7ff,
+    sub: 0xc6d9ed,
+    dim: 0xacc3d9,
+    accent: 0x87d9ff,
+    on_accent: 0x082338,
+    primary_hover: 0xade5ff,
+    primary_active: 0x66c9fa,
+    unread: 0x7fd8ff,
+    switch_off: 0x7e8791,
+    ..NIGHT
+};
+/// 浅色暖纸配胡桃棕，减少长信阅读时的大面积冷白。
+const AMBER: Palette = Palette {
+    bar: 0xf6f1e9,
+    side: 0xf1e8dc,
+    list: 0xfbf7f1,
+    page: 0xfffdf8,
+    edge: 0xe5dacf,
+    hover: 0xf3e9dc,
+    field: 0xfffefb,
+    active: 0xeaddce,
+    outline: 0xbba792,
+    selected: 0xf2dfc7,
+    text: 0x352b26,
+    sub: 0x5b473a,
+    dim: 0x695643,
+    accent: 0x8f4319,
     on_accent: 0xffffff,
-    primary_hover: 0x164b39,
-    primary_active: 0x0f3c30,
-    star: 0x805018,
-    unread: 0x155441,
-    warning: 0x873800,
-    success: 0x145537,
-    error: 0x982c34,
-    info: 0x234e8a,
+    primary_hover: 0x783916,
+    primary_active: 0x632c10,
+    unread: 0x93431b,
+    ..SNOW
 };
 
 thread_local! {
@@ -159,7 +198,9 @@ pub(crate) fn palette() -> &'static Palette {
 /// 跟随系统时只在晨雾白和夜枭黑之间切换。手选配色不受系统事件影响。
 pub(crate) fn resolve(skin: Skin, system: WindowAppearance) -> &'static Palette {
     match skin {
-        Skin::Pine => &PINE,
+        Skin::Violet => &VIOLET,
+        Skin::Ocean => &OCEAN,
+        Skin::Amber => &AMBER,
         Skin::Snow => &SNOW,
         Skin::System if !ThemeMode::from(system).is_dark() => &SNOW,
         Skin::System | Skin::Night => &NIGHT,
@@ -169,6 +210,18 @@ pub(crate) fn resolve(skin: Skin, system: WindowAppearance) -> &'static Palette 
 /// 兼容使用默认配色的桌面入口与离线视觉测试。
 pub fn apply(cx: &mut App) {
     install(&NIGHT, cx);
+}
+
+/// 离屏回归按真实皮肤切换组件配色，邮件画布应始终维持原信颜色。
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+pub fn visual_mail_skin(index: usize, cx: &mut App) {
+    install([&NIGHT, &SNOW, &VIOLET][index], cx);
+}
+
+/// 离屏助手测试必须与真实界面使用同一份前景及背景色。
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+pub fn visual_document_colors() -> owl_render::Colors {
+    document_colors()
 }
 
 /// 同步组件库的深浅模式、交互色和全部窗口，保留编辑状态与焦点。
@@ -243,9 +296,24 @@ pub(crate) fn install(p: &'static Palette, cx: &mut App) {
     });
 }
 
+/// 将当前皮肤转换为文档渲染所需的值，不绑定窗口或皮肤生命周期。
+pub(crate) fn document_colors() -> owl_render::Colors {
+    let p = palette();
+    owl_render::Colors {
+        dark: p.dark,
+        text: p.text,
+        sub: p.sub,
+        edge: p.edge,
+        active: p.active,
+        bar: p.bar,
+        hover: p.hover,
+        page: p.page,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{NIGHT, PINE, SNOW, Skin, WindowAppearance, resolve};
+    use super::{AMBER, NIGHT, OCEAN, SNOW, Skin, VIOLET, WindowAppearance, resolve};
 
     /// 按 WCAG 的线性化 sRGB 相对亮度计算不透明色对比度。
     fn contrast(a: u32, b: u32) -> f64 {
@@ -266,7 +334,7 @@ mod tests {
     /// 关闭的轨道、滑块和背景在各套皮肤下均可分辨。
     #[test]
     fn off_switch_is_neutral_and_visible() {
-        for p in [&NIGHT, &SNOW, &PINE] {
+        for p in [&NIGHT, &SNOW, &VIOLET, &OCEAN, &AMBER] {
             let [_, r, g, b] = p.switch_off.to_be_bytes();
             assert!(r.max(g).max(b) - r.min(g).min(b) <= 24);
             assert_ne!(p.switch_off, p.accent);
@@ -279,7 +347,7 @@ mod tests {
     /// 保护文字、状态、选区和各级主按钮的可读性。
     #[test]
     fn all_palettes_keep_text_legible() {
-        for p in [&NIGHT, &SNOW, &PINE] {
+        for p in [&NIGHT, &SNOW, &VIOLET, &OCEAN, &AMBER] {
             for fg in [
                 p.text, p.sub, p.dim, p.accent, p.star, p.unread, p.warning, p.success, p.error,
                 p.info,
@@ -307,7 +375,9 @@ mod tests {
             );
             for (skin, expected) in [
                 (Skin::Snow, &SNOW),
-                (Skin::Pine, &PINE),
+                (Skin::Violet, &VIOLET),
+                (Skin::Ocean, &OCEAN),
+                (Skin::Amber, &AMBER),
                 (Skin::Night, &NIGHT),
             ] {
                 assert_eq!(resolve(skin, system).page, expected.page);

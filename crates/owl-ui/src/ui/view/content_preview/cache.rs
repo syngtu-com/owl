@@ -129,6 +129,10 @@ impl PictureCache {
             {
                 continue;
             }
+            // 已授权动画不跨阅读会话缓存，避免离开邮件后仍保留解码帧。
+            if pics.iter().any(|(_, p)| p.bytes().starts_with(b"GIF8")) {
+                continue;
+            }
             let size: usize = pics.iter().map(|(_, pic)| pic.bytes().len()).sum();
             if size > MAX_BYTES - bytes {
                 continue;

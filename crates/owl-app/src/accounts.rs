@@ -53,10 +53,6 @@ pub enum Progress<'a> {
 pub struct Updated {
     /// 变更后可见的本机邮件。
     pub mails: Vec<Mail>,
-    /// 需要提示用户的补充信息。
-    pub info: Option<String>,
-    /// 待后续扫描的邮件引用。
-    pub scan: Vec<(String, String)>,
 }
 /// 协调连接验证、凭据交接和配置提交。
 pub async fn update(
@@ -74,8 +70,6 @@ pub async fn update(
     let connect = matches!(change, Change::Save { connect: true, .. });
     let mut created = None;
     let result: Result<_> = async {
-        let mut incoming = vec![];
-        let mut info = None;
         if let Change::Save {
             account,
             secret,
@@ -90,23 +84,21 @@ pub async fn update(
             if connect {
                 let route = next.network.route(account)?;
                 let grant = oauth.clone();
-                let known = db.known(account).await??;
+
                 let (a, code, flag) = (account.clone(), secret.clone(), stop.clone());
                 let stored = next.vault.get(&account.key()).cloned();
-                let (messages, summary) = rt
-                    .spawn_blocking(move || {
-                        let code = if let Some(grant) = grant {
-                            grant.auth(&a)?
-                        } else if !code.is_empty() {
-                            crate::model::MailAuth::Password(code)
-                        } else {
-                            crate::oauth::load(&a, &stored.unwrap_or_default(), &route)?
-                        };
-                        protocol::receive(&a, &code, &route, known, &flag)
-                    })
-                    .await??;
-                info = Some(summary.status(messages.len()));
-                incoming = messages;
+                rt.spawn_blocking(move || {
+                    let code = if let Some(grant) = grant {
+                        grant.auth(&a)?
+                    } else if !code.is_empty() {
+                        crate::model::MailAuth::Password(code)
+                    } else {
+                        crate::oauth::load(&a, &stored.unwrap_or_default(), &route)?
+                    };
+                    anyhow::ensure!(!flag.load(Ordering::Relaxed), "连接验证已取消");
+                    protocol::verify_inbox(&a, &code, &route)
+                })
+                .await??;
             }
             anyhow::ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
             notify(Progress::Validated)?;
@@ -124,21 +116,9 @@ pub async fn update(
         }
         // 先让失效会话停止提交，再排入串行事务，保留其他邮箱的拉取任务。
         notify(Progress::Committing(next, &previous))?;
-        let mut scan = Vec::new();
-        if !incoming.is_empty() {
-            let owner = next
-                .current()
-                .ok_or_else(|| anyhow::anyhow!("没有启用的邮箱"))?
-                .key();
-            scan.extend(
-                incoming
-                    .iter()
-                    .filter(|m| m.can_scan())
-                    .map(|m| (owner.clone(), m.id.clone())),
-            );
-        }
-        let mails = db.activate(next.clone(), incoming).await??;
-        Ok(Updated { mails, info, scan })
+        // 凭据提交成功后由独立同步任务拉取，登录阶段不会覆盖草稿或写入半批邮件。
+        let mails = db.activate(next.clone(), vec![]).await??;
+        Ok(Updated { mails })
     }
     .await;
 

@@ -1,6 +1,7 @@
 //! OpenAI 兼容的对话接口。对话只可按授权读取对话邮件，不提供发信或附件工具。
 //! @author Andersen
 mod access;
+pub mod guide;
 mod translation;
 pub use translation::{
     Language, Progress as TranslationProgress, TranslatedLayout, Translation, TranslationJob,
@@ -647,6 +648,8 @@ impl Permissions {
 }
 /// 请求构造时一并确定权限、模型与记账密钥，切换密钥不会改变在途请求的归属。
 pub struct Request {
+    /// 仅交互对话可选的预览通道。部分文本不参与存档、对话上下文或工具调用。
+    preview: Option<tokio::sync::watch::Sender<String>>,
     /// 通知运行中的请求终止。
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     /// 阅读区翻译分段和对齐信息。
@@ -806,6 +809,7 @@ impl Config {
         };
         messages.push(json!({"role":"user","content":ask}));
         Ok(Request {
+            preview: None,
             cancel: None,
             translation,
             trace: Trace::new(),
@@ -924,6 +928,8 @@ pub struct Outcome {
 pub use owl_tools::{MAX_CHAT_MAILS, MailCheck};
 /// 只有经过权限和上下文过滤的请求才能拆解为后端输入。
 pub struct Input {
+    /// 普通对话的临时显示通道，最多保留一份最新内容。
+    pub preview: Option<tokio::sync::watch::Sender<String>>,
     /// 请求取消信号。
     pub cancel: Option<tokio::sync::watch::Receiver<bool>>,
     /// 可选的用量持久化入口。
@@ -973,10 +979,20 @@ impl Request {
     pub fn uses_tool(&self) -> bool {
         self.tool_mail.is_some()
     }
+    /// 仅为不含工具调用的普通问答提供显示副本，翻译等结构化任务必须完整返回。
+    pub fn preview(&mut self) -> Option<tokio::sync::watch::Receiver<String>> {
+        if self.kind != Kind::Chat || self.uses_tool() {
+            return None;
+        }
+        let (tx, rx) = tokio::sync::watch::channel(String::new());
+        self.preview = Some(tx);
+        Some(rx)
+    }
     /// 转移已检查的参数给适配器。
     pub fn into_input(self) -> Input {
         let log = self.log();
         Input {
+            preview: self.preview,
             meter: None,
             cancel: self.cancel,
             config: self.config,

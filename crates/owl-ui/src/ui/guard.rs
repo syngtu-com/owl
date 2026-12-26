@@ -285,7 +285,6 @@ impl Owl {
     pub(super) fn guard_action(&mut self, op: GuardAction, w: &mut Window, cx: &mut Context<Self>) {
         use GuardAction as G;
         if matches!(op, G::Open) {
-            self.dismiss_assistant(cx);
             self.refresh_content(cx);
             let input = field("邮箱地址或域名，例如 example.com", "", w, cx);
             let query = field("搜索主题、发件人、域名或风险原因", "", w, cx);

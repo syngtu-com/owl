@@ -5,7 +5,7 @@ use gpui_kit::base::text::{SelectionFormat, TextView, TextViewStyle};
 use model::reading::{Family, Font};
 
 /// 默认禁止组件处理外部资源。仅邮件正文可替换点击处理器，接收本地编号后再核验来源。
-pub(super) fn read_only(view: TextView, style: TextViewStyle) -> TextView {
+pub fn read_only(view: TextView, style: TextViewStyle) -> TextView {
     view.style(style)
         .selectable(true)
         .selection_format(SelectionFormat::Plain)
@@ -15,7 +15,13 @@ pub(super) fn read_only(view: TextView, style: TextViewStyle) -> TextView {
 }
 
 /// 收信保留模板前景色。深色对话和纯文本采用同一强调、链接、引用及段落基准。
-pub(super) fn typography(dark: bool, ink: u32, link: Option<u32>, gap: f32) -> TextViewStyle {
+pub fn typography(
+    colors: Colors,
+    dark: bool,
+    ink: u32,
+    link: Option<u32>,
+    gap: f32,
+) -> TextViewStyle {
     let link = link.unwrap_or(if dark { 0x85bfff } else { 0x1266d6 });
     let style = TextViewStyle::default()
         .with_dark(dark)
@@ -28,33 +34,33 @@ pub(super) fn typography(dark: bool, ink: u32, link: Option<u32>, gap: f32) -> T
     }
     style
         .with_strong(HighlightStyle {
-            color: Some(rgb(palette().text).into()),
+            color: Some(rgb(colors.text).into()),
             font_weight: Some(FontWeight::BOLD),
             ..Default::default()
         })
-        .with_muted_foreground(rgb(palette().sub).into())
-        .with_border(rgb(palette().edge).into())
+        .with_muted_foreground(rgb(colors.sub).into())
+        .with_border(rgb(colors.edge).into())
         .with_list_style(
             StyleRefinement::default()
                 .gap_y(px(5.))
-                .text_color(rgb(palette().sub)),
+                .text_color(rgb(colors.sub)),
         )
         .with_blockquote_style(
             StyleRefinement::default()
-                .border_color(rgb(palette().active))
+                .border_color(rgb(colors.active))
                 .pl(px(12.))
                 .py(px(3.)),
         )
-        .with_code_background(rgb(palette().bar).into())
+        .with_code_background(rgb(colors.bar).into())
         .with_inline_code_style(
             StyleRefinement::default()
-                .bg(rgb(palette().hover))
+                .bg(rgb(colors.hover))
                 .text_color(rgb(0xbddafd)),
         )
 }
 
 /// 为文字片段设置字号与行高。
-pub(super) fn frame(size: f32, height: f32) -> Div {
+pub fn frame(size: f32, height: f32) -> Div {
     div()
         .min_w_0()
         .w_full()
@@ -64,7 +70,7 @@ pub(super) fn frame(size: f32, height: f32) -> Div {
 }
 
 /// 将受限的邮件字体属性映射为高亮效果。
-pub(super) fn highlight(f: Font) -> HighlightStyle {
+pub fn highlight(f: Font) -> HighlightStyle {
     HighlightStyle {
         color: Some(rgb(f.color).into()),
         background_color: f.background.map(|c| rgb(c).into()),
@@ -83,7 +89,7 @@ pub(super) fn highlight(f: Font) -> HighlightStyle {
 }
 
 /// 为各类字体选择本机可用字族。
-pub(super) fn family(f: Family) -> &'static str {
+pub fn family(f: Family) -> &'static str {
     match f {
         Family::Sans => "Arial",
         Family::Serif => "Times New Roman",

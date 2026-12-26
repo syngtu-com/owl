@@ -122,7 +122,7 @@ fn access_and_rotated_grants_are_separate() -> Result<()> {
         ));
         worker.join().unwrap();
         if status == 200 {
-            let (access, refresh) = result?;
+            let (access, refresh, _) = result?;
             assert_eq!(access.token, "test");
             assert!(access.until > Instant::now());
             assert_eq!(refresh.is_some(), json.contains("rotated"));
@@ -191,5 +191,45 @@ fn exchange_uses_selected_proxy() -> Result<()> {
         .is_err()
     );
     worker.join().unwrap();
+    Ok(())
+}
+
+/// 空地址只允许发起授权，不能直接保存，企业与个人端点不得混用。
+#[test]
+fn quick_login_requires_verified_address() -> Result<()> {
+    for p in [Provider::Google, Provider::Microsoft] {
+        let mut a = account(p);
+        a.email.clear();
+        let id = if p == Provider::Google {
+            "demo.apps.googleusercontent.com".into()
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let flow = Flow::start(p, &a, id, String::new())?;
+        assert!(!flow.url.query_pairs().any(|(key, _)| key == "login_hint"));
+        assert!(p.check(&a).is_err());
+        if p == Provider::Microsoft {
+            assert!(
+                flow.url
+                    .query_pairs()
+                    .any(|(k, v)| k == "scope" && v.contains("openid email"))
+            );
+            a.email = "employee@example.org".into();
+            a.smtp = "smtp.office365.com:587".into();
+            p.check(&a)?;
+            a.imap = "imap.attacker.example:993".into();
+            assert!(p.check(&a).is_err());
+        }
+    }
+    let token = |json: &str| format!("header.{}.sig", URL_SAFE_NO_PAD.encode(json));
+    assert_eq!(
+        address_hint(&token(r#"{"email":"demo@example.org"}"#)).as_deref(),
+        Some("demo@example.org")
+    );
+    assert_eq!(
+        address_hint(&token(r#"{"preferred_username":"123456"}"#)),
+        None
+    );
+    assert_eq!(address_hint("invalid"), None);
     Ok(())
 }

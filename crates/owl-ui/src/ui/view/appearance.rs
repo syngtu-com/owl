@@ -27,7 +27,7 @@ fn thumbnail(p: &Palette) -> Div {
     };
     h_flex()
         .w_full()
-        .h(px(90.))
+        .h(px(73.))
         .rounded(px(7.))
         .overflow_hidden()
         .border_1()
@@ -72,12 +72,14 @@ fn thumbnail(p: &Palette) -> Div {
 }
 
 /// 将外观选择映射到界面标签和对应图标。
-fn presets() -> [(Skin, &'static str, G); 4] {
+fn presets() -> [(Skin, &'static str, G); 6] {
     [
         (Skin::System, "跟随系统", G::SunMoon),
         (Skin::Snow, "晨雾白", G::Sun),
         (Skin::Night, "夜枭黑", G::Moon),
-        (Skin::Pine, "松石绿", G::Leaf),
+        (Skin::Violet, "曜夜紫", G::Sparkles),
+        (Skin::Ocean, "深海蓝", G::Globe),
+        (Skin::Amber, "琥珀棕", G::BookOpen),
     ]
 }
 
@@ -145,19 +147,19 @@ impl Owl {
             })
     }
 
-    /// 从左到右呈现系统外观和三套配色，用勾号与描边同时标识当前选择。
+    /// 分两行呈现系统外观和五套配色，用勾号与描边同时标识当前选择。
     pub(super) fn appearance_page(&self, cx: &Context<Self>) -> Div {
         let current = self.appearance;
-        let mut choices = h_flex().w_full().gap_3();
+        let mut choices = div().grid().grid_cols(3).w_full().gap_3().flex_shrink_0();
         for (i, (skin, name, glyph)) in presets().into_iter().enumerate() {
             let selected = current.skin == skin;
             let p = resolve(skin, cx.window_appearance());
             choices = choices.child(
                 Button::new(("appearance-skin", i))
                     .ghost()
-                    .flex_1()
+                    .w_full()
                     .min_w_0()
-                    .h(px(144.))
+                    .h(px(125.))
                     .p_2()
                     .rounded(px(11.))
                     .border_2()

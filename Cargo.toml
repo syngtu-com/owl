@@ -4,7 +4,7 @@ default-members = [".", "crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 rust-version = "1.100.0"
 description = "Owl 中文桌面邮件客户端"
@@ -49,6 +49,7 @@ owl-skills = { path = "crates/owl-skills" }
 owl-storage = { path = "crates/owl-storage" }
 owl-app = { path = "crates/owl-app" }
 owl-desktop = { path = "crates/owl-desktop" }
+owl-render = { path = "crates/owl-render" }
 owl-ui = { path = "crates/owl-ui" }
 
 [package]

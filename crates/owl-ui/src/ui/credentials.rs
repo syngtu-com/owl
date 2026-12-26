@@ -70,7 +70,7 @@ impl Owl {
                 queue = panel.queue(selected);
             }
         }
-        self.dismiss_assistant(cx);
+
         self.focus.focus(w, cx);
         let ticket = Arc::new(());
         if let Some(&first) = queue.first()

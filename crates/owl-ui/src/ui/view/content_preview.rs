@@ -130,7 +130,18 @@ impl Owl {
             let weak = Arc::downgrade(&image);
             preview.embedded = Some(vec![(0, image)]);
             self.content_preview = Some(preview);
+            // 使用与正文相同的本地回放入口，验证隐藏后释放当前宽度的重排树。
+            let sample = Sources::local(b"Message-ID: <layout@example.invalid>\r\nContent-Type: text/html\r\n\r\n<style>@media (max-width:480px){p{font-size:12px}}</style><p>text</p>", "layout@example.invalid", |_| None).unwrap();
+            let cache = self.layout_cache.get_mut();
+            cache.upgrade(
+                sample.web.as_ref().unwrap(),
+                &sample.reading,
+                model::reading::LAYOUT_VERSION,
+            );
+            let layout = Arc::downgrade(&cache.responsive(&sample.reading, 360).unwrap());
+            assert!(layout.upgrade().is_some());
             self.suspend_view(cx);
+            assert!(layout.upgrade().is_none());
             assert!(weak.upgrade().is_none());
             assert_eq!(self.selected, selected);
         } else {
@@ -438,7 +449,7 @@ impl Owl {
                                 .as_ref()
                                 .is_none_or(|cached| cached.version < web.version)
                         {
-                            m.reading = Some(Arc::new(src.reading.clone()));
+                            m.reading = Some(src.reading.clone());
                             m.web = Some(web.clone());
                             m.layout_version = model::reading::LAYOUT_VERSION;
                             // 串行写入，失败仅影响下次是否还需读原信。
@@ -479,9 +490,21 @@ impl Owl {
         let local = src.is_local();
         let kind = item.kind;
         let host = item.host.clone();
-        let job = self
-            .runtime
-            .spawn(async move { src.load_indexed(kind, &host).await });
+        // 自动预取、减少动态效果及同一封信已播放其他动画时只用静态首帧。
+        let play = p.inline.inflight.is_none()
+            && !cx.reduce_motion()
+            && !p
+                .pictures
+                .iter()
+                .flat_map(|(_, pictures)| pictures)
+                .any(|(_, image)| image.bytes().starts_with(b"GIF8"));
+        let job = self.runtime.spawn(async move {
+            if play {
+                src.load_manual(kind, &host).await
+            } else {
+                src.load_indexed(kind, &host).await
+            }
+        });
         let p = self.content_preview.as_mut().unwrap();
         p.loading = Some(job.abort_handle());
         p.note = format!("正在从 {} 加载…", item.host);
@@ -501,7 +524,12 @@ impl Owl {
                         let pictures = images
                             .into_iter()
                             .map(|(index, b)| {
-                                (index, Arc::new(Image::from_bytes(ImageFormat::Png, b)))
+                                let format = if b.starts_with(b"GIF8") {
+                                    ImageFormat::Gif
+                                } else {
+                                    ImageFormat::Png
+                                };
+                                (index, Arc::new(Image::from_bytes(format, b)))
                             })
                             .collect();
                         p.pictures.push((item, pictures));

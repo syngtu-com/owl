@@ -113,6 +113,9 @@ pub struct Style {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    /// 只为使用扩展样式的节点分配内存，历史文档缺省无装饰。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Box<Effects>>,
     /// 单元格跨越的行数。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub row_span: Option<u8>,
@@ -151,6 +154,68 @@ pub struct Layout {
     /// 是否贴紧相邻内容。
     pub flush: bool,
 }
+/// 列表前缀的视觉样式，不改变原文和段落翻译匹配。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum ListMarker {
+    /// 隐藏标记且取消悬挂缩进。
+    None,
+    /// 实心圆点。
+    Disc,
+    /// 空心圆点。
+    Circle,
+    /// 方形标记。
+    Square,
+    /// 普通数字。
+    Decimal,
+    /// 不足两位补零。
+    Padded,
+    /// 拉丁字母，参数表示大写。
+    Alpha(bool),
+    /// 罗马数字，参数表示大写。
+    Roman(bool),
+}
+
+/// 附加样式仅保留有界数值，无脚本、原始 CSS 或资源地址。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    /// 正向字距，像素。
+    pub tracking: u8,
+    /// 按字素优先折行。
+    pub anywhere: bool,
+    /// 表格横纵间距，像素。
+    pub spacing: [u8; 2],
+    /// 合并相邻边界。
+    pub collapse: bool,
+    /// 两端颜色和角度。
+    pub gradient: Option<(u32, u32, u16)>,
+    /// 左上、右上、右下、左下圆角，像素。
+    pub corners: Option<[u8; 4]>,
+    /// 投影偏移、模糊半径及颜色。
+    pub shadow: Option<(i8, i8, u8, u32)>,
+    /// 单元格底部对齐。
+    pub bottom: bool,
+    /// 右起阅读，交由系统塑形。
+    pub rtl: bool,
+    /// 首个图片节点用作容器背景，仍按原图授权与缓存。
+    pub backdrop: bool,
+    /// 明确标识的邮件签名，只允许用户主动收起。
+    pub signature: bool,
+    /// 列表标记类型。未指定时保留原始编号或圆点。
+    pub marker: Option<ListMarker>,
+}
+impl Style {
+    /// 惰性分配扩展信息。
+    pub fn effects_mut(&mut self) -> &mut Effects {
+        self.layout_mut()
+            .effects
+            .get_or_insert_with(Default::default)
+    }
+    /// 仅读取有效样式。
+    pub fn effects(&self) -> Option<&Effects> {
+        self.layout.as_deref()?.effects.as_deref()
+    }
+}
 /// 容器内的子项分布。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Placement {
@@ -171,7 +236,7 @@ pub enum Placement {
 }
 
 /// 独立于静态 HTML 和锚点索引版本。只用于阅读树。
-pub const LAYOUT_VERSION: u8 = 2;
+pub const LAYOUT_VERSION: u8 = 4;
 impl Style {
     /// 按需创建可修改的布局约束。
     pub fn layout_mut(&mut self) -> &mut Layout {

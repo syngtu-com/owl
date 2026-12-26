@@ -355,7 +355,6 @@ impl Owl {
                             Some(Category::Chats) => {
                                 this.ai.sessions.retain(|s| s.updated == 0);
                                 this.ai.last = None;
-                                this.ai.resume = None;
                                 this.ai.grant = None;
                                 this.ai.chat_review = None;
                             }

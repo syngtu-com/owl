@@ -1,8 +1,50 @@
 //! 只处理助手展示副本。复制、放入草稿和后续对话仍取模型原文。
 //! @author Andersen
+mod extensions;
+mod series;
 use super::*;
+use ::markdown::mdast::Node as M;
+use ::markdown::{ParseOptions, mdast::Node, to_mdast};
 use gpui_kit::base::text::TextView;
-use markdown::mdast::Node;
+/// 写信与助手共用输入限制，助手不再构造用于发信的排版树。
+pub fn checked<T>(text: &str, render: impl FnOnce(&[M], Vec<&M>) -> T) -> Option<T> {
+    if text.len() > 128 * 1024
+        || text.lines().any(|line| {
+            line.chars()
+                .take_while(|c| matches!(c, '>' | ' ' | '\t' | '-' | '+' | '*'))
+                .filter(|c| *c == '>')
+                .count()
+                > 32
+        })
+    {
+        return None;
+    }
+    let M::Root(root) = std::panic::catch_unwind(|| {
+        let mut options = ParseOptions::gfm();
+        options.constructs.gfm_footnote_definition = false;
+        options.constructs.gfm_label_start_footnote = false;
+        options.gfm_strikethrough_single_tilde = false;
+        to_mdast(text, &options)
+    })
+    .ok()?
+    .ok()?
+    else {
+        return None;
+    };
+    // 限制结构复杂度，并按原文顺序提供引用与图片的位置。
+    let mut nodes = Vec::new();
+    let mut stack: Vec<_> = root.children.iter().rev().map(|n| (n, 0)).collect();
+    while let Some((n, depth)) = stack.pop() {
+        if nodes.len() >= 8192 || depth > 16 {
+            return None;
+        }
+        nodes.push(n);
+        if let Some(children) = n.children() {
+            stack.extend(children.iter().rev().map(|child| (child, depth + 1)));
+        }
+    }
+    Some(render(&root.children, nodes))
+}
 
 /// 用可读的替代文字表示未加载图片。
 fn placeholder(alt: &str) -> String {
@@ -19,7 +61,7 @@ fn placeholder(alt: &str) -> String {
 }
 
 /// 为回答准备受限的格式化文本。
-pub(in crate::ui) fn prepare(source: &str) -> Option<SharedString> {
+pub fn prepare(source: &str) -> Option<SharedString> {
     let mut normalized = String::new();
     let input =
         if !source.contains("```") && !source.contains("~~~") && source.contains(['•', '–', '—'])
@@ -38,7 +80,17 @@ pub(in crate::ui) fn prepare(source: &str) -> Option<SharedString> {
             source
         };
     // 按源码位置替换，保持代码块、行内代码、表格和转义文字不变。
-    rich::md::checked(input, |_, nodes| {
+    checked(input, |_, nodes| {
+        // 图表过多时保留原文，限制组件数量。
+        if nodes
+            .iter()
+            .filter(|n| matches!(n, Node::Code(c) if c.lang.as_deref()==Some("mermaid")))
+            .take(9)
+            .count()
+            > 8
+        {
+            return None;
+        }
         let mut display = String::new();
         let mut start = 0;
         for node in nodes {
@@ -91,31 +143,41 @@ pub(in crate::ui) fn prepare(source: &str) -> Option<SharedString> {
 }
 
 /// 将处理后的回答绘制为可读内容。
-pub(in crate::ui) fn view(
-    id: uuid::Uuid,
+pub fn view(
+    colors: Colors,
+    id: impl std::fmt::Display,
     index: usize,
     source: &str,
     display: Option<&SharedString>,
 ) -> Div {
     let area = document::frame(13.5, 21.)
         .font_weight(FontWeight::NORMAL)
-        .text_color(rgb(palette().text));
+        .text_color(rgb(colors.text));
     let Some(display) = display else {
         return area.child(source.to_owned());
     };
     // 窄停靠栏优先折行，降到列宽下限后只在表格内部横向滚动。
-    let mut table = StyleRefinement::default();
+    let mut table = StyleRefinement::default()
+        .bg(rgb(colors.page))
+        .text_color(rgb(colors.text));
     table.overflow.x = Some(Overflow::Scroll);
-    let style = document::typography(palette().dark, palette().text, None, 0.52)
+    let style = document::typography(colors, colors.dark, colors.text, None, 0.52)
+        .with_border(rgb(colors.edge).into())
+        .with_code_background(rgb(colors.bar).into())
+        .with_code_block(
+            StyleRefinement::default()
+                .pt(px(38.))
+                .text_color(rgb(colors.text)),
+        )
         .with_table(table)
-        .with_table_head(StyleRefinement::default().bg(rgb(palette().hover)))
+        .with_table_head(StyleRefinement::default().bg(rgb(colors.hover)))
         .with_table_cell(
             StyleRefinement::default()
                 .px(px(6.))
                 .py(px(5.))
                 .text_size(px(13.)),
         )
-        .with_heading(|level| {
+        .with_heading(move |level| {
             StyleRefinement::default()
                 .text_size(px(match level {
                     1 => 18.,
@@ -125,12 +187,15 @@ pub(in crate::ui) fn view(
                     _ => 15.,
                 }))
                 .line_height(px(if level <= 2 { 28. } else { 24. }))
-                .text_color(rgb(palette().text))
+                .text_color(rgb(colors.text))
                 .font_weight(FontWeight::SEMIBOLD)
         });
-    let key = SharedString::from(format!("answer-{id}-{index}-{}", palette().page));
-    // Model links are untrusted. Never invoke the OS URL handler, even on middle click.
+    let key = SharedString::from(format!("answer-{id}-{index}-{}", colors.page));
+    // 模型提供的链接只能右键复制，中键也不能直接唤起系统浏览器。
     let view = TextView::markdown(key, display.clone())
+        .markdown_extensions(extensions::extensions())
+        .shared_code_block_highlighter(extensions::highlighter(colors.dark))
+        .code_block_actions(extensions::actions)
         .link(|link, _| model::reading::web_link(&link.url).map(gpui_kit::base::text::Link::new))
         .link_tooltip(|url, w, cx| {
             tooltip::Tooltip::new(format!("模型提供的地址 · 右键复制，无法直接打开\n{url}"))

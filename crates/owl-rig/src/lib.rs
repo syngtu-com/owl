@@ -3,6 +3,7 @@
 mod agent;
 mod models;
 mod prepare;
+mod stream;
 use anyhow::{Result, anyhow, ensure};
 use owl_ai::*;
 use reqwest::Url;
@@ -37,6 +38,8 @@ impl Backend for RigBackend {
 /// 一次调用依赖的连接与计量状态。
 #[derive(Clone)]
 struct Api {
+    /// 预览仅用于无工具的对话，超时和记账仍由原传输层处理。
+    preview: Option<tokio::sync::watch::Sender<String>>,
     /// 中止后续传输的信号。
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     /// 请求预算和用量的记录接口。
@@ -108,6 +111,7 @@ impl Api {
             Ok(override_key.map(zeroize::Zeroizing::new))
         };
         Ok(Self {
+            preview: None,
             meter: None,
             cancel: None,
             url,
@@ -227,6 +231,29 @@ impl Api {
             "API 返回 HTTP {}",
             res.status().as_u16()
         );
+        if let Some(tx) = &self.preview
+            && res
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|s| {
+                    s.split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .eq_ignore_ascii_case("text/event-stream")
+                })
+        {
+            let mut stream = stream::ChatStream::default();
+            while let Some(chunk) = res.chunk().await.map_err(|_| anyhow!("读取响应失败"))? {
+                stream.push(&chunk, tx, log)?;
+                if stream.done {
+                    break;
+                }
+            }
+            let data = stream.finish(log)?;
+            return Ok((serde_json::to_vec(&data)?, data));
+        }
         let mut bytes = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(|_| anyhow!("读取响应失败"))? {
             ensure!(bytes.len() + chunk.len() <= 2 * 1024 * 1024, "模型响应过大");
@@ -279,6 +306,9 @@ async fn dispatch(mut request: Input, override_key: Option<String>, queued: Inst
             setup.await?
         };
         api.meter = request.meter.take();
+        if k == Kind::Chat && request.tool_mail.is_none() {
+            api.preview = request.preview.take();
+        }
         api.cancel = request.cancel.take();
         let answer = if matches!(
             k,

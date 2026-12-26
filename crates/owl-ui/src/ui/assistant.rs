@@ -583,8 +583,6 @@ pub(super) struct Assistant {
     pub sessions: Vec<Session>,
     /// 最近一次打开的会话标识。
     pub last: Option<Uuid>,
-    /// 下次展示时应恢复的会话。
-    pub resume: Option<Uuid>,
 }
 
 impl Assistant {
@@ -699,7 +697,12 @@ impl Owl {
                 }
             }
             Batch => self.checked_session(w, cx)?,
-            Open => self.open_chat(false, w, cx),
+            Open => {
+                self.open_chat(false, w, cx);
+                if self.page.is_some() {
+                    self.ai_handle(Panel(AssistantTab::Guide), w, cx)?;
+                }
+            }
             MailChat => self.attach_selected(w, cx)?,
             OnDemand => {
                 ensure!(
@@ -827,11 +830,7 @@ impl Owl {
                 }
             }
             Settings | PermissionsPage | AuditPage => {
-                // 设置页会卸载输入框。只留下会话 ID 和草稿，返回时在正确的窗口重建。
-                if let Some(chat) = self.ai.chat.take() {
-                    self.ai.resume = Some(chat.id);
-                }
-                self.dismiss_assistant(cx);
+                // 保留邮件对话和未发送输入，设置助手单独检索本机指南。
                 self.focus.focus(w, cx);
                 let mut form = Form::new(&self.ai.settings);
                 self.status = if !matches!(op, Settings) {
@@ -870,6 +869,10 @@ impl Owl {
                         AssistantTab::Chat => chat.input.update(cx, |s, cx| s.focus(w, cx)),
                         AssistantTab::History => chat.search.update(cx, |s, cx| s.focus(w, cx)),
                         AssistantTab::Toolbox => self.focus.focus(w, cx),
+                        AssistantTab::Guide => {
+                            let guide = chat.guide.get_or_insert_with(|| guide::Guide::new(w, cx));
+                            guide.input.update(cx, |s, cx| s.focus(w, cx));
+                        }
                     }
                 }
             }
@@ -894,7 +897,6 @@ impl Owl {
             }
             Draft(i) => self.place_draft(i, false, w, cx)?,
             Automation | Protection | DiscardChanges | ReportSettings => {
-                self.dismiss_assistant(cx);
                 self.focus.focus(w, cx);
                 let section = match &self.page {
                     Some(Page::Automation(f)) if matches!(op, DiscardChanges) => f.section,
@@ -1460,11 +1462,19 @@ impl Owl {
                             }
                         }
                         this.ai.settings = next;
-                        if let Some(session) = this
-                            .ai
-                            .chat
-                            .as_ref()
-                            .and_then(|chat| this.ai.session(chat.id))
+                        // 保存设置不重建对话，也不在错误的窗口创建输入控件。
+                        if !matches!(this.page, Some(Page::Ai(_)))
+                            && before.current() != this.ai.settings.current()
+                            && this
+                                .ai
+                                .window
+                                .is_none_or(|handle| handle == w.window_handle())
+                            && let Some(session) = this
+                                .ai
+                                .chat
+                                .as_ref()
+                                .filter(|chat| chat.tab != AssistantTab::Guide)
+                                .and_then(|chat| this.ai.session(chat.id))
                         {
                             // 切换密钥时不能把会话指向阅读区后来选中的另一封邮件。
                             let next_session = Session::with_mails(session.mails.clone());
@@ -1503,6 +1513,7 @@ impl Owl {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        ensure!(self.page.is_none(), "请先退出设置再创建回复草稿");
         let Some(c) = &self.ai.chat else {
             return Ok(());
         };
@@ -1730,10 +1741,55 @@ impl Owl {
         chat.scroll.scroll_to_bottom();
         self.write_session(id, true, cx);
         owl_app::retry_ai();
+        let generation = Uuid::new_v4();
+        if let Some(mut updates) = request.preview() {
+            if let Some(chat) = self.ai.chat.as_mut().filter(|chat| chat.id == id) {
+                chat.preview = Some((generation, String::new()));
+            }
+            cx.spawn(async move |this, cx| {
+                while updates.changed().await.is_ok() {
+                    let text = updates.borrow_and_update().clone();
+                    if !this
+                        .update(cx, |this, cx| {
+                            if this.ai.epoch != epoch {
+                                return false;
+                            }
+                            let Some(chat) = this.ai.chat.as_mut().filter(|c| c.id == id) else {
+                                return false;
+                            };
+                            let Some((key, content)) = &mut chat.preview else {
+                                return false;
+                            };
+                            if *key != generation {
+                                return false;
+                            }
+                            *content = text;
+                            if chat.scroll.max_offset().y + chat.scroll.offset().y < px(48.) {
+                                chat.scroll.scroll_to_bottom();
+                            }
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let task = self.runtime.spawn(self.assistant.call(request, None));
         cx.spawn(async move |this, cx| {
             let response = task.await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(chat) = this.ai.chat.as_mut().filter(|c| {
+                    c.id == id
+                        && c.preview
+                            .as_ref()
+                            .is_some_and(|(key, _)| *key == generation)
+                }) {
+                    chat.preview = None;
+                }
                 let result = match response {
                     Ok(out) => {
                         for log in out.logs {

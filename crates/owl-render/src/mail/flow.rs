@@ -4,7 +4,7 @@ use super::*;
 
 /// 原信内容区域的排列策略。
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Flow<'a> {
+pub enum Flow<'a> {
     /// 普通纵向正文。
     Normal,
     /// 带项目标记的条目。
@@ -371,8 +371,28 @@ fn outer_width(mut nodes: &[Node]) -> Option<u16> {
     None
 }
 
+/// 模板已在正文或第一层单元格提供左右留白时，不再从声明宽度内重复扣除纸面边距。
+pub fn has_inset(mut nodes: &[Node]) -> bool {
+    while let [
+        Node::Group(Block::Section | Block::Table | Block::Row | Block::Cell(1), s, children),
+    ] = nodes
+    {
+        if s.padding[1] >= 8 && s.padding[3] >= 8 {
+            return true;
+        }
+        if s.layout
+            .as_deref()
+            .is_some_and(|l| l.padding_percent[1] > 0 && l.padding_percent[3] > 0)
+        {
+            return true;
+        }
+        nodes = children;
+    }
+    false
+}
+
 /// 纸面统一留边，背景、表格、图文和正文共用同一内容宽度。
-pub(super) fn page_inset(width: f32, template: bool) -> f32 {
+pub fn page_inset(width: f32, template: bool) -> f32 {
     let pad = if template {
         (width * 0.025).clamp(8., 24.)
     } else {
@@ -427,7 +447,7 @@ pub(super) fn column_widths(nodes: &[Node], width: f32, gap: f32) -> Vec<f32> {
 }
 
 /// 返回实际纸面宽度和是否沿用模板自身留白。窄栏重排正文，字号不随宽度缩小。
-pub(super) fn page_layout(nodes: &[Node], available: f32) -> (f32, bool) {
+pub fn page_layout(nodes: &[Node], available: f32) -> (f32, bool) {
     let declared = outer_width(nodes).filter(|n| *n >= 320);
     let limit = declared.map_or(1200., |n| f32::from(n.min(1600)));
     (

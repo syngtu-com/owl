@@ -324,7 +324,7 @@ impl Profiles {
                 self.custom_icons.remove(&old.key());
                 self.vault.remove(&old.key());
                 self.links.remove(&old.key());
-                self.network.selected.remove(&old.key());
+                self.network.clear_account(&old.key());
                 if self.selection.remove(&old.key()) {
                     self.selection.insert(account.key());
                 }
@@ -347,7 +347,7 @@ impl Profiles {
         let old = self.accounts.remove(index);
         self.disabled.remove(&old.key());
         self.links.remove(&old.key());
-        self.network.selected.remove(&old.key());
+        self.network.clear_account(&old.key());
         self.providers.remove(&old.key());
         self.custom_icons.remove(&old.key());
         self.vault.remove(&old.key());

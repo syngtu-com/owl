@@ -1,6 +1,7 @@
 //! 侧栏仅提供快速切换。邮箱的增删改、连接和关于信息集中在设置页。
 //! @author Andersen
 use super::*;
+use crate::ui::onboarding::Step;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
     checkbox::Checkbox,
@@ -526,6 +527,7 @@ impl Owl {
                 ("log-retention", body)
             }
             Page::Ai(form) => ("ai-settings", self.ai_settings(form, cx)),
+            Page::Connected(a) => ("connected", self.connected_view(a, cx)),
             Page::Accounts => ("accounts", self.accounts_list(cx)),
             Page::Link(i, s) => ("account-link", self.link_settings(*i, *s, cx)),
             Page::Edit(form) => ("edit-account", self.account_form(form, width, cx)),
@@ -630,6 +632,20 @@ impl Owl {
             .when(linked, |e| {
                 e.child(icon(G::RefreshCw, 13.).text_color(rgb(palette().accent)))
             })
+            .when(
+                self.reports
+                    .get(&self.profiles.accounts[i])
+                    .is_some_and(Result::is_err),
+                |r| {
+                    r.child(self.button(
+                        ("renew", i),
+                        G::KeyRound,
+                        "重新登录",
+                        A::Setup(Step::Renew(i)),
+                        cx,
+                    ))
+                },
+            )
             .child(action_cell(toggle, 74.))
             .child(action_cell(
                 self.button(
@@ -744,7 +760,7 @@ impl Owl {
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .child(text(
-                        "选择服务商即可填入收发服务器，也可以选择「其他邮箱」手动配置。",
+                        "输入邮箱地址自动识别，或选择服务商。企业邮箱可以按域名查找配置。",
                         13.,
                         palette().dim,
                     )),
@@ -762,12 +778,21 @@ impl Owl {
     /// 展示浏览器授权进度及当前可用操作。
     fn oauth_view(&self, f: &Login, o: &OAuthForm, cx: &Context<Self>) -> Div {
         let google = o.provider == owl_app::oauth::Provider::Google;
-        let preset = o.provider.preset();
+        let preset = f.provider.unwrap_or_else(|| o.provider.preset());
         let saved = f
             .index
             .and_then(|i| self.profiles.vault.get(&self.profiles.accounts[i].key()));
         let waiting = o.waiting.is_some();
-        let button = if google {
+        let saved_oauth = saved.is_some_and(|id| id.starts_with("oauth:"));
+        let ready = (!o.id.read(cx).value().trim().is_empty()
+            && (!google
+                || !o.secret.read(cx).value().trim().is_empty()
+                || (o.provider.configured()
+                    && o.id.read(cx).value().trim() == o.provider.client_id())))
+            || (saved_oauth && !o.options);
+        let button = if saved_oauth && !o.options {
+            "重新授权"
+        } else if google {
             "使用 Google 登录"
         } else {
             "使用 Microsoft 登录"
@@ -776,7 +801,14 @@ impl Owl {
             .p_4()
             .gap_3()
             .child(text(preset.hint, 12.5, palette().sub))
-            .child(self.input_row("邮箱地址", &f.email))
+            .child(self.input_row(
+                if f.index.is_none() {
+                    "邮箱地址（可选）"
+                } else {
+                    "邮箱地址"
+                },
+                &f.email,
+            ))
             .child(
                 h_flex()
                     .gap_2()
@@ -784,7 +816,8 @@ impl Owl {
                     .when(!waiting, |r| {
                         r.child(
                             self.button("sign-in", G::ExternalLink, button, A::Authorize, cx)
-                                .primary(),
+                                .primary()
+                                .disabled(self.busy || !ready),
                         )
                     })
                     .when(waiting, |r| {
@@ -793,6 +826,20 @@ impl Owl {
                             13.,
                             palette().text,
                         ))
+                        .when(f.setup.url.is_some(), |r| {
+                            r.child(
+                                Button::new("reopen-login")
+                                    .small()
+                                    .label("重新打开浏览器")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(Page::Edit(f)) = &this.page
+                                            && let Some(url) = &f.setup.url
+                                        {
+                                            cx.open_url(url);
+                                        }
+                                    })),
+                            )
+                        })
                         .child(
                             self.button("stop-login", G::X, "取消登录", A::CancelLogin, cx)
                                 .outline()
@@ -830,7 +877,7 @@ impl Owl {
                             if saved.is_some_and(|id| id.starts_with("oauth:")) {
                                 "已保存 OAuth 授权 · 后台自动续期"
                             } else if o.provider.client_id().is_empty() {
-                                "此版本未预设客户端 ID，请先填写桌面应用配置。"
+                                "未配置官方登录。如有自己的桌面应用，请在「应用配置」中填写。"
                             } else {
                                 "登录后自动验证并同步邮箱。"
                             },
@@ -868,7 +915,7 @@ impl Owl {
             ));
         }
         v_flex().gap_3().child(form)
-            .child(hint_box(if google{"Owl 将在浏览器中请求 Gmail 邮箱访问权限，用于收发和管理邮件。刷新令牌在本机加密保存。"}else{"Owl 将在浏览器中请求 IMAP 读写、SMTP 发信和离线访问权限。刷新令牌在本机加密保存。"}))
+            .child(hint_box(if google{"Owl 将在浏览器中请求 Gmail 邮箱访问权限，用于收发和管理邮件。刷新令牌在本机加密保存。"}else{"地址留空时会请求 Microsoft 基本资料以预填邮箱。收发邮件和后台同步需要 IMAP、SMTP 与离线访问权限。"}))
             .child(h_flex().gap_2()
                 .child(self.button("cancel",G::X,"取消",A::Settings,cx))
                 .when(saved.is_some(),|r|r.child(self.button("clear-secret",G::Trash,"清除本机登录凭据",A::ClearSecret(f.index.unwrap()),cx))))
@@ -882,104 +929,119 @@ impl Owl {
             "添加邮箱"
         };
 
-        let columns = if width >= 940. {
-            4
-        } else if width >= 700. {
-            3
-        } else {
-            2
-        };
-        let mut grid = v_flex().gap_2();
-        for group in model::PROVIDERS.chunks(columns) {
-            let mut row = h_flex().gap_2().w_full();
-            for &p in group {
-                let selected = f.provider == Some(p);
-                let cell = h_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(provider_badge(p, 26.))
-                    .child(
-                        text(p.name, 13., palette().text)
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .when(selected, |e| e.child(icon(G::Check, 15.)));
-                row =
-                    row.child(
-                        Button::new(p.id)
-                            .outline()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(48.))
-                            .px_3()
-                            .rounded(px(9.))
-                            .disabled(self.busy)
-                            .accessibility_label(p.name)
-                            .when(selected, |b| {
-                                b.bg(rgb(palette().active))
-                                    .border_color(rgb(palette().outline))
-                            })
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.act(A::ChooseProvider(p), w, cx)
-                            }))
-                            .child(cell),
-                    );
-            }
-            grid = grid.child(row);
-        }
-        let page = v_flex()
-            .gap_4()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(self.tool(
-                        "back-accounts",
-                        G::ChevronLeft,
-                        "返回邮箱管理",
-                        A::Settings,
-                        cx,
-                    ))
-                    .child(heading(title)),
-            )
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(text("选择邮箱服务商", 13., palette().sub))
-                    .child(grid),
-            );
-        let Some(p) = f.provider else {
-            return page.child(hint_box("选择后将自动填写收发服务器和端口。使用自建邮箱或其他服务商时，请选择「其他邮箱」。"));
-        };
-        let vpn = self.profiles.network.mode == owl_app::network::ProxyMode::Vpn;
-        let page = page.child(
+        let mut page = v_flex().gap_3().child(
             h_flex()
                 .gap_2()
-                .when(!vpn, |row| {
-                    row.child(
-                        Checkbox::new("login-proxy")
-                            .checked(f.use_proxy)
-                            .label("对此邮箱使用代理设置")
-                            .disabled(self.busy)
-                            .on_change(cx.listener(|this, value: &bool, _, cx| {
-                                if let Some(Page::Edit(form)) = &mut this.page {
-                                    form.use_proxy = *value;
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                })
-                .child(text(
-                    if vpn {
-                        "使用系统路由，请在系统中连接 VPN"
-                    } else {
-                        "浏览器授权页使用浏览器自身网络"
-                    },
-                    12.,
-                    palette().dim,
-                )),
+                .child(self.tool(
+                    "back-accounts",
+                    G::ChevronLeft,
+                    "返回邮箱管理",
+                    A::Settings,
+                    cx,
+                ))
+                .child(heading(title))
+                .child(spacer())
+                .when_some(f.provider, |r, p| {
+                    r.child(provider_badge(p, 24.))
+                        .child(text(p.name, 14., palette().text))
+                        .child(self.button(
+                            "change-provider",
+                            G::ChevronDown,
+                            "更换",
+                            A::Setup(Step::Back),
+                            cx,
+                        ))
+                }),
         );
+        if !f.setup.message.is_empty() {
+            page = page.child(hint_box(f.setup.message.clone()));
+        }
+        let Some(p) = f.provider else {
+            return page.child(self.provider_picker(f, width, cx));
+        };
+        if let Some(grant) = &f.setup.pending {
+            let mut panel = surface().p_4().gap_3();
+            if grant.account().email.is_empty() {
+                panel = panel
+                    .child(text(
+                        "已收到授权，请补充邮箱地址以验证收件箱。",
+                        14.,
+                        palette().text,
+                    ))
+                    .child(self.input_row("邮箱地址", &f.email));
+            }
+            let duplicate = f.duplicate(&self.profiles, cx);
+            if duplicate.is_some() {
+                panel = panel.child(hint_box(format!(
+                    "{} 已添加。确认后将更新原账号的授权，保留其网络设置、草稿及自动化规则。",
+                    f.address(cx)
+                )));
+            }
+            return page.child(
+                panel.child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            self.button(
+                                "confirm-account",
+                                G::Check,
+                                if duplicate.is_some() {
+                                    "更新授权"
+                                } else {
+                                    "验证邮箱"
+                                },
+                                A::Setup(Step::Confirm),
+                                cx,
+                            )
+                            .primary(),
+                        )
+                        .child(self.button("cancel-confirm", G::X, "取消", A::Settings, cx)),
+                ),
+            );
+        }
+        if let Some(i) = f.duplicate(&self.profiles, cx) {
+            return page.child(
+                surface()
+                    .p_4()
+                    .gap_3()
+                    .child(self.input_row("邮箱地址", &f.email))
+                    .child(text(
+                        format!("{} 已添加", self.profiles.accounts[i].email),
+                        15.,
+                        palette().text,
+                    ))
+                    .child(text(
+                        "可在原邮箱上重新登录。邮件、草稿、规则和代理选择将保留。",
+                        13.,
+                        palette().sub,
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                self.button(
+                                    "renew-existing",
+                                    G::KeyRound,
+                                    "更新授权",
+                                    A::Setup(Step::Renew(i)),
+                                    cx,
+                                )
+                                .primary(),
+                            )
+                            .child(self.button(
+                                "edit-address",
+                                G::ChevronLeft,
+                                "换个地址",
+                                A::Setup(Step::Back),
+                                cx,
+                            )),
+                    ),
+            );
+        }
+        page = page.child(self.login_network(f, cx));
+        if self.busy && f.oauth.as_ref().is_none_or(|o| o.waiting.is_none()) {
+            return page.child(hint_box(self.status.clone()));
+        }
         if let Some(o) = &f.oauth
             && !o.password_mode
         {
@@ -993,7 +1055,39 @@ impl Owl {
                 r.child(self.icon_picker(f, cx)).child(line())
             })
             .child(self.input_row("邮箱地址", &f.email))
-            .child(self.input_row("密码 / 授权码", &f.password));
+            .child(self.input_row(
+                if p == model::CUSTOM {
+                    "密码 / 授权码"
+                } else {
+                    match p.id {
+                        "gmail" | "icloud" | "yahoo" => "应用专用密码",
+                        _ => "客户端授权码",
+                    }
+                },
+                &f.password,
+            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .when_some(p.help_url(), |row, url| {
+                        row.child(
+                            Button::new("get-app-password")
+                                .small()
+                                .ghost()
+                                .child(icon(G::ExternalLink, 14.))
+                                .child("前往官网获取授权码")
+                                .on_click(move |_, _, cx| cx.open_url(url)),
+                        )
+                    })
+                    .child(self.button(
+                        "paste-code",
+                        G::KeyRound,
+                        "粘贴授权码",
+                        A::Setup(Step::Paste),
+                        cx,
+                    )),
+            );
         if p != model::CUSTOM {
             let summary = format!(
                 "{}   ·   {}",
@@ -1038,8 +1132,18 @@ impl Owl {
             .gap_2()
             .flex_wrap()
             .child(
-                self.button("connect", G::CloudDownload, "启用并同步", A::Connect, cx)
-                    .primary(),
+                self.button(
+                    "connect",
+                    G::CloudDownload,
+                    if f.index.is_some() {
+                        "验证并保存"
+                    } else {
+                        "添加邮箱"
+                    },
+                    A::Connect,
+                    cx,
+                )
+                .primary(),
             )
             .child(self.button("only-save", G::Save, "仅保存配置", A::SaveAccount, cx))
             .child(self.button("cancel", G::X, "取消", A::Settings, cx));
@@ -1061,7 +1165,11 @@ impl Owl {
             actions = actions.child(self.button(
                 "oauth-method",
                 G::ShieldCheck,
-                "改用 Google 登录",
+                if owl_app::oauth::Provider::Google.configured() {
+                    "改用 Google 登录"
+                } else {
+                    "配置 Google 授权"
+                },
                 A::LoginMethod,
                 cx,
             ));

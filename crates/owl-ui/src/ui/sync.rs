@@ -38,6 +38,16 @@ impl Owl {
 
     /// 仅为当前启用的邮箱启动独立拉取。
     pub(super) fn sync_enabled(&mut self, manual: bool, cx: &mut Context<Self>) {
+        self.sync_target(manual, None, cx)
+    }
+
+    /// 首次连接只调度当前邮箱，避免连续添加触发其他邮箱重复同步。
+    pub(super) fn sync_target(
+        &mut self,
+        manual: bool,
+        only: Option<&Account>,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy {
             return;
         }
@@ -47,7 +57,7 @@ impl Owl {
         let targets = self
             .profiles
             .enabled()
-            .filter(|(_, a)| !protocol::simulated(a))
+            .filter(|(_, a)| only.is_none_or(|owner| owner == *a) && !protocol::simulated(a))
             .filter_map(|(_, a)| Some((a.clone(), self.profiles.vault.get(&a.key())?.clone())))
             .collect::<Vec<_>>();
         if manual && targets.is_empty() {

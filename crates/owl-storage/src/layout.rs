@@ -23,8 +23,13 @@ pub enum Skin {
     System,
     /// 中性浅色与蓝色操作。
     Snow,
-    /// 浅松绿与暖白阅读面。
-    Pine,
+    /// 黑紫色阅读面和浅紫色高亮。
+    Violet,
+    /// 海军蓝底色和冰蓝色高亮。
+    Ocean,
+    /// 原暖白主题用户升级后保留浅色偏好，下一次保存只写入新标识。
+    #[serde(alias = "pine")]
+    Amber,
     /// 延续旧版深色。
     #[default]
     #[serde(other)]
@@ -200,11 +205,22 @@ fn appearance_is_independent_and_survives_restart() -> Result<()> {
         hide_avatars: true,
     };
     drop(db.save_appearance(choice));
-    choice.skin = Skin::Pine;
+    choice.skin = Skin::Violet;
     db.save_appearance(choice).blocking_recv()??;
     drop(db);
     let (db, _, _) = Store::open(&path)?;
     assert_eq!(db.appearance().blocking_recv()??, choice);
+    let legacy = serde_json::json!({"skin":"pine","density":"compact","hide_avatars":true});
+    db.save_preference("appearance", legacy).blocking_recv()??;
+    let migrated = db.appearance().blocking_recv()??;
+    assert_eq!(
+        migrated,
+        Appearance {
+            skin: Skin::Amber,
+            ..choice
+        }
+    );
+    assert_eq!(serde_json::to_value(migrated)?["skin"], "amber");
     db.save_preference(
         "appearance",
         serde_json::json!({"skin":"future","density":"compact"}),

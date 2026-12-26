@@ -526,3 +526,51 @@ fn deferred_history_restores_only_the_selected_skill() -> Result<()> {
     assert!(db.waiting(s).blocking_recv()??.is_empty());
     Ok(())
 }
+
+/// 旧网络配置和草稿升级后仍可读取，重复地址不会新建账号或改变草稿归属。
+#[test]
+fn repeated_setup_preserves_draft_and_network() -> Result<()> {
+    use owl_app::network::{ProxyMode, Route};
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("mail.sqlite");
+    let (db, mut profiles, _) = Store::open(&path)?;
+    let a = Account {
+        email: "Original@example.invalid".into(),
+        imap: "imap.example.invalid:993".into(),
+        smtp: "smtp.example.invalid:465".into(),
+    };
+    profiles.upsert(None, a.clone())?;
+    profiles.network.selected.insert(a.key());
+    db.activate(profiles.clone(), vec![]).blocking_recv()??;
+    let mut draft = Mail::draft(&a);
+    draft.subject = "尚未发送".into();
+    draft.body = "测试正文".into();
+    db.save_draft(&a, &draft).blocking_recv()??;
+    let duplicate = Account {
+        email: a.email.to_ascii_lowercase(),
+        ..a.clone()
+    };
+    assert!(profiles.upsert(None, duplicate).is_err());
+    profiles.upsert(Some(0), a.clone())?;
+    let b = Account {
+        email: "second@example.invalid".into(),
+        ..a.clone()
+    };
+    profiles.upsert(None, b.clone())?;
+    profiles
+        .network
+        .overrides
+        .insert(b.key(), (ProxyMode::Socks5, "localhost:1080".into()));
+    db.activate(profiles, vec![]).blocking_recv()??;
+    db.flush()?;
+    drop(db);
+    let (_, restored, mails) = Store::open(&path)?;
+    assert_eq!(restored.accounts.len(), 2);
+    assert_eq!(restored.network.route(&a)?, Route::System);
+    assert!(matches!(restored.network.route(&b)?,Route::Proxy(url) if url.scheme()=="socks5h"));
+    assert!(mails.iter().any(|m| m.id == draft.id
+        && m.owner == a.key()
+        && m.folder == Folder::Drafts
+        && m.subject == draft.subject));
+    Ok(())
+}

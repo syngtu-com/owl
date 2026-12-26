@@ -34,7 +34,7 @@ fn word(ch: char) -> bool {
 }
 
 /// 按可用宽度选择连续字素区间。
-pub(super) fn rows(units: &[Unit], width: f32) -> Vec<Range<usize>> {
+pub(super) fn rows(units: &[Unit], width: f32, anywhere: bool) -> Vec<Range<usize>> {
     let mut rows = vec![];
     let mut start = 0;
     while start < units.len() {
@@ -51,7 +51,7 @@ pub(super) fn rows(units: &[Unit], width: f32) -> Vec<Range<usize>> {
                 {
                     fallback = Some(end);
                     let in_link = unit.link && unit.part == prev.part;
-                    if !(in_link || word(prev.first) && word(unit.first)) {
+                    if anywhere || !(in_link || word(prev.first) && word(unit.first)) {
                         preferred = Some(end);
                     }
                 }
@@ -77,8 +77,13 @@ pub(super) fn chinese(ch: char) -> bool {
 }
 
 /// 保留原字素范围。正文只修正末行孤字，居中的短标题才均衡整段。
-pub(super) fn balanced(units: &[Unit], width: f32, centered: bool) -> Vec<Range<usize>> {
-    let mut lines = rows(units, width);
+pub(super) fn balanced(
+    units: &[Unit],
+    width: f32,
+    centered: bool,
+    anywhere: bool,
+) -> Vec<Range<usize>> {
+    let mut lines = rows(units, width, anywhere);
     let n = lines.len();
     if n < 2 || !units.iter().any(|u| chinese(u.first)) {
         return lines;
@@ -147,8 +152,8 @@ mod tests {
             .collect::<Vec<_>>();
         center
             .map_or_else(
-                || rows(&units, capacity as f32),
-                |c| balanced(&units, capacity as f32, c),
+                || rows(&units, capacity as f32, false),
+                |c| balanced(&units, capacity as f32, c, false),
             )
             .iter()
             .map(|r| units[r.clone()].iter().map(|u| u.first).collect())

@@ -51,15 +51,23 @@ pub(super) enum AssistantTab {
     History,
     /// 快捷工具集合。
     Toolbox,
+    /// 只引用内置说明的设置问答。
+    Guide,
 }
 /// 一次打开的对话交互状态。
 pub(super) struct Chat {
+    /// 首次查看指南时才分配，关闭会话即取消请求。
+    pub guide: Option<guide::Guide>,
     /// 是否显示常用操作。
     pub shortcuts: bool,
     /// 是否暂时收起对话。
     pub minimized: bool,
     /// 当前会话的稳定编号。
     pub id: Uuid,
+    /// 正在生成的预览，独立于可持久化的会话记录。
+    pub preview: Option<(Uuid, String)>,
+    /// 展开的超长回答，关闭会话后丢弃。
+    pub expanded: std::cell::RefCell<std::collections::HashSet<usize>>,
     /// 已准备展示的回答内容。
     pub answers: std::cell::RefCell<Vec<(String, Option<SharedString>)>>,
     /// 尚未提交的问题输入框。
@@ -256,13 +264,8 @@ impl Owl {
     }
     /// 打开助手并按来源选择会话。
     pub(super) fn open_chat(&mut self, for_mail: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let resume = self
-            .ai
-            .resume
-            .take()
-            .filter(|id| !for_mail && self.ai.session(*id).is_some());
         let target = if for_mail { self.selected_mail() } else { None };
-        if let Some(id) = resume.or_else(|| self.ai.recent(target)) {
+        if let Some(id) = self.ai.recent(target) {
             self.select_session(id, w, cx);
         } else {
             self.new_session(for_mail, w, cx);
@@ -343,6 +346,9 @@ impl Owl {
         let Some(chat) = self.ai.chat.as_mut() else {
             return;
         };
+        if let Some(guide) = &mut chat.guide {
+            guide.rebind(w, cx);
+        }
         let draft = chat.input.read(cx).value().to_string();
         let query = chat.search.read(cx).value().to_string();
         chat.input = Self::chat_input(chat.id, &draft, w, cx);
@@ -357,6 +363,11 @@ impl Owl {
             match chat.tab {
                 AssistantTab::Chat => chat.input.update(cx, |s, cx| s.focus(w, cx)),
                 AssistantTab::History => chat.search.update(cx, |s, cx| s.focus(w, cx)),
+                AssistantTab::Guide => {
+                    if let Some(g) = &chat.guide {
+                        g.input.update(cx, |s, cx| s.focus(w, cx));
+                    }
+                }
                 AssistantTab::Toolbox => (),
             }
         }
@@ -385,8 +396,11 @@ impl Owl {
         scroll.scroll_to_bottom();
         input.update(cx, |s, cx| s.focus(w, cx));
         self.ai.chat = Some(Chat {
+            guide: None,
             shortcuts: false,
             minimized: false,
+            preview: None,
+            expanded: Default::default(),
             answers: Default::default(),
             id,
             input,

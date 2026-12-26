@@ -71,6 +71,8 @@ pub(in crate::ui) enum OutputOp {
     ZoomTranslation(i8),
     /// 展开或收起尾部内容。
     ToggleFold,
+    /// 单独控制原文尾部，不改变译文状态。
+    ToggleOriginalTail,
     /// 切换译文文字显示。
     TranslationText,
     /// 退出当前翻译阅读。
@@ -142,6 +144,8 @@ pub(in crate::ui) struct Outputs {
     pub(super) translation_zoom: i8,
     /// 是否展开自动折叠的尾部。
     pub(super) expanded_tail: bool,
+    /// 用户是否主动折叠本封原文的尾部。
+    pub(super) collapsed_original: bool,
     /// 当前请求代次及分批翻译进度。
     progress: Option<(u64, crate::ai::TranslationProgress)>,
     /// 按任务编号保存的取消入口。
@@ -183,7 +187,7 @@ pub(in crate::ui) struct Outputs {
 }
 /// 从摘要中提取适合列表的文字。
 fn summary_preview(body: &str) -> String {
-    let plain = rich::md::checked(body, |nodes, _| {
+    let plain = owl_render::markdown::checked(body, |nodes, _| {
         nodes
             .iter()
             .map(ToString::to_string)
@@ -207,7 +211,7 @@ fn report_preview(body: &str) -> String {
         .chars()
         .take(240)
         .collect();
-    rich::md::checked(&line, |nodes, _| {
+    owl_render::markdown::checked(&line, |nodes, _| {
         nodes.iter().map(ToString::to_string).collect::<String>()
     })
     .filter(|s| !s.trim().is_empty())
@@ -252,6 +256,7 @@ impl Outputs {
         self.paragraph = None;
         self.resume = None;
         self.expanded_tail = false;
+        self.collapsed_original = false;
         self.preview = None;
         self.reader_scroll = ScrollHandle::new();
         self.source = None;
@@ -494,6 +499,7 @@ impl Owl {
                 self.outputs.mode = mode;
                 self.outputs.collapsed = true;
             }
+            ToggleOriginalTail => self.outputs.collapsed_original ^= true,
             ToggleFold => self.outputs.expanded_tail ^= true,
             ZoomTranslation(step) => {
                 self.outputs.translation_zoom = if step == 0 {
@@ -813,6 +819,7 @@ impl Owl {
             }
         }
         box_.child(answer::view(
+            document_colors(),
             id,
             0,
             &item.body,

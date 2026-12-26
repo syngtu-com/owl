@@ -23,6 +23,20 @@ impl AssetSource for Icons {
                 "../../../../assets/owl.png"
             ))));
         }
+        if let Some(name) = path.strip_prefix("mail/") {
+            let name = if name == "m365.svg" {
+                "outlook.svg"
+            } else {
+                name
+            };
+            if name.ends_with(".svg") && !name.contains(['/', '\\']) {
+                return Ok(Some(Cow::Owned(std::fs::read(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../assets/mail")
+                        .join(name),
+                )?)));
+            }
+        }
         assets::AllAssets.load(path)
     }
     /// 仅返回内置名称。
@@ -358,6 +372,10 @@ pub(super) fn run(out: &Path) {
     // 与实际反馈一致，仅开启第二项。测试邮箱没有登录凭据，也不会触发模型调用。
     let mut settings = ai::Settings::default();
     settings.automation.enabled.insert(ai::RuleId::Quadrant);
+    // 仅在模拟后端启用无凭据的预设，确保普通对话可输入。任何模型调用都会让测试失败。
+    let preset = ai::Config::preset(0);
+    settings.active = Some(preset.id.clone());
+    settings.keys.push(preset);
     db.save_preference("ai_config", settings)
         .blocking_recv()
         .unwrap()
@@ -405,6 +423,72 @@ pub(super) fn run(out: &Path) {
     }
     click(&mut app, "settings".into());
     capture(&mut app, "settings");
+    // 从设置直接打开同一个助手，本地查找不调用模型。
+    click(&mut app, "ai-toggle".into());
+    capture(&mut app, "settings-guide");
+    click(&mut app, ("guide-suggestion", 0usize).into());
+    click(&mut app, "guide-local".into());
+    click(&mut app, "guide-clear".into());
+    click(&mut app, "preferences-notifications".into());
+    capture(&mut app, "notifications-guide");
+    click(&mut app, ("assistant-tab", 0usize).into());
+    click(&mut app, "close-settings".into());
+    app.update_window(window, |_, w, cx| {
+        assert!(w.find("send-chat").visible());
+        w.click("close-chat", cx);
+    })
+    .unwrap();
+    app.run_until_parked();
+    // 从普通对话进入设置不会丢失对话面板，切换指南也不会关闭助手。
+    click(&mut app, "ai-toggle".into());
+    app.update_window(window, |_, w, cx| w.input("保留这条未发送的问题", cx))
+        .unwrap();
+    click(&mut app, "settings".into());
+    capture(&mut app, "settings-conversation");
+    app.update_window(window, |_, w, _| assert!(w.find("send-chat").visible()))
+        .unwrap();
+    click(&mut app, ("assistant-tab", 3usize).into());
+    click(&mut app, ("preferences", 0usize).into());
+    click(&mut app, "close-chat".into());
+    // 输入本地可识别的地址并检查两项网络诊断入口，不触发真实网络或凭据库。
+    click(&mut app, "new-account".into());
+    capture(&mut app, "add-mailbox");
+    app.update_window(window, |_, w, cx| {
+        w.input("demo@foxmail.com", cx);
+        w.render_frame(cx);
+        assert!(w.find("detect-provider").visible());
+    })
+    .unwrap();
+    click(&mut app, "detect-provider".into());
+    click(&mut app, "login-network".into());
+    click(&mut app, ("login-route", 4usize).into());
+    capture(&mut app, "add-qq");
+    app.update_window(window, |_, w, _| {
+        for id in [
+            "get-app-password",
+            "paste-code",
+            "connect",
+            "change-provider",
+        ] {
+            assert!(w.find(id).visible(), "{id}");
+        }
+        for i in 0..2usize {
+            assert!(w.find(("probe", i)).visible());
+        }
+    })
+    .unwrap();
+    click(&mut app, "change-provider".into());
+    click(&mut app, "back-accounts".into());
+    click(&mut app, "new-account".into());
+    app.update_window(window, |_, w, cx| {
+        w.input("WORK@example.invalid", cx);
+        w.render_frame(cx);
+    })
+    .unwrap();
+    click(&mut app, "detect-provider".into());
+    app.update_window(window, |_, w, _| assert!(w.find("only-save").visible()))
+        .unwrap();
+    click(&mut app, "back-accounts".into());
     // 两个系统通知开关必须互相独立，测试在无系统托盘的隔离窗口执行。
     click(&mut app, "preferences-notifications".into());
     capture(&mut app, "notifications");
@@ -509,7 +593,9 @@ pub(super) fn run(out: &Path) {
     capture(&mut app, "appearance");
     for (index, skin, name) in [
         (1usize, Skin::Snow, "snow"),
-        (3, Skin::Pine, "pine"),
+        (3, Skin::Violet, "violet"),
+        (4, Skin::Ocean, "ocean"),
+        (5, Skin::Amber, "amber"),
         (2, Skin::Night, "dark"),
     ] {
         click(&mut app, ("appearance-skin", index).into());
@@ -550,7 +636,7 @@ pub(super) fn run(out: &Path) {
         let menu = w.find("popup-menu").bounds();
         w.click_at(
             "popup-menu",
-            point(menu.size.width * 0.5, menu.size.height * 0.84),
+            point(menu.size.width * 0.5, menu.size.height * 0.90),
             cx,
         );
     })
@@ -558,7 +644,7 @@ pub(super) fn run(out: &Path) {
     app.run_until_parked();
     assert_eq!(
         db.appearance().blocking_recv().unwrap().unwrap().skin,
-        Skin::Pine
+        Skin::Amber
     );
     click(&mut app, "inbox-more".into());
     capture(&mut app, "more");
@@ -572,6 +658,22 @@ pub(super) fn run(out: &Path) {
     capture(&mut app, "narrow");
     click(&mut app, "settings".into());
     capture(&mut app, "narrow-settings");
+    click(&mut app, "ai-toggle".into());
+    capture(&mut app, "narrow-guide");
+    app.update_window(window, |_, w, cx| {
+        assert!(w.find("guide-local").visible());
+        w.input("代理", cx);
+    })
+    .unwrap();
+    app.run_until_parked();
+    app.update_window(window, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    capture(&mut app, "narrow-guide-search");
+    app.update_window(window, |_, w, _| {
+        assert!(w.try_find("guide-clear").is_some_and(|b| b.visible()));
+    })
+    .unwrap();
+    click(&mut app, "close-chat".into());
     click(&mut app, ("appearance-skin", 0usize).into());
     assert_eq!(
         db.appearance().blocking_recv().unwrap().unwrap().skin,

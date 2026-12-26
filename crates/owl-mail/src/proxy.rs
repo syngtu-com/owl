@@ -131,7 +131,7 @@ fn tunnel(url: &reqwest::Url, host: &str, port: u16) -> Result<TcpStream> {
 pub(super) fn connect(route: &Route, host: &str, port: u16) -> Result<TcpStream> {
     match resolve(route, host, port)? {
         Some(url) => tunnel(&url, host, port),
-        None => tcp(host, port).context("无法连接 IMAP 服务器"),
+        None => tcp(host, port).context("无法连接邮件服务器"),
     }
 }
 
@@ -186,6 +186,17 @@ pub(super) fn send(
         return Ok(false);
     };
     let tcp = tunnel(&url, host, port)?;
+    smtp_session(tcp, host, port, Some((a, auth, message)))?;
+    Ok(true)
+}
+
+/// 复用 SMTP 对话。检测模式在 TLS 和问候完成后直接退出，禁止认证与投递。
+pub(super) fn smtp_session(
+    tcp: TcpStream,
+    host: &str,
+    port: u16,
+    delivery: Option<(&Account, &MailAuth, &Message)>,
+) -> Result<()> {
     tcp.set_nonblocking(true)?;
     let handle = tokio::runtime::Handle::try_current()?;
     handle.block_on(async {
@@ -204,6 +215,9 @@ pub(super) fn send(
                 AsyncSmtpConnection::connect_with_transport(Box::new(Encrypted(encrypted)), &hello)
                     .await?
             };
+            let Some((a, auth, _)) = delivery else {
+                return Ok(connection);
+            };
             let (secret, mechanisms): (&String, &[Mechanism]) = match auth {
                 MailAuth::Password(code) => (code, &[Mechanism::Plain, Mechanism::Login]),
                 MailAuth::Bearer(token) => (token, &[Mechanism::Xoauth2]),
@@ -218,7 +232,11 @@ pub(super) fn send(
             Ok::<_, anyhow::Error>(connection)
         })
         .await
-        .context("代理发信连接超时")??;
+        .context("发信连接超时")??;
+        let Some((_, _, message)) = delivery else {
+            let _ = tokio::time::timeout(Duration::from_secs(2), connection.quit()).await;
+            return Ok(());
+        };
         tokio::time::timeout(
             Duration::from_secs(120),
             connection.send(message.envelope(), &message.formatted()),
@@ -227,7 +245,7 @@ pub(super) fn send(
         .context("发信超时，请先核对已发送邮件")?
         .map_err(|_| anyhow!("SMTP 投递未确认，请先核对已发送邮件"))?;
         let _ = tokio::time::timeout(Duration::from_secs(2), connection.quit()).await;
-        Ok(true)
+        Ok(())
     })
 }
 

@@ -83,7 +83,17 @@ impl http::HttpClientExt for Transport {
             log.trace.attempt = 1 + this.logs.lock().unwrap().len() as u8;
             log.time = chrono::Local::now().timestamp();
             let start = Instant::now();
-            let data = this.api.exchange(req.into_body(), &mut log).await;
+            let mut body = req.into_body();
+            if this.api.preview.is_some() {
+                let mut json: Value = serde_json::from_slice(&body)
+                    .map_err(|_| http::Error::permanent("Invalid chat request"))?;
+                json["stream"] = json!(true);
+                json["stream_options"] = json!({"include_usage":true});
+                body = serde_json::to_vec(&json)
+                    .map_err(|_| http::Error::permanent("Invalid chat request"))?
+                    .into();
+            }
+            let data = this.api.exchange(body, &mut log).await;
             log.ms = start.elapsed().as_millis() as u64;
             log.error = data.as_ref().err().map(ToString::to_string);
             this.logs.lock().unwrap().push(log);
@@ -261,6 +271,10 @@ mod tests {
                 let mut bytes = vec![0; len];
                 input.read_exact(&mut bytes).unwrap();
                 requests.push(serde_json::from_slice(&bytes).unwrap());
+                if let Some(events) = message.as_str() {
+                    write!(stream,"HTTP/1.1 {status} Response\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{events}",events.len()).unwrap();
+                    continue;
+                }
                 let reason = if message.get("tool_calls").is_some() {
                     "tool_calls"
                 } else {
@@ -482,6 +496,51 @@ mod tests {
         }
     }
 
+    /// 用本机模拟端点验收分块、记账、工具隔离及断流丢弃。
+    #[test]
+    fn streamed_chat_is_ephemeral_until_done() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let events = concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"你好\",\"reasoning_content\":\"private\"}}]}\r\n\r\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"世界\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n"
+        );
+        for ok in [true, false] {
+            let body = format!("{}{}", events, if ok { "data: [DONE]\n\n" } else { "" });
+            let (key, server) = serve(vec![(200, json!(body))], false);
+            let settings = Settings {
+                active: Some(key.id.clone()),
+                keys: vec![key],
+                ..Default::default()
+            };
+            let mut req = settings.request(Kind::Chat, None, &[], "测试").unwrap();
+            let rx = req.preview().unwrap();
+            let mut log = req.log();
+            let (tx, preview) = tokio::sync::watch::channel(String::new());
+            let mut stream = crate::stream::ChatStream::default();
+            for b in body.bytes() {
+                stream.push(&[b], &tx, &mut log).unwrap();
+            }
+            assert!(preview.borrow().starts_with("你好"));
+            assert_eq!(stream.finish(&log).is_ok(), ok);
+            let out = rt.block_on(RigBackend.execute(req.into_input(), None));
+            let sent = server.join().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["stream"], true);
+            assert_eq!(out.logs.len(), 1);
+            assert_eq!(out.logs[0].input, Some(7));
+            assert_eq!(out.logs[0].output, Some(3));
+            assert!(!rx.borrow().contains("private"));
+            if ok {
+                assert_eq!(out.result.unwrap(), "你好世界");
+            } else {
+                assert!(out.result.is_err());
+            }
+        }
+    }
     /// 普通对话、快捷操作与后台技能均经过适配器。
     #[test]
     fn rig_plain_chat_fast_actions_and_background_skills() {

@@ -21,6 +21,8 @@ tokio-native-tls = "0.3"
 hyper-util = { version = "0.1", features = ["client-proxy-system"] }
 mail-parser.workspace = true
 html5ever = "0.27"
-reqwest.workspace = true
-tokio.workspace = true
+reqwest = { workspace = true, features = ["socks", "system-proxy"] }
+serde_json.workspace = true
+roxmltree = "0.21"
+tokio = { workspace = true, features = ["macros"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }

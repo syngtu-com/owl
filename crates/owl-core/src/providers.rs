@@ -117,7 +117,7 @@ pub const OUTLOOK: MailProvider = preset(
     "Outlook.com、Hotmail 和 Live 可使用 Microsoft 登录。请确认已开启 IMAP 访问。",
 );
 /// 账号添加界面的服务商列表。
-pub const PROVIDERS: [MailProvider; 12] = [
+pub const PROVIDERS: [MailProvider; 13] = [
     preset(
         "qq",
         "QQ 邮箱",
@@ -154,6 +154,13 @@ pub const PROVIDERS: [MailProvider; 12] = [
         "使用 Google 授权登录，也可使用 Google 账号生成的应用专用密码。",
     ),
     OUTLOOK,
+    preset(
+        "m365",
+        "Microsoft 365",
+        "outlook.office365.com:993",
+        "smtp.office365.com:587",
+        "请使用组织账户登录，管理员需允许 IMAP 和 SMTP AUTH。",
+    ),
     preset(
         "icloud",
         "iCloud 邮箱",
@@ -192,6 +199,41 @@ pub const PROVIDERS: [MailProvider; 12] = [
     CUSTOM,
 ];
 impl MailProvider {
+    /// 仅匹配完整的公开邮箱域名，企业域名需另行发现。
+    pub fn suggest(email: &str) -> Option<Self> {
+        let (name, domain) = email.trim().split_once('@')?;
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return None;
+        }
+        Self::by_id(match domain.to_ascii_lowercase().as_str() {
+            "qq.com" | "foxmail.com" => "qq",
+            "163.com" => "163",
+            "126.com" => "126",
+            "yeah.net" => "yeah",
+            "gmail.com" | "googlemail.com" => "gmail",
+            "hotmail.com" | "live.com" | "outlook.com" | "outlook.cn" | "msn.com" => "outlook",
+            "icloud.com" | "me.com" | "mac.com" => "icloud",
+            "yahoo.com" | "ymail.com" => "yahoo",
+            _ => return None,
+        })
+    }
+    /// 只在用户主动点击后打开固定的服务商入口，不向网页传入邮箱或口令。
+    pub fn help_url(self) -> Option<&'static str> {
+        Some(match self.id {
+            "qq" => "https://mail.qq.com/",
+            "163" => "https://mail.163.com/",
+            "126" => "https://mail.126.com/",
+            "yeah" => "https://www.yeah.net/",
+            "gmail" => "https://myaccount.google.com/apppasswords",
+            "icloud" => "https://account.apple.com/",
+            "yahoo" => "https://login.yahoo.com/account/security",
+            "tencent" => "https://exmail.qq.com/",
+            "aliyun" => "https://qiye.aliyun.com/",
+            "feishu" => "https://mail.feishu.cn/",
+            _ => return None,
+        })
+    }
+
     /// 根据保存的代号恢复预设。
     pub fn by_id(id: &str) -> Option<Self> {
         PROVIDERS.iter().copied().find(|p| p.id == id)
@@ -212,5 +254,27 @@ impl MailProvider {
                     && host(p.smtp).eq_ignore_ascii_case(smtp)
             })
             .unwrap_or(CUSTOM)
+    }
+}
+
+/// 接受大小写和常用别名，拒绝仿冒域名和子域名。
+#[test]
+fn address_presets_are_exact() {
+    for (address, id) in [
+        ("a@FOXMAIL.COM", "qq"),
+        ("a@me.com", "icloud"),
+        ("a@live.com", "outlook"),
+        ("a@yeah.net", "yeah"),
+        ("a@Googlemail.com", "gmail"),
+    ] {
+        assert_eq!(MailProvider::suggest(address).unwrap().id, id);
+    }
+    for invalid in [
+        "a@corp.gmail.com",
+        "a@gmail.com.invalid",
+        "a@@qq.com",
+        "@163.com",
+    ] {
+        assert_eq!(MailProvider::suggest(invalid), None);
     }
 }

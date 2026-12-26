@@ -535,7 +535,7 @@ impl Owl {
     /// 把已获准图片定位到纯文本正文。
     pub(super) fn plain_body(&self, m: &Mail, cx: &Context<Self>) -> Div {
         let body = m.display_body();
-        let mut reader = reading::kit::Reader::new(m, cx);
+        let mut reader = reading::kit::reader(m, cx);
         let mut paragraph = |s: &str| reader.plain(s, self.reading_zoom);
         let Some(p) = self
             .content_preview

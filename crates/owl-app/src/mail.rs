@@ -2,7 +2,8 @@
 //! @author Andersen
 pub use crate::protocol::remote::normalize as inline_png;
 pub use crate::protocol::{
-    LayoutCache, MAX_BYTES, preview_html, remote::Sources, test_imap, validate,
+    LayoutCache, MAX_BYTES, discovery, preview_html, remote::Sources, test_imap, test_smtp,
+    validate,
 };
 use crate::{
     model::{Account, Folder, Mail},

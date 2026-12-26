@@ -1,6 +1,7 @@
 //! 在 Tokio 阻塞线程上执行 IMAP 增量拉取、用户选择的联动操作和 SMTP 投递。
 //! @author Andersen
 mod compose;
+pub mod discovery;
 mod proxy;
 pub use compose::preview_html;
 use owl_core::network::Route;
@@ -116,7 +117,7 @@ fn decode_indexed(bytes: &[u8]) -> Result<(Mail, remote::Sources)> {
             body: msg.body_text(0).unwrap_or_default().replace("\r\n", "\n"),
             files,
             html_signals,
-            reading: Some(sources.reading.clone().into()),
+            reading: Some(sources.reading.clone()),
             web: sources.web.clone(),
             layout_version: owl_core::model::reading::LAYOUT_VERSION,
             ..Mail::default()
@@ -140,6 +141,45 @@ impl imap::Authenticator for Xoauth<'_> {
         }
     }
 }
+/// 仅映射已知拒绝原因，不显示或记录服务端回显的账号和认证材料。
+fn password_failure(error: imap::Error) -> anyhow::Error {
+    match error {
+        imap::Error::Io(_) | imap::Error::ConnectionLost => {
+            anyhow!("收件连接已中断，请检查网络或代理")
+        }
+        imap::Error::No(message) | imap::Error::Bad(message) => {
+            let reason = message.to_ascii_lowercase();
+            if [
+                "imap disabled",
+                "imap is disabled",
+                "imap access is disabled",
+                "imap not enabled",
+                "未开启",
+                "未开通",
+            ]
+            .iter()
+            .any(|s| reason.contains(s))
+            {
+                anyhow!("邮箱未开启 IMAP，请先在服务商设置中启用客户端访问")
+            } else if [
+                "authenticationfailed",
+                "invalid credentials",
+                "invalid password",
+                "app password",
+                "application-specific password",
+                "授权码错误",
+            ]
+            .iter()
+            .any(|s| reason.contains(s))
+            {
+                anyhow!("登录凭据被拒绝，请核对地址并重新生成授权码或应用专用密码")
+            } else {
+                anyhow!("登录失败，请检查邮箱、授权码及 IMAP 服务")
+            }
+        }
+        _ => anyhow!("收件登录未完成，请检查服务器配置"),
+    }
+}
 /// 根据现有凭据种类选择登录方式。
 fn login<T: std::io::Read + std::io::Write>(
     client: imap::Client<T>,
@@ -149,7 +189,7 @@ fn login<T: std::io::Read + std::io::Write>(
     match auth {
         MailAuth::Password(code) => client
             .login(&a.email, code)
-            .map_err(|_| anyhow!("登录失败，请检查邮箱、授权码及 IMAP 服务")),
+            .map_err(|(error, _)| password_failure(error)),
         MailAuth::Bearer(token) => client
             .authenticate("XOAUTH2", &Xoauth(&a.email, token))
             .map_err(|_| {
@@ -182,7 +222,40 @@ fn connect_imap(a: &Account, route: &Route) -> Result<native_tls::TlsStream<TcpS
 
 /// 仅验证指定邮箱的 IMAP 隧道与 TLS 证书，不读取凭据或登录。
 pub fn test_imap(account: &Account, route: &Route) -> Result<()> {
-    connect_imap(account, route).map(drop)
+    // 收件检测独立于发件主机和账号输入，避免一项缺失导致两项都失败。
+    let probe = Account {
+        email: "probe@example.invalid".into(),
+        imap: account.imap.clone(),
+        smtp: "unused.invalid:465".into(),
+    };
+    connect_imap(&probe, route).map(drop)
+}
+
+/// 验证收件箱可读取，不下载正文，首次同步由后台调度。
+pub fn verify_inbox(a: &Account, auth: &MailAuth, route: &Route) -> Result<()> {
+    verify_readable(connect_imap(a, route)?, a, auth)
+}
+
+/// 只读认证会话，不在验证期申请邮件正文。
+fn verify_readable(
+    stream: impl std::io::Read + std::io::Write,
+    a: &Account,
+    auth: &MailAuth,
+) -> Result<()> {
+    let mut client = imap::Client::new(stream);
+    client.read_greeting()?;
+    let mut session = login(client, a, auth)?;
+    session
+        .examine("INBOX")
+        .context("IMAP 登录成功，但无法读取收件箱")?;
+    let _ = session.logout();
+    Ok(())
+}
+
+/// 单独验证发件 TLS 与 SMTP 握手，不发信也不读取凭据。
+pub fn test_smtp(a: &Account, route: &Route) -> Result<()> {
+    let (host, port) = endpoint(&a.smtp, 465)?;
+    proxy::smtp_session(proxy::connect(route, host, port)?, host, port, None)
 }
 
 /// 分离加密连接和协议会话，方便在内存里回放服务器响应。
@@ -564,6 +637,42 @@ mod tests {
         }
     }
 
+    /// 错误分流不回显服务端的敏感数据。
+    #[test]
+    fn login_errors_are_actionable_and_redacted() {
+        for (raw, hint) in [
+            ("IMAP is disabled", "未开启"),
+            ("[AUTHENTICATIONFAILED]", "凭据被拒绝"),
+            ("NO", "登录失败"),
+        ] {
+            let text = password_failure(imap::Error::No(format!("{raw} secret-data"))).to_string();
+            assert!(text.contains(hint) && !text.contains("secret-data"));
+        }
+    }
+    /// 阻止登录阶段下载历史邮件，并确保无权限时不会保存成已连接账号。
+    #[test]
+    fn initial_check_only_opens_inbox_read_only() {
+        for (ok, reply) in [
+            (true, "* 100 EXISTS\r\na2 OK inbox"),
+            (false, "a2 NO denied"),
+        ] {
+            let mut sent = vec![];
+            let response =
+                format!("* OK ready\r\na1 OK login\r\n{reply}\r\n* BYE logout\r\na3 OK logout\r\n");
+            let account = Account {
+                email: "demo@example.invalid".into(),
+                ..Default::default()
+            };
+            let result = verify_readable(
+                Script(Cursor::new(response.into_bytes()), &mut sent),
+                &account,
+                &MailAuth::Password("test".into()),
+            );
+            assert_eq!(result.is_ok(), ok);
+            let commands = String::from_utf8(sent).unwrap();
+            assert!(commands.contains("EXAMINE \"INBOX\"") && !commands.contains("FETCH"));
+        }
+    }
     /// 令牌登录失败不得回退密码认证。
     #[test]
     fn imap_oauth_does_not_fall_back_to_login() {
@@ -635,6 +744,16 @@ mod tests {
     #[test]
     fn remote_sources_require_matching_original_and_do_not_mark_read() {
         let raw = "Message-ID: <test@example.com>\r\nContent-Type: text/html\r\n\r\n<img src='//cdn.example.com/a?tracking=123'><img srcset='https://photo.example.com/b 1x, //cdn.example.com/c 2x'><img src='http://other.example/img'>";
+        let msg = MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let facts = html::parse(&msg, &attachment_parts(&msg)).0.unwrap();
+        for (host, count) in [("cdn.example.com", 2), ("photo.example.com", 1)] {
+            assert!(
+                facts
+                    .resources
+                    .iter()
+                    .any(|i| i.host == host && i.count == count)
+            );
+        }
         let n = raw.len();
         let response = format!(
             "* OK test\r\na1 OK login\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY 12] ok\r\na2 OK [READ-ONLY] ok\r\n* 1 FETCH (UID 103 RFC822.SIZE {n})\r\na3 OK fetch\r\n* 1 FETCH (UID 103 BODY[] {{{n}}}\r\n{raw})\r\na4 OK fetch\r\n* BYE logout\r\na5 OK logout\r\n"
@@ -664,7 +783,8 @@ mod tests {
                     sources
                         .domains(owl_core::safety::content::Kind::Image)
                         .collect::<Vec<_>>(),
-                    [("cdn.example.com", 2), ("photo.example.com", 1)]
+                    // 同一个图片位置只请求最佳候选，其他域名仍在原信风险清单中。
+                    [("cdn.example.com", 2)]
                 );
                 assert!(sources.omitted);
             }

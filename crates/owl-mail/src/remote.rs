@@ -33,8 +33,8 @@ pub struct Sources {
     layout: layout::Layout,
     /// 经限制的网页文档。
     pub web: Option<std::sync::Arc<owl_core::model::reading::WebDocument>>,
-    /// 原生静态阅读结构。
-    pub reading: owl_core::model::reading::Body,
+    /// 原生静态阅读结构与邮箱记录共享，避免同步和预览各复制一份。
+    pub reading: std::sync::Arc<owl_core::model::reading::Body>,
     /// 按类别与来源登记的目标地址。
     urls: BTreeMap<(Kind, String), Vec<Url>>,
     /// 已提取的原信链接。
@@ -202,6 +202,19 @@ impl Sources {
 
     /// 部分请求失败时保留原始序号，避免将下一张图填到失败的位置。
     pub async fn load_indexed(&self, kind: Kind, domain: &str) -> Result<Vec<(usize, Vec<u8>)>> {
+        self.load_for_view(kind, domain, false).await
+    }
+    /// 只有用户手动加载的普通图片才可播放小动画，自动缓存、检查和追踪图片保持静态。
+    pub async fn load_manual(&self, kind: Kind, domain: &str) -> Result<Vec<(usize, Vec<u8>)>> {
+        self.load_for_view(kind, domain, kind == Kind::Image).await
+    }
+    /// 共用来源、时间、连接和像素限制。每批只允许第一张图占用额外的动画预算。
+    async fn load_for_view(
+        &self,
+        kind: Kind,
+        domain: &str,
+        play: bool,
+    ) -> Result<Vec<(usize, Vec<u8>)>> {
         let urls = self
             .urls
             .get(&(kind, domain.to_owned()))
@@ -215,7 +228,7 @@ impl Sources {
             return tokio::task::spawn_blocking(move || {
                 data.into_iter()
                     .enumerate()
-                    .map(|(index, bytes)| Ok((index, normalize(bytes)?)))
+                    .map(|(index, bytes)| Ok((index, display_image(bytes, play && index == 0)?)))
                     .collect()
             })
             .await?;
@@ -249,7 +262,7 @@ impl Sources {
                     .ok()?;
                 let png = tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    normalize(&bytes)
+                    display_image(&bytes, play && index == 0)
                 })
                 .await
                 .ok()?
@@ -390,6 +403,57 @@ async fn download(client: &Client, url: &Url) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// 只把重新编码过的有界帧交给 GPUI，拒绝超大画布、过高帧率和无界解码。
+fn animation(bytes: &[u8]) -> Option<Vec<u8>> {
+    use image::{
+        AnimationDecoder, Delay, ImageDecoder,
+        codecs::gif::{GifDecoder, GifEncoder, Repeat},
+    };
+    if bytes.len() > 512 * 1024 || !bytes.starts_with(b"GIF8") {
+        return None;
+    }
+    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+    let (w, h) = decoder.dimensions();
+    if w == 0 || h == 0 || w > 512 || h > 512 {
+        return None;
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(512);
+    limits.max_image_height = Some(512);
+    limits.max_alloc = Some(4 * 1024 * 1024);
+    decoder.set_limits(limits).ok()?;
+    let mut out = Vec::new();
+    let mut count = 0;
+    {
+        let mut encoder = GifEncoder::new_with_speed(&mut out, 20);
+        encoder.set_repeat(Repeat::Infinite).ok()?;
+        for f in decoder.into_frames() {
+            count += 1;
+            if count > 24 || w * h * count > 512 * 1024 {
+                return None;
+            }
+            let frame = f.ok()?;
+            let (a, b) = frame.delay().numer_denom_ms();
+            let delay = (a / b.max(1)).clamp(100, 5000);
+            encoder
+                .encode_frame(image::Frame::from_parts(
+                    frame.into_buffer(),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(delay, 1),
+                ))
+                .ok()?;
+        }
+    }
+    (count > 1 && out.len() <= 512 * 1024).then_some(out)
+}
+/// 过大或不符合动画条件的输入始终回到静态首帧检查。
+fn display_image(bytes: &[u8], play: bool) -> Result<Vec<u8>> {
+    if play && let Some(data) = animation(bytes) {
+        return Ok(data);
+    }
+    normalize(bytes)
+}
 /// 本地 CID 图片仍经相同的格式、像素及内存限制，绝不直接交给 UI 解码原始附件。
 pub fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
     ensure!(bytes.len() <= MAX_IMAGE_BYTES, "图片过大");
@@ -504,5 +568,28 @@ mod tests {
         img.write_to(&mut out, ImageFormat::Png).unwrap();
         let bytes = normalize(&out.into_inner()).unwrap();
         assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 1200);
+    }
+}
+
+/// 小动画仅在主动加载路径重编码，超帧数和普通加载只保留首帧。
+#[cfg(test)]
+#[test]
+fn animation_limits_are_fail_closed() {
+    use image::{Frame, RgbaImage, codecs::gif::GifEncoder};
+    for count in [2, 25] {
+        let mut data = vec![];
+        {
+            let mut encoder = GifEncoder::new(&mut data);
+            for _ in 0..count {
+                encoder
+                    .encode_frame(Frame::new(RgbaImage::new(8, 8)))
+                    .unwrap();
+            }
+        }
+        assert!(display_image(&data, false).unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(
+            display_image(&data, true).unwrap().starts_with(b"GIF8"),
+            count == 2
+        );
     }
 }

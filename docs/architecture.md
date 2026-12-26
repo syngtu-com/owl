@@ -1,6 +1,6 @@
 # Owl 桌面架构与 AI 自动化
 
-Owl 以单个桌面进程交付。根包负责组装依赖，16 个内部 Rust 库通过 Cargo workspace 一起构建。GPUI 管理窗口和交互，Tokio 处理异步任务，SQLite 工作线程串行提交本机数据。无需额外的常驻服务。
+Owl 以单个桌面进程交付。根包负责组装依赖，18 个内部 Rust 库通过 Cargo workspace 一起构建。GPUI 管理窗口和交互，Tokio 处理异步任务，SQLite 工作线程串行提交本机数据。无需额外的常驻服务。
 
 当前设置入口为「设置 → 邮件自动化」。
 
@@ -23,11 +23,12 @@ Owl 以单个桌面进程交付。根包负责组装依赖，16 个内部 Rust �
 | [owl](../src/main.rs) | 注入应用身份、Rig 后端和本地 AI 能力策略 |
 | [owl-desktop](../crates/owl-desktop/src/lib.rs) | 共享桌面入口、资源、启动过程、窗口恢复与退出 |
 | [owl-ui](../crates/owl-ui/src/ui.rs) | GPUI 视图、快捷键、表单、实时权限复核、交互反馈和后台事件展示 |
+| [owl-render](../crates/owl-render/src/lib.rs) | 邮件、双语对照和助手回答的只读原生排版。仅依赖 owl-core、GPUI Kit、Markdown 和 Unicode 分段库，链接与资源授权由宿主执行 |
 | [owl-platform](../crates/owl-platform/src/lib.rs) | 窗口尺寸、系统提示和桌面平台差异 |
 | [owl-app](../crates/owl-app/src/lib.rs) | 应用初始化、邮箱配置与凭据交接、同步、草稿投递、AI 调用入口 |
 | [owl-core](../crates/owl-core/src/model.rs) | 邮箱、邮件、附件、显示范围和启用状态 |
 | [owl-tasks](../crates/owl-tasks/src/lib.rs) | 待办、四象限、候选去重、提醒规则 |
-| [owl-mail](../crates/owl-mail/src/lib.rs) | IMAP、MIME、SMTP、内联日历附件、用户授权的远程图片请求与静态解码 |
+| [owl-mail](../crates/owl-mail/src/lib.rs) | IMAP、MIME、SMTP、内联日历附件、用户授权的远程图片请求、受限解码与排版树生成 |
 | [owl-oauth](../crates/owl-oauth/src/lib.rs) | [微软与 Google 桌面登录](oauth.md)、本机回调、令牌续期与凭据绑定 |
 | [owl-security](../crates/owl-security/src/lib.rs) | [本机加密凭据库](credentials.md)。系统保管主密钥，业务库仅保存凭据引用 |
 | [owl-storage](../crates/owl-storage/src/lib.rs) | SQLite、事务、会话、待办、存储迁移与清理 |
