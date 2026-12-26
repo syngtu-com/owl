@@ -186,24 +186,34 @@ pub(super) fn send(
         return Ok(false);
     };
     let tcp = tunnel(&url, host, port)?;
-    smtp_session(tcp, host, port, Some((a, auth, message)))?;
+    smtp_session(tcp, host, port, SmtpAction::Deliver(a, auth, message))?;
     Ok(true)
 }
 
-/// 复用 SMTP 对话。检测模式在 TLS 和问候完成后直接退出，禁止认证与投递。
+/// 仅正式投递携带邮件，权限检查不能进入投递分支。
+pub(super) enum SmtpAction<'a> {
+    /// 仅测试加密连接。
+    Connect,
+    /// 授权检查只认证。
+    Verify(&'a Account, &'a MailAuth),
+    /// 用户确认的投递操作。
+    Deliver(&'a Account, &'a MailAuth, &'a Message),
+}
+
+/// 复用 SMTP 对话。无凭据只检测 TLS，认证检查不携带信件，只有发送路径可提供信件。
 pub(super) fn smtp_session(
     tcp: TcpStream,
     host: &str,
     port: u16,
-    delivery: Option<(&Account, &MailAuth, &Message)>,
+    action: SmtpAction<'_>,
 ) -> Result<()> {
     tcp.set_nonblocking(true)?;
     let handle = tokio::runtime::Handle::try_current()?;
     handle.block_on(async {
-        let mut connection = tokio::time::timeout(TIMEOUT, async {
+        let connection = tokio::time::timeout(TIMEOUT, async {
             let socket = tokio::net::TcpStream::from_std(tcp)?;
             let hello = ClientId::default();
-            let mut connection = if port == 587 {
+            let connection = if port == 587 {
                 let mut conn =
                     AsyncSmtpConnection::connect_with_transport(Box::new(socket), &hello).await?;
                 conn.starttls(TlsParameters::new(host.to_owned())?, &hello)
@@ -215,38 +225,44 @@ pub(super) fn smtp_session(
                 AsyncSmtpConnection::connect_with_transport(Box::new(Encrypted(encrypted)), &hello)
                     .await?
             };
-            let Some((a, auth, _)) = delivery else {
-                return Ok(connection);
-            };
-            let (secret, mechanisms): (&String, &[Mechanism]) = match auth {
-                MailAuth::Password(code) => (code, &[Mechanism::Plain, Mechanism::Login]),
-                MailAuth::Bearer(token) => (token, &[Mechanism::Xoauth2]),
-            };
-            connection
-                .auth(
-                    mechanisms,
-                    &Credentials::new(a.email.clone(), secret.clone()),
-                )
-                .await
-                .map_err(|_| anyhow!("SMTP 登录失败，请检查发信权限和授权状态"))?;
             Ok::<_, anyhow::Error>(connection)
         })
         .await
         .context("发信连接超时")??;
-        let Some((_, _, message)) = delivery else {
-            let _ = tokio::time::timeout(Duration::from_secs(2), connection.quit()).await;
-            return Ok(());
+        complete_smtp(connection, action).await
+    })
+}
+/// 连接已完成 TLS 握手。只有投递操作能发出信封和正文。
+async fn complete_smtp(mut connection: AsyncSmtpConnection, action: SmtpAction<'_>) -> Result<()> {
+    if let SmtpAction::Deliver(a, auth, _) | SmtpAction::Verify(a, auth) = action {
+        let (secret, mechanisms): (&String, &[Mechanism]) = match auth {
+            MailAuth::Password(code) => (code, &[Mechanism::Plain, Mechanism::Login]),
+            MailAuth::Bearer(token) => (token, &[Mechanism::Xoauth2]),
         };
         tokio::time::timeout(
-            Duration::from_secs(120),
-            connection.send(message.envelope(), &message.formatted()),
+            TIMEOUT,
+            connection.auth(
+                mechanisms,
+                &Credentials::new(a.email.clone(), secret.clone()),
+            ),
         )
         .await
-        .context("发信超时，请先核对已发送邮件")?
-        .map_err(|_| anyhow!("SMTP 投递未确认，请先核对已发送邮件"))?;
+        .context("SMTP 认证超时")?
+        .map_err(|_| anyhow!("SMTP 登录失败，请检查发信权限和授权状态"))?;
+    }
+    let SmtpAction::Deliver(_, _, message) = action else {
         let _ = tokio::time::timeout(Duration::from_secs(2), connection.quit()).await;
-        Ok(())
-    })
+        return Ok(());
+    };
+    tokio::time::timeout(
+        Duration::from_secs(120),
+        connection.send(message.envelope(), &message.formatted()),
+    )
+    .await
+    .context("发信超时，请先核对已发送邮件")?
+    .map_err(|_| anyhow!("SMTP 投递未确认，请先核对已发送邮件"))?;
+    let _ = tokio::time::timeout(Duration::from_secs(2), connection.quit()).await;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -254,6 +270,48 @@ mod tests {
     use super::*;
     use std::{net::TcpListener, thread};
 
+    /// 本机模拟已建连的 SMTP 对话，校验认证后紧接 QUIT，不发送信封或正文。
+    #[test]
+    fn oauth_probe_stops_after_authentication() -> Result<()> {
+        use std::io::{BufRead, BufReader};
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            for (reply, expected) in [
+                ("220 smtp.invalid", "EHLO "),
+                ("250-smtp.invalid\r\n250 AUTH XOAUTH2", "AUTH XOAUTH2 "),
+                ("235 authorized", "QUIT"),
+            ] {
+                write!(stream, "{reply}\r\n").unwrap();
+                let mut cmd = String::new();
+                reader.read_line(&mut cmd).unwrap();
+                assert!(cmd.starts_with(expected));
+            }
+            stream.write_all(b"221 bye\r\n").unwrap();
+        });
+        let a = Account {
+            email: "demo@example.invalid".into(),
+            ..Default::default()
+        };
+        tokio::runtime::Runtime::new()?.block_on(async {
+            let socket = tokio::net::TcpStream::connect(addr).await?;
+            let conn =
+                AsyncSmtpConnection::connect_with_transport(Box::new(socket), &ClientId::default())
+                    .await?;
+            complete_smtp(
+                conn,
+                SmtpAction::Verify(&a, &MailAuth::Bearer("test".into())),
+            )
+            .await
+        })?;
+        worker.join().unwrap();
+        Ok(())
+    }
     /// 只监听本机，验证代理收到域名而不是本地解析的地址。
     fn mock(
         scheme: &str,

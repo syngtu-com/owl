@@ -67,8 +67,8 @@ const ARTICLES: &[Article] = &[
     entry(
         "添加邮箱",
         "Outlook 能用浏览器授权吗？",
-        "outlook microsoft 微软 365 hotmail 浏览器 oauth",
-        "选择 Microsoft 登录，使用自己的桌面应用 ID。组织账号请管理员确认 IMAP 和 SMTP AUTH 权限。Owl 未预置官方应用。",
+        "outlook microsoft 微软 365 hotmail msn 浏览器 oauth 设备代码 客户端 ID 租户",
+        "Owl 正式版已预置 Microsoft 登录。在添加邮箱中，MSN、Hotmail、Live 和 Outlook.com 选 Outlook / Hotmail，工作或学校邮箱选 Microsoft 365，在浏览器确认账号并授权。组织要求审批时请联系管理员。可在应用配置中使用自有应用或指定租户。浏览器回调受限时可尝试设备代码登录。授权后编辑邮箱可单独检查 IMAP 和 SMTP AUTH 权限。请勿分享设备代码。",
     ),
     entry(
         "添加邮箱",
@@ -109,8 +109,8 @@ const ARTICLES: &[Article] = &[
     entry(
         "外观",
         "怎么切换皮肤和调整列表？",
-        "皮肤 深色 浅色 主题 字体 头像 密度 外观",
-        "打开「外观」调整配色、列表密度和头像显示。主窗口标题栏的调色板也可以快速切换皮肤。",
+        "皮肤 深色 浅色 主题 字体 头像 密度 外观 自定义配色 强调色 HEX",
+        "在「外观」点「创建配色」或「编辑配色」，点击色块或输入 HEX 后按回车。预览三栏效果，点「保存并使用」。标题栏调色板可切换主题。列表密度和头像显示也可在「外观」调整。",
     ),
     entry(
         "操作联动",

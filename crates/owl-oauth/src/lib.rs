@@ -1,7 +1,14 @@
-//! Desktop OAuth 2.0. Only a loopback authorization code and a PKCE verifier
-//! reach the token endpoint. The IMAP/SMTP adapters receive access tokens only.
+//! 桌面 OAuth 2.0。浏览器授权和设备代码共用应用身份与轮换逻辑，邮件协议只接收访问令牌。
 //! @author Andersen
 mod callback;
+mod device;
+mod diagnostics;
+mod profiles;
+mod providers;
+pub use device::DeviceFlow;
+pub use profiles::{Applications, MicrosoftApp, Policy, Tenant};
+pub use providers::Provider;
+use providers::setting;
 #[cfg(test)]
 mod tests;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -24,97 +31,6 @@ use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-/// 支持桌面授权的邮箱服务商。
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub enum Provider {
-    /// 谷歌邮箱授权。
-    Google,
-    /// 微软邮箱授权。
-    Microsoft,
-}
-impl Provider {
-    /// 从已选邮箱预设确定授权服务。
-    pub fn from_preset(p: MailProvider) -> Option<Self> {
-        match p.id {
-            "gmail" => Some(Self::Google),
-            "outlook" | "m365" => Some(Self::Microsoft),
-            _ => None,
-        }
-    }
-    /// 还原授权对应的服务器预设。
-    pub fn preset(self) -> MailProvider {
-        MailProvider::by_id(match self {
-            Self::Google => "gmail",
-            Self::Microsoft => "outlook",
-        })
-        .unwrap()
-    }
-    /// 选择本次授权使用的应用编号。
-    pub fn client_id(self) -> String {
-        match self {
-            Self::Google => setting("OWL_GOOGLE_CLIENT_ID", option_env!("OWL_GOOGLE_CLIENT_ID")),
-            Self::Microsoft => setting(
-                "OWL_MICROSOFT_CLIENT_ID",
-                option_env!("OWL_MICROSOFT_CLIENT_ID"),
-            ),
-        }
-    }
-    /// 只有预设的桌面应用参数齐备时才显示直接登录。
-    pub fn configured(self) -> bool {
-        !self.client_id().is_empty()
-            && (self == Self::Microsoft
-                || !setting(
-                    "OWL_GOOGLE_CLIENT_SECRET",
-                    option_env!("OWL_GOOGLE_CLIENT_SECRET"),
-                )
-                .is_empty())
-    }
-    /// 验证账号和授权服务方是否一致。
-    fn check(self, a: &Account) -> Result<()> {
-        ensure!(
-            !a.email.trim().is_empty() && !a.email.chars().any(char::is_control),
-            "请确认邮箱地址"
-        );
-        self.check_hosts(a)
-    }
-    /// 发起浏览器登录时可暂缺地址，服务器必须是同一服务商的完整预设。
-    fn check_hosts(self, a: &Account) -> Result<()> {
-        ensure!(
-            owl_core::model::PROVIDERS
-                .iter()
-                .any(|p| Self::from_preset(*p) == Some(self)
-                    && a.imap == p.imap
-                    && a.smtp == p.smtp)
-                && !a.email.chars().any(char::is_control),
-            "OAuth 登录仅允许使用服务商预设地址"
-        );
-        Ok(())
-    }
-    /// 提供固定的授权和令牌端点。
-    fn endpoints(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::Google => (
-                "https://accounts.google.com/o/oauth2/v2/auth",
-                "https://oauth2.googleapis.com/token",
-                "https://mail.google.com/",
-            ),
-            Self::Microsoft => (
-                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-                "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-                "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
-            ),
-        }
-    }
-}
-/// 解析运行环境和编译期的桌面配置。
-fn setting(name: &str, baked: Option<&str>) -> String {
-    std::env::var(name)
-        .ok()
-        .or_else(|| baked.map(str::to_owned))
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
 /// 当前登录使用的桌面应用参数。
 #[derive(Serialize, Deserialize)]
 struct Client {
@@ -122,6 +38,9 @@ struct Client {
     provider: Provider,
     /// 服务商登记的应用编号。
     id: String,
+    /// 旧授权没有目录字段，按原来的公共端点恢复。
+    #[serde(default)]
+    tenant: Tenant,
     /// 桌面应用的可选认证参数。
     secret: String,
 }
@@ -185,17 +104,20 @@ impl Authorized {
     pub fn auth(&self, account: &Account) -> Result<MailAuth> {
         self.grant.client.provider.check(account)?;
         ensure!(account == &self.account, "授权账号不一致");
+        self.grant.client.check(false)?;
         Ok(MailAuth::Bearer(self.access.token.clone()))
     }
     /// 按邮箱绑定保存续期记录。
     pub fn save(&self, account: &Account) -> Result<String> {
         ensure!(account == &self.account, "授权账号不一致");
         self.grant.client.provider.check(account)?;
+        self.grant.client.check(false)?;
         let id = format!("oauth:{}", Uuid::new_v4());
         vault::write_oauth(account, &id, serde_json::to_string(&self.grant)?)?;
         let slot = slot(&id);
         if vault::available() {
             *slot.cached.lock().unwrap() = Some(Cached {
+                microsoft: self.grant.client.microsoft()?,
                 epoch: slot.epoch.load(Ordering::SeqCst),
                 account: account.clone(),
                 access: Access {
@@ -242,31 +164,43 @@ fn challenge(verifier: &str) -> String {
 
 impl Flow {
     /// 绑定回环端口并准备授权页面。
-    pub fn start(provider: Provider, a: &Account, id: String, mut secret: String) -> Result<Self> {
+    pub fn start(provider: Provider, a: &Account, id: String, secret: String) -> Result<Self> {
+        let tenant = if provider == Provider::Microsoft {
+            Tenant::for_preset(MailProvider::detect(a), Policy::current()?.managed)
+        } else {
+            Tenant::Common
+        };
+        Self::start_in(provider, a, id, secret, tenant)
+    }
+    /// 按指定范围发起浏览器授权，绝不接受表单提供的远程端点。
+    pub fn start_in(
+        provider: Provider,
+        a: &Account,
+        id: String,
+        mut secret: String,
+        tenant: Tenant,
+    ) -> Result<Self> {
         provider.check_hosts(a)?;
         ensure!(!id.is_empty(), "请先配置 OAuth 桌面应用的客户端 ID");
-        match provider {
-            Provider::Google => {
-                ensure!(
-                    id.ends_with(".apps.googleusercontent.com")
-                        && !id.contains(char::is_whitespace),
-                    "请使用 Google 桌面应用的客户端 ID"
-                );
-                if secret.is_empty() && id == provider.client_id() {
-                    secret = setting(
-                        "OWL_GOOGLE_CLIENT_SECRET",
-                        option_env!("OWL_GOOGLE_CLIENT_SECRET"),
-                    );
-                }
-            }
-            Provider::Microsoft => {
-                ensure!(
-                    Uuid::parse_str(&id).is_ok(),
-                    "请使用微软应用注册中的应用程序 ID"
-                );
-                secret.clear();
-            }
+        if provider == Provider::Microsoft {
+            secret.zeroize();
+        } else if secret.is_empty() && id == provider.client_id() {
+            secret = setting(
+                "OWL_GOOGLE_CLIENT_SECRET",
+                option_env!("OWL_GOOGLE_CLIENT_SECRET"),
+            );
         }
+        let client = Client {
+            provider,
+            id,
+            secret,
+            tenant,
+        };
+        client.check(false)?;
+        ensure!(
+            provider != Provider::Google || !client.secret.is_empty(),
+            "请填写 Google 桌面应用的客户端密钥"
+        );
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .context("无法启动本机 OAuth 回调，请检查系统权限")?;
         let host = if provider == Provider::Microsoft {
@@ -277,16 +211,11 @@ impl Flow {
         let redirect = format!("http://{host}:{}/", listener.local_addr()?.port());
         let state = random();
         let verifier = random();
-        let (authorize, _, scope) = provider.endpoints();
-        // 只有无地址的微软快速添加需要姓名标识提示，旧授权与续期范围不变。
-        let scope = if provider == Provider::Microsoft && a.email.is_empty() {
-            format!("openid email profile {scope}")
-        } else {
-            scope.to_owned()
-        };
-        let mut url = Url::parse(authorize)?;
+        let (authorize, _) = client.endpoints()?;
+        let scope = client.scopes(a);
+        let mut url = Url::parse(&authorize)?;
         url.query_pairs_mut().extend_pairs([
-            ("client_id", id.as_str()),
+            ("client_id", client.id.as_str()),
             ("redirect_uri", &redirect),
             ("response_type", "code"),
             ("scope", scope.as_str()),
@@ -303,6 +232,11 @@ impl Flow {
                 .append_pair("prompt", "consent select_account");
         } else {
             url.query_pairs_mut().append_pair("response_mode", "query");
+            // 空地址添加时让用户挑选账号，避免浏览器静默复用上次登录的邮箱。
+            if a.email.is_empty() {
+                url.query_pairs_mut()
+                    .append_pair("prompt", "select_account");
+            }
         }
         Ok(Self {
             account: a.clone(),
@@ -311,25 +245,19 @@ impl Flow {
             redirect,
             state,
             verifier,
-            client: Client {
-                provider,
-                id,
-                secret,
-            },
+            client,
             url,
         })
     }
     /// 用户主动重新授权时沿用原桌面应用身份，不暴露原刷新令牌。
     pub fn renew(a: &Account, id: &str) -> Result<Self> {
-        ensure!(id.starts_with("oauth:"), "未找到原授权");
-        let saved: Grant = serde_json::from_str(&Zeroizing::new(vault::load(a, id)?))
-            .map_err(|_| anyhow!("旧配置不可用，请重新填写应用配置"))?;
-        saved.client.provider.check(a)?;
-        Self::start(
+        let saved = read_grant(a, id, vault::load)?;
+        Self::start_in(
             saved.client.provider,
             a,
             saved.client.id.clone(),
             saved.client.secret.clone(),
+            saved.client.tenant,
         )
     }
     /// 令牌兑换跟随邮箱网络配置，本机回调不走代理。
@@ -350,28 +278,43 @@ impl Flow {
                 ("code_verifier", &self.verifier),
             ],
         )?;
-        let refresh = refresh.context("未取得离线授权，请撤销原授权后重新登录")?;
-        ensure!(!stop.load(Ordering::Relaxed), "已取消登录");
-        let mut account = self.account;
-        if account.email.is_empty() {
-            account.email = match self.client.provider {
-                Provider::Microsoft => hint,
-                Provider::Google => tokio::runtime::Handle::current()
-                    .block_on(google_profile(&self.route, &access.token))
-                    .ok(),
-            }
-            .unwrap_or_default();
-        }
-        Ok(Authorized {
-            account,
-            grant: Grant {
-                client: self.client,
-                refresh,
-            },
-            access,
-        })
+        authorize(
+            self.account,
+            self.client,
+            &self.route,
+            stop,
+            (access, refresh, hint),
+        )
     }
 }
+/// 统一授权响应，缺少可轮换凭据时不能覆盖已有账号。
+fn authorize(
+    mut account: Account,
+    client: Client,
+    route: &Route,
+    stop: &AtomicBool,
+    (access, refresh, hint): Exchange,
+) -> Result<Authorized> {
+    let refresh = refresh.context("未取得离线授权，请撤销原授权后重新登录")?;
+    ensure!(!stop.load(Ordering::Relaxed), "已取消登录");
+
+    if account.email.is_empty() {
+        account.email = match client.provider {
+            Provider::Microsoft => hint,
+            Provider::Google => tokio::runtime::Handle::current()
+                .block_on(google_profile(route, &access.token))
+                .ok(),
+        }
+        .unwrap_or_default();
+    }
+    Ok(Authorized {
+        account,
+        grant: Grant { client, refresh },
+        access,
+    })
+}
+/// 短期授权、可选的新刷新凭据和地址提示。
+type Exchange = (Access, Option<String>, Option<String>);
 /// 令牌端点返回的可解析字段。
 #[derive(Deserialize)]
 struct Tokens {
@@ -387,12 +330,19 @@ struct Tokens {
     token_type: String,
 }
 impl Client {
+    /// 给缓存保留不含秘密的身份摘要。
+    fn microsoft(&self) -> Result<Option<MicrosoftApp>> {
+        (self.provider == Provider::Microsoft)
+            .then(|| MicrosoftApp::parse(&self.id, self.tenant))
+            .transpose()
+    }
     /// 完成本次授权码兑换。
     fn exchange(
         &self,
         route: &Route,
         params: &[(&str, &str)],
     ) -> Result<(Access, Option<String>, Option<String>)> {
+        self.check(false)?;
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("client_id", &self.id);
         if !self.secret.is_empty() {
@@ -402,7 +352,7 @@ impl Client {
             form.append_pair(k, v);
         }
         tokio::runtime::Handle::current().block_on(exchange(
-            self.provider.endpoints().1,
+            &self.endpoints()?.1,
             form.finish(),
             route,
         ))
@@ -457,6 +407,14 @@ async fn exchange(
     route: &Route,
 ) -> Result<(Access, Option<String>, Option<String>)> {
     let start = Instant::now();
+    let (status, bytes) = post(route, endpoint, form).await?;
+    if !(200..300).contains(&status) {
+        bail!(diagnostics::response(status, &bytes));
+    }
+    parse_tokens(start, &bytes)
+}
+/// 不跟随重定向，限制所有 OAuth 服务响应大小。
+async fn post(route: &Route, endpoint: &str, form: String) -> Result<(u16, Zeroizing<Vec<u8>>)> {
     let mut res = http_client(route)?
         .post(endpoint)
         .header("Content-Type", "application/x-www-form-urlencoded")
@@ -464,27 +422,16 @@ async fn exchange(
         .send()
         .await
         .map_err(|_| anyhow!("无法连接授权服务，请检查网络"))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Zeroizing::new(Vec::new());
     while let Some(chunk) = res.chunk().await.map_err(|_| anyhow!("无法读取授权响应"))? {
         ensure!(bytes.len() + chunk.len() <= 128 * 1024, "授权响应过大");
         bytes.extend_from_slice(&chunk);
     }
-    if !res.status().is_success() {
-        let data = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
-        match data["error"].as_str() {
-            Some("invalid_grant" | "interaction_required") => {
-                bail!("登录已失效，请在邮箱管理中重新授权")
-            }
-            Some("invalid_client" | "unauthorized_client") => {
-                bail!("应用注册信息无效，请核对桌面客户端 ID、回调地址和客户端密钥")
-            }
-            _ => bail!(
-                "授权服务返回 HTTP {}，请检查应用配置、账号权限或稍后重试",
-                res.status().as_u16()
-            ),
-        }
-    }
-    let t: Tokens = serde_json::from_slice(&bytes).map_err(|_| anyhow!("授权响应缺少必需字段"))?;
+    Ok((res.status().as_u16(), bytes))
+}
+/// 验证令牌响应。上游响应正文不得作为错误信息输出。
+fn parse_tokens(start: Instant, bytes: &[u8]) -> Result<Exchange> {
+    let t: Tokens = serde_json::from_slice(bytes).map_err(|_| anyhow!("授权响应缺少必需字段"))?;
     ensure!(
         t.token_type.eq_ignore_ascii_case("bearer")
             && !t.access_token.is_empty()
@@ -505,6 +452,8 @@ async fn exchange(
 
 /// 按凭据串行执行令牌轮换和移除，其他邮箱可独立操作。
 struct Cached {
+    /// 绑定到缓存的微软身份，防止管理策略变化后复用授权。
+    microsoft: Option<MicrosoftApp>,
     /// 临时令牌绑定的邮箱。
     account: Account,
     /// 缓存的短期认证信息。
@@ -516,6 +465,9 @@ impl Cached {
     /// 同时检查账号、代次与有效期。
     fn valid(&self, a: &Account, epoch: u64) -> Result<Option<MailAuth>> {
         ensure!(self.account == *a, "OAuth 邮箱或服务器已变更，请重新登录");
+        if let Some(app) = self.microsoft {
+            Policy::current()?.check(app, false)?;
+        }
         Ok((epoch == self.epoch && self.access.until > Instant::now())
             .then(|| MailAuth::Bearer(self.access.token.clone())))
     }
@@ -583,6 +535,16 @@ pub fn load(a: &Account, id: &str, route: &Route) -> Result<MailAuth> {
 pub fn load_background(a: &Account, id: &str, route: &Route) -> Result<MailAuth> {
     load_with(a, id, route, vault::load_background)
 }
+/// 校验邮箱绑定与管理策略，只从本机加密库恢复授权。
+fn read_grant(a: &Account, id: &str, read: fn(&Account, &str) -> Result<String>) -> Result<Grant> {
+    ensure!(id.starts_with("oauth:"), "未找到原授权");
+    let grant: Grant = serde_json::from_str(&Zeroizing::new(read(a, id)?))
+        .map_err(|_| anyhow!("授权记录不可用，请重新登录"))?;
+    grant.client.provider.check(a)?;
+    grant.client.check(false)?;
+    Ok(grant)
+}
+
 /// 密码和 OAuth 使用相同的访问范围，缓存与轮换规则保持一致。
 fn load_with(
     a: &Account,
@@ -603,9 +565,7 @@ fn load_with(
         return Ok(auth);
     }
     *cached = None;
-    let mut grant: Grant = serde_json::from_str(&Zeroizing::new(read(a, id)?))
-        .map_err(|_| anyhow!("授权记录不可用，请重新登录"))?;
-    grant.client.provider.check(a)?;
+    let mut grant = read_grant(a, id, read)?;
     let rotate = vault::rotation(a, id)?;
     let (access, new, _) = grant.client.exchange(
         route,
@@ -626,6 +586,7 @@ fn load_with(
         "登录会话已变更，请重试"
     );
     *cached = Some(Cached {
+        microsoft: grant.client.microsoft()?,
         account: a.clone(),
         access,
         epoch,

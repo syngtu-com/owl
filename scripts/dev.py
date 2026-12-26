@@ -28,11 +28,25 @@ def bundle(product, directory):
     return package_macos.assemble(product, directory, False, output)
 
 
+def development_microsoft():
+    """本机开发版按需读取仓库级公开应用编号。CI、独立源码和显式环境配置不受影响。"""
+    key = 'OWL_MICROSOFT_CLIENT_ID'
+    if key in os.environ or os.getenv('CI') or not (ROOT / '.git').exists():
+        return
+    result = subprocess.run(['git', 'config', '--local', '--get', 'owl.microsoftClientId'],
+                            cwd=ROOT, capture_output=True, text=True)
+    if result.returncode == 1:
+        return
+    result.check_returncode()
+    os.environ[key] = result.stdout.strip()
+
+
 def main():
     """默认在开发身份运行。仅编译模式不替换应用，也不打开任何邮箱。"""
     args = options(__doc__, development=True)
     metadata()
     development_paths()
+    development_microsoft()
     directory = ROOT / 'target/debug'
     run('cargo', 'build', '--locked', '-p', DEVELOPMENT.binary)
     if args.build_only:

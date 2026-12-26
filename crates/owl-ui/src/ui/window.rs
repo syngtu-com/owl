@@ -70,6 +70,10 @@ impl Owl {
             bind(&form.due);
         }
         match &self.page {
+            Some(Page::OAuthApps(o)) => {
+                bind(&o.id);
+                bind(&o.directory);
+            }
             Some(Page::Edit(form)) => {
                 for input in [
                     &form.setup.endpoint,
@@ -82,6 +86,7 @@ impl Owl {
                 }
                 if let Some(oauth) = &form.oauth {
                     bind(&oauth.id);
+                    bind(&oauth.directory);
                     bind(&oauth.secret);
                 }
             }
@@ -146,7 +151,7 @@ impl Owl {
         .detach();
         cx.observe_window_appearance(w, |this, w, cx| {
             if this.appearance.skin == crate::store::layout::Skin::System {
-                install(resolve(this.appearance.skin, w.appearance()), cx);
+                install(resolve(this.appearance, w.appearance()), cx);
                 cx.notify();
             }
         })

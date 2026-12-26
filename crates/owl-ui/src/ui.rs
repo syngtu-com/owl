@@ -2,6 +2,7 @@
 //! @author Andersen
 mod accounts;
 mod guide;
+mod oauth_apps;
 mod onboarding;
 mod rich;
 use crate::store::diagnostics::Event as LogEvent;
@@ -204,6 +205,12 @@ struct OAuthForm {
     id: Field,
     /// 桌面应用认证参数输入框。
     secret: Field,
+    /// Microsoft 账号范围，自定义目录单独编辑。
+    tenant: owl_app::oauth::Tenant,
+    /// 组织的目录标识。
+    directory: Field,
+    /// 仅当前表单呈现短码与有效时间。
+    challenge: Option<(String, u64)>,
     /// 是否改用密码登录。
     password_mode: bool,
     /// 是否展开高级授权配置。
@@ -337,6 +344,8 @@ enum Action {
     ChooseProvider(model::MailProvider),
     /// 快捷添加、发现、诊断及重新授权。
     Setup(onboarding::Step),
+    /// 本机 Microsoft 应用模板和登录选项。
+    OAuth(oauth_apps::Op),
     /// 在设置助手中查阅内置知识或提交单次问题。
     Guide(guide::Command),
     /// 为当前邮箱选择图标。
@@ -402,6 +411,8 @@ pub struct Owl {
     runtime: Arc<Runtime>,
     /// 邮箱列表及当前过滤范围。
     profiles: Profiles,
+    /// 仅保存公开 ID，读取失败时禁止覆盖原有模板。
+    oauth_apps: Option<owl_app::oauth::Applications>,
     /// 每个邮箱的最近同步结果。
     reports: HashMap<Account, Result<String, String>>,
     /// 各邮箱独立的同步取消信号。
@@ -510,7 +521,7 @@ impl Owl {
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
-        install(resolve(appearance.skin, w.appearance()), cx);
+        install(resolve(appearance, w.appearance()), cx);
         let search = field("搜索邮件、报告或待办…", "", w, cx);
         cx.subscribe(&search, |this, state, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
@@ -541,6 +552,7 @@ impl Owl {
         let content_book = db.content_book().blocking_recv().ok().and_then(Result::ok);
         let load_failed = ai.is_err();
         let mut this = Self {
+            oauth_apps: None,
             extensions,
             product,
             updater: view::updates::Updater::load(product, &db),
@@ -593,6 +605,7 @@ impl Owl {
             list_scroll: VirtualListScrollHandle::new(),
             list_drag: None,
         };
+        this.load_apps(cx);
         this.track_main_window(w, cx);
         this.first();
         this.status = if planner_failed {
@@ -1073,6 +1086,7 @@ impl Owl {
                 && let Some(stop) = o.waiting.take()
             {
                 stop.store(true, Ordering::Relaxed);
+                o.challenge = None;
                 f.setup.url = None;
                 self.busy = false;
                 self.status = "已取消授权登录".into();
@@ -1277,6 +1291,7 @@ impl Owl {
                     | Link(_)
                     | Configure(_)
                     | Setup(_)
+                    | OAuth(_)
                     | ChooseProvider(_)
                     | SetMailIcon(_)
                     | Authorize
@@ -1484,14 +1499,17 @@ impl Owl {
             Guard(op) => self.guard_action(op, w, cx),
             Logs(op) => self.logs_action(op, w, cx),
             Settings | Appearance | Notifications | Proxy | About | Configure(_) | Setup(_)
-            | ChooseProvider(_) | SetMailIcon(_) | Authorize | LoginMethod | OAuthOptions
-            | ServerOptions | Connect | SaveAccount | Sync | Switch(_) | Filter(_) | All
-            | Toggle(_) | ClearSecret(_) | ConfirmRemoval(_) | Forget(_) => {
+            | OAuth(_) | ChooseProvider(_) | SetMailIcon(_) | Authorize | LoginMethod
+            | OAuthOptions | ServerOptions | Connect | SaveAccount | Sync | Switch(_)
+            | Filter(_) | All | Toggle(_) | ClearSecret(_) | ConfirmRemoval(_) | Forget(_) => {
                 if let Err(e) = self.account_action(action, w, cx) {
                     if let Some(Page::Edit(f)) = &mut self.page {
                         f.setup.message = e.to_string();
                     }
-                    if matches!(action, Authorize)
+                    if let Some(Page::OAuthApps(o)) = &mut self.page {
+                        o.error = e.to_string();
+                    }
+                    if matches!(action, Authorize | OAuth(_))
                         && let Some(Page::Edit(f)) = &mut self.page
                         && let Some(o) = &mut f.oauth
                     {

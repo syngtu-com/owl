@@ -65,6 +65,9 @@ class ArchitectureTests(unittest.TestCase):
                      "github.repository == 'syngtu-com/owl'", "!github.event.repository.private",
                      "needs.plan.outputs.tag != ''", 'secrets.OWL_GOOGLE_CLIENT_SECRET']:
             self.assertIn(gate, official)
+        for gate in ['vars.OWL_MICROSOFT_CLIENT_ID', 'compile_release.py --official']:
+            self.assertIn(gate, official)
+            self.assertEqual(workflow.count(gate), 1)
         self.assertNotIn('workflow_call:', workflow)
         self.assertIn('needs: [plan, build]', workflow)
         self.assertIn('python3 scripts/candidate.py plan', workflow)

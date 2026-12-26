@@ -31,6 +31,26 @@ class DevelopmentTests(unittest.TestCase):
                 development_paths()
                 self.assertEqual(run.call_count, 2)
 
+    def test_development_microsoft(self):
+        """仅本机开发编译按需读取，显式空值与 CI 均不能读取本机配置。"""
+        from dev import development_microsoft
+        key = 'OWL_MICROSOFT_CLIENT_ID'
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            (root / '.git').mkdir()
+            with patch('dev.ROOT', root), patch('dev.subprocess.run') as run:
+                run.return_value = CompletedProcess([], 0, 'demo\n')
+                development_microsoft()
+                self.assertEqual(os.environ[key], 'demo')
+                self.assertIn('owl.microsoftClientId', run.call_args.args[0])
+                os.environ[key] = ''
+                development_microsoft()
+                self.assertEqual(os.environ.pop(key), '')
+                os.environ['CI'] = 'true'
+                development_microsoft()
+                self.assertNotIn(key, os.environ)
+                run.assert_called_once()
+
     def test_signing_preference(self):
         """正式和开发共用本机签名选择顺序，应用标识仍保持独立。"""
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):

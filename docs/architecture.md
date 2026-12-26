@@ -29,7 +29,7 @@ Owl 以单个桌面进程交付。根包负责组装依赖，18 个内部 Rust �
 | [owl-core](../crates/owl-core/src/model.rs) | 邮箱、邮件、附件、显示范围和启用状态 |
 | [owl-tasks](../crates/owl-tasks/src/lib.rs) | 待办、四象限、候选去重、提醒规则 |
 | [owl-mail](../crates/owl-mail/src/lib.rs) | IMAP、MIME、SMTP、内联日历附件、用户授权的远程图片请求、受限解码与排版树生成 |
-| [owl-oauth](../crates/owl-oauth/src/lib.rs) | [微软与 Google 桌面登录](oauth.md)、本机回调、令牌续期与凭据绑定 |
+| [owl-oauth](../crates/owl-oauth/src/lib.rs) | [微软与 Google 桌面登录](oauth.md)、[服务商注册表](../crates/owl-oauth/src/providers.rs)、[应用与租户策略](../crates/owl-oauth/src/profiles.rs)、回环登录、[设备代码](../crates/owl-oauth/src/device.rs)、令牌续期与凭据绑定 |
 | [owl-security](../crates/owl-security/src/lib.rs) | [本机加密凭据库](credentials.md)。系统保管主密钥，业务库仅保存凭据引用 |
 | [owl-storage](../crates/owl-storage/src/lib.rs) | SQLite、事务、会话、待办、存储迁移与清理 |
 | [owl-ai](../crates/owl-ai/src/lib.rs) | 模型配置、权限、提示和上下文、统计、Backend 契约 |

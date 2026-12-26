@@ -59,6 +59,9 @@ impl Owl {
             entry=entry.child(text("常用邮箱在本机识别。点击「查找配置」会将企业邮箱域名发送给 Cloudflare DNS 和 Thunderbird，不发送完整地址或密码。",12.5,palette().dim));
         }
         if let Some(s) = &f.setup.suggestion {
+            let microsoft = owl_app::oauth::Provider::from_preset(s.provider)
+                == Some(owl_app::oauth::Provider::Microsoft)
+                && owl_app::oauth::Provider::Microsoft.configured();
             entry = entry
                 .child(line())
                 .child(text(
@@ -80,7 +83,11 @@ impl Owl {
                     palette().sub,
                 ))
                 .child(text(
-                    "请与管理员核对服务器，确认后再输入授权码。",
+                    if microsoft {
+                        "确认后将在系统浏览器中打开 Microsoft 登录页。"
+                    } else {
+                        "请与管理员核对服务器后再继续。"
+                    },
                     12.5,
                     palette().dim,
                 ))
@@ -88,7 +95,11 @@ impl Owl {
                     self.button(
                         "accept-discovery",
                         G::Check,
-                        "使用此配置",
+                        if microsoft {
+                            "使用 Microsoft 登录"
+                        } else {
+                            "使用此配置"
+                        },
                         A::Setup(Step::Accept),
                         cx,
                     )
@@ -121,7 +132,9 @@ impl Owl {
                             "需配置应用 ID"
                         }
                         "gmail" if !owl_app::oauth::Provider::Google.configured() => "应用专用密码",
-                        "gmail" | "outlook" | "m365" => "浏览器授权",
+                        "outlook" => "个人账号 · 一键登录",
+                        "m365" => "工作或学校 · 一键登录",
+                        "gmail" => "浏览器授权",
                         "qq" => "含 Foxmail",
                         "icloud" | "yahoo" => "应用专用密码",
                         _ => "客户端授权码",

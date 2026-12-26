@@ -237,7 +237,7 @@ impl Owl {
         if let Some(tray) = &self.desktop.tray {
             tray.attach(w);
         }
-        install(resolve(self.appearance.skin, w.appearance()), cx);
+        install(resolve(self.appearance, w.appearance()), cx);
         self.track_main_window(w, cx);
         self.rebind_inputs(w, cx);
         self.focus.focus(w, cx);

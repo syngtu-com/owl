@@ -7,7 +7,7 @@ use owl_app::accounts::{Change, Progress, Updated};
 use owl_app::oauth::Provider;
 impl OAuthForm {
     /// 根据现有账号或预设初始化编辑表单。
-    fn new(
+    pub(super) fn new(
         p: model::MailProvider,
         password_mode: bool,
         w: &mut Window,
@@ -15,13 +15,22 @@ impl OAuthForm {
     ) -> Option<Self> {
         let provider = Provider::from_preset(p)?;
         let id = provider.client_id();
+        let managed = owl_app::oauth::Policy::current()
+            .ok()
+            .and_then(|p| p.managed);
+        let tenant = owl_app::oauth::Tenant::for_preset(p, managed);
+        let value = match tenant {
+            owl_app::oauth::Tenant::Directory(id) => id.to_string(),
+            _ => String::new(),
+        };
+        let directory = field("Microsoft Entra 目录 ID", &value, w, cx);
         let app_id = field("桌面应用的客户端 ID", &id, w, cx);
         let secret = cx.new(|cx| {
             InputState::new(w, cx)
                 .masked(true)
                 .placeholder("Google 桌面应用配置中的 client_secret")
         });
-        for input in [&app_id, &secret] {
+        for input in [&app_id, &secret, &directory] {
             cx.subscribe(input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -32,9 +41,12 @@ impl OAuthForm {
         Some(Self {
             provider,
             id: app_id,
+            directory,
+            tenant,
+            challenge: None,
             secret,
             password_mode: password_mode && provider == Provider::Google,
-            options: false,
+            options: provider == Provider::Microsoft && id.is_empty(),
             waiting: None,
             error: String::new(),
         })
@@ -55,6 +67,8 @@ pub(super) struct ProxyForm {
 pub(super) enum Page {
     /// 邮箱管理列表。
     Accounts,
+    /// 跨邮箱复用的公开应用配置。
+    OAuthApps(Box<OAuthForm>),
     /// 账号已安全提交，后台同步状态来自同一个任务列表。
     Connected(Account),
     /// 本机凭据安全概览。
@@ -76,7 +90,7 @@ pub(super) enum Page {
     /// 客户端和许可信息。
     About,
     /// 客户端配色和列表布局。
-    Appearance,
+    Appearance(Option<super::view::appearance::ColorDraft>),
     /// 按提醒种类配置通知和托盘。
     Notifications,
     /// 邮箱代理配置。
@@ -111,7 +125,7 @@ impl Owl {
             Page::Logs(_) => (A::Logs(LogAction::Open), None),
             Page::Proxy(_) => (A::Proxy, None),
             Page::Notifications => (A::Notifications, None),
-            Page::Appearance => (A::Appearance, None),
+            Page::Appearance(_) => (A::Appearance, None),
             Page::About => (A::About, None),
             Page::Extension(i, _) => (A::Extension(*i), None),
             _ => (A::Settings, None),
@@ -186,6 +200,12 @@ impl Owl {
                     w,
                     cx,
                 )
+                .map(|mut o| {
+                    if saved {
+                        o.options = false;
+                    }
+                    o
+                })
             }),
             provider,
             server_drafts: HashMap::new(),
@@ -280,11 +300,12 @@ impl Owl {
                 } else if matches!(action, A::Notifications) {
                     Page::Notifications
                 } else if matches!(action, A::Appearance) {
-                    Page::Appearance
+                    Page::Appearance(None)
                 } else {
                     Page::Accounts
                 });
             }
+            A::OAuth(op) => self.oauth_action(op, w, cx)?,
             A::Setup(step) => self.setup_action(step, w, cx)?,
             A::Configure(index) => self.edit_account(index, w, cx),
             A::OAuthOptions | A::LoginMethod => {

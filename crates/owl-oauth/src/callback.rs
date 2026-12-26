@@ -20,7 +20,7 @@ fn parse(request: &str, state: &str, host: &str) -> Option<Result<String>> {
     }
     let mut got_state = None;
     let mut code = None;
-    let mut denied = false;
+    let mut denied = None;
     for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
         match k.as_ref() {
             "state" => {
@@ -33,15 +33,15 @@ fn parse(request: &str, state: &str, host: &str) -> Option<Result<String>> {
                     return None;
                 }
             }
-            "error" => denied = true,
+            "error" => denied = Some(diagnostics::message(&v)),
             _ => (),
         }
     }
     if got_state.as_deref() != Some(state) {
         return None;
     }
-    if denied {
-        return Some(Err(anyhow!("服务商未授予权限，请检查应用权限或重新登录")));
+    if let Some(reason) = denied {
+        return Some(Err(anyhow!(reason)));
     }
     Some(Ok(code.filter(|c| !c.is_empty())?.into_owned()))
 }

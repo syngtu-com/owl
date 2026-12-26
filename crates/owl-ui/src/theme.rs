@@ -1,6 +1,7 @@
 //! 同一桌面会话共享配色。正文原稿、富文本和系统品牌图标不做反色。
 //! @author Andersen
-use crate::store::layout::Skin;
+mod custom;
+use crate::store::layout::{Appearance, Skin};
 use gpui_kit::{
     component::{Theme, ThemeMode},
     *,
@@ -8,6 +9,7 @@ use gpui_kit::{
 use std::cell::Cell;
 
 /// 界面语义色均为不透明的 24 位 sRGB，透明度只在绘制层叠加。
+#[derive(Clone, Copy)]
 pub(crate) struct Palette {
     /// 是否使用深色组件基底。
     pub dark: bool,
@@ -187,35 +189,37 @@ const AMBER: Palette = Palette {
 
 thread_local! {
     /// GPUI 视图均在应用主线程渲染。无 Context 的行、菜单等构造函数共用同一只读色板。
-    static CURRENT: Cell<&'static Palette> = const { Cell::new(&NIGHT) };
+    static CURRENT: Cell<Palette> = const { Cell::new(NIGHT) };
 }
 
 /// 仅在渲染时取色，避免状态对象缓存旧主题的颜色。
-pub(crate) fn palette() -> &'static Palette {
+#[inline]
+pub(crate) fn palette() -> Palette {
     CURRENT.get()
 }
 
 /// 跟随系统时只在晨雾白和夜枭黑之间切换。手选配色不受系统事件影响。
-pub(crate) fn resolve(skin: Skin, system: WindowAppearance) -> &'static Palette {
-    match skin {
-        Skin::Violet => &VIOLET,
-        Skin::Ocean => &OCEAN,
-        Skin::Amber => &AMBER,
-        Skin::Snow => &SNOW,
-        Skin::System if !ThemeMode::from(system).is_dark() => &SNOW,
-        Skin::System | Skin::Night => &NIGHT,
+pub(crate) fn resolve(appearance: Appearance, system: WindowAppearance) -> Palette {
+    match appearance.skin {
+        Skin::Custom => appearance.custom.map_or(NIGHT, Palette::custom),
+        Skin::Violet => VIOLET,
+        Skin::Ocean => OCEAN,
+        Skin::Amber => AMBER,
+        Skin::Snow => SNOW,
+        Skin::System if !ThemeMode::from(system).is_dark() => SNOW,
+        Skin::System | Skin::Night => NIGHT,
     }
 }
 
 /// 兼容使用默认配色的桌面入口与离线视觉测试。
 pub fn apply(cx: &mut App) {
-    install(&NIGHT, cx);
+    install(NIGHT, cx);
 }
 
 /// 离屏回归按真实皮肤切换组件配色，邮件画布应始终维持原信颜色。
 #[cfg(all(debug_assertions, feature = "visual-tests"))]
 pub fn visual_mail_skin(index: usize, cx: &mut App) {
-    install([&NIGHT, &SNOW, &VIOLET][index], cx);
+    install([NIGHT, SNOW, VIOLET][index], cx);
 }
 
 /// 离屏助手测试必须与真实界面使用同一份前景及背景色。
@@ -225,7 +229,7 @@ pub fn visual_document_colors() -> owl_render::Colors {
 }
 
 /// 同步组件库的深浅模式、交互色和全部窗口，保留编辑状态与焦点。
-pub(crate) fn install(p: &'static Palette, cx: &mut App) {
+pub(crate) fn install(p: Palette, cx: &mut App) {
     CURRENT.set(p);
     Theme::change(
         if p.dark {
@@ -313,23 +317,9 @@ pub(crate) fn document_colors() -> owl_render::Colors {
 
 #[cfg(test)]
 mod tests {
-    use super::{AMBER, NIGHT, OCEAN, SNOW, Skin, VIOLET, WindowAppearance, resolve};
+    use super::{AMBER, Appearance, NIGHT, OCEAN, SNOW, Skin, VIOLET, WindowAppearance, resolve};
 
-    /// 按 WCAG 的线性化 sRGB 相对亮度计算不透明色对比度。
-    fn contrast(a: u32, b: u32) -> f64 {
-        let l = |c: u32| {
-            let channel = |shift: u32| {
-                let x = ((c >> shift) & 255) as f64 / 255.;
-                if x <= 0.04045 {
-                    x / 12.92
-                } else {
-                    ((x + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0) + 0.05
-        };
-        l(a).max(l(b)) / l(a).min(l(b))
-    }
+    use super::custom::contrast;
 
     /// 关闭的轨道、滑块和背景在各套皮肤下均可分辨。
     #[test]
@@ -370,7 +360,14 @@ mod tests {
         use WindowAppearance::*;
         for system in [Dark, VibrantDark, Light, VibrantLight] {
             assert_eq!(
-                resolve(Skin::System, system).dark,
+                resolve(
+                    Appearance {
+                        skin: Skin::System,
+                        ..Default::default()
+                    },
+                    system
+                )
+                .dark,
                 matches!(system, Dark | VibrantDark)
             );
             for (skin, expected) in [
@@ -380,7 +377,17 @@ mod tests {
                 (Skin::Amber, &AMBER),
                 (Skin::Night, &NIGHT),
             ] {
-                assert_eq!(resolve(skin, system).page, expected.page);
+                assert_eq!(
+                    resolve(
+                        Appearance {
+                            skin,
+                            ..Default::default()
+                        },
+                        system
+                    )
+                    .page,
+                    expected.page
+                );
             }
         }
     }

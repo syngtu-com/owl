@@ -145,7 +145,7 @@ jobs:
           OWL_MICROSOFT_CLIENT_ID: ${{ vars.OWL_MICROSOFT_CLIENT_ID }}
           OWL_GOOGLE_CLIENT_ID: ${{ vars.OWL_GOOGLE_CLIENT_ID }}
           OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.OWL_GOOGLE_CLIENT_SECRET }}
-        run: python scripts/compile_release.py --target '${{ matrix.target }}'
+        run: python scripts/compile_release.py --official --target '${{ matrix.target }}'
       - name: 安装 macOS 镜像布局工具
         if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
         run: |

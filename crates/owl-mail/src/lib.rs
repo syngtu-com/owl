@@ -255,7 +255,25 @@ fn verify_readable(
 /// 单独验证发件 TLS 与 SMTP 握手，不发信也不读取凭据。
 pub fn test_smtp(a: &Account, route: &Route) -> Result<()> {
     let (host, port) = endpoint(&a.smtp, 465)?;
-    proxy::smtp_session(proxy::connect(route, host, port)?, host, port, None)
+    proxy::smtp_session(
+        proxy::connect(route, host, port)?,
+        host,
+        port,
+        proxy::SmtpAction::Connect,
+    )
+}
+
+/// 仅通过 TLS 验证 XOAUTH2，绝不构建信件或执行投递。
+pub fn verify_smtp(a: &Account, auth: &MailAuth, route: &Route) -> Result<()> {
+    validate(a)?;
+    ensure!(matches!(auth, MailAuth::Bearer(_)), "仅支持已授权邮箱");
+    let (host, port) = endpoint(&a.smtp, 465)?;
+    proxy::smtp_session(
+        proxy::connect(route, host, port)?,
+        host,
+        port,
+        proxy::SmtpAction::Verify(a, auth),
+    )
 }
 
 /// 分离加密连接和协议会话，方便在内存里回放服务器响应。

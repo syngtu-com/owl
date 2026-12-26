@@ -1,7 +1,9 @@
 //! 外观偏好只影响当前客户端，原信样式与草稿颜色不随主题改写。
 //! @author Andersen
 use super::*;
+mod editor;
 use crate::store::layout::{Appearance, Density, Skin};
+pub(in crate::ui) use editor::ColorDraft;
 use gpui_kit::component::checkbox::Checkbox;
 
 /// 写入失败时仅提示当前会话。
@@ -86,8 +88,8 @@ fn presets() -> [(Skin, &'static str, G); 6] {
 impl Owl {
     /// 立即刷新当前会话。持久化失败时保留预览并提示用户重试。
     fn change_appearance(&mut self, next: Appearance, w: &mut Window, cx: &mut Context<Self>) {
-        if self.appearance.skin != next.skin {
-            install(resolve(next.skin, w.appearance()), cx);
+        if self.appearance.skin != next.skin || self.appearance.custom != next.custom {
+            install(resolve(next, w.appearance()), cx);
         }
         self.appearance = next;
         if self.status == SAVE_ERROR {
@@ -113,6 +115,10 @@ impl Owl {
         use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
         let target = cx.weak_entity();
         let current = self.appearance.skin;
+        let custom = self
+            .appearance
+            .custom
+            .map(|_| (Skin::Custom, "自定义配色", G::Palette));
         Button::new("skin-menu")
             .small()
             .ghost()
@@ -123,7 +129,7 @@ impl Owl {
             .child(icon(G::Palette, 16.))
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.min_w(px(166.)).check_side(Side::Right);
-                for (skin, name, glyph) in presets() {
+                for (skin, name, glyph) in presets().into_iter().chain(custom) {
                     let owner = target.clone();
                     menu = menu.item(
                         PopupMenuItem::new(name)
@@ -153,7 +159,7 @@ impl Owl {
         let mut choices = div().grid().grid_cols(3).w_full().gap_3().flex_shrink_0();
         for (i, (skin, name, glyph)) in presets().into_iter().enumerate() {
             let selected = current.skin == skin;
-            let p = resolve(skin, cx.window_appearance());
+            let p = resolve(Appearance { skin, ..current }, cx.window_appearance());
             choices = choices.child(
                 Button::new(("appearance-skin", i))
                     .ghost()
@@ -171,7 +177,7 @@ impl Owl {
                     .aria_selected(selected)
                     .accessibility_label(name)
                     .child(
-                        v_flex().w_full().gap_2().child(thumbnail(p)).child(
+                        v_flex().w_full().gap_2().child(thumbnail(&p)).child(
                             h_flex()
                                 .w_full()
                                 .gap_2()
@@ -250,11 +256,19 @@ impl Owl {
                         .ghost()
                         .label("恢复默认外观")
                         .on_click(cx.listener(|this, _, w, cx| {
-                            this.change_appearance(Appearance::default(), w, cx)
+                            this.change_appearance(
+                                Appearance {
+                                    custom: this.appearance.custom,
+                                    ..Default::default()
+                                },
+                                w,
+                                cx,
+                            )
                         })),
                 ),
             )
             .child(choices)
+            .child(self.custom_row(cx))
             .child(text(
                 "跟随系统会在晨雾白和夜枭黑之间切换。原始邮件和写信内容保留各自的颜色。",
                 12.5,

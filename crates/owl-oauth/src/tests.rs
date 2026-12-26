@@ -138,6 +138,7 @@ fn access_and_rotated_grants_are_separate() -> Result<()> {
 #[test]
 fn token_requires_matching_account_epoch_and_expiration() -> Result<()> {
     let mut cached = Cached {
+        microsoft: None,
         account: account(Provider::Google),
         epoch: 10,
         access: Access {
@@ -205,7 +206,7 @@ fn quick_login_requires_verified_address() -> Result<()> {
         } else {
             Uuid::new_v4().to_string()
         };
-        let flow = Flow::start(p, &a, id, String::new())?;
+        let flow = Flow::start(p, &a, id, "test-desktop".into())?;
         assert!(!flow.url.query_pairs().any(|(key, _)| key == "login_hint"));
         assert!(p.check(&a).is_err());
         if p == Provider::Microsoft {
@@ -231,5 +232,152 @@ fn quick_login_requires_verified_address() -> Result<()> {
         None
     );
     assert_eq!(address_hint("invalid"), None);
+    Ok(())
+}
+/// 不同账户范围使用相同的授权与续期目录，旧版凭据保留公共端点。
+#[test]
+fn tenant_routes_and_legacy_records() -> Result<()> {
+    let a = account(Provider::Microsoft);
+    let id = Uuid::new_v4().to_string();
+    let directory = Uuid::new_v4();
+    for (tenant, segment) in [
+        (Tenant::Common, "common"),
+        (Tenant::Personal, "consumers"),
+        (Tenant::Organizations, "organizations"),
+        (Tenant::Directory(directory), &directory.to_string()),
+    ] {
+        let flow = Flow::start_in(Provider::Microsoft, &a, id.clone(), String::new(), tenant)?;
+        let prefix = format!("https://login.microsoftonline.com/{segment}/oauth2/v2.0/");
+        assert!(
+            flow.url
+                .as_str()
+                .starts_with(&format!("{prefix}authorize?"))
+        );
+        assert_eq!(flow.client.endpoints()?.1, format!("{prefix}token"));
+        assert_eq!(
+            flow.client.device_endpoint()?,
+            format!("{prefix}devicecode")
+        );
+        assert!(!flow.client.scopes(&a).contains("openid"));
+        let copy: Client = serde_json::from_slice(&serde_json::to_vec(&flow.client)?)?;
+        assert_eq!(copy.tenant, tenant);
+    }
+    let grant: Grant = serde_json::from_value(
+        serde_json::json!({"client":{"provider":"Microsoft","id":id,"secret":""},"refresh":"example"}),
+    )?;
+    assert_eq!(grant.client.tenant, Tenant::Common);
+    assert!(Tenant::directory("organizations/../../host").is_err());
+    assert!(MicrosoftApp::parse(&id, Tenant::Directory(Uuid::nil())).is_err());
+    assert!(Flow::start(Provider::Microsoft, &a, String::new(), String::new()).is_err());
+    assert!(
+        Flow::start(
+            Provider::Google,
+            &account(Provider::Google),
+            "example.apps.googleusercontent.com".into(),
+            String::new()
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+/// 模板只保留可公开的配置组合，删除一项不影响其它目录。
+#[test]
+fn application_templates_are_bounded_and_public() -> Result<()> {
+    let mut apps = Applications::default();
+    let app = MicrosoftApp {
+        id: Uuid::new_v4(),
+        tenant: Tenant::Personal,
+    };
+    apps.remember(app)?;
+    assert!(apps.remember(app).is_err());
+    apps.remember(MicrosoftApp {
+        tenant: Tenant::Organizations,
+        ..app
+    })?;
+    let data = serde_json::to_value(&apps)?;
+    assert_eq!(data[0].as_object().unwrap().len(), 2);
+    assert!(serde_json::from_value::<Applications>(serde_json::json!([app, app])).is_err());
+    let mut copy: Applications = serde_json::from_value(data)?;
+    copy.forget(app);
+    assert_eq!(copy.entries().len(), 1);
+    for _ in 1..12 {
+        copy.remember(MicrosoftApp {
+            id: Uuid::new_v4(),
+            ..app
+        })?;
+    }
+    assert!(copy.remember(app).is_err());
+    assert!(
+        serde_json::from_value::<Applications>(
+            serde_json::json!([{"id":app.id,"tenant":"Personal","secret":"example"}])
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+/// 微软只显示本机诊断，不输出错误描述、令牌和未知字段。
+#[test]
+fn microsoft_errors_are_actionable_and_redacted() {
+    for (code, expected) in [
+        (50020, "目录"),
+        (50011, "localhost"),
+        (7000218, "公共客户端"),
+        (65001, "审批"),
+        (53003, "策略"),
+        (0, "检查"),
+    ] {
+        let data = serde_json::json!({"error_codes":[code],"error_description":"sensitive","error":"sensitive"});
+        let message = diagnostics::response(400, data.to_string().as_bytes());
+        assert!(message.contains(expected) && !message.contains("sensitive"));
+    }
+}
+
+/// 预置桌面应用时，两张入口卡片必须分别绑定个人和工作目录，且不索取额外邮件权限。
+#[test]
+fn microsoft_quick_login_by_preset() -> Result<()> {
+    let configured = Provider::Microsoft.client_id();
+    let id = if configured.is_empty() {
+        Uuid::new_v4().to_string()
+    } else {
+        configured
+    };
+    let managed = MicrosoftApp::parse(&id, Tenant::Directory(Uuid::new_v4()))?;
+    for (preset, tenant, segment) in [
+        ("outlook", Tenant::Personal, "consumers"),
+        ("m365", Tenant::Organizations, "organizations"),
+    ] {
+        let p = MailProvider::by_id(preset).unwrap();
+        assert_eq!(Tenant::for_preset(p, None), tenant);
+        assert_eq!(Tenant::for_preset(p, Some(managed)), managed.tenant);
+        for email in ["", "demo@example.org"] {
+            let a = Account {
+                email: email.into(),
+                imap: p.imap.into(),
+                smtp: p.smtp.into(),
+            };
+            let f = Flow::start(Provider::Microsoft, &a, id.clone(), String::new())?;
+            let params: HashMap<_, _> = f.url.query_pairs().collect();
+            let prefix = format!("https://login.microsoftonline.com/{segment}/oauth2/v2.0/");
+            assert!(f.url.as_str().starts_with(&format!("{prefix}authorize?")));
+            assert_eq!(f.client.endpoints()?.1, format!("{prefix}token"));
+            assert_eq!(f.client.device_endpoint()?, format!("{prefix}devicecode"));
+            assert_eq!(params["client_id"], id);
+            assert!(!params.contains_key("client_secret"));
+            assert!(params["redirect_uri"].starts_with("http://localhost:"));
+            assert_eq!(params["code_challenge_method"], "S256");
+            let mail = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send";
+            if email.is_empty() {
+                assert_eq!(params["prompt"], "select_account");
+                assert!(!params.contains_key("login_hint"));
+                assert_eq!(params["scope"], format!("openid email profile {mail}"));
+            } else {
+                assert!(!params.contains_key("prompt"));
+                assert_eq!(params["login_hint"], email);
+                assert_eq!(params["scope"], mail);
+            }
+        }
+    }
     Ok(())
 }

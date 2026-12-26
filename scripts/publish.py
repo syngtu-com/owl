@@ -225,6 +225,25 @@ def check_conflicts(api, tag):
 
 # 以标签绑定本次变更，后续版本不会沿用上一版说明。
 RELEASE_NOTES = {
+    'v1.0.6': (
+        '## Microsoft 邮箱登录与应用配置\n\n'
+        '- Owl 正式版已预置 Microsoft 登录，无需自备客户端 ID。Outlook.com、Hotmail、MSN、Live 选「Outlook / Hotmail」，工作或学校邮箱选「Microsoft 365」，在浏览器确认账号并授权。\n'
+        '- 企业邮箱也可在查找配置后确认 Microsoft 365 登录。支持个人和组织、仅个人、仅组织、指定租户四种登录范围。\n'
+        '- 在「设置 → 邮箱管理 → 应用配置」保存本机模板，多个邮箱可复用客户端 ID 和登录范围。移除模板会保留邮箱及授权。\n'
+        '- 浏览器回调不便时，可使用设备代码登录。两种方式共用应用配置。组织策略可能要求管理员审批或限制设备代码。\n'
+        '- 组织可预设应用和租户、关闭设备代码登录。已有授权默认沿用原登录范围。启用组织限制后，不符合要求的邮箱需重新授权。\n\n'
+        '## 自定义配色\n\n'
+        '- 在「设置 → 外观」为强调色、侧栏、邮件列表和阅读区选色，预览后保存。标题栏调色板可随时切换，切回内置主题也会保留自定义配色。\n\n'
+        '## 排查收发权限\n\n'
+        '- 编辑已授权的邮箱，可分别验证 IMAP 收件箱访问和 SMTP 认证，不下载正文或投递测试邮件。\n'
+        '- 改进应用 ID、租户、回调地址、管理员审批及登录过期等提示。授权错误不显示服务商返回的原始描述。\n\n'
+        '## 安装与升级 / Installation and updates\n\n'
+        '先保存工作并备份数据。可从「设置 → 关于 Owl」检查更新，或核对下载文件的 SHA-256 后手动安装。'
+        '手动安装前从托盘或菜单栏退出旧版。macOS 将 Owl 拖入「应用程序」，Windows 运行安装程序。\n\n'
+        'Back up your data. Check for updates in Settings → About Owl or verify the installer checksum. '
+        'Quit Owl before manual installation. Drag Owl to Applications on macOS or run the Windows installer. '
+        'Microsoft sign-in is built in. Choose Outlook / Hotmail for personal accounts or Microsoft 365 for work and school accounts.\n\n'
+    ),
     'v1.0.5': (
         '## 外观新增三套主题\n\n'
         '- 新增黑紫配色的「曜夜紫」、冷色调的「深海蓝」和暖色调的「琥珀棕」，保留「晨雾白」「夜枭黑」和「跟随系统」。\n'

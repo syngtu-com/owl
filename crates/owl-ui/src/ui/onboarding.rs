@@ -5,10 +5,18 @@ use anyhow::{Context as _, ensure};
 use owl_app::{
     accounts::Change,
     network::{Network, ProxyMode, Route},
-    oauth::{Authorized, Flow},
+    oauth::{Authorized, DeviceFlow, Flow, Tenant},
 };
 use protocol::discovery::{self, Suggestion};
 use uuid::Uuid;
+
+/// 两种授权共用取消、确认及保存流程。
+enum Authorization {
+    /// 带 PKCE 的回环登录。
+    Browser(Flow),
+    /// 轮询设备授权。
+    Device(DeviceFlow),
+}
 
 /// 表单中的路由选择，独立代理绝不修改已有邮箱的共享配置。
 #[derive(Clone, Copy, PartialEq)]
@@ -38,6 +46,8 @@ pub(super) enum Step {
     Expand,
     /// 测试收件或发件，不提交凭据。
     Probe(bool),
+    /// 使用现有凭据分别验证收件和发件权限。
+    Verify(bool),
     /// 主动读取剪贴板。
     Paste,
     /// 确认原账号授权更新或补填地址。
@@ -62,6 +72,8 @@ pub(super) struct Setup {
     pub suggestion: Option<Suggestion>,
     /// 收件和发件分别保留任务编号及结果。
     pub probes: [(Option<Uuid>, String); 2],
+    /// 独立保存 IMAP 和 SMTP 权限检查的结果。
+    pub checks: [(Option<Uuid>, String); 2],
     /// 一次性授权等待用户补全或确认地址。
     pub pending: Option<Authorized>,
     /// 授权等待期内可重新打开，禁止持久化。
@@ -96,6 +108,7 @@ impl Setup {
             discovering: None,
             suggestion: None,
             probes: Default::default(),
+            checks: Default::default(),
             pending: None,
             url: None,
         }
@@ -105,6 +118,7 @@ impl Setup {
         self.discovering = None;
         self.suggestion = None;
         self.probes = Default::default();
+        self.checks = Default::default();
         self.message.clear();
     }
     /// 只更新副本，验证或保存失败时不会改变正在使用的路由。
@@ -236,6 +250,12 @@ impl Owl {
             }
             Step::Accept => {
                 let s = f.setup.suggestion.take().context("请重新识别")?;
+                // 只有用户确认识别结果后，才沿用服务商卡片的一键授权流程。
+                if owl_app::oauth::Provider::from_preset(s.provider)
+                    == Some(owl_app::oauth::Provider::Microsoft)
+                {
+                    return self.setup_action(Step::Pick(s.provider), w, cx);
+                }
                 self.account_action(Action::ChooseProvider(s.provider), w, cx)?;
                 if let Some(Page::Edit(f)) = &mut self.page
                     && s.provider == model::CUSTOM
@@ -272,6 +292,44 @@ impl Owl {
                                 }
                                 Err(e) => f.setup.message = e.to_string(),
                             }
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            Step::Verify(smtp) => {
+                let a = f.snapshot(cx);
+                ensure!(
+                    f.index.and_then(|i| self.profiles.accounts.get(i)) == Some(&a),
+                    "请先保存邮箱设置再检查权限"
+                );
+                let key = self
+                    .profiles
+                    .vault
+                    .get(&a.key())
+                    .context("请先登录邮箱")?
+                    .clone();
+                let route = self.profiles.network.route(&a)?;
+                let index = usize::from(smtp);
+                let id = Uuid::new_v4();
+                f.setup.checks[index] = (Some(id), "正在检查已保存的授权…".into());
+                let task = self.runtime.spawn_blocking(move || {
+                    owl_app::accounts::verify_oauth(&a, &key, &route, smtp)
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(Page::Edit(f)) = &mut this.page
+                            && f.setup.checks[index].0 == Some(id)
+                        {
+                            let message = match result {
+                                Ok(Ok(())) if smtp => "SMTP 认证通过，未发送邮件".into(),
+                                Ok(Ok(())) => "IMAP 收件箱可读".into(),
+                                Ok(Err(e)) => e.to_string(),
+                                Err(_) => "检查已中断".into(),
+                            };
+                            f.setup.checks[index] = (None, message);
                             cx.notify();
                         }
                     });
@@ -318,6 +376,10 @@ impl Owl {
 
     /// 使用桌面配置或原凭据中的应用身份。回环监听及凭据读取均在工作线程执行。
     pub(super) fn begin_login(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        self.start_login(false, cx)
+    }
+    /// 切换授权方式时保持原有代理、账号绑定与取消语义。
+    pub(super) fn start_login(&mut self, device: bool, cx: &mut Context<Self>) -> Result<()> {
         let Some(Page::Edit(f)) = &mut self.page else {
             return Ok(());
         };
@@ -345,35 +407,74 @@ impl Owl {
             .and_then(|_| self.profiles.vault.get(&a.key()))
             .filter(|id| id.starts_with("oauth:"))
             .cloned();
+        let tenant = if renew.is_some() {
+            Tenant::Common
+        } else {
+            o.selected_tenant(cx)?
+        };
         let stop = Arc::new(AtomicBool::new(false));
-
+        o.challenge = None;
         o.waiting = Some(stop.clone());
         f.setup.pending = None;
         f.setup.message.clear();
         o.error.clear();
         self.busy = true;
-        self.status = "正在准备浏览器授权…".into();
-        let task = self.runtime.spawn_blocking(move || match renew {
-            Some(key) => Flow::renew(&a, &key),
-            None => Flow::start(provider, &a, id, secret),
-        });
+        self.status = "正在准备邮箱授权…".into();
+        let task = self
+            .runtime
+            .spawn_blocking(move || -> Result<Authorization> {
+                if device {
+                    return Ok(Authorization::Device(DeviceFlow::start(
+                        &a,
+                        id,
+                        tenant,
+                        renew.as_deref(),
+                        route,
+                    )?));
+                }
+                let flow = match renew {
+                    Some(key) => Flow::renew(&a, &key),
+                    None => Flow::start_in(provider, &a, id, secret, tenant),
+                }?;
+                Ok(Authorization::Browser(flow.with_route(route)))
+            });
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = async {
-                let flow = task.await.context("登录任务中断")??.with_route(route);
+                let flow = task.await.context("登录任务中断")??;
                 ensure!(!stop.load(Ordering::Relaxed), "已取消登录");
                 this.update(cx, |this, cx| {
-                    if let Some(Page::Edit(f)) = &mut this.page {
-                        f.setup.url = Some(flow.url.to_string());
-                        this.status = "请在系统浏览器中完成邮箱授权".into();
-                        cx.open_url(flow.url.as_str());
+                    if let Some(Page::Edit(f)) = &mut this.page
+                        && let Some(o) = &mut f.oauth
+                        && o.waiting
+                            .as_ref()
+                            .is_some_and(|flag| Arc::ptr_eq(flag, &stop))
+                    {
+                        match &flow {
+                            Authorization::Browser(browser) => {
+                                f.setup.url = Some(browser.url.to_string());
+                                this.status = "请在系统浏览器中完成邮箱授权".into();
+                                cx.open_url(browser.url.as_str());
+                            }
+                            Authorization::Device(challenge) => {
+                                let (code, secs) = challenge.challenge();
+                                o.challenge = Some((code.to_owned(), secs));
+                                f.setup.url = Some(challenge.verification_url().into());
+                                this.status = "请在 Microsoft 验证页输入设备代码".into();
+                            }
+                        }
                         cx.notify();
+                    } else {
+                        stop.store(true, Ordering::Relaxed);
                     }
                 })?;
                 let flag = stop.clone();
-                rt.spawn_blocking(move || flow.finish(&flag))
-                    .await
-                    .context("登录任务中断")?
+                rt.spawn_blocking(move || match flow {
+                    Authorization::Browser(browser) => browser.finish(&flag),
+                    Authorization::Device(device) => device.finish(&flag),
+                })
+                .await
+                .context("登录任务中断")?
             }
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -385,6 +486,7 @@ impl Owl {
                     && let Some(o) = &mut f.oauth
                 {
                     o.waiting = None;
+                    o.challenge = None;
                     f.setup.url = None;
                     match result {
                         Err(e) => {

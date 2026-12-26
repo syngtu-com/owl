@@ -2,7 +2,7 @@
 
 ## 版本与数据
 
-Owl 1.0.5 的正式版和开发版分别使用独立的数据目录与系统凭据域。安装不会自动导入、合并或删除其他目录。
+Owl 1.0.6 的正式版和开发版分别使用独立的数据目录与系统凭据域。安装不会自动导入、合并或删除其他目录。
 
 ## 安装与升级
 
@@ -105,9 +105,9 @@ python3 scripts/build.py
 
 ### 准备候选包
 
-1. 保护 `main` 和 `v*`，限制标签的创建、修改和删除。保留 `public-release` 的标签限制和审批人。按需配置[桌面 OAuth](oauth.md)，检查 macOS 签名、公证及 Windows 运行库交付条件。
+1. 保护 `main` 和 `v*`，限制标签的创建、修改和删除。保留 `public-release` 的标签限制和审批人。核对仓库变量 `OWL_MICROSOFT_CLIENT_ID` 和 [桌面 OAuth](oauth.md) 配置，检查 macOS 签名、公证及 Windows 运行库交付条件。
 2. 更新 `Cargo.toml`、`Cargo.lock`、[许可清单](commercial-release.md)和 `scripts/publish.py` 的 `RELEASE_NOTES`。发版提交首行单独写版本号，如 `v1.0.4`，与 Cargo 版本一致。核对本地和远端标签、发行及草稿，完成本机测试和升级验收后正常推送到官方 `main`。
-3. [Owl 客户端验证](../.github/workflows/build.yml)仅为上述发版提交启用正式编译，桌面 OAuth 参数只传入该步骤。普通提交和 PR 构建调试程序，手动触发仅生成验收包。已发布版本的后续维护提交不会重复生成正式候选包。
+3. [Owl 客户端验证](../.github/workflows/build.yml)仅为上述发版提交启用正式编译，桌面 OAuth 参数只传入该步骤。`compile_release.py --official` 会核对 Owl 已登记的 Microsoft 应用编号摘要，缺失或不匹配时终止候选构建。普通提交和 PR 构建调试程序，手动触发仅生成验收包。已发布版本的后续维护提交不会重复生成正式候选包。
 4. macOS Apple Silicon 和 Windows x64 分别编译一次正式程序，从已检查的 ZIP 派生 DMG 和安装 EXE。macOS 使用 hdiutil 回挂检查并验证实际升级。Windows 使用 Inno Setup 6.3+ 在临时运行器验证首次安装、覆盖安装、卸载和程序身份。两份 ZIP 中的 `source.rev` 都必须等于完整提交号。
 5. 等待 `macos-arm64`、`windows-x64` 和 `candidate` 全部成功。汇总任务复算四个安装文件的单项 SHA-256，生成 `SHA256SUMS.txt`，检查许可、图标和版本，将九个文件保存为 `candidate-<版本标签>-<完整提交号>-<运行尝试编号>`，保留 14 天。记录运行链接和产物编号。
 

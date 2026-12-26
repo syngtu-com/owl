@@ -450,6 +450,91 @@ pub(super) fn run(out: &Path) {
     click(&mut app, ("assistant-tab", 3usize).into());
     click(&mut app, ("preferences", 0usize).into());
     click(&mut app, "close-chat".into());
+    // 在离线环境检查应用管理和自定义目录的切换。
+    let wait_template = |app: &mut HeadlessAppContext, exists: bool| {
+        for _ in 0..60 {
+            db.flush().unwrap();
+            app.run_until_parked();
+            if app
+                .update_window(window, |_, w, cx| {
+                    w.render_frame(cx);
+                    w.try_find(("oauth-use", 0usize)).is_some() == exists
+                })
+                .unwrap()
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("应用模板状态未更新");
+    };
+    click(&mut app, "oauth-manager".into());
+    app.update_window(window, |_, w, cx| {
+        w.input("12345678-1234-4234-8234-123456789abc", cx);
+        w.render_frame(cx);
+    })
+    .unwrap();
+    click(&mut app, ("oauth-scope", 3usize).into());
+    capture(&mut app, "oauth-directory");
+    click(&mut app, ("oauth-scope", 1usize).into());
+    click(&mut app, "oauth-remember".into());
+    wait_template(&mut app, true);
+    click(&mut app, "oauth-back".into());
+    // GPUI 测试平台拦截浏览器打开请求，登录仅监听回环端口，不交换令牌。
+    let quick = owl_app::oauth::Provider::Microsoft.configured();
+    let cancel_quick = |app: &mut HeadlessAppContext| {
+        for _ in 0..100 {
+            app.run_until_parked();
+            if app
+                .update_window(window, |_, w, cx| {
+                    w.render_frame(cx);
+                    w.try_find("reopen-login").is_some()
+                })
+                .unwrap()
+            {
+                click(app, "stop-login".into());
+                app.update_window(window, |_, w, cx| {
+                    w.render_frame(cx);
+                    assert!(w.try_find("reopen-login").is_none());
+                    assert!(w.find("sign-in").visible());
+                })
+                .unwrap();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("未进入浏览器授权等待状态");
+    };
+    if quick {
+        click(&mut app, "new-account".into());
+        click(&mut app, "m365".into());
+        cancel_quick(&mut app);
+        click(&mut app, "cancel".into());
+    }
+    click(&mut app, "new-account".into());
+    app.update_window(window, |_, w, cx| {
+        w.input("demo@msn.com", cx);
+        w.render_frame(cx);
+    })
+    .unwrap();
+    click(&mut app, "detect-provider".into());
+    if quick {
+        cancel_quick(&mut app);
+        click(&mut app, "oauth-settings".into());
+    }
+    app.update_window(window, |_, w, _| {
+        for id in ["device-login", "sign-in", "oauth-remember"] {
+            assert!(w.find(id).visible(), "{id}");
+        }
+    })
+    .unwrap();
+    click(&mut app, ("oauth-use", 0usize).into());
+    capture(&mut app, "oauth-personal");
+    click(&mut app, "cancel".into());
+    click(&mut app, "oauth-manager".into());
+    click(&mut app, ("oauth-forget", 0usize).into());
+    wait_template(&mut app, false);
+    click(&mut app, "oauth-back".into());
     // 输入本地可识别的地址并检查两项网络诊断入口，不触发真实网络或凭据库。
     click(&mut app, "new-account".into());
     capture(&mut app, "add-mailbox");
@@ -646,6 +731,57 @@ pub(super) fn run(out: &Path) {
         db.appearance().blocking_recv().unwrap().unwrap().skin,
         Skin::Amber
     );
+    // 从内置主题配色开始，取消不写入，实际取色并保存后可从其他主题切回。
+    click(&mut app, "settings".into());
+    click(&mut app, "edit-custom".into());
+    click(&mut app, ("custom-base", 4usize).into());
+    capture(&mut app, "custom-editor");
+    click(&mut app, "cancel-custom".into());
+    let saved = db.appearance().blocking_recv().unwrap().unwrap();
+    assert_eq!(saved.skin, Skin::Amber);
+    assert!(saved.custom.is_none());
+    click(&mut app, "edit-custom".into());
+    click(&mut app, ("custom-base", 3usize).into());
+    click(&mut app, ("custom-field", 0usize).into());
+    capture(&mut app, "custom-picker");
+    click(&mut app, "input-state".into());
+    app.update_window(window, |_, w, cx| {
+        w.press("cmd-a", cx);
+        w.input("#FFB0CD", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    app.run_until_parked();
+    capture(&mut app, "custom-preview");
+    click(&mut app, "save-custom".into());
+    let custom = db.appearance().blocking_recv().unwrap().unwrap();
+    assert_eq!(custom.skin, Skin::Custom);
+    let colors = custom.custom.unwrap();
+    assert_eq!(colors.page, 0x211e2cff);
+    assert_eq!(colors.accent, 0xffb0cdff);
+    capture(&mut app, "custom-saved");
+    click(&mut app, ("appearance-skin", 1usize).into());
+    click(&mut app, "use-custom".into());
+    assert_eq!(db.appearance().blocking_recv().unwrap().unwrap(), custom);
+    click(&mut app, "edit-custom".into());
+    click(&mut app, ("custom-base", 4usize).into());
+    click(&mut app, "save-custom".into());
+    assert_eq!(
+        db.appearance()
+            .blocking_recv()
+            .unwrap()
+            .unwrap()
+            .custom
+            .unwrap()
+            .page,
+        0x182c40ff
+    );
+    app.update(|_| assert_eq!(owl_ui::theme::visual_document_colors().page, 0x182c40));
+    click(&mut app, "reset-appearance".into());
+    let reset = db.appearance().blocking_recv().unwrap().unwrap();
+    assert_eq!(reset.skin, Skin::Night);
+    assert!(reset.custom.is_some());
+    click(&mut app, "close-settings".into());
     click(&mut app, "inbox-more".into());
     capture(&mut app, "more");
     app.update_window(window, |_, w, cx| {

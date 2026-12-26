@@ -3,10 +3,22 @@
 @author Andersen
 """
 import argparse
+import hashlib
 import os
 import subprocess
 
 from release import OFFICIAL, ROOT, source_paths
+
+
+# Owl 已验证域对应的公开应用编号摘要，轮换应用时须和正式构建变量一起更新。
+MICROSOFT_ID_SHA256 = 'c8da1b1b73424f26bebc614ce93b9b07c5190cf82ca7cea8009a05f890d56dd3'
+
+
+def check_microsoft_id(env):
+    """仅限正式候选包。拒绝缺失或误填的应用编号，避免静默发布无法登录的版本。"""
+    value = env.get('OWL_MICROSOFT_CLIENT_ID', '')
+    if hashlib.sha256(value.encode('utf-8')).hexdigest() != MICROSOFT_ID_SHA256:
+        raise ValueError('请核对正式构建变量 OWL_MICROSOFT_CLIENT_ID 与 Owl 应用注册')
 
 
 def release_environment(env):
@@ -37,5 +49,8 @@ def compile_release(target=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target')
+    parser.add_argument('--official', action='store_true')
     args = parser.parse_args()
+    if args.official:
+        check_microsoft_id(os.environ)
     compile_release(args.target)

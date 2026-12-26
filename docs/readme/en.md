@@ -35,7 +35,7 @@ Set [permissions for each inbox](../ai-permissions.md), choose which actions nee
 
 ![Owl’s unified inbox, with accounts on the left and the selected message on the right](../screenshots/inbox.png)
 
-Owl combines work and personal accounts in a three-pane inbox. Select one address or check several to filter the list. Replies use the receiving account. Search downloaded messages and attachments offline, save drafts on your computer and choose from five themes or follow the system appearance.
+Owl combines work and personal accounts in a three-pane inbox. Select one address or check several to filter the list. Replies use the receiving account. Search downloaded messages and attachments offline, save drafts on your computer and choose from five themes or follow the system appearance. In Appearance settings, you can also preview and save a custom accent and background colors for all three panes.
 
 ## Install and update
 
@@ -58,7 +58,7 @@ Release builds check for stable updates shortly after launch and every 12 hours.
 
 ## Read, reply and follow up
 
-1. Open **设置 → 邮箱管理 → 添加邮箱**. Choose a provider or enter IMAP and SMTP details. See [OAuth setup](../oauth.md) for Gmail and Outlook.com.
+1. Open **设置 → 邮箱管理 → 添加邮箱**. Choose a provider or enter IMAP and SMTP details. Official builds include Microsoft sign-in. Choose **Outlook / Hotmail** for personal accounts or **Microsoft 365** for work and school accounts. See [OAuth setup](../oauth.md) for Gmail and custom apps.
 2. Select **添加邮箱**. While open, Owl checks the latest 50 messages in the inbox and recognized Sent folder every five minutes. Server-side changes are opt-in per account.
 3. Write in rich text or Markdown, preview the result and save reusable signatures. Turn a message into a task and return to the original from the priority board.
 

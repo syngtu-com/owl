@@ -9,13 +9,28 @@ use serde::{Deserialize, Serialize};
 pub struct Appearance {
     /// 配色方案，旧版没有该偏好时沿用深色。
     pub skin: Skin,
+    /// 用户最后保存的配色。切换到内置主题时仍可再次选用。
+    pub custom: Option<CustomColors>,
     /// 邮件列表纵向密度。
     pub density: Density,
     /// 隐藏列表发件人头像，多选框仍然可用。
     pub hide_avatars: bool,
 }
 
-/// 只接受内置配色标识，忽略未知的新版本主题。
+/// 本地取色器原值，格式为 RRGGBBAA。前景、交互和安全提示色由界面统一推导。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomColors {
+    /// 按钮、链接和未读标记。
+    pub accent: u32,
+    /// 导航栏底色。
+    pub side: u32,
+    /// 邮件列表底色。
+    pub list: u32,
+    /// 阅读区底色，同时决定深浅模式。
+    pub page: u32,
+}
+
+/// 只接受已支持的配色标识，忽略未知的新版本主题。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Skin {
@@ -30,6 +45,8 @@ pub enum Skin {
     /// 原暖白主题用户升级后保留浅色偏好，下一次保存只写入新标识。
     #[serde(alias = "pine")]
     Amber,
+    /// 选用本机自定义配色。
+    Custom,
     /// 延续旧版深色。
     #[default]
     #[serde(other)]
@@ -201,6 +218,7 @@ fn appearance_is_independent_and_survives_restart() -> Result<()> {
     assert_eq!(db.appearance().blocking_recv()??.skin, Skin::Night);
     let mut choice = Appearance {
         skin: Skin::Snow,
+        custom: None,
         density: Density::Compact,
         hide_avatars: true,
     };
@@ -391,5 +409,32 @@ fn desktop_preferences_and_unread_scope() -> Result<()> {
             .1,
         0
     );
+    Ok(())
+}
+
+/// 选择其他主题不会清除自定义配色，含透明度的色值也能无损跨启动恢复。
+#[test]
+fn custom_colors_survive_preset_switch_and_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("colors.sqlite");
+    let (db, _, _) = Store::open(&path)?;
+    let mut choice = Appearance {
+        skin: Skin::Custom,
+        custom: Some(CustomColors {
+            accent: 0xea70beff,
+            side: 0x152136e2,
+            list: 0x172232ff,
+            page: 0x192537ff,
+        }),
+        density: Density::Comfortable,
+        hide_avatars: true,
+    };
+    db.save_appearance(choice).blocking_recv()??;
+    drop(db);
+    let (db, _, _) = Store::open(&path)?;
+    assert_eq!(db.appearance().blocking_recv()??, choice);
+    choice.skin = Skin::System;
+    db.save_appearance(choice).blocking_recv()??;
+    assert_eq!(db.appearance().blocking_recv()??, choice);
     Ok(())
 }

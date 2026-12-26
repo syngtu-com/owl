@@ -114,7 +114,7 @@ pub const OUTLOOK: MailProvider = preset(
     "Outlook.com",
     "outlook.office365.com:993",
     "smtp-mail.outlook.com:587",
-    "Outlook.com、Hotmail 和 Live 可使用 Microsoft 登录。请确认已开启 IMAP 访问。",
+    "Outlook.com、Hotmail、MSN 和 Live 可使用 Microsoft 登录。请确认已开启 IMAP 访问。",
 );
 /// 账号添加界面的服务商列表。
 pub const PROVIDERS: [MailProvider; 13] = [
@@ -264,6 +264,9 @@ fn address_presets_are_exact() {
         ("a@FOXMAIL.COM", "qq"),
         ("a@me.com", "icloud"),
         ("a@live.com", "outlook"),
+        ("a@MSN.COM", "outlook"),
+        ("a@Hotmail.com", "outlook"),
+        ("a@outlook.com", "outlook"),
         ("a@yeah.net", "yeah"),
         ("a@Googlemail.com", "gmail"),
     ] {

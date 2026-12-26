@@ -1,7 +1,7 @@
 //! 侧栏仅提供快速切换。邮箱的增删改、连接和关于信息集中在设置页。
 //! @author Andersen
 use super::*;
-use crate::ui::onboarding::Step;
+use crate::ui::{oauth_apps::Op as AppOp, onboarding::Step};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
     checkbox::Checkbox,
@@ -291,7 +291,7 @@ impl Owl {
         let assistant = matches!(page, Page::Ai(_)) && !permissions && !retention;
         let protection = matches!(page,Page::Automation(f) if f.section==crate::ui::assistant::Section::Protection);
         let automation = matches!(page, Page::Automation(_));
-        let appearance = matches!(page, Page::Appearance);
+        let appearance = matches!(page, Page::Appearance(_));
         let about = matches!(page, Page::About);
         let extension = matches!(page, Page::Extension(..));
         if let Page::Guard(panel) = page {
@@ -530,6 +530,7 @@ impl Owl {
             Page::Connected(a) => ("connected", self.connected_view(a, cx)),
             Page::Accounts => ("accounts", self.accounts_list(cx)),
             Page::Link(i, s) => ("account-link", self.link_settings(*i, *s, cx)),
+            Page::OAuthApps(o) => ("oauth-apps", self.oauth_manager(o, cx)),
             Page::Edit(form) => ("edit-account", self.account_form(form, width, cx)),
             Page::Remove(i) => ("remove-account", self.confirm_removal(*i, cx)),
             Page::Credentials(panel) => ("credentials", self.credential_page(panel, cx)),
@@ -546,7 +547,8 @@ impl Owl {
             Page::Extension(index, view) => (self.extensions[*index].id, div().child(view.clone())),
             Page::Proxy(form) => ("proxy", self.proxy_page(form, cx)),
             Page::Notifications => ("notifications", self.notification_page(cx)),
-            Page::Appearance => ("appearance", self.appearance_page(cx)),
+            Page::Appearance(None) => ("appearance", self.appearance_page(cx)),
+            Page::Appearance(Some(draft)) => ("custom-colors", self.color_editor(draft, cx)),
             Page::About => ("about", self.about(cx)),
         };
         let main = if automation || permissions {
@@ -672,6 +674,7 @@ impl Owl {
                     .child(heading("邮箱管理"))
                     .child(text(format!("{enabled} / {count} 已启用"), 13., palette().dim))
                     .child(spacer())
+                    .child(self.button("oauth-manager",G::KeyRound,"应用配置",A::OAuth(AppOp::Manage),cx))
                     .child(
                         self.button("new-account", G::Plus, "添加邮箱", A::Configure(None), cx)
                             .primary()
@@ -803,12 +806,71 @@ impl Owl {
             .child(text(preset.hint, 12.5, palette().sub))
             .child(self.input_row(
                 if f.index.is_none() {
-                    "邮箱地址（可选）"
+                    "邮箱（可选）"
                 } else {
                     "邮箱地址"
                 },
                 &f.email,
             ))
+            .when_some(o.challenge.as_ref(), |r, (code, seconds)| {
+                r.child(text(
+                    format!("请在 microsoft.com/devicelogin 输入以下代码，约 {seconds} 秒内有效"),
+                    13.,
+                    palette().sub,
+                ))
+                .child(heading(code))
+            })
+            .when(!waiting, |r| {
+                r.child(line()).child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            text(
+                                if saved.is_some_and(|id| id.starts_with("oauth:")) {
+                                    if o.options {
+                                        "重新授权将使用下方配置，验证成功后替换原授权。"
+                                    } else {
+                                        "已保存授权 · 重新授权沿用原应用，展开配置可更换。"
+                                    }
+                                } else if !google && !ready {
+                                    "请在「应用配置」中填写 Microsoft 桌面应用 ID。"
+                                } else if google && !ready {
+                                    "未配置官方登录。如有自己的桌面应用，请在「应用配置」中填写。"
+                                } else {
+                                    "登录后自动验证并同步邮箱。"
+                                },
+                                12.5,
+                                palette().sub,
+                            )
+                            .flex_1()
+                            .min_w_0(),
+                        )
+                        .child(self.button(
+                            "oauth-settings",
+                            if o.options {
+                                G::ChevronUp
+                            } else {
+                                G::ChevronDown
+                            },
+                            "应用配置",
+                            A::OAuthOptions,
+                            cx,
+                        )),
+                )
+            });
+        if !waiting && o.options {
+            form = if google {
+                form.child(self.input_row("客户端 ID",&o.id))
+                    .child(self.input_row("客户端密钥",&o.secret))
+                    .child(text("使用 Google Cloud 桌面应用的 OAuth 凭据。请勿填写邮箱密码或 Web 应用密钥。",12.,palette().dim))
+            } else {
+                form.child(self.microsoft_apps(o, false, cx))
+            };
+        }
+        form = form
+            .when(!o.error.is_empty(), |r| {
+                r.child(text(o.error.clone(), 12.5, palette().star))
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -820,9 +882,33 @@ impl Owl {
                                 .disabled(self.busy || !ready),
                         )
                     })
+                    .when(
+                        !waiting
+                            && !google
+                            && owl_app::oauth::Policy::current().is_ok_and(|p| !p.block_device),
+                        |r| {
+                            r.child(
+                                self.button(
+                                    "device-login",
+                                    G::KeyRound,
+                                    "设备代码登录",
+                                    A::OAuth(AppOp::Device),
+                                    cx,
+                                )
+                                .outline()
+                                .disabled(self.busy || !ready),
+                            )
+                        },
+                    )
                     .when(waiting, |r| {
                         r.child(text(
-                            "请在浏览器中完成授权，5 分钟内有效。",
+                            if o.challenge.is_some() {
+                                "请只确认自己发起的登录，不要分享短码。".to_owned()
+                            } else if f.setup.url.is_some() {
+                                "请在浏览器中完成授权，5 分钟内有效。".to_owned()
+                            } else {
+                                "正在准备授权…".to_owned()
+                            },
                             13.,
                             palette().text,
                         ))
@@ -830,7 +916,11 @@ impl Owl {
                             r.child(
                                 Button::new("reopen-login")
                                     .small()
-                                    .label("重新打开浏览器")
+                                    .label(if o.challenge.is_some() {
+                                        "打开验证页"
+                                    } else {
+                                        "重新打开浏览器"
+                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(Page::Edit(f)) = &this.page
                                             && let Some(url) = &f.setup.url
@@ -864,45 +954,36 @@ impl Owl {
                             cx,
                         ))
                     }),
-            )
-            .when(!o.error.is_empty(), |r| {
-                r.child(text(o.error.clone(), 12.5, palette().star))
-            })
-            .child(line())
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        text(
-                            if saved.is_some_and(|id| id.starts_with("oauth:")) {
-                                "已保存 OAuth 授权 · 后台自动续期"
-                            } else if o.provider.client_id().is_empty() {
-                                "未配置官方登录。如有自己的桌面应用，请在「应用配置」中填写。"
-                            } else {
-                                "登录后自动验证并同步邮箱。"
-                            },
-                            12.5,
-                            palette().sub,
-                        )
-                        .flex_1()
-                        .min_w_0(),
-                    )
-                    .child(self.button(
-                        "oauth-settings",
-                        if o.options {
-                            G::ChevronUp
-                        } else {
-                            G::ChevronDown
-                        },
-                        "应用配置",
-                        A::OAuthOptions,
-                        cx,
-                    )),
             );
-        if o.options {
-            form=form.child(self.input_row("客户端 ID",&o.id))
-                .when(google,|r|r.child(self.input_row("客户端密钥",&o.secret)))
-                .child(text(if google{"使用 Google Cloud 桌面应用的 OAuth 凭据。请勿填写邮箱密码或 Web 应用密钥。"}else{"使用 Microsoft Entra 应用程序 ID，选择移动和桌面应用平台，重定向 URI 为 http://localhost。"},12.,palette().dim));
+        if saved_oauth && !waiting {
+            form = form.child(line()).child(text(
+                "检查已保存邮箱及代理的权限，不下载正文或发送邮件。",
+                12.5,
+                palette().sub,
+            ));
+            for (idx, (task, result)) in f.setup.checks.iter().enumerate() {
+                let label = if idx == 0 {
+                    "检查 IMAP 收件"
+                } else {
+                    "检查 SMTP 发件"
+                };
+                form = form.child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            self.button(
+                                ("oauth-verify", idx),
+                                G::Check,
+                                label,
+                                A::Setup(Step::Verify(idx == 1)),
+                                cx,
+                            )
+                            .outline()
+                            .disabled(self.busy || task.is_some()),
+                        )
+                        .child(text(result.clone(), 12.5, palette().sub).flex_1()),
+                );
+            }
         }
         if f.advanced {
             form = form.child(text(

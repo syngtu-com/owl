@@ -15,6 +15,23 @@ use std::{
     },
 };
 use tokio::runtime::Runtime;
+/// 使用已保存的邮箱与代理诊断权限，协议错误仅返回本地说明，不显示远端响应。
+pub fn verify_oauth(
+    a: &Account,
+    id: &str,
+    route: &crate::network::Route,
+    smtp: bool,
+) -> Result<()> {
+    anyhow::ensure!(id.starts_with("oauth:"), "请先完成 OAuth 授权");
+    let auth = crate::oauth::load(a, id, route)?;
+    if smtp {
+        protocol::verify_smtp(a, &auth, route)
+            .map_err(|_| anyhow::anyhow!("SMTP 认证失败，请检查网络、发件权限及 SMTP AUTH 策略"))
+    } else {
+        protocol::verify_inbox(a, &auth, route)
+            .map_err(|_| anyhow::anyhow!("IMAP 验证失败，请检查网络、收件权限及 IMAP 开关"))
+    }
+}
 /// 需要串行提交的邮箱变更。
 pub enum Change {
     /// 仅更新邮箱网络选择，不替换凭据。

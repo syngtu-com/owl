@@ -1,6 +1,6 @@
 //! 三栏邮箱与独立的写信、账号表单。窄窗口将文件夹收为图标栏。
 //! @author Andersen
-mod appearance;
+pub(super) mod appearance;
 mod assistant_view;
 mod assistant_window;
 mod automation;
@@ -9,6 +9,7 @@ mod credentials_view;
 mod dock;
 mod guide_view;
 mod notifications;
+mod oauth_apps_view;
 mod onboarding_view;
 mod proxy;
 use dock::Dock;

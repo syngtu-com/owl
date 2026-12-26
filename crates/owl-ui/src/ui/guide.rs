@@ -113,10 +113,11 @@ impl Owl {
                 storage::Tab::Location => "更改位置",
             },
             Some(Page::About) => "关于 Owl",
-            Some(Page::Appearance) => "外观",
+            Some(Page::Appearance(_)) => "外观",
             Some(Page::Notifications) => "通知管理",
             Some(Page::Proxy(_)) => "网络与代理",
-            Some(Page::Accounts | Page::Connected(_) | Page::Remove(_)) | None => "邮箱管理",
+            Some(Page::OAuthApps(_) | Page::Accounts | Page::Connected(_) | Page::Remove(_))
+            | None => "邮箱管理",
         };
         (topic, None)
     }

@@ -14,6 +14,18 @@ from check import ROOT, check_icon, check_path, check_public_files
 class PublicFilesTests(unittest.TestCase):
     """在本地检查和两个平台的构建流程中执行同一组发布约束。"""
 
+    def test_official_microsoft_id(self):
+        """普通构建不受限制，正式候选必须精确匹配已登记的公开应用。"""
+        import hashlib
+        from unittest.mock import patch
+        from compile_release import check_microsoft_id
+        sample = '12345678-1234-4234-8234-123456789abc'
+        for value in ['', sample, 'invalid']:
+            with self.assertRaisesRegex(ValueError, 'OWL_MICROSOFT_CLIENT_ID'):
+                check_microsoft_id({'OWL_MICROSOFT_CLIENT_ID': value})
+        with patch('compile_release.MICROSOFT_ID_SHA256', hashlib.sha256(sample.encode()).hexdigest()):
+            check_microsoft_id({'OWL_MICROSOFT_CLIENT_ID': sample})
+
     def test_release_paths(self):
         """自定义缓存目录可包含空格，路径映射与已有编译参数应同时生效。"""
         env = {'RUSTFLAGS': '-C opt-level=z', 'CARGO_HOME': str(ROOT / 'build cache')}
