@@ -68,7 +68,11 @@ class PublicFilesTests(unittest.TestCase):
         guide = (ROOT / 'docs/user-guide.md').read_text(encoding='utf-8')
         names = ('inbox', 'compose', 'tasks', 'matrix', 'assistant', 'reports',
                  'automation', 'security', 'appearance')
-        self.assertEqual(PUBLIC_SCREENSHOTS, {f'docs/screenshots/{name}.png' for name in names})
+        self.assertEqual(PUBLIC_SCREENSHOTS, {f'docs/screenshots/v2/{name}.png' for name in names})
+        for language in ('en', 'ja', 'ko', 'zh-Hant'):
+            translated = (ROOT / 'docs/readme' / f'{language}.md').read_text(encoding='utf-8')
+            for name in names:
+                self.assertIn(f'(../screenshots/v2/{name}.png)', translated, language)
         for path in PUBLIC_SCREENSHOTS:
             check_path(path, '100644')
             self.assertIn(f'({path})', readme)
@@ -76,10 +80,12 @@ class PublicFilesTests(unittest.TestCase):
             data = (ROOT / path).read_bytes()
             check_icon(data)
             width, height = struct.unpack_from('>II', data, 16)
-            self.assertGreaterEqual(width, 1200)
-            self.assertGreaterEqual(height, 700)
+            self.assertGreaterEqual(width, 2400)
+            self.assertGreaterEqual(height, 1400)
         with self.assertRaises(ValueError):
-            check_path('docs/screenshots/other.png', '100644')
+            check_path('docs/screenshots/v2/other.png', '100644')
+        with self.assertRaises(ValueError):
+            check_path('docs/screenshots/inbox.png', '100644')
 
     def test_extra_icon_data(self):
         """插入额外文本块、截断或附加数据均应中止校验。"""

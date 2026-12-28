@@ -35,7 +35,7 @@
 
 > 以下以 Owl v2.0.0 的夜梟黑主題和虛構郵件示範。可下載的版本請見[發行頁](https://github.com/syngtu-com/owl/releases/latest)。[v1 分支](https://github.com/syngtu-com/owl/tree/v1) · [架構圖](../architecture.md#运行时架构)
 
-![Owl 三欄統一收件匣](../screenshots/inbox.png)
+![Owl 三欄統一收件匣](../screenshots/v2/inbox.png)
 
 在同一個視窗處理工作和私人信件。點選地址可單獨查看，勾選多個信箱即可合併檢視，回覆時會自動選用收到信件的帳號。已下載的信件可以離線搜尋，草稿留在本機。點右上角調色盤可切換五種配色或跟隨系統。也可以在外觀設定中自訂強調色和三欄背景色，預覽後再儲存。
 
@@ -43,24 +43,24 @@
 
 依四象限或未讀狀態排列信件。按「＋」新增待辦，點待辦旁的信封就能返回原信。
 
-![郵件四象限](../screenshots/matrix.png)
+![郵件四象限](../screenshots/v2/matrix.png)
 
 選擇要交給 AI 助手的信件，核對建議後放入回覆草稿，由你決定何時寄出。
 
-![在原信旁核對 AI 建議](../screenshots/assistant.png)
+![在原信旁核對 AI 建議](../screenshots/v2/assistant.png)
 
 每條自動化規則可指定不同信箱。在安全中心查看攔截原因，再決定是否解除限制。週報也能逐封回查來源。
 
 <details>
 <summary>依信箱選擇規則 · 安全中心的附件與連結風險 · 週報與來源信件 · 外觀與清單密度</summary>
 
-![依信箱選擇規則](../screenshots/automation.png)
+![依信箱選擇規則](../screenshots/v2/automation.png)
 
-![安全中心的附件與連結風險](../screenshots/security.png)
+![安全中心的附件與連結風險](../screenshots/v2/security.png)
 
-![週報與來源信件](../screenshots/reports.png)
+![週報與來源信件](../screenshots/v2/reports.png)
 
-![外觀與清單密度](../screenshots/appearance.png)
+![外觀與清單密度](../screenshots/v2/appearance.png)
 
 </details>
 
@@ -83,8 +83,8 @@ Mac 版目前尚未使用 Apple Developer ID 簽署及公證，系統可能阻�
 2. 選擇「添加邮箱」。執行期間每五分鐘檢查收件匣與可識別的寄件備份，各取最近 50 封。變更伺服器上的信件狀態須另行開啟。
 3. 使用圖文編輯器或 Markdown 寫信並預覽版面。將信件轉成待辦事項，按重要性和急迫性分組，隨時從四象限回到原信。
 
-![回覆工作信件](../screenshots/compose.png)
-![以四象限整理待辦](../screenshots/tasks.png)
+![回覆工作信件](../screenshots/v2/compose.png)
+![以四象限整理待辦](../screenshots/v2/tasks.png)
 
 畫面使用虛構信件，介面可在「設定 → 外觀」切換簡體中文與英文，詳細手冊為簡體中文。AI 與自動化預設關閉。外部模型服務商會收到您授權的內容，可能產生費用。憑證使用加密儲存庫，信件、附件及對話所在的 SQLite 資料庫**未加密**。
 

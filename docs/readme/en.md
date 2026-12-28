@@ -35,7 +35,7 @@ Set [permissions for each inbox](../ai-permissions.md), choose which actions nee
 
 > These examples use Owl v2.0.0 in its dark theme with fictional mail. Check [Releases](https://github.com/syngtu-com/owl/releases/latest) for the available version. [v1 source](https://github.com/syngtu-com/owl/tree/v1) · [Architecture](../architecture.md#运行时架构)
 
-![Owl’s unified inbox, with accounts on the left and the selected message on the right](../screenshots/inbox.png)
+![Owl’s unified inbox, with accounts on the left and the selected message on the right](../screenshots/v2/inbox.png)
 
 Owl combines work and personal accounts in a three-pane inbox. Select one address or check several to filter the list. Replies use the receiving account. Search downloaded messages and attachments offline, save drafts on your computer and choose from five themes or follow the system appearance. In Appearance settings, you can also preview and save a custom accent and background colors for all three panes.
 
@@ -43,24 +43,24 @@ Owl combines work and personal accounts in a three-pane inbox. Select one addres
 
 Sort mail by quadrant or put unread messages first. Use **+** to create a task. An envelope on the task takes you back to the original message.
 
-![Mail by priority](../screenshots/matrix.png)
+![Mail by priority](../screenshots/v2/matrix.png)
 
 Pick the messages to share with the assistant. Review the proposed reply and move it to a draft. You decide when to send it.
 
-![A draft reply alongside the original email](../screenshots/assistant.png)
+![A draft reply alongside the original email](../screenshots/v2/assistant.png)
 
 Set the account scope for each automation rule. Review suspicious messages in Security Center before releasing restricted content. Follow a report back to its source messages.
 
 <details>
 <summary>Automation by account · Reviewing risky attachments and links · Weekly report and source messages · Appearance and list density</summary>
 
-![Automation by account](../screenshots/automation.png)
+![Automation by account](../screenshots/v2/automation.png)
 
-![Reviewing risky attachments and links](../screenshots/security.png)
+![Reviewing risky attachments and links](../screenshots/v2/security.png)
 
-![Weekly report and source messages](../screenshots/reports.png)
+![Weekly report and source messages](../screenshots/v2/reports.png)
 
-![Appearance and list density](../screenshots/appearance.png)
+![Appearance and list density](../screenshots/v2/appearance.png)
 
 </details>
 
@@ -89,8 +89,8 @@ Release builds check for stable updates shortly after launch and every 12 hours.
 2. Select **添加邮箱**. While open, Owl checks the latest 50 messages in the inbox and recognized Sent folder every five minutes. Server-side changes are opt-in per account.
 3. Write in rich text or Markdown, preview the result and save reusable signatures. Turn a message into a task and return to the original from the priority board.
 
-![Composing a reply with an attachment](../screenshots/compose.png)
-![Tasks grouped by urgency and importance](../screenshots/tasks.png)
+![Composing a reply with an attachment](../screenshots/v2/compose.png)
+![Tasks grouped by urgency and importance](../screenshots/v2/tasks.png)
 
 The screenshots use fictional mail. Switch to English in **设置 → 外观 → 界面语言**. The full guide is in Simplified Chinese. AI and automation are off by default. A model is optional. External providers receive the content you authorize and may charge for requests. Credentials use an encrypted vault. The SQLite database containing messages, attachments and conversations is **not encrypted**.
 

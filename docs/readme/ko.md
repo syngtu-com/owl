@@ -35,7 +35,7 @@
 
 > 아래 화면은 Owl v2.0.0의 어두운 테마와 가상 메일을 사용합니다. 다운로드 가능한 버전은 [릴리스](https://github.com/syngtu-com/owl/releases/latest)에서 확인하세요. [v1 브랜치](https://github.com/syngtu-com/owl/tree/v1) · [구조도](../architecture.md#运行时架构)
 
-![Owl 통합 받은편지함](../screenshots/inbox.png)
+![Owl 통합 받은편지함](../screenshots/v2/inbox.png)
 
 세 개의 열에서 업무용 메일과 개인 메일을 함께 확인하세요. 주소를 클릭하면 해당 계정만 보이고, 여러 계정을 체크하면 메일을 모아서 볼 수 있습니다. 답장할 때는 메일을 받은 계정이 자동으로 선택됩니다. 내려받은 메일은 오프라인에서 검색할 수 있고 초안은 기기에 저장됩니다. 다섯 가지 테마 중 하나를 고르거나 시스템 설정을 따를 수 있습니다. 화면 설정에서 강조색과 세 열의 배경색을 직접 선택하고 미리 본 뒤 저장할 수도 있습니다.
 
@@ -43,24 +43,24 @@
 
 중요도와 긴급도로 메일을 분류하거나 읽지 않은 메일부터 보세요. ＋ 버튼으로 할 일을 만들고 봉투 아이콘을 눌러 원문으로 돌아갈 수 있습니다.
 
-![메일 우선순위](../screenshots/matrix.png)
+![메일 우선순위](../screenshots/v2/matrix.png)
 
 AI 도우미와 공유할 메일을 고르고 답변을 확인한 뒤 답장 초안에 넣으세요. 보내는 시점은 직접 결정합니다.
 
-![원문과 AI 답장 제안](../screenshots/assistant.png)
+![원문과 AI 답장 제안](../screenshots/v2/assistant.png)
 
 자동화 규칙마다 계정을 지정하세요. 보안 센터에서 차단 이유를 확인하고 제한 해제 여부를 결정할 수 있습니다. 주간 보고서에서 출처 메일을 다시 열어보세요.
 
 <details>
 <summary>계정별 자동화 · 첨부 파일과 링크 위험 검토 · 주간 보고서와 출처 · 테마와 목록 밀도</summary>
 
-![계정별 자동화](../screenshots/automation.png)
+![계정별 자동화](../screenshots/v2/automation.png)
 
-![첨부 파일과 링크 위험 검토](../screenshots/security.png)
+![첨부 파일과 링크 위험 검토](../screenshots/v2/security.png)
 
-![주간 보고서와 출처](../screenshots/reports.png)
+![주간 보고서와 출처](../screenshots/v2/reports.png)
 
-![테마와 목록 밀도](../screenshots/appearance.png)
+![테마와 목록 밀도](../screenshots/v2/appearance.png)
 
 </details>
 
@@ -83,8 +83,8 @@ Mac 버전은 아직 Apple Developer ID 서명과 공증을 받지 않아 실행
 2. ‘添加邮箱’를 선택하세요. 실행 중에는 5분마다 받은편지함과 인식한 보낸편지함에서 각각 최근 50통을 확인합니다. 서버에 변경 사항을 반영하려면 계정별로 활성화하세요.
 3. 서식 있는 텍스트나 Markdown으로 답장을 쓰고 미리 보세요. 메일로 할 일을 만들면 중요도와 긴급도에 따라 정리한 보드에서 원문으로 돌아갈 수 있습니다.
 
-![답장 작성](../screenshots/compose.png)
-![네 영역에 분류한 할 일](../screenshots/tasks.png)
+![답장 작성](../screenshots/v2/compose.png)
+![네 영역에 분류한 할 일](../screenshots/v2/tasks.png)
 
 화면에는 가상 메일을 사용했습니다. 설정의 화면 모양에서 영어와 중국어 간체를 전환할 수 있습니다. 상세 설명서는 중국어 간체로 제공됩니다. AI와 자동화는 기본적으로 꺼져 있습니다. 외부 모델을 사용하면 허용한 내용이 제공업체로 전송되며 비용이 발생할 수 있습니다. 인증 정보는 암호화하지만 메일, 첨부 파일과 대화를 저장하는 SQLite 데이터베이스는 **암호화하지 않습니다**.
 

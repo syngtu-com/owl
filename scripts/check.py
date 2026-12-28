@@ -22,9 +22,9 @@ PUBLIC_DOCS = {
 }
 # 首页仅使用逐张审核的模拟邮件截图，其他设计稿和截图仍然拒绝。
 PUBLIC_SCREENSHOTS = {
-    'docs/screenshots/inbox.png', 'docs/screenshots/compose.png', 'docs/screenshots/tasks.png',
-    'docs/screenshots/assistant.png', 'docs/screenshots/matrix.png', 'docs/screenshots/reports.png',
-    'docs/screenshots/automation.png', 'docs/screenshots/security.png', 'docs/screenshots/appearance.png',
+    'docs/screenshots/v2/inbox.png', 'docs/screenshots/v2/compose.png', 'docs/screenshots/v2/tasks.png',
+    'docs/screenshots/v2/assistant.png', 'docs/screenshots/v2/matrix.png', 'docs/screenshots/v2/reports.png',
+    'docs/screenshots/v2/automation.png', 'docs/screenshots/v2/security.png', 'docs/screenshots/v2/appearance.png',
 }
 # 构建时需要的图像、资源定义及随附授权文本以外的设计资料独立保管。
 ASSET_TYPES = {'.png', '.svg', '.icns', '.ico', '.rs', '.rc'}

@@ -35,7 +35,7 @@
 
 > 掲載画像は Owl v2.0.0 のダークテーマで、架空のメールを使用しています。配布中のバージョンは[リリースページ](https://github.com/syngtu-com/owl/releases/latest)で確認できます。[v1 ブランチ](https://github.com/syngtu-com/owl/tree/v1) · [構成図](../architecture.md#运行时架构)
 
-![Owl の統合受信箱](../screenshots/inbox.png)
+![Owl の統合受信箱](../screenshots/v2/inbox.png)
 
 仕事と個人のメールを同じ画面で確認できます。アドレスをクリックして 1 つのアカウントに絞り込んだり、複数にチェックを入れてまとめて表示したりできます。返信には受信したアカウントが選ばれます。ダウンロード済みのメールはオフラインでも検索でき、下書きは端末に保存されます。配色は 5 種類から選ぶか、システムに合わせられます。外観設定でアクセントカラーと各ペインの背景色を変更し、プレビューして保存できます。
 
@@ -43,24 +43,24 @@
 
 重要度と緊急度でメールを分類したり、未読のメールを先に表示したりできます。「＋」でタスクを作成し、封筒アイコンから元のメールに戻れます。
 
-![メールの優先順位](../screenshots/matrix.png)
+![メールの優先順位](../screenshots/v2/matrix.png)
 
 AI に渡すメールを選び、回答を確認してから返信の下書きに移します。送信は自分で行います。
 
-![原文と返信案](../screenshots/assistant.png)
+![原文と返信案](../screenshots/v2/assistant.png)
 
 自動処理の対象アカウントはルールごとに設定できます。セキュリティセンターで制限の理由を確認し、週報からは根拠となったメールを開けます。
 
 <details>
 <summary>アカウント別の自動処理 · 添付ファイルとリンクの確認 · 週報と参照元 · 外観と一覧の表示密度</summary>
 
-![アカウント別の自動処理](../screenshots/automation.png)
+![アカウント別の自動処理](../screenshots/v2/automation.png)
 
-![添付ファイルとリンクの確認](../screenshots/security.png)
+![添付ファイルとリンクの確認](../screenshots/v2/security.png)
 
-![週報と参照元](../screenshots/reports.png)
+![週報と参照元](../screenshots/v2/reports.png)
 
-![外観と一覧の表示密度](../screenshots/appearance.png)
+![外観と一覧の表示密度](../screenshots/v2/appearance.png)
 
 </details>
 
@@ -83,8 +83,8 @@ Mac 版は Apple Developer ID による署名と公証を受けていないた�
 2. 「添加邮箱」を選びます。起動中は 5 分ごとに受信箱と認識できた送信済みフォルダーから最新 50 件ずつ取得します。サーバーへの変更の反映はアカウントごとに有効化できます。
 3. リッチテキストや Markdown で返信し、送信前にプレビューできます。メールからタスクを作成すると、重要度と緊急度で分類したボードから元のメールに戻れます。
 
-![返信の作成](../screenshots/compose.png)
-![重要度と緊急度で分類したタスク](../screenshots/tasks.png)
+![返信の作成](../screenshots/v2/compose.png)
+![重要度と緊急度で分類したタスク](../screenshots/v2/tasks.png)
 
 画像のメールは架空のものです。画面は設定の「外観」で簡体字中国語と英語を切り替えられます。詳しい説明書は簡体字中国語です。AI と自動化は初期状態で無効です。外部モデルには許可した内容が送られ、料金が発生する場合があります。認証情報は暗号化されますが、メール、添付ファイル、会話を保存する SQLite データベースは**暗号化されません**。
 
