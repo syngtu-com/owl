@@ -11,6 +11,7 @@ mod appearance;
 /// 组织邮件模板在不同阅读宽度下的视觉回归。
 #[cfg(debug_assertions)]
 fn main() {
+    owl_app::mail::sandbox::enter();
     regression::run();
 }
 

@@ -1,0 +1,834 @@
+/* 使用不透明主题面板。设置内容列保持可读行长，窄窗口优先保留表单空间。@author Andersen */
+.settings.stack {
+  width: min(868px, 100%);
+  margin-inline: auto;
+  padding: 30px 24px 56px;
+  gap: 16px;
+  container-type: inline-size;
+}
+.settings.stack > .bar:first-child {
+  min-height: 30px;
+}
+.settings.stack > .bar:first-child button,
+.settings .subnav button {
+  min-height: 30px;
+  padding: 5px 9px;
+  gap: 5px;
+  font-weight: 500;
+}
+.settings .subnav {
+  gap: 3px;
+  border-color: var(--edge);
+}
+.settings .subnav button.active,
+.settings button.active {
+  background: var(--selected);
+  color: var(--accent);
+}
+.settings .panel {
+  border-radius: 9px;
+}
+.settings button svg,
+.settings .bar svg {
+  height: 15px;
+  width: 15px;
+  display: block;
+}
+.settings .account-heading button {
+  white-space: nowrap;
+  flex: none;
+}
+.settings .account-heading h2 {
+  flex: none;
+}
+.settings .account-heading {
+  gap: 7px;
+}
+.settings .account-heading button:first-child {
+  width: 30px;
+}
+.settings fieldset.account-picker {
+  padding: 0;
+  border: 0;
+  gap: 10px;
+  min-width: 0;
+}
+.settings .address-probe {
+  gap: 9px;
+  border-radius: 8px;
+}
+.settings .address-probe input[type="email"] {
+  max-width: none;
+  height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+}
+.settings .address-probe > .bar > button {
+  height: 30px;
+  white-space: nowrap;
+}
+.settings .address-probe > span,
+.provider-group > span {
+  color: var(--sub);
+  font-size: 13px;
+}
+.provider-group {
+  margin-top: 4px;
+  display: grid;
+  gap: 10px;
+}
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 7px;
+}
+.settings .provider-grid button {
+  height: 58px;
+  color: var(--listInk);
+  min-width: 0;
+  padding: 0 10px;
+  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  border-radius: 10px;
+}
+.provider-grid img {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.provider-grid span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.provider-grid b,
+.provider-grid small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.provider-grid b {
+  font-size: 14px;
+  font-weight: 500;
+}
+.settings .account-picker .account-route {
+  padding: 9px 10px;
+  border-radius: 8px;
+}
+.settings .account-route label:first-child {
+  min-height: 30px;
+  font-size: 13px;
+}
+.settings .account-route label:first-child > select[data-account-route] {
+  text-align: right;
+  width: auto;
+  flex: none;
+  margin-left: auto;
+  text-align-last: right;
+  max-width: 65%;
+  border-color: transparent;
+  background-color: transparent;
+  font-size: 12px;
+}
+.settings .picker-help {
+  justify-content: space-between;
+}
+.provider-grid small,
+.usage-overview small,
+.storage-paths small,
+.picker-help small {
+  font-size: 12px;
+  line-height: 17px;
+}
+.settings .about-panel {
+  gap: 17px;
+}
+.settings .about-panel .welcome {
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  text-align: center;
+  margin: 12px 0 17px;
+  padding: 0;
+}
+.about-panel .welcome h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 30px;
+}
+.about-panel .welcome small,
+.about-links small {
+  font-size: 13px;
+  color: var(--sub);
+}
+.settings .about-panel .version-check {
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+}
+.version-check .bar > b {
+  font-size: 14px;
+}
+.settings .version-check button {
+  padding: 1px 7px;
+  min-height: 21px;
+  height: auto;
+  border-radius: 6px;
+}
+.version-check > small,
+.version-check label {
+  font-size: 12px;
+}
+.version-check label {
+  justify-content: flex-start;
+  gap: 6px;
+  width: fit-content;
+}
+.settings .about-panel .rows {
+  padding: 0 17px;
+}
+.settings .about-panel .rows label {
+  font-size: 13px;
+  min-height: 39.5px;
+  padding: 5px 0;
+  color: var(--sub);
+}
+.about-panel .rows b {
+  color: var(--listInk);
+  text-align: right;
+  font-weight: 500;
+}
+.about-links {
+  text-align: center;
+}
+.about-links .bar {
+  margin-top: 7px;
+  justify-content: center;
+  gap: 6px;
+}
+.settings .about-links button {
+  gap: 4px;
+}
+.settings .about-links button svg {
+  width: 12px;
+  height: 12px;
+}
+.settings .storage-paths {
+  gap: 10px;
+  font-size: 13px;
+}
+.storage-paths code {
+  font: inherit;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.settings .ruled {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.usage-overview {
+  font-size: 13px;
+}
+.usage-overview > .bar > strong {
+  font-size: 23px;
+  line-height: 29px;
+}
+.usage-overview > .bar > b {
+  font-size: 14px;
+}
+.usage-overview small {
+  display: block;
+  margin-top: 4px;
+}
+.usage-overview > small {
+  margin-top: 10px;
+}
+.usage-meter {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  margin: 11px 0;
+  background: var(--edge);
+}
+.usage-rows {
+  margin-top: 10px;
+  padding-bottom: 10px;
+}
+.usage-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 110px 1fr 90px 100px;
+  gap: 8px;
+  min-height: 34px;
+}
+.usage-row b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.usage-row i {
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.usage-row > span {
+  color: var(--sub);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-row > small {
+  margin: 0;
+}
+.settings .usage-overview button {
+  gap: 4px;
+  padding: 4px 5px;
+  white-space: nowrap;
+  justify-self: end;
+}
+.settings .usage-row button svg {
+  width: 14px;
+  height: 14px;
+}
+@container (max-width: 766px) {
+  .provider-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 600px) {
+  .usage-row {
+    grid-template-columns: 1fr auto auto;
+    gap: 2px 6px;
+    padding: 4px 0;
+  }
+  .usage-row > small {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .usage-row > span {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .usage-row > button {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .settings.stack > .bar:first-child {
+    flex-wrap: wrap;
+  }
+}
+@container (max-width: 374px) {
+  .provider-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 轮廓按钮在深色下保留独立表面，避免与内容背景相连。 */
+.settings button.outline {
+  background: color-mix(in srgb, var(--field) 81%, var(--outline));
+}
+.settings button.outline:not(:disabled):hover {
+  background: color-mix(in srgb, var(--field) 55%, var(--outline));
+}
+.settings .address-probe input[type="email"]:focus {
+  outline: 3px solid color-mix(in srgb, var(--accent) 54%, transparent);
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+.settings .address-probe button:disabled {
+  background: var(--selected);
+  color: var(--dim);
+}
+.settings .provider-grid b,
+.settings .usage-row b,
+.settings .about-panel b {
+  font-weight: 500;
+}
+.settings .version-check label > input[type="checkbox"] {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+}
+.settings .version-check label {
+  gap: 7px;
+}
+.settings .account-route label:first-child {
+  display: flex;
+  justify-content: space-between;
+}
+.settings .about-panel .welcome {
+  margin-top: 18px;
+}
+.settings .address-probe > span,
+.settings .provider-group > span {
+  line-height: 18px;
+}
+
+/* 分组边距属于容器，分隔线只跨内容区，避免首尾图标贴边。 */
+.settings .panel.pref-rows {
+  padding: 0 var(--space-lg);
+}
+.settings .pref-rows > * {
+  padding: 8px 0;
+  min-height: 42px;
+}
+.settings .pref-rows > small {
+  display: block;
+  padding: 12px 0;
+}
+.settings .pref-rows > * + * {
+  border-top: 1px solid var(--edge);
+}
+.settings .pref-rows input[type="checkbox"] {
+  flex: none;
+}
+.settings .pref-rows label {
+  cursor: pointer;
+}
+.settings .pref-rows label:has(input:disabled) {
+  cursor: default;
+}
+.settings .pref-rows label > span {
+  max-width: none;
+}
+
+.settings .permission-title {
+  width: 100%;
+  text-align: left;
+  padding: 0;
+  min-height: 38px;
+  gap: 9px;
+}
+.permission-title[aria-expanded="false"] svg:last-child {
+  transform: rotate(-90deg);
+}
+.permission-card .bar {
+  gap: 10px;
+}
+.permission-card .bar small,
+.settings .control .panel > b + small {
+  display: block;
+  margin-top: 4px;
+}
+.permission-card select {
+  min-width: 98px;
+}
+.settings .decision-actions {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.settings .control .rows label {
+  min-height: 38px;
+}
+.settings .model-editor label {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+}
+.settings .model-editor label :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  max-width: none;
+  height: 30px;
+}
+.settings .model-editor > button {
+  align-self: flex-end;
+}
+.settings .control > button.primary {
+  align-self: flex-end;
+}
+.settings .subnav button {
+  white-space: nowrap;
+}
+.settings .subnav button:focus-visible,
+.settings button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings .vault > .bar {
+  min-height: 50px;
+  gap: 12px;
+}
+.settings .vault .grow small {
+  display: block;
+  margin-top: 4px;
+}
+.settings .vault-notes .bar {
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: var(--space-md);
+  line-height: 20px;
+}
+.settings .vault-notes svg {
+  margin-top: 2px;
+  color: var(--accent);
+}
+.settings .vault-notes b {
+  width: 6.5em;
+  flex: none;
+  font-weight: 500;
+}
+.settings .vault-notes span {
+  color: var(--sub);
+  font-size: 13px;
+}
+.settings .vault > .bar > svg {
+  color: var(--accent);
+  width: 18px;
+  height: 18px;
+}
+
+.settings .control .demand-row {
+  justify-content: space-between;
+}
+.settings .control .bar > label > select {
+  min-width: 0;
+}
+.settings .control .permission-title small {
+  margin: 0;
+}
+.settings .control .permission-card .bar > b {
+  white-space: nowrap;
+}
+.settings .control .permission-card .bar > .grow {
+  min-width: 0;
+}
+.settings .control .permission-card > .bar {
+  padding: 10px 0;
+}
+.settings .panel h3.ruled {
+  margin: 3px 0 0;
+}
+.settings .panel .bar small {
+  min-width: 0;
+}
+.settings .bar > button svg {
+  flex-shrink: 0;
+}
+
+.settings .link-rows .bar {
+  gap: 12px;
+  padding: 12px 0;
+}
+.settings .link-rows small,
+.settings .panel:has([data-link-master]) small {
+  display: block;
+  margin-top: 4px;
+}
+.settings .link-rows label {
+  font-size: 12px;
+  color: var(--sub);
+  gap: 5px;
+}
+.settings .link-rows .bar > svg,
+.settings .panel:has([data-link-master]) > svg {
+  color: var(--accent);
+}
+
+/* 登录、模型与限额共用正式版的紧凑字段和分隔间距。 */
+.settings-frame {
+  font-weight: 400;
+}
+.settings-frame h2 {
+  font-weight: 600;
+}
+.settings-frame button,
+.settings-frame label,
+.settings-frame select {
+  font-weight: 400;
+}
+.settings-frame button.primary,
+.settings-frame button.active {
+  font-weight: 500;
+}
+.settings .subnav button {
+  padding-inline: 6px;
+}
+.settings .ai-current {
+  max-width: min(60%, 380px);
+  color: var(--sub);
+}
+.settings.stack:has(.ai-current) > .bar:first-child {
+  min-height: 24px;
+}
+.settings .provider-current {
+  min-width: 0;
+  font-size: 14px;
+}
+.settings .provider-current img {
+  border-radius: 5px;
+}
+.settings .account-editor {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  gap: 10px;
+}
+.settings .account-heading:has(.provider-current) {
+  margin-bottom: -4px;
+}
+.settings .account-editor .account-route {
+  padding: 10px;
+}
+.settings .account-route label:first-child:has(select[data-account-route]) {
+  min-height: 30px;
+}
+.settings .account-route select[data-account-route] {
+  background-position:
+    6px 52%,
+    10px 52%;
+  padding: 0 6px 0 24px;
+  field-sizing: content;
+}
+.settings .login-fields,
+.settings .budget-panel,
+.settings .translation-panel,
+.settings .token-panel {
+  padding: 14px;
+  gap: 10px;
+  min-width: 0;
+  border-radius: 8px;
+}
+.settings .login-fields small,
+.settings .translation-panel small,
+.settings .token-panel small,
+.settings .budget-note small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--sub);
+}
+.settings .login-fields small:last-child,
+.settings .translation-panel small:last-child,
+.settings .account-editor > small {
+  color: var(--dim);
+}
+.settings .login-field,
+.settings .limit-row {
+  display: grid;
+  grid-template-columns: 97px minmax(0, 1fr);
+  gap: 10px;
+  justify-content: start;
+  align-items: center;
+  color: var(--sub);
+}
+.settings .login-field input[type],
+.settings .login-field input[placeholder],
+.settings .limit-row input[type="text"],
+.settings .limit-row select,
+.settings #glossary {
+  width: 100%;
+  max-width: none;
+  height: 30px;
+  flex: none;
+  font-size: 12px;
+  color: var(--listInk);
+  padding-block: 4px;
+}
+.settings .server-summary,
+.settings .ruled-title {
+  padding-top: 10px;
+  border-top: 1px solid var(--edge);
+}
+.settings .server-summary {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.settings .server-summary > span {
+  width: 95px;
+  color: var(--sub);
+}
+.settings .server-summary small,
+.settings .key-usage {
+  overflow-wrap: anywhere;
+}
+.settings .account-editor button {
+  height: 30px;
+  padding: 4px 6px;
+  gap: 4px;
+}
+.settings .translation-panel h3,
+.settings .budget-panel h3 {
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 20px;
+}
+.settings .translation-panel button {
+  font-size: 12px;
+  height: 21px;
+  min-height: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+.settings .translation-panel .bar {
+  gap: 4px;
+}
+.settings .limit-row {
+  grid-template-columns: 97px 148px minmax(0, 1fr);
+  min-height: 30px;
+}
+.settings [data-budget-scope] {
+  grid-column: 2/-1;
+  max-width: 256px !important;
+}
+.settings .limit-row small {
+  overflow-wrap: anywhere;
+}
+.settings .limit-row [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.settings .control:has(.budget-panel) {
+  gap: 10px;
+}
+.settings .threshold {
+  color: var(--star, #ce9020);
+}
+.settings .budget-note {
+  align-items: start;
+  gap: 7px;
+  background: var(--field);
+  padding: 8px 10px;
+  border-radius: 7px;
+}
+.settings .budget-note svg {
+  color: var(--accent);
+  margin-top: 1px;
+}
+.settings .token-panel {
+  margin-top: 4px;
+}
+.settings [data-total-tokens] {
+  font-size: 28px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.settings .key-usage .grow {
+  min-width: 120px;
+}
+.settings .token-count {
+  text-align: right;
+  margin-left: auto;
+}
+.settings .key-usage small {
+  display: block;
+}
+.settings .key-active {
+  font-size: 11px;
+  line-height: 18px;
+  padding-inline: 5px;
+  color: var(--list);
+  background: var(--listInk);
+  border-radius: 5px;
+}
+.provider-mark {
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+}
+@container (max-width:410px) {
+  .settings .limit-row,
+  .settings .login-field {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+  .settings .limit-row small {
+    grid-column: 2;
+  }
+  .settings .provider-current {
+    font-size: 12px;
+  }
+  .settings .account-editor .bar {
+    flex-wrap: wrap;
+  }
+}
+
+.settings.stack.automation {
+  padding-top: 28px;
+  gap: 16px;
+}
+.settings.stack.automation > .bar:first-child {
+  flex-wrap: wrap;
+}
+.settings.stack.automation h2 {
+  margin: 0;
+}
+.automation .rule-model {
+  min-width: 0;
+  max-width: 48%;
+}
+.automation .rule-scope {
+  gap: 4px;
+}
+.automation .rule-line > .bar > i svg {
+  width: 17px;
+  height: 17px;
+}
+.automation .rule-line > .bar > .grow {
+  min-width: 0;
+}
+@container (max-width: 500px) {
+  .automation .rule-model {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}
+
+/* 使用随主题解析的状态色，图标、选项与收起后的值保持一致。 */
+:is(.settings, .security-center) [data-status="success"],
+:is(.permission-card, .choice-layer) [data-level="allow"],
+.settings .grant [data-mode="allow"][aria-pressed="true"] {
+  color: var(--success);
+}
+:is(.settings, .security-center) [data-status="warning"] {
+  color: var(--warning);
+}
+:is(.settings, .security-center) [data-status="error"] {
+  color: var(--error);
+}
+:is(.settings, .security-center) [data-status="info"] {
+  color: var(--info);
+}
+:is(.settings, .security-center) [data-status="sub"] {
+  color: var(--sub);
+}
+:is(.permission-card, .choice-layer) [data-level="ask"],
+.settings .grant [data-mode="ask"][aria-pressed="true"] {
+  color: var(--star);
+}
+:is(.permission-card, .choice-layer) [data-level="deny"],
+.settings .grant [data-mode="deny"][aria-pressed="true"] {
+  color: var(--dim);
+}
+
+/* 键盘沿导航移动时，在侧栏裁切范围内完整保留焦点环。 */
+.settingsNav nav button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.settingsNav nav button,
+.settings .subnav button {
+  scroll-margin-block: 6px;
+}
+.settings.stack > .bar:first-child h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 490px) {
+  .settings.stack > .bar:first-child {
+    flex-wrap: wrap;
+  }
+  .settings.stack > .bar:first-child :is(.ai-current, .rule-model) {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  .settings .settings-row[role="group"] {
+    flex-wrap: wrap;
+  }
+}

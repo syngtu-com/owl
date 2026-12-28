@@ -1,0 +1,1094 @@
+<script setup lang="ts">
+import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
+// 阅读区与宿主之间只交换当前邮件双键、链接索引和已解码图片。@author Andersen
+import {
+  ref,
+  shallowRef,
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+} from "vue";
+import {
+  Reply,
+  Check,
+  RotateCcw,
+  Ellipsis,
+  Copy,
+  Paperclip,
+  FileText,
+  Forward,
+  Mail,
+  MailOpen,
+  Trash2,
+  Archive,
+  ArchiveRestore,
+  Inbox,
+  Star,
+  ShieldAlert,
+  SquarePen,
+  ChevronDown,
+  ChevronUp,
+  Languages,
+  Sparkles,
+  ListPlus,
+  MailWarning,
+} from "lucide-vue-next";
+import { call, t, warn, quadrants, type Row, type Reading } from "../../bridge";
+import SenderDetails from "./SenderDetails.vue";
+import RemoteImages from "./RemoteImages.vue";
+import MailTracePanel from "./MailTracePanel.vue";
+import ReadingOptions from "./ReadingOptions.vue";
+import AttachmentCard from "./AttachmentCard.vue";
+import ActionMenu from "../../shared/ui/ActionMenu.vue";
+import { type Task } from "../tasks/planner";
+import { pulse, readingSize } from "../../bridge";
+import MailFrame from "../../render/MailFrame.vue";
+import { vMarkdown } from "../../render/index";
+const props = defineProps<{ row: Row; position: number; total: number }>();
+function copyBody() {
+  return navigator.clipboard.writeText(mail.value?.body ?? "");
+}
+const emit = defineEmits<{
+  activity: [string];
+  move: [number];
+  task: [];
+  editTask: [Task];
+  attach: [];
+  mutate: [string, unknown?];
+  write: [string];
+  ask: [string];
+}>();
+const readFailed = ref(false);
+const mail = shallowRef<Reading>(),
+  plain = ref(false),
+  images = shallowRef<Record<string, string>>({}),
+  loading = ref(false);
+const key = { owner: props.row.owner, id: props.row.id };
+const blocked = computed(
+  () => props.row.restricted || props.row.folder === "Spam",
+);
+const html = computed(() =>
+  !blocked.value && !plain.value ? mail.value?.html : undefined,
+);
+let generation = 0;
+const expanded = ref(false),
+  failed = ref(new Set<string>());
+const sources = computed(
+  () =>
+    mail.value?.sources ??
+    Array.from(new Set(mail.value?.domains)).map((host) => ({
+      host,
+      count: 1,
+      approved: !!mail.value?.approved?.includes(host),
+      blocked: false,
+      locked: false,
+      sender: null,
+      rules: [],
+    })),
+);
+const linked = ref<Task[]>([]);
+async function showTasks(
+  event: MouseEvent | KeyboardEvent,
+  show: (event: MouseEvent | KeyboardEvent) => void,
+) {
+  show(event);
+  const seq = generation;
+  const tasks = await call<Task[]>("tasks", { action: "linked", mail: key });
+  if (seq === generation && !blocked.value) linked.value = tasks;
+}
+watch(
+  () => pulse.value.revision,
+  () => (linked.value = []),
+);
+
+onBeforeUnmount(() => generation++);
+const loadedHosts = ref<Record<string, string[]>>({});
+// 写信只回传仍在当前视图展示的远程图，宿主按原信、槽位和授权复验。
+function visiblePictures(owner?: string, id?: string) {
+  if (blocked.value || plain.value || key.owner !== owner || key.id !== id)
+    return;
+  const slots: Record<string, string> = {};
+  let length = 0;
+  for (const slot of Object.values(loadedHosts.value).flat()) {
+    const png = images.value[slot];
+    if (!png || length + png.length > Math.ceil((16 * 1024 * 1024) / 3) * 4)
+      continue;
+    slots[slot] = png;
+    length += png.length;
+    if (Object.keys(slots).length === 12) break;
+  }
+  return length ? slots : undefined;
+}
+defineExpose({ visiblePictures });
+// 仅当前邮件有效。即使其他来源修改了权限，也不能自动重载用户刚隐藏的图片。
+const hiddenHosts = new Set<string>();
+function hideImages(domain: string) {
+  hiddenHosts.add(domain);
+  const next = { ...images.value };
+  for (const slot of loadedHosts.value[domain] ?? []) delete next[slot];
+  images.value = next;
+  delete loadedHosts.value[domain];
+}
+async function loadImages(domain: string, automatic = false) {
+  const seq = generation;
+  loading.value = true;
+  try {
+    const loaded = await call<Record<string, string>>("images", {
+      ...key,
+      domain,
+      automatic,
+    });
+    if (seq !== generation || blocked.value) return;
+    if (domain && !Object.keys(loaded).length) {
+      failed.value.add(domain);
+      return;
+    }
+    failed.value.delete(domain);
+    const slots = { ...images.value, ...loaded };
+    if (
+      Object.values(slots).reduce((n, s) => n + s.length, 0) >
+      32 * 1024 * 1024
+    )
+      throw new Error(t("本封邮件已达到图片容量上限", "Image limit reached"));
+    images.value = slots;
+    if (domain && Object.keys(loaded).length) {
+      hiddenHosts.delete(domain);
+      loadedHosts.value[domain] = Object.keys(loaded);
+    }
+  } catch (e) {
+    if (seq !== generation) return;
+    if (domain && !String(e).includes("已取消")) failed.value.add(domain);
+    throw e;
+  } finally {
+    if (seq === generation) loading.value = false;
+  }
+}
+async function read() {
+  const seq = ++generation;
+  images.value = {};
+  loadedHosts.value = {};
+  failed.value.clear();
+  loading.value = false;
+  readFailed.value = false;
+  let data: Reading;
+  try {
+    data = await call<Reading>("read", key);
+  } catch (error) {
+    if (seq === generation) {
+      mail.value = undefined;
+      readFailed.value = true;
+      warn(error);
+    }
+    return;
+  }
+  if (seq !== generation) return;
+  mail.value = data;
+  if (blocked.value || !data.html) return;
+  if (data.html.match(/<img[^>]+src="\d+\.png"/i))
+    await loadImages("").catch(warn);
+  // 仅对已明确授权的普通图片逐域加载。Rust 会在每次请求前重新验证授权。
+  for (const domain of new Set(data.approved ?? [])) {
+    if (seq !== generation || blocked.value || plain.value || document.hidden)
+      return;
+    if (domain && !hiddenHosts.has(domain) && data.domains.includes(domain))
+      await loadImages(domain, true).catch(warn);
+  }
+}
+onMounted(read);
+// 当前邮件转入限制状态时，先卸下旧正文和资源操作，避免等待重读时仍显示旧内容。
+watch(
+  blocked,
+  () => {
+    mail.value = undefined;
+    return read();
+  },
+  { flush: "sync" },
+);
+const view = ref("original"),
+  result = ref(0),
+  zoom = ref(100),
+  asText = ref(false);
+async function removeAnalysis(id: string) {
+  await call("settings", { action: "deleteResult", ...key, result: id });
+  analysis.value = analysis.value.filter((r) => r.id !== id);
+  result.value = 0;
+  view.value = "original";
+}
+const copyAnalysis = (text: string) => navigator.clipboard.writeText(text);
+const analysis = ref<
+  {
+    time: number;
+    id: string;
+    model: string;
+    body: string;
+    title: string;
+    // 使用宿主的稳定分析类型，旧接口兼容原固定标签。
+    kind?: "Summary" | "Translation";
+    target?: string;
+    partial?: boolean;
+    pairs?: [string, string][];
+    structured?: boolean;
+    revise?: boolean;
+    summary?: string;
+  }[]
+>([]);
+// 有可用的本地结果时点击快捷动作只切换视图，不发起新的模型请求。
+// 保持已选择的历史版本，收起后重新展开不会悄悄改成最新一版。
+function matchingVersion(kind: "Translation" | "Summary") {
+  const matches = (v: (typeof analysis.value)[number]) =>
+    v.kind === kind ||
+    (!v.kind && (kind === "Summary" ? v.title === "AI 摘要" : !!v.target));
+  const current = analysis.value[result.value];
+  return current && matches(current)
+    ? result.value
+    : analysis.value.findIndex(matches);
+}
+const summaryIndex = computed(() => matchingVersion("Summary"));
+const translationIndex = computed(() => matchingVersion("Translation"));
+const showingSummary = computed(
+  () => view.value !== "original" && result.value === summaryIndex.value,
+);
+const showingTranslation = computed(
+  () => view.value !== "original" && result.value === translationIndex.value,
+);
+function quickResult(kind: "summary" | "translate") {
+  const index =
+    kind === "summary" ? summaryIndex.value : translationIndex.value;
+  if (index < 0) {
+    emit("ask", kind);
+    return;
+  }
+  const close = view.value !== "original" && result.value === index;
+  result.value = index;
+  view.value = close ? "original" : "translated";
+}
+// 进度不包含邮件正文，恢复时仅提交原信标识和进度编号。
+type Progress = {
+  id: string;
+  model: string;
+  target: string;
+  done: number;
+  total: number;
+};
+const paused = ref<Progress[]>([]),
+  running = ref<string>(),
+  resuming = ref(false);
+// 首次读取本地历史之前，不能把“查看结果”误判为需要联网的新请求。
+const analysisReady = ref(false);
+const analysisFailed = ref(false);
+let analysisRequest = 0;
+// 只在展开当前双语版本时读取段落，不在 WebView 常驻每个历史版本的阅读树。
+const mapped = shallowRef<[string, string][]>([]);
+const pairedRows = computed(() =>
+  analysis.value[result.value]?.structured
+    ? mapped.value
+    : analysis.value[result.value]?.pairs,
+);
+watch(
+  () =>
+    view.value === "paired" && analysis.value[result.value]?.structured
+      ? analysis.value[result.value]?.id
+      : undefined,
+  async (id, _, onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    mapped.value = [];
+    if (!id) return;
+    try {
+      const pairs = await call<[string, string][]>("config", {
+        page: "paragraphs",
+        version: id,
+        ...key,
+      });
+      if (current) mapped.value = pairs;
+    } catch (e) {
+      if (current) warn(e);
+    }
+  },
+);
+async function revise(index: number) {
+  const prior = analysis.value[result.value];
+  if (!prior?.revise || blocked.value || resuming.value || running.value)
+    return;
+  resuming.value = true;
+  try {
+    const reply = await call<{ version: string }>("ask", {
+      kind: "translate",
+      mail: key,
+      revision: prior.id,
+      paragraph: index,
+    });
+    await loadAnalysis();
+    if (
+      analysis.value[result.value]?.id !== prior.id ||
+      view.value !== "paired"
+    )
+      return;
+    const next = analysis.value.findIndex((v) => v.id === reply.version);
+    if (next >= 0) result.value = next;
+  } finally {
+    resuming.value = false;
+  }
+}
+async function loadAnalysis() {
+  const seq = ++analysisRequest;
+  const data = blocked.value
+    ? undefined
+    : await call<{
+        versions: typeof analysis.value;
+        paused: Progress[];
+        running?: string;
+      }>("config", { page: "analysis", ...key }).catch((error) => {
+        if (seq === analysisRequest) analysisFailed.value = true;
+        throw error;
+      });
+  if (seq !== analysisRequest) return;
+  analysisReady.value = !!data;
+  analysisFailed.value = false;
+  const previous = analysis.value[result.value]?.id;
+  analysis.value = data?.versions ?? [];
+  result.value = Math.max(
+    0,
+    analysis.value.findIndex((v) => v.id === previous),
+  );
+  if (previous && analysis.value[result.value]?.id !== previous)
+    view.value = "original";
+  paused.value = data?.paused ?? [];
+  running.value = data?.running;
+}
+// 不沿用聊天上下文，模型和权限变化会使旧的进度失效。
+async function resumeTranslation(id: string) {
+  if (resuming.value || running.value || blocked.value) return;
+  resuming.value = true;
+  try {
+    const reply = await call<{ version?: string | null }>("ask", {
+      kind: "translate",
+      resume: id,
+      mail: key,
+      prompt: t("继续翻译", "Resume translation"),
+    });
+    await loadAnalysis();
+    // 只有本次操作成功写入的版本才可自动展开，未留档时不误指向旧译文或摘要。
+    const index = analysis.value.findIndex((v) => v.id === reply.version);
+    if (index >= 0) {
+      result.value = index;
+      view.value = "translated";
+    } else if (!reply.version) {
+      warn(
+        t(
+          "本次译文未存入原信，请在助手历史中查看。",
+          "Translation was not stored with this message. See assistant history.",
+        ),
+      );
+    }
+  } finally {
+    resuming.value = false;
+  }
+}
+watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
+  immediate: true,
+});
+</script>
+<template>
+  <section class="reader page" v-if="mail">
+    <div
+      class="tools bar"
+      role="group"
+      :aria-label="t('邮件操作', 'Message actions')"
+    >
+      <button v-if="row.folder === 'Drafts'" @click="emit('write', 'edit')">
+        <SquarePen />{{
+          row.awaiting ? t("核对草稿", "Review draft") : t("继续编辑", "Edit")
+        }}
+      </button>
+      <button
+        v-else-if="row.folder !== 'Trash'"
+        :title="t('回复', 'Reply')"
+        @click="emit('write', 'reply')"
+        :disabled="blocked"
+      >
+        <Reply /><span>{{ t("回复", "Reply") }}</span>
+      </button>
+      <button
+        v-if="!['Drafts', 'Trash'].includes(row.folder)"
+        :title="t('转发', 'Forward')"
+        @click="emit('write', 'forward')"
+        :disabled="blocked"
+      >
+        <Forward /><span>{{ t("转发", "Forward") }}</span>
+      </button>
+      <button
+        class="read-state"
+        @click="emit('mutate', 'seen', row.unread)"
+        :title="
+          row.unread ? t('标记已读', 'Mark read') : t('标记未读', 'Mark unread')
+        "
+      >
+        <MailOpen v-if="row.unread" /><Mail v-else />
+      </button>
+      <button
+        v-if="['Inbox', 'Archive'].includes(row.folder)"
+        :title="
+          row.folder === 'Archive'
+            ? t('移回收件箱', 'Move to inbox')
+            : t('归档', 'Archive')
+        "
+        @click="emit('mutate', 'archive')"
+      >
+        <ArchiveRestore v-if="row.folder === 'Archive'" /><Archive v-else />
+      </button>
+      <button
+        :title="
+          row.folder === 'Trash'
+            ? t('恢复', 'Restore')
+            : t('移到已删除', 'Move to trash')
+        "
+        @click="emit('mutate', 'trash')"
+      >
+        <RotateCcw v-if="row.folder === 'Trash'" /><Trash2 v-else />
+      </button>
+      <ActionMenu
+        v-if="row.folder === 'Inbox'"
+        :label="t('更多邮件操作', 'More actions')"
+      >
+        <template #trigger="{ show, open }"
+          ><button
+            :aria-expanded="open"
+            aria-haspopup="menu"
+            :title="t('更多邮件操作', 'More actions')"
+            @click="show"
+            @keydown.up.down.prevent="show"
+          >
+            <Ellipsis /></button
+        ></template>
+        <button role="menuitem" @click="copyBody">
+          <Copy />{{ t("复制正文", "Copy message") }}
+        </button>
+        <button role="menuitem" @click="emit('mutate', 'spam')">
+          <MailWarning />{{ t("标为垃圾邮件", "Mark as junk") }}
+        </button>
+      </ActionMenu>
+      <button v-else :title="t('复制正文', 'Copy message')" @click="copyBody">
+        <Copy />
+      </button>
+      <div class="grow" />
+      <small v-if="position >= 0">{{ position + 1 }} / {{ total }}</small>
+      <button
+        :title="t('上一封', 'Previous')"
+        :disabled="position <= 0"
+        @click="emit('move', -1)"
+      >
+        <ChevronUp /></button
+      ><button
+        :title="t('下一封', 'Next')"
+        :disabled="position < 0 || position + 1 >= total"
+        @click="emit('move', 1)"
+      >
+        <ChevronDown />
+      </button>
+    </div>
+    <!-- 纯文本、分析结果和附件共用外层滚动区，保留浏览器原生翻页键。 -->
+    <div
+      class="message"
+      :class="{ rich: html }"
+      role="region"
+      :aria-label="t('邮件内容', 'Message content')"
+      tabindex="0"
+    >
+      <div class="bar subject-line">
+        <h1 class="grow" dir="auto">
+          {{ mail.title || t("（无主题）", "(No subject)") }}
+        </h1>
+        <button
+          v-if="!blocked"
+          :title="t('添加到当前会话', 'Attach to conversation')"
+          @click="emit('attach')"
+        >
+          <Sparkles />
+        </button>
+        <button
+          :title="row.starred ? t('取消星标', 'Unstar') : t('添加星标', 'Star')"
+          :aria-pressed="row.starred"
+          @click="emit('mutate', 'star')"
+        >
+          <Star :class="{ gold: row.starred }" />
+        </button>
+      </div>
+      <div class="bar identity-line">
+        <SenderDetails :row="row" :mail="mail" />
+        <div class="bar priority-select" :data-q="row.quadrant">
+          <span v-if="row.quadrant" class="priority"></span
+          ><select
+            :aria-label="t('设置象限', 'Set priority')"
+            :value="row.quadrant ?? ''"
+            @change="
+              emit(
+                'mutate',
+                'quadrant',
+                ($event.target as HTMLSelectElement).value || null,
+              )
+            "
+          >
+            <option value="">{{ t("未分类", "Unassigned") }}</option>
+            <option v-for="(name, k) in quadrants" :data-q="k" :value="k">
+              {{ name }}
+            </option></select
+          ><ChevronDown aria-hidden="true" />
+        </div>
+      </div>
+      <div
+        v-if="blocked || row.review"
+        class="panel danger bar wrap safety-notice"
+      >
+        <ShieldAlert /><span class="grow">
+          {{
+            mail.reason || t("受限内容，仅显示纯文本", "Restricted. Text only.")
+          }} </span
+        ><button v-if="row.folder === 'Spam'" @click="emit('mutate', 'spam')">
+          <Inbox />{{ t("移回收件箱", "Move to inbox") }}
+        </button>
+        <button v-if="row.review" @click="emit('mutate', 'review', 'ack')">
+          {{ t("已核对", "Reviewed") }}
+        </button>
+      </div>
+      <div class="bar wrap action-strip">
+        <div
+          role="group"
+          :aria-label="t('邮件助手', 'Message tools')"
+          class="bar wrap quick"
+          v-if="!blocked && !['Trash', 'Drafts'].includes(row.folder)"
+        >
+          <button v-if="analysisFailed" @click="loadAnalysis">
+            <RotateCcw />{{
+              t("读取失败，重新加载本地结果", "Retry loading saved results")
+            }}
+          </button>
+          <button
+            :disabled="!analysisReady || analysisFailed"
+            :aria-pressed="showingSummary"
+            @click="quickResult('summary')"
+          >
+            <FileText />{{
+              showingSummary
+                ? t("收起摘要", "Hide summary")
+                : summaryIndex >= 0
+                  ? t("查看摘要", "Show summary")
+                  : t("总结邮件", "Summarize")
+            }}
+          </button>
+          <button
+            v-if="running"
+            @click="call('stopTranslation', { ticket: running })"
+          >
+            <Languages />{{ t("暂停翻译", "Pause translation") }}
+          </button>
+          <button
+            v-else
+            :disabled="resuming || !analysisReady || analysisFailed"
+            :aria-pressed="showingTranslation"
+            @click="quickResult('translate')"
+          >
+            <Languages />{{
+              showingTranslation
+                ? t("返回原文", "Show original")
+                : translationIndex >= 0
+                  ? t("查看译文", "Show translation")
+                  : t("翻译正文", "Translate")
+            }}
+          </button>
+          <ActionMenu :label="t('邮件待办', 'Mail tasks')">
+            <template #trigger="{ show, open }"
+              ><button
+                aria-haspopup="menu"
+                :aria-expanded="open"
+                @click="showTasks($event, show)"
+                @keydown.up.down.prevent="showTasks($event, show)"
+              >
+                <ListPlus />{{ t("待办", "Task") }}<ChevronDown /></button
+            ></template>
+            <button role="menuitem" @click="emit('task')">
+              <ListPlus />{{ t("新建待办", "New task") }}
+            </button>
+            <button
+              role="menuitem"
+              :disabled="['Trash', 'Drafts'].includes(row.folder)"
+              @click="emit('ask', 'tasks')"
+            >
+              <Sparkles />{{ t("AI 提取待办", "Extract tasks") }}
+            </button>
+            <template v-if="linked.length"
+              ><hr />
+              <small>{{ t("关联待办", "Linked tasks") }}</small><button
+                role="menuitem"
+                v-for="v in linked"
+                :key="v.id"
+                @click="emit('editTask', v)"
+              >
+                <Check v-if="v.done" /><SquarePen v-else />{{ v.title }}
+              </button></template
+            >
+          </ActionMenu>
+          <button @click="emit('ask', 'reply')">
+            <Reply />{{ t("起草回复", "Draft reply") }}
+          </button>
+        </div>
+        <ReadingOptions
+          v-model:plain="plain"
+          :mail="mail"
+          :blocked="blocked"
+          @open="call('link', { ...key, index: $event })"
+        />
+      </div>
+      <div
+        v-if="!blocked && !['Trash', 'Drafts'].includes(row.folder)"
+        v-for="p in paused"
+        :key="p.id"
+        class="bar wrap"
+      >
+        <small class="grow"
+          >{{ p.target }} · {{ p.model }} · {{ p.done }} / {{ p.total }}</small
+        >
+        <button
+          v-if="!running"
+          :disabled="resuming"
+          @click="resumeTranslation(p.id)"
+        >
+          <Languages />{{ t("继续翻译", "Resume translation") }}
+        </button>
+      </div>
+      <MailTracePanel
+        v-if="mail.trace && !blocked"
+        :trace="mail.trace"
+        @activity="emit('activity', $event)"
+      />
+      <RemoteImages
+        v-if="!blocked && sources.length && html && view === 'original'"
+        v-model:expanded="expanded"
+        :row="row"
+        :sources="sources"
+        :loaded-hosts="loadedHosts"
+        :failed="failed"
+        :loading="loading"
+        @hide="hideImages"
+        @load="loadImages"
+        @changed="read"
+      />
+      <SegmentGroup
+        class="bar wrap quick versions"
+        v-if="!blocked && analysis.length"
+      >
+        <button
+          v-for="(label, k) in {
+            original: t('原文', 'Original'),
+            translated: t('译文与摘要', 'Translations'),
+            paired: t('双语对照', 'Bilingual'),
+          }"
+          :aria-pressed="view === k"
+          :class="{ active: view === k }"
+          @click="view = k"
+          :disabled="k === 'paired' && !analysis[result]?.target"
+        >
+          {{ label }}
+        </button>
+        <select
+          v-model="result"
+          :aria-label="t('历史版本', 'Version')"
+          @change="view = 'translated'"
+        >
+          <option v-for="(v, i) in analysis" :value="i">
+            {{ v.title }} {{ v.target }} ·
+            {{ new Date(v.time * 1000).toLocaleString() }}
+          </option>
+        </select>
+      </SegmentGroup>
+      <div
+        v-if="!blocked && analysis[result] && view !== 'original'"
+        class="stack report-output"
+      >
+        <div class="bar wrap">
+          <small class="grow">{{ analysis[result].model }}</small>
+          <button
+            v-if="!['Trash', 'Drafts'].includes(row.folder)"
+            :disabled="running != null || resuming"
+            @click="
+              emit(
+                'ask',
+                analysis[result].kind === 'Translation' ||
+                  analysis[result].target
+                  ? 'translate'
+                  : 'summary',
+              )
+            "
+          >
+            <Sparkles />{{
+              analysis[result].kind === "Translation" || analysis[result].target
+                ? t("重新翻译", "Translate again")
+                : t("重新总结", "Summarize again")
+            }}
+          </button>
+          <button
+            :disabled="zoom <= 70"
+            @click="zoom -= 10"
+            :aria-label="t('缩小', 'Zoom out')"
+          >
+            −</button
+          ><button @click="zoom = 100">{{ zoom }}%</button
+          ><button
+            :disabled="zoom >= 180"
+            @click="zoom += 10"
+            :aria-label="t('放大', 'Zoom in')"
+          >
+            +
+          </button>
+          <button
+            v-if="view !== 'paired'"
+            :class="{ active: asText }"
+            @click="asText = !asText"
+          >
+            <FileText />{{ t("纯文本", "Plain text") }}
+          </button>
+          <button @click="copyAnalysis(analysis[result].body)">
+            <Copy />{{ t("复制", "Copy") }}
+          </button>
+          <button
+            :title="t('删除此版本', 'Delete version')"
+            @click="removeAnalysis(analysis[result].id)"
+          >
+            <Trash2 />
+          </button>
+        </div>
+        <div :style="{ fontSize: zoom + '%' }">
+          <small v-if="analysis[result].partial">{{
+            t("仅翻译了部分正文", "Partial translation")
+          }}</small>
+          <p>{{ analysis[result].summary }}</p>
+          <template v-if="view === 'paired' && pairedRows?.length">
+            <ActionMenu
+              v-for="([original, translated], idx) in pairedRows"
+              :key="analysis[result].id + '-' + idx"
+              :label="t('双语段落', 'Bilingual paragraph')"
+            >
+              <template #trigger="{ show, open }"
+                ><div
+                  class="parallel"
+                  tabindex="0"
+                  aria-haspopup="menu"
+                  :aria-expanded="open"
+                  :aria-label="
+                    t(
+                      `第 ${idx + 1} 段，按回车打开菜单`,
+                      `Paragraph ${idx + 1}, press Enter for actions`,
+                    )
+                  "
+                  @contextmenu.prevent.stop="show($event, true)"
+                  @keydown.shift.f10.prevent.stop="show"
+                  @keydown.context-menu.prevent.stop="show"
+                  @keydown.enter.exact.prevent.stop="
+                    !$event.repeat && !$event.isComposing && show($event)
+                  "
+                >
+                  <p>{{ original }}</p>
+                  <p>{{ translated }}</p>
+                </div></template
+              >
+              <button
+                v-if="analysis[result].revise"
+                role="menuitem"
+                data-retranslate
+                :disabled="!!running || resuming"
+                @click="revise(idx)"
+              >
+                <RotateCcw />{{
+                  t(
+                    "重译此段 · 相同片段同步更新",
+                    "Retranslate this paragraph and identical fragments",
+                  )
+                }}
+              </button>
+              <button role="menuitem" @click="copyAnalysis(original)">
+                <Copy />{{ t("复制原文", "Copy original") }}
+              </button>
+              <button role="menuitem" @click="copyAnalysis(translated)">
+                <Copy />{{ t("复制译文", "Copy translation") }}
+              </button>
+            </ActionMenu>
+          </template>
+          <div v-else :class="{ parallel: view === 'paired' }">
+            <p class="plain" v-if="view === 'paired'">{{ mail.body }}</p>
+            <p v-if="asText && view !== 'paired'" class="plain">
+              {{ analysis[result].body }}
+            </p>
+            <article v-else v-markdown="analysis[result].body"></article>
+          </div>
+        </div>
+      </div>
+      <template v-else>
+        <MailFrame
+          :html="html"
+          :pictures="images"
+          :scale="readingSize"
+          :title="mail.title || t('（无主题）', '(No subject)')"
+        >
+          <div
+            class="plain"
+            :style="{ fontSize: (15 * readingSize) / 100 + 'px' }"
+          >
+            {{ mail.body }}
+          </div>
+        </MailFrame>
+      </template>
+      <div class="bar wrap attachments" v-if="!blocked && mail.files.length">
+        <small
+          ><Paperclip /> {{ mail.files.length }}
+          {{ t("个附件", "attachments") }}</small
+        ><AttachmentCard
+          v-for="(file, index) in mail.files"
+          :key="index"
+          :name="file.name"
+          :bytes="file.len"
+          :blocked="file.blocked"
+          @click="call('file', { ...key, index })"
+        />
+      </div>
+    </div>
+  </section>
+  <div v-else class="grow center">
+    <button v-if="readFailed" @click="read">
+      <RotateCcw />{{
+        t("邮件读取失败，重新读取", "Message unavailable. Retry")
+      }}
+    </button>
+    <small v-else>{{ t("读取邮件…", "Loading…") }}</small>
+  </div>
+</template>
+<style scoped>
+.reader .tools {
+  gap: 4px;
+}
+.reader .tools button {
+  min-height: var(--control-height);
+  min-width: var(--control-height);
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+}
+.reader .tools button:nth-child(2) {
+  margin-right: 0;
+}
+.reader .tools button.read-state:not(:first-child) {
+  margin-left: 9px;
+  position: relative;
+}
+.reader .tools button.read-state:not(:first-child)::before {
+  position: absolute;
+  content: "";
+  width: 1px;
+  height: 17px;
+  left: -8px;
+  background: var(--line);
+}
+.reader .tools button[aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.reader .tools small {
+  color: var(--dim);
+  margin-right: 6px;
+}
+.reader .message {
+  overscroll-behavior: contain;
+  padding: 18px clamp(16px, 3.4cqi, 32px) 22px;
+  gap: 12px;
+}
+.reader .message:focus-visible {
+  outline-offset: -2px;
+}
+.message .subject-line {
+  align-items: flex-start;
+  gap: 3px;
+}
+.message .subject-line button {
+  flex: none;
+  width: var(--control-height);
+  height: var(--control-height);
+  color: var(--sub);
+}
+.message .subject-line button:hover {
+  color: var(--accent);
+}
+.message h1 {
+  min-width: 0;
+  line-height: 1.3;
+  font-weight: 670;
+  font-size: clamp(20px, 3.3cqi, 26px);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  margin-top: 2px;
+}
+.message .identity-line {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.message .identity-line > .sender-row {
+  flex: 1 1 305px;
+  min-width: 0;
+}
+.message .priority-select {
+  position: relative;
+  gap: 0;
+  background: var(--list);
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  padding: 0;
+  min-height: 32px;
+  opacity: 1;
+  cursor: pointer;
+}
+.message .priority-select > svg {
+  position: absolute;
+  right: 7px;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+.message .priority-select .priority {
+  left: 9px;
+  pointer-events: none;
+  position: absolute;
+}
+.message .priority-select:has(.priority) select {
+  padding-left: 20px;
+}
+.message .priority-select select {
+  font-size: var(--caption);
+  color: var(--sub);
+  padding: 0 22px 0 10px;
+  min-height: 30px;
+  width: auto;
+  field-sizing: content;
+  appearance: none;
+  background: none;
+}
+.message .priority-select:hover,
+.message .priority-select:focus-within {
+  background: var(--hover);
+  border-color: var(--outline);
+}
+.message .action-strip {
+  padding: 0 0 10px;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.message .action-strip > .quick {
+  padding: 0;
+  border: 0;
+  margin-right: auto;
+  gap: 2px;
+}
+.message .quick button {
+  min-height: 32px;
+  gap: 5px;
+  border-radius: var(--radius-control);
+  font-size: var(--caption);
+}
+.message .quick button:is([aria-expanded="true"], [aria-pressed="true"]) {
+  background: var(--selected);
+  color: var(--accent);
+}
+.message .quick button svg {
+  width: 15px;
+  height: 15px;
+}
+.message .safety-notice {
+  font-size: var(--body-size);
+  line-height: 1.55;
+  gap: 8px;
+}
+.message .safety-notice .grow {
+  min-width: 120px;
+}
+.message .versions {
+  gap: 4px;
+}
+.message .versions select {
+  margin-left: auto;
+  max-width: min(260px, 100%);
+  font-size: var(--caption);
+}
+.message iframe {
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-panel);
+  min-height: 300px;
+}
+.message > .plain {
+  border: 0;
+  padding: 4px 0 16px;
+  line-height: 1.75;
+}
+.message .parallel[tabindex]:is(:focus-visible, [aria-expanded="true"]) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+.message .report-output .parallel {
+  line-height: 1.68;
+}
+.message .attachments > small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sub);
+}
+.reader .tools small {
+  font-variant-numeric: tabular-nums;
+}
+@container (width < 560px) {
+  .message h1 {
+    font-size: 20px;
+  }
+}
+
+.reader {
+  container-type: inline-size;
+}
+@container (width < 560px) {
+  .tools > small {
+    display: none;
+  }
+}
+@container (width < 460px) {
+  .tools button span {
+    display: none;
+  }
+  .tools {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+  .reader .tools button {
+    min-width: 30px;
+    padding-inline: 5px;
+  }
+}
+@container (width < 380px) {
+  .reader .message {
+    padding: 12px;
+    gap: 10px;
+  }
+  .reader .tools {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .reader .tools button {
+    min-width: 26px;
+    padding-inline: 4px;
+  }
+  .message .quick button {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+}
+</style>

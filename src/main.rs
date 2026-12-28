@@ -24,6 +24,17 @@ const BUILD: &str = if cfg!(debug_assertions) {
 
 /// 查询构建信息时直接返回，避免打包检查触发凭据初始化。
 fn main() {
+    owl_desktop::sandbox::enter();
+    // 发行包只以固定内存输入验证真实隔离能力，不读取邮箱目录或用户指定的文件。
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--check-isolation")
+    {
+        if owl_desktop::sandbox::check(include_bytes!("../assets/owl.png")).is_err() {
+            std::process::exit(72);
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == "--build-info")

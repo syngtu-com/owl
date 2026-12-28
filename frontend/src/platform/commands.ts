@@ -1,0 +1,42 @@
+// @author Andersen
+// 仅受信任界面调用宿主，消息正文不能选择命令。
+import { invoke } from "@tauri-apps/api/core";
+import type { Key, Row, Initial, Pulse, MailSort } from "./contracts";
+export function call<T = void>(op: string, input: unknown = {}): Promise<T> {
+  return invoke<T>("command", { op, input });
+}
+
+// 分页和定位参数必须带复合键，避免不同邮箱的同名邮件混用。
+export type ListRequest = {
+  folder: string;
+  query: string;
+  sort: MailSort;
+  /** 自动已读后仅保留当前阅读行的位置。 */
+  holdUnread: boolean;
+  awaiting: boolean;
+  offset: number;
+  locate: boolean;
+  focus?: Key;
+  pin?: Key;
+};
+export type ListResult = {
+  rows: Row[];
+  counts: Record<string, number>;
+  /** 过滤后的计数，未读视图不包含暂时固定的已读行。 */
+  count?: number;
+  total: number;
+  offset?: number;
+  position?: number | null;
+};
+// 固定命令名和响应类型，业务边界负责检查可见性和权限。
+export const desktop = {
+  initial: () => call<Initial>("initial"),
+  state: () => call<Pulse>("state"),
+  list: (request: ListRequest) => call<ListResult>("list", request),
+  sync: (cancel: boolean) => call(cancel ? "cancelSync" : "sync"),
+  switchMailbox: (
+    action: "visible" | "select" | "all",
+    key?: string,
+    index?: number,
+  ) => call("account", { action, key, index }),
+};

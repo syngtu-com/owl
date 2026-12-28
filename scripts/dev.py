@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import package_macos
+from frontend import build_frontend
 from project import development_paths, metadata, options, run
 from release import DEVELOPMENT, ROOT
 
@@ -47,6 +48,7 @@ def main():
     metadata()
     development_paths()
     development_microsoft()
+    build_frontend()
     directory = ROOT / 'target/debug'
     run('cargo', 'build', '--locked', '-p', DEVELOPMENT.binary)
     if args.build_only:

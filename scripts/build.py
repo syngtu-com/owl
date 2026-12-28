@@ -5,6 +5,7 @@
 from check import check
 from compile_release import compile_release
 import package_macos
+from frontend import build_frontend
 from project import host, options, read, run
 from release import OFFICIAL, ROOT, native_package, package, project_version
 
@@ -13,6 +14,7 @@ def main():
     """由干净提交生成可追溯的正式包，本地试编译不写入提交号。"""
     options(__doc__)
     triple, platform = host()
+    build_frontend()
     run('cargo', 'fetch', '--locked', '--target', triple)
     check()
     binary_dir = ROOT / 'target/release'

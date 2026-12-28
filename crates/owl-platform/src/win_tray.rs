@@ -1,6 +1,6 @@
 //! 在 GPUI 主线程用独立的原生消息宿主接收托盘与单实例事件，不持有渲染窗口。
 //! @author Andersen
-use super::{TrayCommand, dialog_text};
+use super::{Instance, TrayCommand, dialog_text, win_instance::Wake};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
@@ -18,100 +18,6 @@ const TRAY_EVENT: u32 = WM_APP + 712;
 thread_local! {
     /// 每个 UI 线程一个托盘宿主。菜单重入期间只保留强引用副本。
     static ACTIVE:RefCell<Weak<State>>=const{RefCell::new(Weak::new())};
-}
-
-/// 以产品与数据目录为边界，启动期间的重复打开也会保留一次唤醒。
-pub struct Instance(std::os::windows::io::OwnedHandle);
-
-impl Instance {
-    /// 只有首个进程可以进入数据库初始化。事件不接收外部路径或命令。
-    pub fn claim(identifier: &str, env: &str) -> std::io::Result<Option<Self>> {
-        use std::{
-            hash::{DefaultHasher, Hash, Hasher},
-            os::windows::io::FromRawHandle,
-        };
-        use windows_sys::Win32::{
-            Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
-            System::Threading::{CreateEventW, SetEvent},
-        };
-        let mut hash = DefaultHasher::new();
-        if let Some(root) = std::env::var_os(env) {
-            let dir = std::path::absolute(root)?;
-            dir.to_string_lossy().to_lowercase().hash(&mut hash);
-        }
-        let name = dialog_text(&format!("Local\\{identifier}.show.{:016x}", hash.finish()));
-        // SAFETY: 名称以零结束。新建和打开的句柄均只交给 OwnedHandle 关闭一次。
-        unsafe {
-            let raw = CreateEventW(null(), 0, 0, name.as_ptr());
-            if raw.is_null() {
-                return Err(std::io::Error::last_os_error());
-            }
-            let exists = GetLastError() == ERROR_ALREADY_EXISTS;
-            let handle = std::os::windows::io::OwnedHandle::from_raw_handle(raw);
-            if !exists {
-                return Ok(Some(Self(handle)));
-            }
-            if SetEvent(raw) == 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(None)
-        }
-    }
-
-    /// 等待线程不轮询，窗口创建前到达的请求也会在此消费。
-    fn listen(self, hwnd: HWND) -> std::io::Result<Wake> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::{
-            Foundation::WAIT_OBJECT_0,
-            System::Threading::{INFINITE, WaitForSingleObject},
-        };
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = stop.clone();
-        let event = self.0.try_clone()?;
-        let window = hwnd as usize;
-        let worker = std::thread::Builder::new()
-            .name("owl-activate".into())
-            .spawn(move || {
-                // SAFETY: 线程持有事件副本，仅向托盘宿主投递无指针消息。
-                unsafe {
-                    while WaitForSingleObject(event.as_raw_handle(), INFINITE) == WAIT_OBJECT_0 {
-                        if flag.load(std::sync::atomic::Ordering::Acquire) {
-                            break;
-                        }
-                        PostMessageW(window as HWND, TRAY_EVENT, 0, WM_LBUTTONUP as isize);
-                    }
-                }
-            })?;
-        Ok(Wake {
-            instance: self,
-            stop,
-            worker: Some(worker),
-        })
-    }
-}
-
-/// 保持单实例事件直至应用退出。
-struct Wake {
-    /// 主线程持有的事件。
-    instance: Instance,
-    /// 退出标志，防止将停止请求转发给已销毁的窗口。
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// 窗口销毁时回收等待线程。
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-impl Drop for Wake {
-    /// 唤醒等待线程完成退出，释放系统句柄。
-    fn drop(&mut self) {
-        use std::os::windows::io::AsRawHandle;
-        self.stop.store(true, std::sync::atomic::Ordering::Release);
-        // SAFETY: 主线程仍持有相同事件的有效句柄。
-        unsafe {
-            windows_sys::Win32::System::Threading::SetEvent(self.instance.0.as_raw_handle());
-        }
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
 }
 
 /// 按 GPUI 窗口类和产品标题唤回已有实例，绝不删除或替换数据库锁。
@@ -199,7 +105,11 @@ impl Tray {
                 DestroyWindow(hwnd);
                 return None;
             }
-            let Ok(wake) = instance.listen(hwnd) else {
+            let target = hwnd as usize;
+            // 回调只向本线程拥有的旧版托盘发送无指针消息。
+            let Ok(wake) = instance.listen(move || {
+                PostMessageW(target as HWND, TRAY_EVENT, 0, WM_LBUTTONUP as isize);
+            }) else {
                 RemoveWindowSubclass(hwnd, Some(window_proc), 1);
                 DestroyWindow(hwnd);
                 return None;
@@ -445,46 +355,14 @@ unsafe extern "system" fn window_proc(
 
 /// 生成 32 像素的 BGRA 红底数字。超过两位时用 99+，完整数值保留在提示中。
 fn number_icon(count: usize) -> HICON {
-    /// 五行三列位图，最后一项是加号。
-    const DIGITS: [u16; 11] = [
-        0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71111, 0o75757, 0o75717,
-        0o02720,
-    ];
-    let mut pixels = [0u8; 4096];
-    let text = if count > 99 {
-        "99+".to_owned()
-    } else {
-        count.to_string()
-    };
-    let scale = if text.len() == 3 { 2 } else { 3 };
-    let left = (32 - (4 * text.len() - 1) * scale) / 2;
-    let top = (32 - 5 * scale) / 2;
-    for y in 0..32usize {
-        for x in 0..32usize {
-            if x.abs_diff(16).pow(2) + y.abs_diff(16).pow(2) > 240 {
-                continue;
-            }
-            let mut color = [54, 55, 223, 255];
-            if x >= left && y >= top {
-                let col = (x - left) / scale;
-                let row = (y - top) / scale;
-                if row < 5
-                    && col % 4 < 3
-                    && let Some(c) = text.as_bytes().get(col / 4)
-                {
-                    let digit = if *c == b'+' {
-                        10
-                    } else {
-                        usize::from(*c - b'0')
-                    };
-                    if DIGITS[digit] & (1 << (14 - row * 3 - col % 4)) != 0 {
-                        color = [255; 4];
-                    }
-                }
-            }
-            let offset = ((31 - y) * 32 + x) * 4;
-            pixels[offset..offset + 4].copy_from_slice(&color);
-        }
+    let mut pixels = super::unread_badge(count);
+    // Win32 原生图标使用从底向上的 BGRA，Tauri 使用从顶向下的 RGBA。
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let (top, bottom) = pixels.split_at_mut(2048);
+    for (a, b) in top.chunks_exact_mut(128).zip(bottom.rchunks_exact_mut(128)) {
+        a.swap_with_slice(b);
     }
     // SAFETY: AND 为 32 行单色位，XOR 为 32 行 32 位像素，系统复制后返回独立句柄。
     unsafe {

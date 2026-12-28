@@ -2,7 +2,7 @@
 //! @author Andersen
 use super::*;
 use crate::{
-    ai::{self, Capability as C, Decision, Kind, RuleId, Source},
+    ai::{self, Capability as C, Decision, Source},
     ui::{assistant::Form, control::Pick},
 };
 use gpui_kit::component::{
@@ -295,157 +295,20 @@ impl Owl {
                 .map(|(i, k)| (Pick::Model(Some(i)), format!("{} · {}", k.name, k.model))),
         );
         let scope = next.scoped([owner.as_str()], src);
-        let actions = match src {
-            Source::Assistant => vec![
-                "总结邮件",
-                "起草回复",
-                "提取待办",
-                "发送邮件",
-                "删除邮件",
-                "永久删除",
-            ],
-            Source::Incoming => vec![
-                "垃圾邮件过滤",
-                "邮件四象限分类",
-                "自动提取待办",
-                "英文邮件翻译与总结",
-                "发票附件归档",
-                "会议提醒 · ICS",
-                "会议提醒 · 正文",
-                "重要客户加星并起草回复",
-                "同步星标",
-                "同步垃圾邮件",
-                "邮件安全检测",
-                "图片与二维码检测",
-                "AI 增强防护",
-            ],
-            _ => vec!["昨日重要邮件汇总", "本周工作报告"],
-        };
-        let i = state.action;
-        let automatic = matches!(src, Source::Scheduled | Source::Incoming);
-        let (rule, kind, needs): (Option<RuleId>, Option<Kind>, &[C]) = match src {
-            Source::Assistant => match i {
-                0 => (
-                    None,
-                    Some(Kind::Summary),
-                    Kind::Summary.conversation_needs(),
-                ),
-                1 => (None, Some(Kind::Reply), Kind::Reply.conversation_needs()),
-                2 => (None, Some(Kind::Tasks), Kind::Tasks.conversation_needs()),
-                3 => (None, None, &[C::Send]),
-                4 => (None, None, &[C::Delete]),
-                _ => (None, None, &[C::Purge]),
-            },
-            Source::Incoming => {
-                let r = [
-                    RuleId::Spam,
-                    RuleId::Quadrant,
-                    RuleId::Extract,
-                    RuleId::Translate,
-                    RuleId::Invoice,
-                    RuleId::Meeting,
-                    RuleId::Meeting,
-                    RuleId::Client,
-                    RuleId::Client,
-                    RuleId::Spam,
-                    RuleId::Security,
-                    RuleId::ImageSafety,
-                    RuleId::Threat,
-                ][i];
-                let k = [
-                    Some(Kind::Spam),
-                    Some(Kind::Prioritize),
-                    Some(Kind::AutoTasks),
-                    Some(Kind::Translate),
-                    None,
-                    None,
-                    Some(Kind::Meeting),
-                    Some(Kind::ClientReply),
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(Kind::Threat),
-                ][i];
-                (Some(r), k, r.needs(i == 5))
-            }
-            _ => {
-                let (r, k) = if i == 0 {
-                    (RuleId::Daily, Kind::Daily)
-                } else {
-                    (RuleId::Weekly, Kind::Weekly)
-                };
-                (Some(r), Some(k), r.required())
-            }
-        };
-        let mut result = if let Some(r) = rule {
-            let mut simulated = scope.clone();
-            if src == Source::ManualReport {
-                simulated.automation.enabled.insert(r);
-            }
-            simulated.evaluate_rule(&owner, r, i == 5)
-        } else {
-            scope.evaluate(needs)
-        };
-        if !self.profiles.can_process(&owner) {
-            result.restrict(Decision::Deny, "请先启用此邮箱");
-        }
-        if src == Source::Incoming && matches!(i, 8 | 9) {
-            let (op, c) = if i == 8 {
-                (owl_app::link::Operation::Star(true), C::ProviderStar)
-            } else {
-                (owl_app::link::Operation::Junk(true), C::ProviderJunk)
-            };
-            let extra = scope.evaluate(&[c]);
-            result.restrict(extra.decision, extra.reasons.join("，"));
-            if !self
-                .profiles
-                .links
-                .get(&owner)
-                .is_some_and(|l| l.allows(op))
-                || !self.profiles.vault.contains_key(&owner)
-            {
-                result.restrict(Decision::Deny, "请在邮箱管理保存授权码并开启对应联动");
-            }
-        }
-        if let Some(k) = kind {
-            if !self.assistant.allows(k) {
-                result.restrict(Decision::Deny, "当前产品权益未开放该能力");
-            }
-            if let Some(key) = next.current() {
-                let status = self.ai.ledger.status(
-                    &next.access.controls,
-                    key.usage_id(),
-                    automatic,
-                    &ai::day(Local::now().timestamp()),
-                );
-                if !status.message.is_empty() {
-                    result.restrict(
-                        if status.paused {
-                            Decision::Deny
-                        } else {
-                            Decision::Allow
-                        },
-                        status.message,
-                    );
-                }
-            }
-        }
-        for &cap in needs {
-            for (name, limits) in [
-                ("邮箱", next.access.mailboxes.get(&owner)),
-                ("来源", next.access.sources.get(&src)),
-            ] {
-                if let Some(v) = limits.and_then(|l| l.get(&cap)) {
-                    result.reasons.push(format!(
-                        "{name}限制 · {} {}（全局{}）",
-                        cap.label(),
-                        v.label(),
-                        next.access.decision(cap).label()
-                    ));
-                }
-            }
-        }
+        let owl_app::simulation::Preview {
+            actions,
+            index: i,
+            needs,
+            result,
+        } = owl_app::simulation::preview(
+            &self.profiles,
+            &next,
+            &self.assistant,
+            &self.ai.ledger,
+            owner,
+            src,
+            state.action,
+        );
         let mut panel = card("模拟执行")
             .child(form_row(
                 "邮箱",

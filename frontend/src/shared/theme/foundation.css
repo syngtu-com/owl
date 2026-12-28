@@ -1,0 +1,462 @@
+/* 共享尺寸。主题颜色由 Rust 注入主窗口及独立助手，邮件文档不继承此样式。@author Andersen */
+:root {
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --radius-control: 8px;
+  --radius-panel: 14px;
+  --radius-menu: 10px;
+  --control-height: 34px;
+  --icon-size: 16px;
+  --caption: 0.92308rem;
+  --body-size: 1rem;
+  --section-title: 1.23077rem;
+  --elevation-menu: 0 2px 4px #0001, 0 12px 32px #0002;
+}
+main {
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--accent);
+}
+:is(button, summary, input, select, textarea) {
+  border-radius: var(--radius-control);
+}
+button.icon-button {
+  min-width: 30px;
+  min-height: 30px;
+  flex: none;
+  justify-content: center;
+  padding: 5px;
+}
+main :is(button, summary, input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+main .search input:focus-visible {
+  outline: none;
+}
+main :is(button, summary, input, select, textarea):disabled {
+  cursor: default;
+}
+/* 不缩放整个按钮，避免连带改变定位于按钮中的弹出层和文字。 */
+main :is(button, summary):active:not(:disabled) {
+  transform: none;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+main :is(button, summary):focus-visible:active {
+  outline-offset: 1px;
+}
+main .list-feedback {
+  padding: 9px 12px;
+  background: var(--list);
+  color: var(--error);
+  border-bottom: 1px solid var(--edge);
+}
+main .list-feedback button {
+  color: var(--text);
+}
+main .empty-state > svg {
+  color: var(--accent);
+  background: var(--selected);
+  padding: 10px;
+  border-radius: 15px;
+  width: 52px;
+  height: 52px;
+}
+main > footer:has(.status-error) {
+  border-top-color: var(--error);
+}
+main .top > .icon-button[aria-pressed="true"]:has(.lucide-sparkles) > svg {
+  color: inherit;
+}
+main .top > .icon-button:has(.lucide-sparkles):hover > svg {
+  color: inherit;
+}
+main .resize:hover,
+main .resize:focus-visible {
+  background: var(--accent);
+}
+main
+  :is(
+    .settings-heading,
+    .report-content,
+    .planner > .tools,
+    .security-center h2
+  ) {
+  font-kerning: normal;
+}
+@keyframes owl-reveal {
+  from {
+    translate: 0 4px;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+/* 首帧也要能命中最下方的输入框和菜单项。只过渡实色背景，不裁剪点击区域。 */
+@keyframes owl-panel-open {
+  from {
+    background-color: var(--field);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* 不动虚拟列表、正文或缩放手柄，避免滚动重绘和拖拽时丢失目标。 */
+  main
+    :is(
+      .settings-heading,
+      .report-content > section,
+      .assistant .chat-turn:last-child,
+      .settings .account-heading,
+      .security-center h2,
+      .planner > .tools,
+      .composer > .tools
+    ) {
+    animation: owl-reveal 0.16s cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  main
+    :is(
+      .assistant,
+      .choice-layer,
+      .action-menu,
+      details[open] > .popover,
+      dialog[open] > section
+    ) {
+    animation: owl-panel-open 0.14s ease-out;
+  }
+  main :is(button, summary, .resize) {
+    transition: box-shadow 0.1s ease-out;
+  }
+  main :is(button.outline, summary):hover:not(:disabled) {
+    box-shadow: inset 0 0 0 1px var(--outline);
+  }
+}
+
+main :is(.context, .popover, .choice-layer) {
+  border-radius: var(--radius-menu);
+  box-shadow: var(--elevation-menu);
+}
+main .panel {
+  border-radius: var(--radius-panel);
+}
+main .danger,
+main .status-error,
+main .detached-error {
+  color: var(--error);
+}
+main .status-error {
+  min-height: 26px;
+  gap: 6px;
+}
+main :is(.banner, .note) {
+  line-height: 1.55;
+}
+main button.primary:disabled {
+  opacity: 0.6;
+}
+main input[role="switch"] {
+  margin: 3px;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+main input[role="switch"]::before {
+  box-shadow: 0 1px 2px #0002;
+}
+main input[role="switch"]:focus-visible {
+  outline-offset: 2px;
+}
+main input[role="switch"]:not(:checked)::before {
+  background: var(--page);
+}
+main input[role="switch"]:disabled {
+  opacity: 0.6;
+}
+main input[role="switch"]:enabled:hover {
+  outline: 1px solid var(--dim);
+  outline-offset: 2px;
+}
+main input[role="switch"]:enabled:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+main :is(input, select, textarea):disabled {
+  color: var(--dim);
+  -webkit-text-fill-color: var(--dim);
+}
+main :is(.empty, .row-meta, .priority-select) {
+  opacity: 1;
+}
+main :is(.empty, .row-meta) {
+  color: var(--dim);
+}
+main :is(.sidebar, .settings-nav) nav > small {
+  font-size: var(--caption);
+  font-weight: 530;
+  color: var(--dim);
+}
+main :is(.sidebar, .settings-nav) nav button {
+  border-radius: 8px;
+}
+main .sidebar:not(.narrow) nav button.active {
+  color: var(--text);
+}
+main .sidebar nav button.active svg {
+  color: var(--accent);
+}
+main .sidebar nav button small {
+  min-width: 20px;
+  text-align: center;
+  padding: 0 5px;
+  border-radius: 18px;
+  background: var(--field);
+  font-size: var(--caption);
+  color: var(--sub);
+}
+main .sidebar nav button.active small {
+  background: var(--accent);
+  color: var(--on_accent);
+}
+main .sidebar .account {
+  border-radius: 9px;
+}
+main .sidebar:not(.narrow) .account {
+  padding: 8px 6px;
+}
+main .sidebar .account[aria-expanded="true"] {
+  background: var(--selected);
+}
+main .sidebar .account[aria-expanded="true"] svg:last-child {
+  color: var(--accent);
+}
+main .top {
+  gap: var(--space-xs);
+  padding-block: 0;
+}
+main .top .search {
+  border-radius: 9px;
+  border-color: var(--edge);
+  min-height: 29px;
+}
+main .top .search:focus-within {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+main .top .search kbd {
+  font-size: var(--caption);
+  color: var(--dim);
+  font-family: inherit;
+  background: var(--hover);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+/* 底栏在普通、同步、可升级、长错误之间切换时不挤压阅读区。 */
+main > footer.bar,
+main .detached-error {
+  --status-height: max(30px, 2.25rem);
+  flex: 0 0 var(--status-height);
+  height: var(--status-height);
+  min-height: var(--status-height);
+  white-space: nowrap;
+  font-size: var(--caption);
+  line-height: 1.45;
+}
+main > footer.bar button,
+main .detached-error button {
+  height: calc(var(--status-height) - 4px);
+  min-height: 0;
+  padding: 0 6px;
+  flex: none;
+  font-size: inherit;
+}
+main > footer.bar .status-error {
+  height: calc(var(--status-height) - 2px);
+  min-width: 0;
+}
+main footer > svg:first-child {
+  width: 14px;
+  height: 14px;
+  color: var(--dim);
+}
+main .status-count {
+  white-space: nowrap;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+main .status-count.has-unread:before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--unread);
+  border-radius: 50%;
+}
+main .status-count.has-unread {
+  color: var(--accent);
+}
+main .resize {
+  z-index: 1;
+}
+main .assistant .tools .icon-button {
+  min-width: 0;
+  min-height: 0;
+}
+main .resize:focus-visible {
+  outline-offset: -2px;
+}
+main .list .tools button.show-matrix {
+  color: var(--accent);
+  background: var(--selected);
+  border-radius: var(--radius-control);
+}
+main .list .tools button.show-matrix:hover {
+  border-color: var(--accent);
+}
+main .assistant {
+  background: var(--side);
+}
+main .assistant .bindings {
+  padding: 9px 10px;
+}
+main .assistant .attached-mail {
+  background: var(--field);
+  border-radius: 7px;
+  padding: 2px 5px 2px 8px;
+  gap: 7px;
+  margin-top: 3px;
+}
+main .assistant .attached-mail button {
+  height: 24px;
+  width: 24px;
+  min-width: 24px;
+  padding: 3px;
+}
+main .assistant .attached-mail button:hover {
+  color: var(--error);
+}
+main .assistant .ai-tabs {
+  border-bottom: 1px solid var(--edge);
+}
+main .assistant .ai-tabs button.active {
+  color: var(--accent);
+}
+main .assistant .guide-body section {
+  padding: 8px;
+  border-radius: var(--radius-panel);
+  background: var(--list);
+  border: 1px solid var(--edge);
+}
+main .assistant .guide-body p {
+  font-size: var(--body-size);
+  line-height: 1.7;
+  color: var(--sub);
+}
+main .assistant .guide-title {
+  font-weight: 600;
+}
+main .assistant > form {
+  border-top: 1px solid var(--edge);
+  padding: var(--space-sm);
+}
+main .assistant > form input {
+  min-height: var(--control-height);
+  border-radius: 9px;
+}
+main .assistant .tool-card {
+  border-radius: 9px;
+  background: var(--list);
+  border-color: var(--edge);
+}
+main .assistant .tool-card:hover {
+  background: var(--hover);
+}
+main .assistant article {
+  line-height: 1.68;
+  overflow: auto;
+}
+main .assistant .chat-turn + .chat-turn {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+main .assistant .chat-turn .question {
+  text-align: left;
+  margin: 4px 0 6px auto;
+  background: var(--selected);
+  color: var(--text);
+  width: fit-content;
+  max-width: 94%;
+  padding: 8px 11px;
+  border-radius: 12px 12px 3px 12px;
+  white-space: pre-wrap;
+  font-weight: 500;
+}
+main .assistant .chat-turn small {
+  font-size: var(--caption);
+}
+main .assistant .chat-turn .answer-error {
+  color: var(--error);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* 切换主题时所有区域同步更新，不能让选区短暂保留旧背景。 */
+  main input[role="switch"]:before {
+    transition: left 0.13s ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  main *,
+  main *:before,
+  main *:after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  main :is(.popover, .context, .choice-layer, dialog) {
+    background: var(--page);
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  main input[role="switch"] {
+    appearance: auto;
+  }
+  main input[role="switch"]:before {
+    display: none;
+  }
+  main :is(.active, button[aria-pressed="true"]) {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* 低像素密度屏保留系统字体栅格化，提升细边与图标的对比度。移到高密度屏时自动还原。
+   不缩放应用壳、邮件正文或写信区域，避免改变命中范围和虚拟列表行高。 */
+@media (max-resolution: 1.49dppx) {
+  main {
+    --line: color-mix(in srgb, var(--edge) 90%, var(--pageInk));
+    --soft: color-mix(in srgb, var(--sub) 86%, var(--pageInk));
+  }
+  main svg.lucide {
+    stroke-width: 2;
+  }
+  main :is(.list .row, .sidebar, .settings, .top, footer) small {
+    font-weight: 500;
+  }
+  main .list .row .row-meta {
+    color: var(--soft);
+    opacity: 1;
+  }
+}
+
+/* 用户的增强对比度设置优先于像素密度适配。 */
+@media (prefers-contrast: more) {
+  main {
+    --dim: var(--text);
+    --sub: var(--text);
+    --soft: var(--text);
+    --line: var(--outline);
+  }
+  main :is(button.active, [aria-selected="true"]) {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+}

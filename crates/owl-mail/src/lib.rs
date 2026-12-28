@@ -9,6 +9,8 @@ mod html;
 pub use html::LayoutCache;
 pub mod link;
 pub mod remote;
+pub mod sandbox;
+mod wire;
 use anyhow::{Context, Result, anyhow, ensure};
 use lettre::{
     Message, SmtpTransport, Transport,
@@ -16,7 +18,9 @@ use lettre::{
     transport::smtp::authentication::{Credentials, Mechanism},
 };
 use mail_parser::{MessageParser, MimeHeaders};
-use owl_core::model::{Account, File, Folder, Mail, MailAuth};
+#[cfg(test)]
+use owl_core::model::File;
+use owl_core::model::{Account, Folder, Mail, MailAuth};
 use std::{
     collections::HashSet,
     net::{TcpStream, ToSocketAddrs},
@@ -54,6 +58,7 @@ pub fn validate(a: &Account) -> Result<()> {
 }
 /// 遍历原信可用的附件部分。
 fn attachment_parts(msg: &mail_parser::Message<'_>) -> Vec<(usize, bool)> {
+    let attached: HashSet<_> = msg.attachments.iter().copied().collect();
     let mut entries = vec![];
     for (i, f) in msg.parts.iter().enumerate() {
         let calendar = f.content_type().is_some_and(|ty| {
@@ -62,7 +67,7 @@ fn attachment_parts(msg: &mail_parser::Message<'_>) -> Vec<(usize, bool)> {
                     .subtype()
                     .is_some_and(|t| t.eq_ignore_ascii_case("calendar"))
         });
-        if !calendar && !msg.attachments.contains(&(i as u32)) {
+        if !calendar && !attached.contains(&(i as u32)) {
             continue;
         }
         entries.push((i, calendar));
@@ -75,55 +80,26 @@ fn attachment_parts(msg: &mail_parser::Message<'_>) -> Vec<(usize, bool)> {
 fn decode(bytes: &[u8]) -> Result<Mail> {
     decode_indexed(bytes).map(|pair| pair.0)
 }
+/// 同步和回读共用边界。按实收字节检查，解码或清洗发生可展开的异常时放弃
+/// 本封结果。仅在内存中构造返回值，不在回调中写数据库、发网络请求或提交授权。
+fn parse_message<T>(
+    bytes: &[u8],
+    read: impl FnOnce(&mail_parser::Message<'_>) -> Result<T> + std::panic::UnwindSafe,
+) -> Result<T> {
+    ensure!(bytes.len() <= MAX_BYTES, "原信过大");
+    std::panic::catch_unwind(move || {
+        let msg = MessageParser::default()
+            .parse(bytes)
+            .context("无法解析邮件")?;
+        ensure!(msg.parts.len() <= 4096, "邮件分段过多");
+        read(&msg)
+    })
+    .map_err(|_| anyhow!("邮件解析异常，已跳过本封邮件"))?
+}
+
 /// 保留附件与内嵌资源的对应编号。
 fn decode_indexed(bytes: &[u8]) -> Result<(Mail, remote::Sources)> {
-    let msg = MessageParser::default()
-        .parse(bytes)
-        .context("无法解析邮件")?;
-    let from = msg.from().and_then(|a| a.first());
-    let recipients = |a: Option<&mail_parser::Address>| {
-        a.map(|a| {
-            a.iter()
-                .filter_map(|m| m.address())
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default()
-    };
-    // 有些邀请是没有文件名的内联 text/calendar。保留日历原文供本地 Skill 解析。
-    let mut files = vec![];
-    let parts = attachment_parts(&msg);
-    for &(i, calendar) in &parts {
-        let f = &msg.parts[i];
-        let name = f.attachment_name().unwrap_or("附件.bin");
-        let name = if calendar && !name.to_ascii_lowercase().ends_with(".ics") {
-            "invite.ics"
-        } else {
-            name
-        };
-        files.push(File::new(name, f.contents().to_vec()));
-    }
-    let (html_signals, sources) = html::parse(&msg, &parts);
-    Ok((
-        Mail {
-            from: from.and_then(|a| a.address()).unwrap_or("未知地址").into(),
-            name: from.and_then(|a| a.name()).unwrap_or("").into(),
-            to: recipients(msg.to()),
-            cc: recipients(msg.cc()),
-            reply_to: recipients(msg.reply_to()),
-            subject: msg.subject().unwrap_or_default().into(),
-            message_id: msg.message_id().unwrap_or_default().into(),
-            time: msg.date().map(|d| d.to_timestamp()).unwrap_or_default(),
-            body: msg.body_text(0).unwrap_or_default().replace("\r\n", "\n"),
-            files,
-            html_signals,
-            reading: Some(sources.reading.clone()),
-            web: sources.web.clone(),
-            layout_version: owl_core::model::reading::LAYOUT_VERSION,
-            ..Mail::default()
-        },
-        sources,
-    ))
+    wire::decode(bytes)
 }
 
 /// IMAP 认证器依次借用邮箱地址和访问令牌，仅在登录时构造响应。
@@ -302,6 +278,10 @@ fn pull(
         &mut batch,
     )?;
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
+    if batch.info.sandbox_unavailable {
+        let _ = session.logout();
+        return Ok((batch.mails, batch.info));
+    }
     // 部分服务器没有已发送文件夹或限制访问，保留已成功读取的收件箱。
     batch.info.sent_hint = match session.list(Some(""), Some("*")) {
         Ok(names) => match sent_folder(&names) {
@@ -326,6 +306,8 @@ pub struct SyncInfo {
     pub images: Vec<(String, remote::Sources)>,
     /// 未能接收的项目数。
     pub skipped: usize,
+    /// 沙箱无法启动时停止本轮下载，保留已成功解析的邮件和未接收的服务器原信。
+    sandbox_unavailable: bool,
     /// 已发送目录的同步提示。
     sent_hint: Option<&'static str>,
 }
@@ -333,10 +315,13 @@ pub struct SyncInfo {
 impl SyncInfo {
     /// 判断是否仅完成部分同步。
     pub fn partial(&self) -> bool {
-        self.sent_hint.is_some() || self.skipped > 0
+        self.sandbox_unavailable || self.sent_hint.is_some() || self.skipped > 0
     }
     /// 汇总新增数量和遗漏原因。
     pub fn status(&self, added: usize) -> String {
+        if self.sandbox_unavailable {
+            return format!("邮件沙箱暂不可用 · 已新增 {added} 封，剩余邮件下次同步时重试");
+        }
         let mut msg = match self.sent_hint {
             Some(reason) => format!("收件箱已同步 · {reason}"),
             None => "已同步".into(),
@@ -467,10 +452,23 @@ fn pull_folder(
                 batch.info.skipped += 1;
                 continue;
             };
-            batch.budget = batch.budget.saturating_sub(raw.len());
-            let Ok((mut mail, sources)) = decode_indexed(raw) else {
+            // 不能只依赖服务器预报的大小，超出本批预算时不再解析。
+            let Some(remaining) = batch.budget.checked_sub(raw.len()) else {
                 batch.info.skipped += 1;
+                batch.budget = 0;
                 continue;
+            };
+            batch.budget = remaining;
+            let (mut mail, sources) = match decode_indexed(raw) {
+                Ok(pair) => pair,
+                Err(err) if err.is::<owl_sandbox::StartupError>() => {
+                    batch.info.sandbox_unavailable = true;
+                    return Ok(());
+                }
+                Err(_) => {
+                    batch.info.skipped += 1;
+                    continue;
+                }
             };
             mail.id = id;
             mail.starred = item.flags().contains(&imap::types::Flag::Flagged);
@@ -558,6 +556,31 @@ pub fn send(a: &Account, password: &MailAuth, m: &Mail, route: &Route) -> Result
 mod tests {
     use super::*;
     use std::io::{Cursor, Read, Write};
+    /// 过大原信不进入解析，单封清洗中止后下一封仍可读取。
+    #[test]
+    fn isolated_message_failure() {
+        let raw = b"Subject: Example\r\n\r\nText";
+        let oversized = vec![0; MAX_BYTES + 1];
+        assert_eq!(
+            parse_message(&oversized, |_| Ok(()))
+                .unwrap_err()
+                .to_string(),
+            "原信过大"
+        );
+        let mut parts = String::from("Content-Type: multipart/mixed; boundary=owl\r\n\r\n");
+        parts.push_str(&"--owl\r\nContent-Type: text/plain\r\n\r\nText\r\n".repeat(4097));
+        parts.push_str("--owl--\r\n");
+        assert_eq!(
+            parse_message(parts.as_bytes(), |_| Ok(()))
+                .unwrap_err()
+                .to_string(),
+            "邮件分段过多"
+        );
+        let error = parse_message::<()>(raw, |_| panic!("模拟清洗中止")).unwrap_err();
+        assert_eq!(error.to_string(), "邮件解析异常，已跳过本封邮件");
+        assert_eq!(decode(raw).unwrap().subject, "Example");
+    }
+
     /// 验证编码往返和收件人解析。
     #[test]
     fn mime_round_trip_and_recipients() {

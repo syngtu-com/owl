@@ -1,0 +1,286 @@
+/* 设置导航和内容共用一个窗口层级。左侧返回键固定，设置本身独立滚动。@author Andersen */
+.settings-frame {
+  container: settings-frame / inline-size;
+  --rail: 226px;
+  --back-h: 68px;
+  position: relative;
+}
+.settings-frame > .tools {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--rail);
+  height: var(--back-h);
+  border-bottom: 0;
+  border-right: 1px solid var(--edge);
+  padding: 0 14px;
+  gap: 8px;
+}
+.settings-frame > .tools h2 {
+  font-size: 21px;
+  letter-spacing: -0.04em;
+}
+.settings-frame > .tools button {
+  order: -1;
+  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  background: var(--field);
+  color: var(--text);
+}
+.settings-frame > .tools button:hover {
+  background: var(--selected);
+  color: var(--accent);
+}
+.settings-frame > .tools button svg {
+  width: 19px;
+  height: 19px;
+}
+.settings-frame .sidebar.settingsNav {
+  width: var(--rail);
+  padding: var(--back-h) 12px 14px;
+}
+.settingsNav nav {
+  padding-right: 1px;
+}
+.settingsNav nav > small:first-child {
+  margin-top: 2px;
+}
+.settingsNav nav > small:not(:first-child) {
+  padding-top: 7px;
+  margin-top: 12px;
+}
+.settings-frame .settingsNav nav button {
+  gap: 11px;
+  padding: 0 10px;
+  height: 38px;
+  min-height: 38px;
+  margin: 1px 0;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 10px;
+}
+.settings-frame .settingsNav nav button.active {
+  font-weight: 650;
+}
+.pref-symbol {
+  --symbol: #3478ce;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: var(--symbol);
+}
+main .sidebar.settingsNav nav button .pref-symbol svg {
+  color: white;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
+}
+[data-section="ai"] .pref-symbol {
+  --symbol: #7850cc;
+}
+[data-section="rules"] .pref-symbol {
+  --symbol: #b05920;
+}
+[data-section="permissions"] .pref-symbol {
+  --symbol: #18768b;
+}
+[data-section="credentials"] .pref-symbol {
+  --symbol: #9f6a09;
+}
+[data-section="storage"] .pref-symbol {
+  --symbol: #636e81;
+}
+[data-section="safety"] .pref-symbol {
+  --symbol: #21815e;
+}
+[data-section="notifications"] .pref-symbol {
+  --symbol: #c13e53;
+}
+[data-section="proxy"] .pref-symbol {
+  --symbol: #2766ad;
+}
+[data-section="appearance"] .pref-symbol {
+  --symbol: #a34487;
+}
+[data-section="activity"] .pref-symbol {
+  --symbol: #347578;
+}
+[data-section="about"] .pref-symbol {
+  --symbol: #535b70;
+}
+.settings-pane {
+  scroll-padding-block: 12px 28px;
+}
+.settings-pane .settings.stack > .bar:first-child h2,
+.settings-pane .settings.stack > .account-heading h2,
+.security-center .settings > .bar > h2 {
+  font-size: 22px;
+  font-weight: 670;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
+}
+.settings-heading {
+  gap: 6px;
+}
+.settings-heading > .ellipsis {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  color: var(--sub);
+  background: var(--field);
+}
+.settings-heading button {
+  border-radius: 8px;
+  color: var(--sub);
+}
+.settings-heading button:hover {
+  color: var(--text);
+}
+.settings .subnav.bar {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px;
+  background: var(--side);
+  border: 1px solid var(--edge);
+  gap: 3px;
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+.settings.stack .subnav.bar button {
+  border-radius: 8px;
+  padding: 5px 12px;
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.settings.stack .subnav.bar button.active {
+  background: var(--selected);
+  color: var(--accent);
+}
+.settings.stack .subnav.bar button > svg {
+  width: 14px;
+  height: 14px;
+}
+.settings-pane .settings-heading button,
+.settings-pane .settings > .bar > .primary {
+  min-height: 34px;
+}
+.settings-pane .settings .panel {
+  border-radius: var(--radius-panel);
+  border-color: var(--edge);
+}
+.settings-pane .settings .panel .panel {
+  border-radius: 10px;
+}
+.settings-pane .settings .panel h3 {
+  font-size: 15px;
+  letter-spacing: -0.015em;
+}
+.settings-pane .settings .banner {
+  border-radius: 10px;
+}
+.settings-pane
+  .settings
+  :is(input:not([type="checkbox"], [type="color"], [type="range"]), select) {
+  border-radius: 8px;
+  min-height: 34px;
+}
+.settings-pane
+  .settings
+  :is(
+    input:not([type="checkbox"], [type="color"], [type="range"]),
+    select,
+    textarea
+  ):focus-visible {
+  outline-offset: 1px;
+}
+.settings-pane .settings button.primary {
+  min-height: 32px;
+}
+.settings-pane .settings :is(button.primary, button.outline) {
+  padding-inline: 11px;
+}
+@container (max-width:720px) {
+  .settings.stack .subnav.bar button {
+    padding-inline: 8px;
+  }
+  .settings.stack .subnav.bar button > svg {
+    display: none;
+  }
+}
+@media (max-width: 1120px) {
+  .settings-frame {
+    --rail: 202px;
+  }
+}
+/* 以扣除助手后的实际空间为准，拖动分隔线和系统缩放时同步让出表单空间。 */
+@container settings-frame (max-width: 930px) {
+  .settings-frame > .tools,
+  .settings-frame .sidebar.settingsNav {
+    --rail: 64px;
+    --back-h: 60px;
+  }
+  .settings-frame > .tools {
+    padding: 0;
+    justify-content: center;
+  }
+  .settings-frame > .tools h2 {
+    display: none;
+  }
+  .settings-frame .settingsNav nav > small,
+  .settings-frame .settingsNav nav button span {
+    display: none;
+  }
+  .settings-frame .sidebar.settingsNav {
+    padding-inline: 7px;
+  }
+  .settings-frame .settingsNav nav button {
+    padding: 0;
+    justify-content: center;
+  }
+  .settings-frame .settingsNav nav button:is(:nth-of-type(4), :nth-of-type(8)) {
+    margin-top: 12px;
+  }
+  .settings-pane .settings.stack {
+    padding: 23px 18px 44px;
+  }
+}
+@media (forced-colors: active) {
+  .pref-symbol {
+    outline: 1px solid ButtonText;
+  }
+}
+
+/* 长列表的页标题、分段及筛选不参与滚动。保留小窗口的最小可读结果区，
+   极低工作区仍由外层滚动兜底，编辑表单沿用原本单层滚动。 */
+.settings-pane .settings.stack:has(.pinned-results) {
+  height: 100%;
+  padding-bottom: 14px;
+}
+.settings.stack:has(.pinned-results) > :is(.settings-heading, .subnav) {
+  flex: none;
+}
+.settings-pane .pinned-results {
+  flex: 1 1 auto;
+  min-height: 100px;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
+  scrollbar-width: thin;
+}
+/* 低高度窗口的标题和标签间距由窗口决定。列表异步挂载时不能移动鼠标下的按钮。 */
+@media (max-height: 680px) {
+  .settings-pane .settings.stack {
+    padding-top: 10px;
+    gap: 8px;
+  }
+  .settings-pane .settings.stack:has(.pinned-results) {
+    padding-bottom: 10px;
+  }
+}

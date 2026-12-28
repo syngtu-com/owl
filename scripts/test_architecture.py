@@ -24,7 +24,7 @@ class ArchitectureTests(unittest.TestCase):
         """限制模型、网络与存储适配器的直接使用方。"""
         allowed = {
             'rig': {'owl-rig'}, 'reqwest': {'owl-rig', 'owl-oauth', 'owl-mail', 'owl-updater'}, 'owl-updater': {'owl-app'}, 'owl-oauth': {'owl-app'}, 'keyring': {'owl-security'},
-            'gpui-kit': {'owl-desktop', 'owl-platform', 'owl-ui', 'owl-render'}, 'rusqlite': {'owl-storage', 'owl-security'}, 'chacha20poly1305': {'owl-security'},
+            'tauri': {'owl-tauri'}, 'gpui-kit': {'owl-platform', 'owl-ui', 'owl-render'}, 'rusqlite': {'owl-storage', 'owl-security'}, 'chacha20poly1305': {'owl-security'},
             'owl-rig': {'owl'}, 'owl-desktop': {'owl'},
             'imap': {'owl-mail'}, 'lettre': {'owl-mail'},
         }
@@ -42,7 +42,7 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(self.deps['owl'] & self.packages.keys(),
                          {'owl-desktop', 'owl-rig'})
         self.assertEqual(self.deps['owl-desktop'] & self.packages.keys(),
-                         {'owl-app', 'owl-ui', 'owl-platform'})
+                         {'owl-app', 'owl-tauri', 'owl-platform'})
         for source in release.OFFICIAL.sources().values():
             self.assertTrue(source.resolve().is_relative_to(root))
             self.assertNotIn('private', source.relative_to(root).parts)
@@ -84,7 +84,10 @@ class ArchitectureTests(unittest.TestCase):
         """基础收发、手动待办与凭据管理不得依赖模型服务。"""
         for root in ['owl-core', 'owl-mail', 'owl-tasks', 'owl-security']:
             deps = self.deps[root] & self.packages.keys()
-            self.assertTrue(deps <= {'owl-core'}, (root, deps))
+            allowed = {'owl-core', 'owl-sandbox'} if root == 'owl-mail' else {'owl-core'}
+            self.assertTrue(deps <= allowed, (root, deps))
+        self.assertFalse(self.deps['owl-sandbox'] & self.packages.keys())
+        self.assertIn('owl-sandbox', self.deps['owl-mail'])
         self.assertEqual(self.deps['owl-oauth'] & self.packages.keys(), {'owl-security', 'owl-core'})
         self.assertEqual(self.deps['owl-ui'] & self.packages.keys(), {'owl-app', 'owl-render'})
         self.assertEqual(self.deps['owl-render'], {'owl-core', 'gpui-kit', 'markdown', 'unicode-segmentation'})

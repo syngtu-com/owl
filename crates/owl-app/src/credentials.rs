@@ -56,6 +56,9 @@ pub fn items(profiles: &Profiles, keys: &[Config]) -> Vec<Item> {
 
 /// 只检查本机凭据状态。
 pub fn inspect(items: &[Item]) -> anyhow::Result<Vec<Status>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
     inventory::inspect(
         &items
             .iter()
@@ -75,6 +78,12 @@ impl Item {
 mod tests {
     use super::*;
     use crate::model::Account;
+
+    /// 空白配置不初始化或访问系统凭据库。
+    #[test]
+    fn empty_inventory_requires_no_vault() {
+        assert!(inspect(&[]).unwrap().is_empty());
+    }
 
     /// 包含停用配置并跳过未绑定项。
     #[test]

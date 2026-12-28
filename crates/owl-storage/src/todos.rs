@@ -2,7 +2,8 @@
 //! @author Andersen
 use super::*;
 #[cfg(test)]
-use owl_tasks::{Analysis, Todo};
+use owl_tasks::Analysis;
+use owl_tasks::Todo;
 pub use owl_tasks::{Change, PlannerData};
 
 impl Store {
@@ -25,6 +26,45 @@ impl Store {
             Ok(data)
         })
     }
+    /// 在一个存储任务里认领已到期的提醒，返回编号和秒级截止时间。原位标记，禁止重建已删的待办。
+    pub fn claim_due(&self, now: i64) -> oneshot::Receiver<Result<Vec<(String, i64)>>> {
+        self.run(move |db| {
+            let tx=db.transaction()?;
+            let mut due=Vec::new();
+            {
+                let mut q=tx.prepare("SELECT payload FROM todos
+                      WHERE json_extract(payload,'$.due')<=?1 AND json_extract(payload,'$.notified')=0")?;
+                for row in q.query_map([now],|r|r.get::<_,String>(0))? {
+                    let task:Todo=serde_json::from_str(&row?)?;
+                    if let Some(at)=task.due && task.needs_alert(now) {
+                        due.push((task.id.to_string(),at));
+                    }
+                }
+            }
+            for (id,_) in &due {
+                tx.execute("UPDATE todos SET payload=json_set(payload,'$.notified',json('true')) WHERE id=?1",[id])?;
+            }
+            tx.commit()?;
+            Ok(due)
+        })
+    }
+
+    /// 系统通知提交失败时归还本批提醒，不覆盖用户修改的内容和新截止时间。
+    pub fn retry_due(&self, due: Vec<(String, i64)>) -> oneshot::Receiver<Result<()>> {
+        self.run(move |db| {
+            let tx = db.transaction()?;
+            for (id, at) in due {
+                tx.execute(
+                    "UPDATE todos SET payload=json_set(payload,'$.notified',json('false'))
+                            WHERE id=?1 AND json_extract(payload,'$.due')=?2",
+                    params![id, at],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     /// 持久化用户确认的任务变化。
     pub fn save_todos(&self, change: Change) -> oneshot::Receiver<Result<()>> {
         self.save_analysis(change, None)
@@ -66,6 +106,54 @@ impl Store {
 mod tests {
     use super::*;
     use owl_tasks::Quadrant;
+    /// 并发认领只命中一次，迟到的失败回调不能复活已删除项目、还原旧标题或重置新的提醒。
+    #[test]
+    fn due_claim_is_atomic_and_does_not_restore_user_edits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (db, _, _) = Store::open(&dir.path().join("test.sqlite"))?;
+        let mut put: Vec<_> = (0..6)
+            .map(|_| {
+                let mut t = Todo::new(Quadrant::Q1, None);
+                t.title = "提醒".into();
+                t.due = Some(100);
+                t
+            })
+            .collect();
+        put[3].remind = false;
+        put[4].suggested = true;
+        put[5].done = true;
+        db.save_todos(Change {
+            put: put.clone(),
+            ..Default::default()
+        })
+        .blocking_recv()??;
+        assert!(db.claim_due(99).blocking_recv()??.is_empty());
+        let a = db.claim_due(100);
+        let b = db.claim_due(100);
+        let rows = a.blocking_recv()??;
+        assert_eq!(rows.len(), 3);
+        assert!(b.blocking_recv()??.is_empty());
+        put[0].notified = true;
+        put[0].title = "已修改".into();
+        put[1].due = Some(101);
+        put[1].notified = true;
+        db.save_todos(Change {
+            put: put[..2].to_vec(),
+            delete: Some(put[2].id),
+            label: None,
+        })
+        .blocking_recv()??;
+        db.retry_due(rows).blocking_recv()??;
+        let all = db.planner().blocking_recv()??.todos;
+        assert_eq!(all.len(), 5);
+        assert!(all.iter().any(|t| t.title == "已修改" && !t.notified));
+        assert_eq!(
+            db.claim_due(101).blocking_recv()??,
+            vec![(put[0].id.to_string(), 100)]
+        );
+        Ok(())
+    }
+
     /// 任务与来源标签应一同提交并可跨重启恢复。
     #[test]
     fn task_and_label_commit_together_and_survive_restart() -> Result<()> {

@@ -43,7 +43,11 @@ def compile_release(target=None):
     if target:
         command.extend(['--target', target])
     print(*command, flush=True)
-    subprocess.run(command, cwd=ROOT, check=True, env=release_environment(os.environ))
+    env = release_environment(os.environ)
+    # 安装目录可能仅对用户可读。沙箱不能依赖旁载的 CRT，也不能为解码放宽目录权限。
+    if target == 'x86_64-pc-windows-msvc' or (target is None and os.name == 'nt'):
+        env['CARGO_ENCODED_RUSTFLAGS'] += '\x1f-Ctarget-feature=+crt-static'
+    subprocess.run(command, cwd=ROOT, check=True, env=env)
 
 
 if __name__ == '__main__':

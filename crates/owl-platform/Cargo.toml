@@ -9,8 +9,11 @@ homepage.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+legacy = ["dep:gpui-kit"]
+
 [dependencies]
-gpui-kit.workspace = true
+gpui-kit = {workspace=true, optional=true}
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Security"] }
@@ -21,6 +24,6 @@ windows = { version = "=0.62.2", features = ["Win32_UI_Shell", "Win32_UI_Windows
 [target.'cfg(target_os = "macos")'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSButton", "NSCell", "NSImage", "NSView", "NSControl", "NSResponder", "NSApplication", "NSDockTile", "NSRunningApplication", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSEvent", "NSAppearance", "NSColor", "NSWindow", "block2", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSButton", "NSButtonCell", "NSActionCell", "NSCell", "NSImage", "NSView", "NSControl", "NSResponder", "NSApplication", "NSDockTile", "NSRunningApplication", "objc2-core-foundation"] }
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSDistributedNotificationCenter", "NSString", "NSOperation", "NSData", "NSGeometry"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSDistributedNotificationCenter", "NSString", "NSOperation", "NSTimer", "NSData", "NSGeometry"] }

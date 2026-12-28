@@ -2,9 +2,32 @@
 
 ## 版本与数据
 
-Owl 1.0.6 的正式版和开发版分别使用独立的数据目录与系统凭据域。安装不会自动导入、合并或删除其他目录。
+Owl 2.0.0 延续 1.0.6 的数据格式和应用身份。正式版和开发版分别使用独立的数据目录与系统凭据域。安装不会自动导入、合并或删除其他目录。
+
+### 从 v1.0.6 覆盖升级
+
+1. 保存草稿，从托盘或菜单栏完全退出。按[备份说明](user-guide.md#数据目录与备份)备份数据和初始目录，尤其要保留自定义存储位置的指向。先保留升级前备份，确认迁移结果后再处理旧文件。
+2. 在同一系统用户下覆盖安装。macOS 替换“应用程序”内原来的 Owl，Windows 使用原安装位置。原来使用便携版时，先解压到新目录并保留原有的 `OWL_DATA_DIR` 配置。
+3. 首次打开核对邮箱范围、草稿正文和附件、签名与模板、待办、AI 配置及自动化范围。看不到原有邮箱时，先检查是否启动了开发版，并到“设置 → 本地存储 → 存储位置”核对路径。不要在空库中重新添加账户或清理原有目录。
+4. 如需回退，退出所有版本，先单独备份升级后新增的数据，再用旧版配合升级前的备份恢复。凭据的可用性还取决于系统凭据库。
+
+正式候选在两个平台使用固定的 v1.0.6 源码生成合成数据库，核对升级、草稿回写和重开后的内容、附件字节、记录标识、SQLite 完整性与外键。已缓存两版依赖和旧提交的开发机可在仓库根目录运行 `python3 scripts/compatibility.py` 离线复查。
+
+## 隔离进程验收
+
+`owl-sandbox` 使用同一份 Owl 可执行文件的独立子进程入口，无需另外安装服务。Windows x64 MSVC 发行构建静态链接 CRT，避免为子进程放宽用户目录或旁载 DLL 的访问权限。macOS 使用系统提供的纯计算策略，底层 `sandbox_init` 接口已被 SDK 标记为弃用。系统升级后须重新验证可用性，失败时禁止回退到宿主解析。
+
+运行包内主程序并传入 `--check-isolation`，将使用内置合成邮件和图片实际启动两个受限通道。该命令不初始化窗口或邮箱，成功返回 0，自检失败返回 72。完整隔离回归另用 `cargo run --locked -p owl-sandbox --example isolation`，验证普通临时文件、回环网络、环境变量、复用、回收及故障恢复。
+
+Windows x64 在本机运行 `python scripts/sandbox_checks.py --target x86_64-pc-windows-msvc` 可复现 CI 的启动失败和隔离验收。`scripts/test.py` 还会检查客户端集成，`scripts/smoke.py` 对发行程序执行自检。运行前先构建同一目标的沙箱样例，确保监控程序与被测程序来自同一份代码。
+
+Windows 监控程序先记录 System 和 Application 日志位置，运行期间检查异常弹窗，退出后继续观察 2 秒，再按宿主 PID 检查残留的沙箱子进程。与被测程序或 `owl-sandbox.exe` 相关的新增系统事件 26、应用事件 1000、1001、1002、异常弹窗、残留进程、超时或查询失败都会阻止通过。历史事件不计入本轮。检查不会清空事件日志、关闭用户窗口或修改系统错误报告设置。
 
 ## 安装与升级
+
+升级前请保存草稿，从托盘退出旧版并备份数据。Windows x64 需要 Microsoft Edge WebView2 Runtime，macOS 使用系统 WebKit。最终用户无需安装 Node.js。开发和打包需 Node.js 24、npm 及锁定的 Rust 工具链。正式构建在编译 Rust 前执行 `python3 scripts/frontend.py --ci`，将前端嵌入可执行程序。
+
+Save drafts, quit the old version from the tray and back up local data before upgrading. Windows x64 requires the Microsoft Edge WebView2 Runtime. macOS uses system WebKit. Node.js is only needed for development and packaging.
 
 从 [GitHub Releases](https://github.com/syngtu-com/owl/releases) 选择对应平台。请核对同一发布页中的同名 `.sha256` 或 `SHA256SUMS.txt`。macOS 使用 `shasum -a 256 文件名`，Windows 使用 `Get-FileHash 文件名`。
 
@@ -19,7 +42,7 @@ Owl 1.0.6 的正式版和开发版分别使用独立的数据目录与系统凭�
 
 **邮箱网络**　在「设置 → 代理设置」选择系统代理、HTTP CONNECT 或 SOCKS5，勾选要使用代理的邮箱。使用 VPN 时由系统控制路由。详见[邮箱代理与登录](user-guide.md#邮箱代理与登录)。
 
-**通知与后台运行**　新到未读邮件、待办到期、未读数字和关闭窗口后继续运行默认开启。可在「设置 → 通知管理」逐项关闭，升级保留已保存的选择。关闭主窗口后，Owl 会在保存非空草稿后释放窗口资源，同步、提醒和已启用的自动化继续运行。可从托盘、菜单栏、程序坞或 Windows 快捷方式恢复会话。横幅、声音和锁屏显示请在系统设置中调整。邮件通知只显示本轮新增数量，待办通知不显示标题。关闭系统通知不影响应用内到期提示。退出 Owl 后不再同步或检查到期事项。
+**通知与后台运行**　新到未读邮件、待办到期、未读数字和关闭窗口后继续运行默认开启。可在「设置 → 通知管理」逐项关闭，升级保留已保存的选择。写信时请先保存或关闭编辑器，处理未保存的规则后再关窗。关窗时释放界面与邮件列表，同步、提醒和已启用的自动化继续运行。可从托盘、菜单栏、程序坞或 Windows 快捷方式恢复会话。横幅、声音和锁屏显示请在系统设置中调整。邮件通知只显示本轮新增数量，待办通知不显示标题。关闭系统通知不影响应用内到期提示。退出 Owl 后不再同步或检查到期事项。
 
 ### Installation and notifications
 
@@ -27,7 +50,7 @@ Owl 1.0.6 的正式版和开发版分别使用独立的数据目录与系统凭�
 
 **Mail connections**  In Settings → Proxy Settings (设置 → 代理设置), choose the system proxy, HTTP CONNECT or SOCKS5 and select individual mailboxes. VPN routing is managed by your operating system. Browser sign-in follows the browser’s own settings.
 
-**Notifications**  New unread mail alerts, due task reminders, unread badges and background operation are on by default. Turn each off individually in Settings → Notification Management (设置 → 通知管理). Updates preserve saved preferences. Owl saves nonempty drafts before releasing the window. Sync, reminders and enabled automation continue in the background. Reopen your session from the system tray, menu bar, Dock or Windows shortcut. Use the test button to check delivery. Manage banners, sound and lock screen visibility in system settings. Mail notifications show a count and task alerts omit the title. In-app reminders still work when system alerts are off. Quitting Owl stops synchronization and reminders.
+**Notifications**  New unread mail alerts, due task reminders, unread badges and background operation are on by default. Turn each off individually in Settings → Notification Management (设置 → 通知管理). Updates preserve saved preferences. Save or close the draft editor and resolve pending rule changes before closing the window. Owl releases both the interface and the in-memory mail list. Sync, reminders and enabled automation continue in the background. Reopen your session from the system tray, menu bar, Dock or Windows shortcut. Use the test button to check delivery. Manage banners, sound and lock screen visibility in system settings. Mail notifications show a count and task alerts omit the title. In-app reminders still work when system alerts are off. Quitting Owl stops synchronization and reminders.
 
 ### 应用内升级
 

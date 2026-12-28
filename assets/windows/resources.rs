@@ -1,4 +1,4 @@
-//! Windows 版本信息由当前入口的 Cargo 包决定。GPUI 已提供 DPI 清单。
+//! Windows 版本信息由当前入口的 Cargo 包决定。由最终程序嵌入 Tauri 对话框和缩放所需清单。
 //! @author Andersen
 
 use std::env;
@@ -13,6 +13,7 @@ pub fn compile(assets: &str) {
         Path::new(ENTRY).to_owned(),
         Path::new(assets).join("Owl.ico"),
         resources.join("owl_version.rc"),
+        resources.join("app.manifest"),
     ] {
         println!("cargo:rerun-if-changed={}", input.display());
     }

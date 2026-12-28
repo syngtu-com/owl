@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>让 AI 整理来信、提取待办、起草回复。你决定它能读什么、做什么。</strong><br>中文桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>让 AI 整理来信、提取待办、起草回复。你决定它能读什么、做什么。</strong><br>桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -29,40 +29,74 @@
   <a href="docs/readme/ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-253447?style=flat" alt="한국어" height="24"></a>
 </p>
 
-收到「请在周五前确认封面」的邮件？你可以只为工作邮箱开启[自动提取待办](docs/user-guide.md#新邮件处理)。AI 提取任务、负责人和截止时间，你确认后才会收到提醒。处理时，点一下待办旁的信封就能回到原信。
+## 一封来信，跟进到交稿
 
-你可以[按邮箱限制模型能读取的内容](docs/ai-permissions.md)，指定哪些操作需要审批，查看每次自动处理的记录。AI 和自动化默认关闭，日常收发无需配置模型。
+「请在周五 16:00 前确认封面。」打开这封信，你可以对照原稿核实署名，把交稿时间记成待办，再从工作邮箱回复。到了周末，周报还会列出这次决定依据的邮件。
 
-![Owl 统一收件箱，左侧切换邮箱，中间查看邮件列表，右侧阅读冬季刊封面校样和图片附件](docs/screenshots/inbox.png)
+**Owl 是一款本地优先的桌面邮件客户端。** 收发、搜索、手动分类和管理待办都可以独立使用。需要 AI 时，再接入自己的模型，选择它能读哪些邮件、哪些操作需要你批准。
 
-工作邮箱收到一封封面校样，个人邮箱里还有周末的拍摄邀约。Owl 把它们放进同一个收件箱，每封信都标明收件账号。选中校样就能看原信排版和附件，回复时自动选用收到这封信的邮箱。
+![夜枭黑主题的统一收件箱，右侧展示冬季刊的排版、处理记录和 PDF 附件](docs/screenshots/inbox.png)
 
-已下载的邮件可以离线阅读、搜索，草稿保存在本机。
+> 本页展示 **v2.0.0** 的夜枭黑主题。截图使用本地运行的前端和虚构的邮件、账号、模型回答及处理记录。下载安装请以 [正式发布页](https://github.com/syngtu-com/owl/releases/latest) 标注的版本为准。使用 v1 的读者可查阅 [v1.0.6 手册](https://github.com/syngtu-com/owl/blob/v1.0.6/docs/user-guide.md) 和 [v1 分支](https://github.com/syngtu-com/owl/tree/v1)。
 
-> 图中使用 macOS 开发版和虚构的「山野编辑部」邮件。开发版中的「模拟发送」只用于指定的演示账号，正式版首次启动时邮箱为空。
+[开始使用](#开始使用) · [多邮箱](#添加邮箱) · [数据与权限](#数据与权限) · [图文手册](docs/user-guide.md) · [架构图](docs/architecture.md#运行时架构) · [从源码运行](#从源码运行)
 
-## 从一封来信到周五交稿
+### 先看哪封信，再决定要做什么
 
-### 用原邮箱回复，发出前看看排版
+工作和个人邮箱可以一起看，也可以只勾选相关账号。列表会标明每封信属于哪个邮箱。找文件时，按附件名搜索已下载的邮件。清理积压时，切换到[未读优先或四象限优先级](docs/user-guide.md#邮件排序)。
 
-给编辑部回信时，确认发件账号、补上两处校样意见，再预览桌面和手机上的效果。可以直接用富文本排版，也可以用 Markdown 写长信。需要反复使用的落款和格式，可以存为签名和模板。[查看写信与阅读指南](docs/user-guide.md#写信与阅读)
+**邮件四象限**帮你决定先读哪封。封面校样和首批印数排在「重要且紧急」，下个季度的签售安排可以留到稍后。右键调整象限，点击信件旁的「＋」就能创建待办。
 
-![写信窗口中以工作邮箱回复编辑部，正文列出封面留白和内页图注两项修改意见](docs/screenshots/compose.png)
+![邮件四象限里，封面校样、签售安排、场地通知和摄影参考分属四个象限](docs/screenshots/matrix.png)
 
-### 把承诺的截止时间留在原信旁
+**待办四象限**跟踪具体行动。给「确认封面留白和摄影署名」填上负责人和截止时间，按「今天」筛选。需要重新核对那 8 毫米的留白时，点信封就能回到原信。[了解提醒和待确认事项](docs/user-guide.md#待办事项与四象限)
 
-「周五前确认图注」可以直接从邮件创建为待办。填上负责人和截止时间，按重要性、紧急性排进四象限。开始处理时，点击任务旁的信封就能回到原信，找回附件和上下文。[查看待办与四象限指南](docs/user-guide.md#待办事项与四象限)
+![待办看板，每项显示负责人、时间和来源邮件，右侧可以返回原信](docs/screenshots/tasks.png)
 
-![四象限看板将封面确认、印刷数量、摄影选片等八项模拟待办分组，每项均可回到关联邮件](docs/screenshots/tasks.png)
+### 对照原信问 AI，自己决定如何回复
 
-## 还可以这样处理邮件
+打开侧栏，先看「关联邮件」里有哪几封信。可以只问编辑部这封信，也可以加上摄影师的选片清单一起问。核对回答后，点击「放入回复草稿」继续修改。阅读外文邮件时，还可以[对照译文、重译单段](docs/ai-results.md)。
 
-| 想做的事 | 在 Owl 中操作 |
+![AI 助手根据一封关联邮件列出截止时间、两项要求和建议回复](docs/screenshots/assistant.png)
+
+回复会选用收信账号。用富文本标出修改意见，或切换到 Markdown 写长信。附上批注稿、插入签名，预览后再发送。没写完的草稿保存在本机。[写信与阅读指南](docs/user-guide.md#写信与阅读)
+
+![工作邮箱的回信草稿，包含两条修改意见、签名和标注后的校样附件](docs/screenshots/compose.png)
+
+### Email Harness · 给重复工作设定规则
+
+你可以只为工作邮箱开启「自动提取待办」，让会议邀请生成提醒，同时让两个邮箱都在本机归档发票。每条规则单独选择邮箱。自动提取的待办先进入「待确认」，核对后才会提醒。自动起草的回信也需要你发送。
+
+![邮件自动化设置，自动提取待办仅用于工作邮箱，发票归档用于全部邮箱](docs/screenshots/automation.png)
+
+| 想控制什么 | 去哪里看 |
 | --- | --- |
-| [找回一份附件](docs/user-guide.md#统一收件箱和发件人) | 选中一个或多个邮箱，按发件人、主题、正文或附件名搜索，再用星标、未读或带附件筛选。 |
-| [对照阅读外文邮件](docs/ai-results.md) | 接入自己的模型后，在原文、译文和双语对照之间切换。遇到表格或术语，可以只重译一段。 |
-| [减少重复操作](docs/user-guide.md#邮件自动化) | 为指定邮箱开启发票附件归档、会议提醒、垃圾邮件过滤或定时报告，随时查看执行记录和待审批项。 |
-| [检查陌生来信](docs/security-center.md) | 核对链接、远程图片和附件的风险，按单封邮件或来源决定是否加载外部内容。 |
+| 模型能读哪些内容、何时必须询问 | [权限管理](docs/ai-permissions.md) 设置读取范围、操作权限和审批条件 |
+| 哪些规则在收件时执行 | [邮件自动化](docs/user-guide.md#新邮件处理) 区分本机处理和模型调用，逐条选择邮箱 |
+| 为什么一封信没有生成待办 | 展开信件的处理记录，或在[活动记录](docs/user-guide.md#查看活动记录)按任务、权限和模型调用排查 |
+
+### 周报里的结论可以回到原信核实
+
+在「智能报告」手动生成日报、周报，或[安排定时报告](docs/user-guide.md#定时报告)。看到「首批印数待确认」，点报告底部对应的「查看原信」，就能核对印务中心的要求。
+
+![冬季刊周报，进展和下周安排下方列出四封可回看的来源邮件](docs/screenshots/reports.png)
+
+### 陌生来信，先看风险再决定是否放行
+
+「安全防护」负责风险检测和垃圾邮件过滤，通过防护的来信才进入整理规则。「安全中心」列出触发原因。遇到可疑附件，可以先标记「我知道了」，继续保留限制。解除限制需要单独操作。
+
+![安全中心列出双重扩展名附件和链接目标不一致两种风险，区分知晓与解除限制](docs/screenshots/security.png)
+
+Owl 用独立受限进程处理收件解析和阅读图片，正文在隔离区显示。加载外部图片可能向来源站点暴露 IP 和阅读时间，请按需授权。[了解沙箱范围与内容授权](docs/security-center.md)
+
+<details>
+<summary><strong>按自己的习惯调整配色、列表密度与头像</strong></summary>
+
+在「设置 → 外观」选择五套内置配色之一、跟随系统，或单独调整强调色、侧栏、列表和阅读区。原始邮件和写信内容保留各自的颜色。
+
+![外观设置展示五套内置配色、跟随系统、自定义配色入口及三档列表密度](docs/screenshots/appearance.png)
+
+</details>
 
 ## 开始使用
 
@@ -71,7 +105,7 @@
 | 平台 | 推荐安装方式 | ZIP 便携包 |
 | --- | --- | --- |
 | macOS 13 及以上，Apple Silicon | 打开 `Owl-v版本-macos-arm64.dmg`，将 Owl 拖入“应用程序” | 解压 `Owl-v版本-macos-arm64.zip` 后移动 Owl.app |
-| Windows x64 | 运行 `Owl-v版本-windows-x64-setup.exe`，按向导安装 | 完整解压 `Owl-v版本-windows-x64.zip` 后打开 Owl.exe，保留同目录运行库 |
+| Windows x64（需 WebView2 Runtime） | 运行 `Owl-v版本-windows-x64-setup.exe`，按向导安装 | 完整解压 `Owl-v版本-windows-x64.zip` 后打开 Owl.exe，保留同目录运行库 |
 
 **Windows 安装与升级**　先保存工作并备份数据。手动安装时，若提示 Owl 正在运行，确认后安装器会请求正常退出并等待。若未能退出，请检查写信窗口和后台任务，从托盘选择「退出 Owl」，再重试。安装器不会强制结束进程。安装后从开始菜单启动，不要同时运行旧便携版。
 
@@ -81,7 +115,7 @@
 
 **应用内升级**　正式版启动后会自动检查稳定版，此后每 12 小时检查一次。点击「有新版本」或进入「设置 → 关于 Owl」，下载并校验后再确认安装。可关闭自动检查。Windows 便携版会打开安装向导。[查看升级与备份说明](docs/distribution.md#应用内升级)
 
-**外观**　右上角的调色板可切换晨雾白、夜枭黑、曜夜紫、深海蓝、琥珀棕或跟随系统。也可以在「设置 → 外观」自定义强调色、侧栏、邮件列表和阅读区的颜色。预览后点「保存并使用」，重启后保留选择。
+**从 v1 升级**　先保存草稿，完全退出旧版并[备份数据目录](docs/user-guide.md#数据目录与备份)。请勿让两个版本同时使用同一目录。升级后核对邮箱、草稿、签名和权限设置。开发版使用独立数据目录。
 
 ### 添加邮箱
 
@@ -100,7 +134,7 @@
 
 ## 从源码运行
 
-本仓库包含完整客户端、测试、打包工具和[发行流程](docs/distribution.md#正式发布)。使用 rustup 安装仓库指定的 [Rust 1.100.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本。macOS 需要 Xcode 命令行工具，制作 DMG 前需[安装镜像布局工具](docs/distribution.md#macos-镜像构建)，Windows 需要 MSVC x64 工具链和 Windows SDK。制作 Windows 安装器还需 Inno Setup 6.3 或更高的 6.x 版本。
+本仓库包含完整客户端、测试、打包工具和[发行流程](docs/distribution.md#正式发布)。使用 rustup 安装仓库指定的 [Rust 1.101.0](rust-toolchain.toml)，并准备 Python 3.9 及以上版本、Node.js 24 和 npm。macOS 需要 Xcode 命令行工具，制作 DMG 前需[安装镜像布局工具](docs/distribution.md#macos-镜像构建)，Windows 需要 MSVC x64 工具链、Windows SDK 和 WebView2 Runtime。制作 Windows 安装器还需 Inno Setup 6.3 或更高的 6.x 版本。
 
 在解压或检出的源码根目录执行以下命令。Windows 请使用 MSVC 开发者终端，将 `python3` 换成 `python`。
 
@@ -119,9 +153,9 @@ python3 scripts/dev.py
 | `python3 scripts/build.py` | 在 `target/dist` 生成当前平台的原生安装包、ZIP 和独立 SHA-256 摘要 |
 | `python3 scripts/smoke.py` | 在临时目录验证安装包、首次启动和空邮箱数据库 |
 
-使用 Cargo 时，`cargo run --locked` 在隔离的开发目录运行。`cargo build --release --locked` 编译正式程序，运行它会访问正式邮箱目录。生成可分发的安装包请使用 `python3 scripts/build.py`。
+首次检出或前端变更后，直接使用 Cargo 前请先运行 `python3 scripts/frontend.py --ci`。`cargo run --locked` 在隔离的开发目录运行。`cargo build --release --locked` 编译正式程序，运行它会访问正式邮箱目录。生成可分发的安装包请使用 `python3 scripts/build.py`。
 
-项目采用 Rust 2024、GPUI Kit、Tokio 和 SQLite。桌面入口位于 [src/main.rs](src/main.rs)，业务模块位于 [crates/](crates/)。开发前可查阅[架构说明](docs/architecture.md)、[桌面模块](docs/desktop-modules.md)、[邮件排版](docs/mail-rendering.md)和[交付检查](docs/commercial-release.md)。
+项目采用 Rust 2024、Tauri 2、Vue 3、TypeScript、Tokio 和 SQLite。桌面入口位于 [src/main.rs](src/main.rs)，界面位于 [frontend/](frontend/)，宿主位于 [owl-tauri](crates/owl-tauri/)，业务模块位于 [crates/](crates/)。开发前可查阅[架构说明](docs/architecture.md)、[设计规范](docs/design-system.md)、[桌面模块](docs/desktop-modules.md)、[邮件排版](docs/mail-rendering.md)和[交付检查](docs/commercial-release.md)。
 
 如需更新图标，可在 macOS 上运行 `python3 scripts/build_icons.py`，从[图标原图](assets/owl-icon.png)生成各平台资源。
 

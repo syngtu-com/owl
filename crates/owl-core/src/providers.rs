@@ -205,17 +205,30 @@ impl MailProvider {
         if name.is_empty() || name.chars().any(char::is_whitespace) {
             return None;
         }
-        Self::by_id(match domain.to_ascii_lowercase().as_str() {
-            "qq.com" | "foxmail.com" => "qq",
-            "163.com" => "163",
-            "126.com" => "126",
-            "yeah.net" => "yeah",
-            "gmail.com" | "googlemail.com" => "gmail",
-            "hotmail.com" | "live.com" | "outlook.com" | "outlook.cn" | "msn.com" => "outlook",
-            "icloud.com" | "me.com" | "mac.com" => "icloud",
-            "yahoo.com" | "ymail.com" => "yahoo",
-            _ => return None,
-        })
+        let domain = domain.to_ascii_lowercase();
+        PROVIDERS
+            .into_iter()
+            .find(|p| p.domains().contains(&domain.as_str()))
+    }
+    /// 与添加邮箱页面共用本机识别表，企业域名只在用户确认后查询。
+    pub fn domains(&self) -> &'static [&'static str] {
+        match self.id {
+            "qq" => &["qq.com", "foxmail.com"],
+            "163" => &["163.com"],
+            "126" => &["126.com"],
+            "yeah" => &["yeah.net"],
+            "gmail" => &["gmail.com", "googlemail.com"],
+            "outlook" => &[
+                "hotmail.com",
+                "live.com",
+                "outlook.com",
+                "outlook.cn",
+                "msn.com",
+            ],
+            "icloud" => &["icloud.com", "me.com", "mac.com"],
+            "yahoo" => &["yahoo.com", "ymail.com"],
+            _ => &[],
+        }
     }
     /// 只在用户主动点击后打开固定的服务商入口，不向网页传入邮箱或口令。
     pub fn help_url(self) -> Option<&'static str> {

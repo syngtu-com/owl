@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>AI가 메일을 정리하고 할 일을 찾아 답장 초안을 작성합니다. 읽을 수 있는 내용과 수행할 작업은 직접 정하세요.</strong><br>중국어 간체 데스크톱 메일 앱 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>AI가 메일을 정리하고 할 일을 찾아 답장 초안을 작성합니다. 읽을 수 있는 내용과 수행할 작업은 직접 정하세요.</strong><br>데스크톱 메일 앱 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -33,9 +33,36 @@
 
 [계정별로 읽기 권한을 설정](../ai-permissions.md)하고 승인이 필요한 작업을 지정하거나 실행 기록을 확인할 수 있습니다. AI와 자동화는 기본적으로 꺼져 있습니다. 메일을 주고받는 데 AI 모델은 필요하지 않습니다.
 
+> 아래 화면은 Owl v2.0.0의 어두운 테마와 가상 메일을 사용합니다. 다운로드 가능한 버전은 [릴리스](https://github.com/syngtu-com/owl/releases/latest)에서 확인하세요. [v1 브랜치](https://github.com/syngtu-com/owl/tree/v1) · [구조도](../architecture.md#运行时架构)
+
 ![Owl 통합 받은편지함](../screenshots/inbox.png)
 
 세 개의 열에서 업무용 메일과 개인 메일을 함께 확인하세요. 주소를 클릭하면 해당 계정만 보이고, 여러 계정을 체크하면 메일을 모아서 볼 수 있습니다. 답장할 때는 메일을 받은 계정이 자동으로 선택됩니다. 내려받은 메일은 오프라인에서 검색할 수 있고 초안은 기기에 저장됩니다. 다섯 가지 테마 중 하나를 고르거나 시스템 설정을 따를 수 있습니다. 화면 설정에서 강조색과 세 열의 배경색을 직접 선택하고 미리 본 뒤 저장할 수도 있습니다.
+
+## 메일을 확인하고 답장하기까지
+
+중요도와 긴급도로 메일을 분류하거나 읽지 않은 메일부터 보세요. ＋ 버튼으로 할 일을 만들고 봉투 아이콘을 눌러 원문으로 돌아갈 수 있습니다.
+
+![메일 우선순위](../screenshots/matrix.png)
+
+AI 도우미와 공유할 메일을 고르고 답변을 확인한 뒤 답장 초안에 넣으세요. 보내는 시점은 직접 결정합니다.
+
+![원문과 AI 답장 제안](../screenshots/assistant.png)
+
+자동화 규칙마다 계정을 지정하세요. 보안 센터에서 차단 이유를 확인하고 제한 해제 여부를 결정할 수 있습니다. 주간 보고서에서 출처 메일을 다시 열어보세요.
+
+<details>
+<summary>계정별 자동화 · 첨부 파일과 링크 위험 검토 · 주간 보고서와 출처 · 테마와 목록 밀도</summary>
+
+![계정별 자동화](../screenshots/automation.png)
+
+![첨부 파일과 링크 위험 검토](../screenshots/security.png)
+
+![주간 보고서와 출처](../screenshots/reports.png)
+
+![테마와 목록 밀도](../screenshots/appearance.png)
+
+</details>
 
 ## 설치와 업데이트
 
@@ -59,10 +86,10 @@ Mac 버전은 아직 Apple Developer ID 서명과 공증을 받지 않아 실행
 ![답장 작성](../screenshots/compose.png)
 ![네 영역에 분류한 할 일](../screenshots/tasks.png)
 
-화면에는 가상 메일을 사용했습니다. 앱과 상세 설명서는 중국어 간체로 제공됩니다. AI와 자동화는 기본적으로 꺼져 있습니다. 외부 모델을 사용하면 허용한 내용이 제공업체로 전송되며 비용이 발생할 수 있습니다. 인증 정보는 암호화하지만 메일, 첨부 파일과 대화를 저장하는 SQLite 데이터베이스는 **암호화하지 않습니다**.
+화면에는 가상 메일을 사용했습니다. 설정의 화면 모양에서 영어와 중국어 간체를 전환할 수 있습니다. 상세 설명서는 중국어 간체로 제공됩니다. AI와 자동화는 기본적으로 꺼져 있습니다. 외부 모델을 사용하면 허용한 내용이 제공업체로 전송되며 비용이 발생할 수 있습니다. 인증 정보는 암호화하지만 메일, 첨부 파일과 대화를 저장하는 SQLite 데이터베이스는 **암호화하지 않습니다**.
 
 ## 빌드와 라이선스
 
-[Rust 1.100.0](../../rust-toolchain.toml), Python 3.9 이상, Xcode 명령줄 도구 또는 MSVC x64와 Windows SDK가 필요합니다. 저장소 루트에서 `cargo fetch --locked`와 `python3 scripts/dev.py`를 차례로 실행하세요. Windows 개발자 셸에서는 `python`을 사용하세요. 개발 버전의 데이터는 별도로 저장됩니다. 테스트는 `python3 scripts/test.py`, 패키지 생성은 `python3 scripts/build.py`로 실행합니다. DMG를 만들기 전에 [Finder 레이아웃 도구](../distribution.md#macos-镜像构建)를 설치하세요. Windows 설치 프로그램을 만들려면 Inno Setup 6.3 이상의 6.x 버전이 필요합니다.
+[Rust 1.101.0](../../rust-toolchain.toml), Node.js 24 + npm, Python 3.9 이상, Xcode 명령줄 도구 또는 MSVC x64와 Windows SDK + WebView2 Runtime가 필요합니다. 저장소 루트에서 `cargo fetch --locked`와 `python3 scripts/dev.py`를 차례로 실행하세요. Windows 개발자 셸에서는 `python`을 사용하세요. 개발 버전의 데이터는 별도로 저장됩니다. 테스트는 `python3 scripts/test.py`, 패키지 생성은 `python3 scripts/build.py`로 실행합니다. DMG를 만들기 전에 [Finder 레이아웃 도구](../distribution.md#macos-镜像构建)를 설치하세요. Windows 설치 프로그램을 만들려면 Inno Setup 6.3 이상의 6.x 버전이 필요합니다.
 
 [PolyForm Noncommercial 또는 Internal Use](../../LICENSE) 중 하나를 선택하세요. Internal Use는 재배포 권한을 부여하지 않습니다. [상업용 라이선스](../../COMMERCIAL.md), [제3자 고지](../../NOTICE), [기여 안내](../../CONTRIBUTING.md)도 참고하세요.

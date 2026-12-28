@@ -580,6 +580,39 @@ Content-Type: text/html
         assert!(matches!(&nodes[2],Node::Group(_,s,_) if s.radius==3));
     }
 
+    /// 静态邮件在授权前后保持同一尺寸，装饰图没有替代文字，语义图保留转义后的说明。
+    #[test]
+    fn web_icons_keep_dimensions_without_duplicate_or_fabricated_alt() {
+        let mail = html(
+            r##"<table width="100%"><tr><td width="48PX"><img width="16px" height="16" src="https://assets.example.org/icon.png"><img width="16" height="16" alt="" src="https://assets.example.org/flag.png"></td>
+        <td style='font-family:"PingFang SC",
+        "Segoe UI",sans-serif;color:rgb(40,40,40) !important;background:url(https://bad.invalid/icon)'>
+        状态<img alt="成功 &amp; 通过" src="https://assets.example.org/ok.png" style="width:16px;height:16px" onerror="bad()"></td></tr></table>"##,
+        );
+        let doc = mail.web.unwrap();
+        let blocked = doc.materialize(|_, _| None).unwrap();
+        let approved = doc.materialize(|_, _| Some(1)).unwrap();
+        assert_eq!(blocked, approved.replace(r#" src="1.png""#, ""));
+        // 背景图占用独立的授权槽位，不应作为行内图标参与排版。
+        assert_eq!(doc.images.len(), 4);
+        assert_eq!(blocked.matches("data-owl-bg").count(), 1);
+        assert_eq!(blocked.matches(" alt=").count(), 3);
+        assert_eq!(blocked.matches(r#" alt="""#).count(), 2);
+        for expected in [
+            r#"width="100%""#,
+            r#"width="48""#,
+            r#"width="16" height="16""#,
+            "font-family:'PingFang SC'",
+            "color:rgb(40,40,40) !important",
+            "成功 &amp; 通过",
+        ] {
+            assert!(blocked.contains(expected), "{blocked}");
+        }
+        for forbidden in ["图片未加载", "url(", "https://", "onerror", "src="] {
+            assert!(!blocked.contains(forbidden), "{blocked}");
+        }
+    }
+
     /// 响应式内容的每个资源都需通过访问检查。
     #[test]
     fn web_keeps_responsive_layout_but_gates_every_resource() {

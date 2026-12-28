@@ -10,7 +10,24 @@ pub use owl_app::{
     store::modules::ModulePreferences,
 };
 use owl_app::{assistant::AssistantService, store::Store};
-pub use owl_ui::SettingsPage;
+/// 注册的设置只生成文字，不允许注入前端代码。
+pub struct SettingsPage {
+    /// 侧栏显示名称。
+    pub label: &'static str,
+    /// 仅显式打开时提供隔离偏好与产品上下文。
+    pub open: Box<PageFactory>,
+}
+/// 获取模块的静态描述。
+pub type PageFactory = dyn Fn(&ModulePreferences, Product, &str) -> String;
+/// 验证过的模块入口。
+pub struct SettingsEntry {
+    /// 稳定标识。
+    pub id: &'static str,
+    /// 设置页定义。
+    pub page: SettingsPage,
+    /// 模块偏好。
+    pub preferences: ModulePreferences,
+}
 use std::{collections::HashSet, sync::Arc};
 
 /// 宿主接受的模块接口版本，版本不符时拒绝启动。
@@ -165,7 +182,7 @@ impl Desktop {
         self,
         db: &Store,
         assistant: &mut AssistantService,
-    ) -> Result<(Vec<owl_ui::SettingsEntry>, Running)> {
+    ) -> Result<(Vec<SettingsEntry>, Running)> {
         let mut pages = vec![];
         let mut running = Running(vec![]);
         if let Some(p) = self.protection {
@@ -184,7 +201,7 @@ impl Desktop {
                 );
             }
             if let Some(page) = parts.settings {
-                pages.push(owl_ui::SettingsEntry {
+                pages.push(SettingsEntry {
                     id,
                     page,
                     preferences,

@@ -2,12 +2,14 @@
 //! 仅在对象表有对应条目时还原对象，纯文本粘贴不能伪造图片或超链接。
 //! @author Andersen
 use super::*;
-use model::reading::{Align, Block, Body, Font, ImageSource, Node, Run, Style, Width};
+#[cfg(test)]
+use model::reading::Width;
+use model::reading::{Align, Block, Body, Font, ImageSource, Node, Run, Style};
 use std::{collections::BTreeMap, ops::Range};
 mod input;
 pub(super) mod md;
 mod paper;
-pub(super) mod typeset;
+pub(super) use owl_app::typeset;
 pub(super) use paper::TextBlock;
 
 /// 正文编辑器内的浮动面板。
@@ -105,121 +107,9 @@ pub(super) struct Rich {
     redo: Vec<Document>,
 }
 
-/// 创建只含普通文字的正文行。
-pub(super) fn line(text: String) -> Node {
-    Node::Line(vec![Run {
-        anchor: None,
-        text,
-        font: Font::default(),
-        href: None,
-    }])
-}
-
-/// 从单元格文字构造表格节点。
-pub(super) fn table(rows: Vec<Vec<String>>) -> Node {
-    let rows = rows
-        .into_iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let cells = row
-                .into_iter()
-                .map(|value| {
-                    Node::Group(
-                        Block::Cell(1),
-                        Style {
-                            background: (i == 0).then_some(0xeff2f6),
-                            border: Some(0xd1d6df),
-                            padding: [7; 4],
-                            ..Default::default()
-                        },
-                        vec![line(value)],
-                    )
-                })
-                .collect();
-            Node::Group(Block::Row, Style::default(), cells)
-        })
-        .collect();
-    let mut node = Node::Group(
-        Block::Table,
-        Style {
-            width: Some(Width::Percent(100)),
-            ..Default::default()
-        },
-        rows,
-    );
-    typeset::arrange(std::slice::from_mut(&mut node));
-    node
-}
-
 /// 提取可用于纯文本邮件的内容。
-fn plain(nodes: &[Node]) -> String {
-    let mut out = String::new();
-    for n in nodes {
-        match n {
-            Node::Line(runs) => {
-                for r in runs {
-                    out.push_str(&r.text);
-                    if let Some(url) = &r.href
-                        && url != &r.text
-                    {
-                        out.push_str(&format!(" <{url}>"));
-                    }
-                }
-            }
-            Node::Group(kind, _, children) => {
-                if !out.is_empty() && !out.ends_with('\n') && !matches!(kind, Block::Cell(_)) {
-                    out.push('\n');
-                }
-                if let Block::ListItem(n) = kind {
-                    if *n == 0 {
-                        out.push_str("• ");
-                    } else {
-                        out.push_str(&format!("{n}. "));
-                    }
-                }
-                if *kind == Block::Quote {
-                    out.push('\n');
-                }
-                out.push_str(&plain(children));
-                if matches!(kind, Block::Cell(_)) {
-                    out.push('\t');
-                } else {
-                    out.push('\n');
-                }
-            }
-            Node::Divider => out.push_str("\n--------\n"),
-            Node::Image { alt, .. } => out.push_str(&format!("[图片：{alt}]")),
-        }
-    }
-    out
-}
-
-/// 正文内图片与普通附件分开管理。只收集仍被引用的文件，重排附件后重新计算 CID 序号。
-fn collect(nodes: &mut [Node], src: &[File], dest: &mut Vec<File>) {
-    for n in nodes {
-        match n {
-            Node::Group(_, _, children) => collect(children, src, dest),
-            Node::Image {
-                index,
-                source: ImageSource::Embedded,
-                ..
-            } => {
-                if let Some(file) = src.get(*index) {
-                    *index = dest
-                        .iter()
-                        .position(|f| f.id == file.id)
-                        .unwrap_or_else(|| {
-                            dest.push(file.clone());
-                            dest.len() - 1
-                        });
-                } else {
-                    *n = line("[图片缺失]".into());
-                }
-            }
-            _ => (),
-        }
-    }
-}
+use model::markup::plain;
+pub(super) use typeset::{collect, line, table};
 
 /// 替换文字后调整受影响的样式范围。
 fn shift(spans: &mut Vec<(Range<usize>, Font)>, old: Range<usize>, end: usize, font: Font) {

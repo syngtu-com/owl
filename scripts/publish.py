@@ -225,6 +225,30 @@ def check_conflicts(api, tag):
 
 # 以标签绑定本次变更，后续版本不会沿用上一版说明。
 RELEASE_NOTES = {
+    'v2.0.0': (
+        '## Owl 2.0 · 从收件到跟进\n\n'
+        '- 统一收件箱可查看全部、多个或单个邮箱。支持四象限优先级、未读优先和保存排序偏好。\n'
+        '- 从邮件四象限创建待办，在待办看板设置提醒。日报与周报可回看来源邮件。\n'
+        '- AI 助手可停靠或独立打开。按邮箱配置自动化，查看处理记录，核对回复草稿后再发送。\n'
+        '- 在安全防护设置风险检测与垃圾邮件过滤，在安全中心复核受限内容。\n\n'
+        '[图文手册](https://github.com/syngtu-com/owl/blob/v2.0.0/docs/user-guide.md) · '
+        '[安全说明](https://github.com/syngtu-com/owl/blob/v2.0.0/docs/security-center.md)\n\n'
+        '## 桌面界面与邮件阅读\n\n'
+        '- 改用 Tauri 2、Vue 3 和 TypeScript，保留 Rust 邮箱服务与本机存储。\n'
+        '- 三栏阅读、隔离的 HTML 正文、富文本草稿与自定义配色。外部图片仍需授权。\n'
+        '- 收件解析、邮件排版清洗和图片转码改在独立受限进程中执行。按需启动，连续处理时复用，空闲 5 秒后自动退出。隔离失败时跳过相关内容，保留服务器原信。\n\n'
+        '## 窗口与后台运行\n\n'
+        '- macOS 修复原生确认单关闭后焦点恢复的时序问题。助手历史搜索框可直接输入，查询返回时不会抢回焦点。\n'
+        '- Windows 优化托盘重开。关闭窗口后释放页面和阅读缓存，短时间内复用 WebView2 创建环境。同步、提醒和自动化继续按设置运行。\n\n'
+        '## 从 v1.0.6 升级 / Upgrading from v1.0.6\n\n'
+        '1. 保存草稿，从托盘或菜单栏退出 Owl。[备份实际数据目录](https://github.com/syngtu-com/owl/blob/v2.0.0/docs/user-guide.md#数据目录与备份)。使用自定义路径时也要保留初始目录。\n'
+        '2. macOS 打开 DMG，拖入“应用程序”并替换。Windows x64 需要 WebView2 运行时，使用原账户运行安装程序覆盖旧版，从开始菜单启动。\n'
+        '3. 正式版沿用原数据位置，无需重新导入。核对邮箱、草稿、附件和自动化范围。若出现空邮箱，请先检查存储位置，避免两个版本同时使用同一目录。\n\n'
+        'Save drafts, quit Owl from the tray or menu bar, and back up your data. Keep both the original and custom data folders. '
+        'On macOS, drag Owl from the DMG into Applications and replace the previous app. '
+        'On Windows x64, install WebView2 if needed, run Setup under the same user account, then launch Owl from Start. '
+        'Check your accounts, drafts, attachments and rules. Do not run both versions against the same folder.\n\n'
+    ),
     'v1.0.6': (
         '## Microsoft 邮箱登录与应用配置\n\n'
         '- Owl 正式版已预置 Microsoft 登录，无需自备客户端 ID。Outlook.com、Hotmail、MSN、Live 选「Outlook / Hotmail」，工作或学校邮箱选「Microsoft 365」，在浏览器确认账号并授权。\n'

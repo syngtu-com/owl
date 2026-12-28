@@ -288,6 +288,10 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?)
         })
     }
+    /// 只读重载当前视图，后台收信结束时不得回写旧的邮箱偏好。
+    pub fn visible(&self, profiles: Profiles) -> oneshot::Receiver<Result<Vec<Mail>>> {
+        self.run(move |db| read(db, &profiles))
+    }
     /// 切换账号配置并同步持久化关联变化。
     pub fn activate(
         &self,

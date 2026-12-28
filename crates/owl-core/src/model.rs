@@ -16,6 +16,7 @@ impl Drop for MailAuth {
         }
     }
 }
+pub mod markup;
 pub mod reading;
 pub use crate::providers::{
     CUSTOM, MailGlyph, MailIcon, MailProvider, MailTone, OUTLOOK, PROVIDERS,

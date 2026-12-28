@@ -1,0 +1,8 @@
+{
+  "$schema":"https://schema.tauri.app/config/2",
+  "productName":"Owl",
+  "identifier":"com.owl.desktop",
+  "build":{"frontendDist":"../../frontend/dist"},
+  "app":{"windows":[],"security":{"csp":"default-src 'none'; script-src 'self'; script-src-attr 'none'; worker-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' about:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'","capabilities":[]}},
+  "bundle":{"active":false,"icon":["../../assets/owl-icon.png","../../assets/Owl.ico"]}
+}

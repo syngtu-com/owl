@@ -8,7 +8,7 @@ import unittest
 
 from compile_release import release_environment
 from release import verify_build_paths
-from check import ROOT, check_icon, check_path, check_public_files
+from check import PUBLIC_SCREENSHOTS, ROOT, check_icon, check_path, check_public_files
 
 
 class PublicFilesTests(unittest.TestCase):
@@ -50,6 +50,7 @@ class PublicFilesTests(unittest.TestCase):
     def test_local_materials(self):
         """覆盖强制暂存、嵌套目录、大小写和数据库辅助文件。"""
         for path in ('notes.md', 'docs/draft.md', 'assets/design.txt', 'docs/private/notes.md',
+                     'assets/windows/other.manifest',
                      'src/.env.local', 'data/mail.sqlite-wal', 'test/data.EML', 'old.bundle',
                      'app/key.p12', 'local/bootstrap.json', 'nested/internal/table.csv'):
             with self.subTest(path=path), self.assertRaises(ValueError):
@@ -58,15 +59,25 @@ class PublicFilesTests(unittest.TestCase):
             check_path('README.md', '120000')
         check_path('README.md', '100644')
         check_path('assets/providers/LICENSE', '100644')
+        check_path('assets/windows/app.manifest', '100644')
+        check_path('docs/design-system.md', '100644')
 
     def test_public_screenshots(self):
-        """三张模拟邮件截图仅供源码首页展示，拒绝其他本机截屏。"""
+        """仅允许审核过的模拟邮件产品截图，拒绝其他本机截屏。"""
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-        for name in ('inbox', 'compose', 'tasks'):
-            path = f'docs/screenshots/{name}.png'
+        guide = (ROOT / 'docs/user-guide.md').read_text(encoding='utf-8')
+        names = ('inbox', 'compose', 'tasks', 'matrix', 'assistant', 'reports',
+                 'automation', 'security', 'appearance')
+        self.assertEqual(PUBLIC_SCREENSHOTS, {f'docs/screenshots/{name}.png' for name in names})
+        for path in PUBLIC_SCREENSHOTS:
             check_path(path, '100644')
             self.assertIn(f'({path})', readme)
-            self.assertTrue((ROOT / path).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
+            self.assertIn(f"({path.removeprefix('docs/')})", guide)
+            data = (ROOT / path).read_bytes()
+            check_icon(data)
+            width, height = struct.unpack_from('>II', data, 16)
+            self.assertGreaterEqual(width, 1200)
+            self.assertGreaterEqual(height, 700)
         with self.assertRaises(ValueError):
             check_path('docs/screenshots/other.png', '100644')
 

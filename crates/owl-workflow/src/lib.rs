@@ -128,6 +128,14 @@ impl Schedule {
         Ok(self.queue.start())
     }
 
+    /// Tauri 的 Tokio 任务必须异步等待存储线程，不能在运行时调用 blocking_recv。
+    pub async fn restore_async(&mut self, db: &Store, settings: &Settings) -> Result<Option<Run>> {
+        for job in db.pending_jobs(Scope::of(settings)).await?? {
+            self.queue.push(job);
+        }
+        Ok(self.queue.start())
+    }
+
     /// 为当前批次选取下一个可认领目标。
     pub fn next(&mut self, run: Run, db: &Store, settings: &Settings) -> Option<Work> {
         let job = self.queue.advance(run)?;

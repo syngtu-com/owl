@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>Let AI sort your mail, suggest tasks and draft replies. You decide what it can read and do.</strong><br>Desktop email in Simplified Chinese · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>Let AI sort your mail, suggest tasks and draft replies. You decide what it can read and do.</strong><br>Desktop email in English and Simplified Chinese · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -33,9 +33,36 @@
 
 Set [permissions for each inbox](../ai-permissions.md), choose which actions need approval and review the activity log. AI and automation are off by default. Sending and receiving mail requires no AI model.
 
+> These examples use Owl v2.0.0 in its dark theme with fictional mail. Check [Releases](https://github.com/syngtu-com/owl/releases/latest) for the available version. [v1 source](https://github.com/syngtu-com/owl/tree/v1) · [Architecture](../architecture.md#运行时架构)
+
 ![Owl’s unified inbox, with accounts on the left and the selected message on the right](../screenshots/inbox.png)
 
 Owl combines work and personal accounts in a three-pane inbox. Select one address or check several to filter the list. Replies use the receiving account. Search downloaded messages and attachments offline, save drafts on your computer and choose from five themes or follow the system appearance. In Appearance settings, you can also preview and save a custom accent and background colors for all three panes.
+
+## From a message to a decision
+
+Sort mail by quadrant or put unread messages first. Use **+** to create a task. An envelope on the task takes you back to the original message.
+
+![Mail by priority](../screenshots/matrix.png)
+
+Pick the messages to share with the assistant. Review the proposed reply and move it to a draft. You decide when to send it.
+
+![A draft reply alongside the original email](../screenshots/assistant.png)
+
+Set the account scope for each automation rule. Review suspicious messages in Security Center before releasing restricted content. Follow a report back to its source messages.
+
+<details>
+<summary>Automation by account · Reviewing risky attachments and links · Weekly report and source messages · Appearance and list density</summary>
+
+![Automation by account](../screenshots/automation.png)
+
+![Reviewing risky attachments and links](../screenshots/security.png)
+
+![Weekly report and source messages](../screenshots/reports.png)
+
+![Appearance and list density](../screenshots/appearance.png)
+
+</details>
 
 ## Install and update
 
@@ -65,10 +92,10 @@ Release builds check for stable updates shortly after launch and every 12 hours.
 ![Composing a reply with an attachment](../screenshots/compose.png)
 ![Tasks grouped by urgency and importance](../screenshots/tasks.png)
 
-The screenshots use fictional mail. The interface and detailed guides are in Simplified Chinese. AI and automation are off by default. A model is optional. External providers receive the content you authorize and may charge for requests. Credentials use an encrypted vault. The SQLite database containing messages, attachments and conversations is **not encrypted**.
+The screenshots use fictional mail. Switch to English in **设置 → 外观 → 界面语言**. The full guide is in Simplified Chinese. AI and automation are off by default. A model is optional. External providers receive the content you authorize and may charge for requests. Credentials use an encrypted vault. The SQLite database containing messages, attachments and conversations is **not encrypted**.
 
 ## Build and license
 
-Use [Rust 1.100.0](../../rust-toolchain.toml), Python 3.9+ and Xcode command line tools or MSVC x64 with the Windows SDK. Run `cargo fetch --locked` and `python3 scripts/dev.py` in the repository root. On Windows use `python` in a developer shell. The development profile has separate storage. Run `python3 scripts/test.py` to test and `python3 scripts/build.py` for local packages. To build the DMG, [install the Finder layout tools](../distribution.md#macos-镜像构建) first. Building the Windows installer also requires Inno Setup 6.3+ (6.x).
+Use [Rust 1.101.0](../../rust-toolchain.toml), Node.js 24 + npm, Python 3.9+ and Xcode command line tools or MSVC x64 with the Windows SDK + WebView2 Runtime. Run `cargo fetch --locked` and `python3 scripts/dev.py` in the repository root. On Windows use `python` in a developer shell. The development profile has separate storage. Run `python3 scripts/test.py` to test and `python3 scripts/build.py` for local packages. To build the DMG, [install the Finder layout tools](../distribution.md#macos-镜像构建) first. Building the Windows installer also requires Inno Setup 6.3+ (6.x).
 
 Choose either PolyForm Noncommercial or PolyForm Internal Use under the [license](../../LICENSE). Internal Use does not grant redistribution rights. See [commercial licensing](../../COMMERCIAL.md), [third-party notices](../../NOTICE) and [contribution guidelines](../../CONTRIBUTING.md).

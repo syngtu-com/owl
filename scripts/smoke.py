@@ -13,6 +13,7 @@ import time
 import zipfile
 from pathlib import Path
 
+import sandbox_checks
 from project import host, options, run
 from release import OFFICIAL, DEVELOPMENT, ROOT, archive_hash, project_version, verify_archive, verify_identity
 
@@ -71,6 +72,11 @@ def main():
             env[identity.data_env] = str(root / identity.identity)
         exe = unpack(product, root)
         check_distribution(exe, product)
+        # 在发行包目录原位启动，覆盖受限进程加载本机运行库及管道权限。
+        if os.name == 'nt':
+            run('cargo', 'build', '--locked', '-p', 'owl-sandbox', '--example', 'acceptance')
+        sandbox_checks.verify(exe, env=env, release=True)
+        print('邮件与图片进程隔离自检通过', flush=True)
         child = subprocess.Popen([exe], cwd=exe.parent, env=env)
         try:
             time.sleep(5)

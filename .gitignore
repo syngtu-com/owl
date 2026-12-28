@@ -44,3 +44,7 @@ __pycache__/
 *.log
 *.zip
 /assets/*.txt
+
+/frontend/node_modules/
+/frontend/dist/
+/crates/owl-tauri/gen/

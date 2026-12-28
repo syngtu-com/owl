@@ -20,7 +20,7 @@ env:
   # Windows 托管环境将输出重定向到日志，统一中文报告与子进程的编码。
   PYTHONUTF8: '1'
   CARGO_TERM_COLOR: always
-  RUSTUP_TOOLCHAIN: '1.100.0'
+  RUSTUP_TOOLCHAIN: '1.101.0'
 
 jobs:
   plan:
@@ -69,9 +69,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # 正式候选需要固定的 v1.0.6 旧源码生成升级样本。
+          fetch-depth: ${{ needs.plan.outputs.tag != '' && '0' || '1' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 构建本地界面
+        run: python scripts/frontend.py --ci
+      - name: 验证邮件隔离、助手和编辑器
+        if: runner.os == 'macOS'
+        working-directory: frontend
+        run: |
+          ./node_modules/.bin/playwright install chromium webkit
+          npm test
       - name: 配置 macOS 最低部署版本
         if: runner.os == 'macOS'
         shell: bash
@@ -125,6 +140,11 @@ jobs:
         run: cargo fetch --locked --target '${{ matrix.target }}'
       - name: 测试客户端和调试模拟隔离
         run: cargo test --locked --workspace --target '${{ matrix.target }}'
+      - name: 校验从 v1.0.6 升级及草稿回写
+        if: needs.plan.outputs.tag != ''
+        run: python scripts/compatibility.py --ci-target '${{ matrix.target }}'
+      - name: 核对隔离权限、复用和故障恢复
+        run: python scripts/sandbox_checks.py --target '${{ matrix.target }}'
       - name: 核对目标平台依赖和许可清单
         run: python scripts/licenses.py --target '${{ matrix.target }}'
       - name: 测试 macOS 字体兼容补丁
@@ -169,6 +189,7 @@ jobs:
       - name: 通过真实 DMG 验证 macOS 升级
         if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
         run: |
+          python -c "import subprocess; subprocess.run(['target/${{ matrix.target }}/release/owl', '--check-isolation'], timeout=35, check=True)"
           export OWL_TEST_DMG="$PWD/target/dist/Owl-v$(python scripts/release.py metadata)-macos-arm64.dmg"
           cargo test --locked -p owl-updater --target '${{ matrix.target }}' upgrade_from_disk_image -- --ignored
       - name: 从 Windows 验收包启动并核对程序身份
@@ -185,6 +206,7 @@ jobs:
           import sys
           sys.path.insert(0, 'scripts')
           import release
+          import sandbox_checks
           version = release.project_version()
           name = f'Owl-v{version}-windows-x64'
           with tempfile.TemporaryDirectory() as folder:
@@ -196,6 +218,7 @@ jobs:
               if identity != f'owl-build/official/{version}/end':
                   raise RuntimeError('安装包中的程序身份或版本不匹配')
               print(identity)
+              sandbox_checks.verify(exe, target='${{ matrix.target }}', release=True)
           PY
       - name: 保存体积报告
         if: always() && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')

@@ -152,6 +152,72 @@ def runtime_inventory(payload, version):
     return path
 
 
+def check_windows_registration(dest, installed):
+    """只读当前用户卸载项和开始菜单快捷方式，拒绝接管既有安装。"""
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.owl.desktop_is1'
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Owl.lnk'
+if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Owl\Owl.exe')) {
+    throw 'Unexpected default installation'
+}
+if ($env:OWL_TEST_PHASE -eq 'clean') {
+    if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $link)) {
+        throw 'Existing Owl registration or shortcut'
+    }
+} else {
+    $dest = $env:OWL_TEST_INSTALL_DIR
+    $entry = Get-ItemProperty -LiteralPath $key
+    if ($entry.'Inno Setup: App Path' -ne $dest -or !(Test-Path -LiteralPath $link)) {
+        throw 'Invalid installation path or missing shortcut'
+    }
+    $info = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    if ($info.TargetPath -ne (Join-Path $dest 'Owl.exe') -or $info.WorkingDirectory -ne $dest -or $info.Arguments) {
+        throw 'Incorrect shortcut'
+    }
+}
+"""
+    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                   env={**os.environ, 'OWL_TEST_INSTALL_DIR': str(dest),
+                        'OWL_TEST_PHASE': 'installed' if installed else 'clean'},
+                   timeout=30, check=True)
+
+
+def check_windows_install(payload, setup, manifest, version, *, real_binary):
+    """在一次性运行器内安装到非默认目录，再不传 /DIR 覆盖，最后卸载并检查用户文件。"""
+    if os.name != 'nt' or os.environ.get('OWL_INSTALLER_RUNNER') != 'github-hosted':
+        raise ValueError('安装验收只在 GitHub 临时 Windows 运行器运行')
+    dest = setup.parent / 'Install Test'
+    if dest.exists() or dest.is_symlink():
+        raise ValueError('安装验收目录已存在')
+    check_windows_registration(dest, False)
+    args = [setup, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART']
+    personal = {dest / 'personal.sqlite': b'local index', dest / 'notes' / 'draft.eml': b'local draft'}
+    for first in (True, False):
+        subprocess.run(args + ([f'/DIR={dest}'] if first else []), timeout=120, check=True)
+        check_windows_registration(dest, True)
+        compare(payload, dest)
+        if (dest / manifest.name).read_bytes() != manifest.read_bytes():
+            raise ValueError('运行库清单安装失败')
+        if real_binary:
+            marker = subprocess.check_output([dest / 'Owl.exe', '--build-info'], text=True, timeout=30)
+            if marker.strip() != f'owl-build/official/{version}/end':
+                raise ValueError('安装后的程序身份错误')
+        if first:
+            # 仅替换本次安装产生的模拟清单，以区分真正的同版修复和无操作返回。
+            (dest / manifest.name).write_bytes(b'needs repair')
+            for path, expected in personal.items():
+                path.parent.mkdir(exist_ok=True)
+                with path.open('xb') as f:
+                    f.write(expected)
+        elif any(path.read_bytes() != data for path, data in personal.items()):
+            raise ValueError('覆盖安装改变了自建文件')
+    subprocess.run([dest / 'unins000.exe', '/VERYSILENT', '/NORESTART'], timeout=90, check=True)
+    check_windows_registration(dest, False)
+    if (dest / 'Owl.exe').exists() or any(path.read_bytes() != data for path, data in personal.items()):
+        raise ValueError('卸载后仍残留主程序或自建文件发生变化')
+
+
 def windows_setup(payload, output, version, smoke):
     """用 Inno Setup 6 打包，流水线在一次性 Windows 运行器验证安装及覆盖升级。"""
     compiler = shutil.which('ISCC.exe') or Path(os.environ['ProgramFiles(x86)']) / 'Inno Setup 6/ISCC.exe'
@@ -161,19 +227,8 @@ def windows_setup(payload, output, version, smoke):
     subprocess.run([compiler, '/Qp', f'/DInventory={manifest}', f'/DOwlVersion={version}', f'/DPayload={payload}',
                     f'/DOutputFolder={output.parent}', Path(__file__).with_name('owl.iss')], check=True)
     if smoke:
-        if os.environ.get('OWL_INSTALLER_RUNNER') != 'github-hosted':
-            raise ValueError('安装验收只在 GitHub 临时运行器运行')
-        dest = output.parent / 'Install Test'
-        args = [output, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', f'/DIR={dest}']
-        for _ in range(2):
-            subprocess.run(args, timeout=120, check=True)
-            compare(payload, dest)
-            if (dest / manifest.name).read_bytes() != manifest.read_bytes():
-                raise ValueError('运行库清单安装失败')
-            marker = subprocess.check_output([dest / 'Owl.exe', '--build-info'], text=True, timeout=30)
-            if marker.strip() != f'owl-build/official/{version}/end':
-                raise ValueError('安装后的程序身份错误')
-        subprocess.run([dest / 'unins000.exe', '/VERYSILENT', '/NORESTART'], timeout=90, check=True)
+        check_windows_install(payload, output, manifest, version, real_binary=True)
+    return manifest
 
 
 def build(archive, platform, version, smoke=False):

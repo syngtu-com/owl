@@ -1,2 +1,6 @@
 [env]
 MACOSX_DEPLOYMENT_TARGET = "13.0"
+
+# Windows 本地开发和验收也须在普通用户目录下运行隔离进程，不依赖旁载的 CRT。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-Ctarget-feature=+crt-static"]

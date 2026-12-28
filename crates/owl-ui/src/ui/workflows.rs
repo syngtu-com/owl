@@ -84,30 +84,7 @@ impl Owl {
 
     /// 判断邮箱未进入报告范围的原因。
     pub(super) fn report_exclusion(&self, a: &Account, ty: ReportType) -> Option<&'static str> {
-        if !self.profiles.includes(a) {
-            return Some("不在当前视图");
-        }
-        if !self.profiles.can_process(&a.key()) {
-            return Some("邮箱未就绪");
-        }
-        if !self.ai.settings.automation.includes(ty.rule(), &a.key()) {
-            return Some("不在报告规则范围");
-        }
-        let Some(model) = self.ai.settings.current() else {
-            return Some("未启用模型");
-        };
-        let access = self
-            .ai
-            .settings
-            .access
-            .scoped([a.key().as_str()], crate::ai::Source::ManualReport);
-        if !access.controls.privacy.permits(model) {
-            return Some("数据保护限制");
-        }
-        if !ty.rule().missing(&access).is_empty() {
-            return Some("缺少权限");
-        }
-        None
+        ty.exclusion(&self.profiles, &self.ai.settings, a)
     }
     /// 从当前选择发起一次性报告。
     pub(super) fn manual_report(&mut self, ty: ReportType, cx: &mut Context<Self>) -> Result<()> {

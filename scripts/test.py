@@ -4,13 +4,17 @@
 """
 import sys
 
+import sandbox_checks
+
 from check import check
+from frontend import build_frontend
 from project import development_paths, host, options, run
 
 
 def main():
     """快速模式跳过静态检查、视觉回归和脚本测试。"""
     args = options(__doc__, testing=True)
+    build_frontend()
     if not args.rust_only:
         run('cargo', 'fmt', '--all', '--check')
         run('cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--all-features',
@@ -22,6 +26,7 @@ def main():
         if not args.rust_only:
             run('cargo', 'test', '--locked', '-p', 'owl-ui', '--features', 'visual-tests', '--test', 'mail_visual')
     if not args.rust_only:
+        sandbox_checks.checks(client=True)
         check()
         run(sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py')
 

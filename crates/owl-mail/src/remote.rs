@@ -1,9 +1,8 @@
-//! 按用户所选域名临时读取图片。原始地址不参与序列化、日志和模型调用。
+//! 按用户所选域名临时读取图片。原始地址只经匿名管道传递，不写数据库、日志或模型请求。
 //! @author Andersen
-use super::{Account, MAX_BYTES, MailAuth, connect_imap, html, login};
+use super::{Account, MAX_BYTES, MailAuth, connect_imap, login, wire};
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, Limits};
-use mail_parser::MessageParser;
 use owl_core::{
     link::Location,
     safety::content::{Kind, Link},
@@ -12,7 +11,24 @@ use reqwest::{Client, Url};
 use std::{collections::BTreeMap, io::Cursor, net::IpAddr, time::Duration};
 use tokio::time::timeout;
 
+mod index;
 mod layout;
+pub(super) use index::Index;
+
+/// 仅在本次阅读中确认一张规范化图片来自宿主，不保存像素或下载地址。
+#[derive(Clone, Copy)]
+pub struct PixelProof([u8; 32]);
+impl PixelProof {
+    /// 对已经批准的阅读槽位保存定长摘要，跨窗口关闭即失效。
+    pub fn new(encoded: &str) -> Self {
+        use sha2::{Digest, Sha256};
+        Self(Sha256::digest(encoded.as_bytes()).into())
+    }
+    /// 仅允许回传同一份图片数据。
+    pub fn matches(&self, encoded: &str) -> bool {
+        self.0 == Self::new(encoded).0
+    }
+}
 
 /// 单次允许加载的图片数量上限。
 const MAX_IMAGES: usize = 12;
@@ -49,14 +65,8 @@ impl Sources {
     /// 本机调试适配器仍经过原信解析和图片分组，未匹配的 URL 禁止回退网络。
     #[cfg(debug_assertions)]
     pub fn local(raw: &[u8], expected: &str, image: LocalImage) -> Result<Self> {
-        let msg = MessageParser::default()
-            .parse(raw)
-            .context("本地原信无效")?;
-        ensure!(
-            !expected.is_empty() && msg.message_id() == Some(expected),
-            "本地原信不匹配"
-        );
-        let mut sources = html::sources(&msg);
+        ensure!(!expected.is_empty(), "本地原信不匹配");
+        let mut sources = wire::sources(raw, expected)?;
         sources.local = Some(image);
         Ok(sources)
     }
@@ -88,6 +98,29 @@ impl Sources {
             .position(|u| u == url)?;
         Some((host, index))
     }
+    /// 收件解析和宿主接收索引时共同检查地址，不能信任对方提供的分组。
+    fn allowed_host(url: &Url) -> Option<&str> {
+        let domain = url.domain()?;
+        if url.scheme() != "https"
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || !domain.contains('.')
+            || domain.len() > 253
+            || domain.split('.').any(|s| {
+                s.is_empty()
+                    || s.len() > 63
+                    || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            || [".localhost", ".local", ".internal", ".home.arpa"]
+                .iter()
+                .any(|s| domain.ends_with(s))
+        {
+            return None;
+        }
+        Some(domain)
+    }
+
     /// 登记允许识别的资源地址。
     pub(super) fn add(&mut self, kind: Kind, raw: &str) {
         if raw.len() > 4096 {
@@ -105,28 +138,10 @@ impl Sources {
             self.omitted = true;
             return;
         };
-        let Some(domain) = url.domain() else {
+        let Some(domain) = Self::allowed_host(&url) else {
             self.omitted = true;
             return;
         };
-        if url.scheme() != "https"
-            || url.port().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || !domain.contains('.')
-            || domain.len() > 253
-            || domain.split('.').any(|s| {
-                s.is_empty()
-                    || s.len() > 63
-                    || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            })
-            || [".localhost", ".local", ".internal", ".home.arpa"]
-                .iter()
-                .any(|s| domain.ends_with(s))
-        {
-            self.omitted = true;
-            return;
-        }
         let key = (kind, domain.to_owned());
         // 同一地址既是普通图又被标为追踪时，按更严格的追踪分组处理。
         url.set_fragment(None);
@@ -328,15 +343,7 @@ pub(super) fn read(
         .find(|m| m.uid == Some(uid))
         .and_then(|m| m.body())
         .context("原信不可用")?;
-    ensure!(raw.len() <= MAX_BYTES, "原信过大");
-    let msg = MessageParser::default()
-        .parse(raw)
-        .context("无法读取原信")?;
-    ensure!(
-        msg.message_id().unwrap_or_default() == message_id,
-        "原信不匹配"
-    );
-    let sources = html::sources(&msg);
+    let sources = wire::sources(raw, message_id)?;
     let _ = session.logout();
     Ok(sources)
 }
@@ -447,16 +454,33 @@ fn animation(bytes: &[u8]) -> Option<Vec<u8>> {
     }
     (count > 1 && out.len() <= 512 * 1024).then_some(out)
 }
-/// 过大或不符合动画条件的输入始终回到静态首帧检查。
+/// 图片在单独的受限进程解码。返回内容只允许有界 PNG 或明确允许的动画。
 fn display_image(bytes: &[u8], play: bool) -> Result<Vec<u8>> {
+    ensure!(bytes.len() <= MAX_IMAGE_BYTES, "图片过大");
+    let data = crate::sandbox::dispatch(if play { 4 } else { 3 }, bytes)?;
+    let png = data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        && data.len() >= 33
+        && (1..=1200).contains(&u32::from_be_bytes(data[16..20].try_into()?))
+        && (1..=900).contains(&u32::from_be_bytes(data[20..24].try_into()?));
+    let gif = play
+        && data.len() <= 512 * 1024
+        && data.len() >= 13
+        && (data.starts_with(b"GIF89a") || data.starts_with(b"GIF87a"))
+        && (1..=512).contains(&u16::from_le_bytes(data[6..8].try_into()?))
+        && (1..=512).contains(&u16::from_le_bytes(data[8..10].try_into()?));
+    ensure!(png || gif, "隔离图片格式无效");
+    Ok(data)
+}
+/// 本地 CID、写信和引用共用隔离的静态图片处理。
+pub fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
+    display_image(bytes, false)
+}
+/// 子进程内执行，超出动画预算时只尝试静态首帧。
+pub(crate) fn decode_image(bytes: &[u8], play: bool) -> Result<Vec<u8>> {
+    ensure!(bytes.len() <= MAX_IMAGE_BYTES, "图片过大");
     if play && let Some(data) = animation(bytes) {
         return Ok(data);
     }
-    normalize(bytes)
-}
-/// 本地 CID 图片仍经相同的格式、像素及内存限制，绝不直接交给 UI 解码原始附件。
-pub fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
-    ensure!(bytes.len() <= MAX_IMAGE_BYTES, "图片过大");
     let format = image::guess_format(bytes)?;
     ensure!(
         matches!(

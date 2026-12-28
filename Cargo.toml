@@ -4,9 +4,9 @@ default-members = [".", "crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "1.0.6"
+version = "2.0.0"
 edition = "2024"
-rust-version = "1.100.0"
+rust-version = "1.101.0"
 description = "Owl 中文桌面邮件客户端"
 authors = ["Andersen"]
 homepage = "https://www.syngtu.com"
@@ -40,6 +40,7 @@ url = "2"
 owl-core = { path = "crates/owl-core" }
 owl-tasks = { path = "crates/owl-tasks" }
 owl-security = { path = "crates/owl-security" }
+owl-sandbox = { path = "crates/owl-sandbox" }
 owl-mail = { path = "crates/owl-mail" }
 owl-platform = { path = "crates/owl-platform" }
 owl-runtime = { path = "crates/owl-runtime" }
@@ -50,7 +51,6 @@ owl-storage = { path = "crates/owl-storage" }
 owl-app = { path = "crates/owl-app" }
 owl-desktop = { path = "crates/owl-desktop" }
 owl-render = { path = "crates/owl-render" }
-owl-ui = { path = "crates/owl-ui" }
 
 [package]
 name = "owl"
@@ -78,7 +78,7 @@ debug = 0
 # 保留异常展开和清理语义。只调整发行构建，不改变开发与测试体验。
 opt-level = "z"
 codegen-units = 1
-# GPUI Kit 原生正文引入更多泛型实例，发行时跨依赖去重。
+# 发行时跨依赖去重。
 lto = "fat"
 strip = true
 

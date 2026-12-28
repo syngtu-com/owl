@@ -28,9 +28,9 @@ fn family(f: Family) -> &'static str {
 }
 
 /// 输出安全链接与行内字体格式。
-fn span(html: &mut String, run: &Run) -> Result<()> {
+fn span(html: &mut String, run: &Run, preview: bool) -> Result<()> {
     let f = run.font;
-    if let Some(link) = &run.href {
+    if !preview && let Some(link) = &run.href {
         let url = web_link(link).context("超链接地址无效")?;
         write!(html, r#"<a href="{}">"#, escape(&url))?;
     }
@@ -66,7 +66,7 @@ fn span(html: &mut String, run: &Run) -> Result<()> {
         "\">{}</span>",
         escape(&run.text).replace('\n', "<br>")
     )?;
-    if run.href.is_some() {
+    if !preview && run.href.is_some() {
         html.push_str("</a>");
     }
     Ok(())
@@ -84,6 +84,30 @@ fn width(html: &mut String, w: Option<Width>) -> Result<()> {
 
 /// 图片槽位与正文引用的对应关系。
 type Images = BTreeMap<usize, String>;
+/// 预览只接受由宿主分配的数字槽位。投递只允许本机嵌入的 CID。
+enum Target<'a> {
+    /// 输出 MIME，记录收件人可见的附件编号。
+    Mail(&'a mut Images),
+    /// 输出本机预览，拒绝的图片没有 src。
+    Preview(&'a mut dyn FnMut(&ImageSource, usize) -> Option<usize>),
+}
+
+/// 小图标与旁边的状态文字共用一行，不能被误当成一组大图。
+fn inline_icon(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Image {
+            width: Some(Width::Px(1..=48)),
+            height: None | Some(1..=48),
+            ..
+        } | Node::Image {
+            width: None,
+            height: Some(1..=48),
+            ..
+        }
+    )
+}
+
 /// 判断相邻条目能否沿用同一列表。
 fn same_list(node: Option<&Node>, ordinal: u32) -> bool {
     matches!(node, Some(Node::Group(Block::ListItem(n), _, _)) if (*n == 0) == (ordinal == 0))
@@ -122,7 +146,7 @@ fn paired_sections(nodes: &[Node]) -> bool {
 fn render(
     html: &mut String,
     nodes: &[Node],
-    images: &mut Images,
+    target: &mut Target<'_>,
     parent: &Style,
     quoted: bool,
 ) -> Result<()> {
@@ -132,7 +156,9 @@ fn render(
             .as_ref()
             .is_none_or(|l| !l.column && !l.horizontal)
         && nodes.get(..2).is_some_and(paired_sections);
+    let preview = matches!(target, Target::Preview(_));
     let gallery = quoted
+        && !nodes.iter().any(inline_icon)
         && matches!(parent.width, Some(Width::Percent(1..=40)))
         && matches!(nodes, [Node::Image { .. }, Node::Image { .. }]);
     for (i, node) in nodes.iter().enumerate() {
@@ -147,12 +173,12 @@ fn render(
                 {
                     html.push_str(r#"<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-left:12px;">"#);
                     for label in labels {
-                        span(html, label)?;
+                        span(html, label, preview)?;
                     }
                     html.push_str("</div>");
                 } else {
                     for run in runs {
-                        span(html, run)?;
+                        span(html, run, preview)?;
                     }
                 }
             }
@@ -184,6 +210,14 @@ fn render(
                 write!(html, "<{tag}")?;
                 if let Block::Cell(n) = block {
                     write!(html, " colspan=\"{n}\"")?;
+                    if let Some(rows) = style
+                        .layout
+                        .as_ref()
+                        .and_then(|l| l.row_span)
+                        .filter(|&n| n > 1)
+                    {
+                        write!(html, r#" rowspan="{rows}""#)?;
+                    }
                 }
                 let align = match style.align {
                     Align::Left => "left",
@@ -232,7 +266,7 @@ fn render(
                 render(
                     html,
                     children,
-                    images,
+                    target,
                     style,
                     quoted || *block == Block::Quote,
                 )?;
@@ -244,17 +278,48 @@ fn render(
                 }
             }
             Node::Image {
-                source: ImageSource::Embedded,
+                source,
                 index,
                 width: w,
                 height,
                 alt,
             } => {
-                let id = images
-                    .entry(*index)
-                    .or_insert_with(|| format!("{}@owl.invalid", uuid::Uuid::new_v4()));
-                write!(html, r#"<img src="cid:{id}" alt="{}" style=""#, escape(alt))?;
-                if gallery {
+                // 不对整份 HTML 做 CID 字符串替换。未授权的图保留原盒子，不产生 src。
+                html.push_str("<img");
+                let missing = match target {
+                    Target::Mail(images) => {
+                        ensure!(
+                            *source == ImageSource::Embedded,
+                            "原信远程图片需先转换为内嵌图片"
+                        );
+                        let id = images
+                            .entry(*index)
+                            .or_insert_with(|| format!("{}@owl.invalid", uuid::Uuid::new_v4()));
+                        write!(html, r#" src="cid:{id}""#)?;
+                        false
+                    }
+                    Target::Preview(resolve) => match resolve(source, *index) {
+                        Some(slot) => {
+                            write!(html, r#" src="{slot}.png""#)?;
+                            false
+                        }
+                        None => true,
+                    },
+                };
+                let icon = inline_icon(node);
+                let placeholder = if missing && !icon {
+                    "图片未加载 "
+                } else {
+                    ""
+                };
+                write!(html, r#" alt="{placeholder}{}" style=""#, escape(alt))?;
+                if icon {
+                    html.push_str("display:inline-block;vertical-align:middle;object-fit:contain;");
+                    width(html, *w)?;
+                    if let Some(h) = height {
+                        write!(html, "height:{h}px;")?;
+                    }
+                } else if gallery {
                     html.push_str(
                         "display:inline-block;vertical-align:top;max-width:49%;height:auto;",
                     );
@@ -272,7 +337,6 @@ fn render(
                 }
                 html.push_str("\">");
             }
-            Node::Image { .. } => anyhow::bail!("原信远程图片需先转换为内嵌图片"),
         }
         ensure!(html.len() <= MAX_BYTES, "邮件正文过长");
     }
@@ -280,12 +344,21 @@ fn render(
 }
 
 /// 拼装可发送的完整富文本文档。
-fn document(nodes: &[Node], images: &mut Images) -> Result<String> {
+fn document(nodes: &[Node], quote: Option<&Node>, target: &mut Target<'_>) -> Result<String> {
     let mut html = String::from(
         "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"background-color:#ffffff;color:#202124;white-space:pre-wrap;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere;\">",
     );
     html.push_str(r#"<div style="max-width:780px;margin:0 auto;padding:16px 4%;">"#);
-    render(&mut html, nodes, images, &Style::default(), false)?;
+    render(&mut html, nodes, target, &Style::default(), false)?;
+    if let Some(q) = quote {
+        render(
+            &mut html,
+            std::slice::from_ref(q),
+            target,
+            &Style::default(),
+            false,
+        )?;
+    }
     html.push_str("</div></body></html>");
     Ok(html)
 }
@@ -296,52 +369,7 @@ pub fn preview_html(
     quote: Option<&Node>,
     mut resolve: impl FnMut(&ImageSource, usize) -> Option<usize>,
 ) -> Result<String> {
-    /// 在预览前将关联资源换成可用的本地图片槽位。
-    fn prepare(nodes: &mut [Node], resolve: &mut impl FnMut(&ImageSource, usize) -> Option<usize>) {
-        for node in nodes {
-            match node {
-                Node::Group(_, _, children) => prepare(children, resolve),
-                Node::Line(runs) => {
-                    for r in runs {
-                        r.anchor = None;
-                        r.href = None
-                    }
-                }
-                Node::Image {
-                    source, index, alt, ..
-                } => {
-                    if let Some(id) = resolve(source, *index) {
-                        *source = ImageSource::Embedded;
-                        *index = id;
-                    } else {
-                        *node = Node::Line(vec![Run {
-                            anchor: None,
-                            font: Font {
-                                size: 12,
-                                color: 0x687381,
-                                ..Default::default()
-                            },
-                            href: None,
-                            text: format!("[图片未加载 {alt}]"),
-                        }]);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut nodes = nodes.to_vec();
-    nodes.extend(quote.cloned());
-    prepare(&mut nodes, &mut resolve);
-    let mut images = Images::new();
-    let mut html = document(&nodes, &mut images)?;
-    for (slot, cid) in images {
-        html = html.replace(
-            &format!("src=\"cid:{cid}\""),
-            &format!("src=\"{slot}.png\""),
-        );
-    }
-    Ok(html)
+    document(nodes, quote, &mut Target::Preview(&mut resolve))
 }
 
 /// 输出邮件客户端可识别的布局样式。
@@ -396,7 +424,7 @@ pub(super) fn parts(m: &Mail) -> Result<MultiPart> {
     let plain = SinglePart::plain(m.body.clone());
     let mut parts;
     if let Some(Body::Html(nodes)) = m.reading.as_deref() {
-        let html = document(nodes, &mut images)?;
+        let html = document(nodes, None, &mut Target::Mail(&mut images))?;
         let alternatives = MultiPart::alternative().singlepart(plain);
         let rich = SinglePart::html(html);
         parts = MultiPart::mixed().multipart(if images.is_empty() {
@@ -582,7 +610,7 @@ mod tests {
         render(
             &mut html,
             &nodes,
-            &mut Images::new(),
+            &mut Target::Mail(&mut Images::new()),
             &Style::default(),
             false,
         )
@@ -666,6 +694,38 @@ mod tests {
         let html = preview_html(&[], Some(&quote), |_, _| None).unwrap();
         assert!(html.contains("justify-content:space-between"));
         assert_eq!(html.matches("<span").count(), 3);
+    }
+
+    /// 被拦截的行内图不占用整行，授权后只补数字槽位，左右单元格宽度保持不变。
+    #[test]
+    fn quoted_icon_layout_matches_with_or_without_pixels() {
+        let icon = Node::Image {
+            source: ImageSource::Remote("assets.example.org".into()),
+            index: 2,
+            width: Some(Width::Px(16)),
+            height: Some(16),
+            alt: "状态".into(),
+        };
+        let mut style = Style {
+            width: Some(Width::Percent(20)),
+            ..Default::default()
+        };
+        style.layout_mut().row_span = Some(2);
+        let quote = Node::Group(
+            Block::Quote,
+            Style::default(),
+            vec![Node::Group(Block::Cell(1), style, vec![icon.clone(), icon])],
+        );
+        let blocked = preview_html(&[], Some(&quote), |_, _| None).unwrap();
+        let allowed = preview_html(&[], Some(&quote), |_, index| Some(index)).unwrap();
+        assert_eq!(blocked, allowed.replace(r#" src="2.png""#, ""));
+        assert_eq!(blocked.matches("width:16px;height:16px").count(), 2);
+        assert_eq!(blocked.matches("display:inline-block").count(), 2);
+        assert!(blocked.contains(r#"rowspan="2""#));
+        for forbidden in ["图片未加载", "src=", "assets.example", "max-width:49%"] {
+            assert!(!blocked.contains(forbidden), "{blocked}");
+        }
+        assert!(document(&[], Some(&quote), &mut Target::Mail(&mut Images::new())).is_err());
     }
 
     /// 预览仅解析本地槽位并去除跳转目标。

@@ -78,6 +78,12 @@ const ARTICLES: &[Article] = &[
     ),
     entry(
         "添加邮箱",
+        "Yahoo 邮箱如何使用应用专用密码？",
+        "yahoo ymail",
+        "在 Yahoo 账户安全设置中生成应用专用密码。回到 Owl，选择 Yahoo 邮箱，填写完整邮箱地址和应用专用密码。请勿把密码粘贴到助手对话中。",
+    ),
+    entry(
+        "添加邮箱",
         "企业邮箱如何查找服务器？",
         "企业 域名 服务器 自动发现 阿里 飞书 腾讯企业邮",
         "优先使用服务商预设。手动查找会把域名发给 Cloudflare DNS 和 Thunderbird。对照管理员提供的地址核实收发服务器后再登录。",
@@ -137,9 +143,15 @@ const ARTICLES: &[Article] = &[
         "到「安全中心」复核风险原因和受限内容。确认发件人、目标地址和附件可信后再单独恢复。需要调整检测范围时打开「安全防护」。",
     ),
     entry(
+        "安全防护",
+        "如何开启垃圾邮件过滤？",
+        "垃圾 垃圾邮件 垃圾邮件过滤 反垃圾 垃圾箱 spam junk",
+        "打开「安全防护 → 垃圾邮件过滤」，选择邮箱，开启并保存。需要启用模型，授权读取邮件、自动化与报告数据和移动邮件。模型判为垃圾邮件且置信度达到 90% 时，邮件移入本地垃圾箱，跳过后续规则。误判可移回收件箱。写回服务商需单独开启联动并授权。",
+    ),
+    entry(
         "邮件自动化",
         "如何只对工作邮箱启用规则？",
-        "自动化 规则 范围 垃圾邮件 提取待办 四象限 发票",
+        "自动化 规则 范围 提取待办 四象限 发票",
         "在「邮件自动化 → 新邮件处理」选择规则和适用邮箱，启用并保存。规则开关不会自动授予权限，标记 AI 的规则还需要可用模型。",
     ),
     entry(
@@ -250,6 +262,39 @@ pub fn lookup(topic: &str, query: &str) -> Vec<&'static Article> {
     hits.into_iter().take(3).map(|(_, a)| a).collect()
 }
 
+/// 推荐只读取服务商标识。用户主动搜索时仍可跨页查找其他服务商。
+pub fn lookup_for_provider(
+    topic: &str,
+    query: &str,
+    provider: Option<&str>,
+) -> Vec<&'static Article> {
+    if topic != "添加邮箱" || !query.trim().is_empty() {
+        return lookup(topic, query);
+    }
+    let Some(preset) = provider.and_then(MailProvider::by_id) else {
+        return lookup(topic, "");
+    };
+    let keyword = match preset.id {
+        "m365" => "outlook",
+        "aliyun" | "tencent" | "feishu" | "custom" => "企业",
+        other => other,
+    };
+    let mut entries = Vec::new();
+    for tag in [keyword, "imap", "企业", "代理"] {
+        if let Some(item) = ARTICLES
+            .iter()
+            .find(|a| a.keywords.split_whitespace().any(|k| k == tag))
+            && !entries.iter().any(|a: &&Article| a.title == item.title)
+        {
+            entries.push(item);
+        }
+        if entries.len() == 3 {
+            break;
+        }
+    }
+    entries
+}
+
 impl Settings {
     /// 只把白名单条目、公开预设与用户主动输入的问题交给现有模型服务。
     pub fn settings_help(
@@ -273,7 +318,7 @@ impl Settings {
             .unwrap_or_default();
         let mut hits = lookup(topic, question);
         if hits.is_empty() {
-            hits = lookup(topic, "");
+            hits = lookup_for_provider(topic, "", provider);
         }
         let guide = hits
             .iter()
@@ -293,6 +338,41 @@ impl Settings {
 }
 
 /// 检查请求中没有邮件、工具和对话历史，未识别的预设不会直接传入提示词。
+#[test]
+fn provider_recommendations_are_local_and_do_not_override_search() {
+    for (id, title) in [
+        ("qq", "QQ"),
+        ("163", "网易"),
+        ("126", "网易"),
+        ("yeah", "网易"),
+        ("icloud", "iCloud"),
+        ("gmail", "Gmail"),
+        ("yahoo", "Yahoo"),
+        ("m365", "Outlook"),
+        ("outlook", "Outlook"),
+        ("tencent", "企业"),
+        ("aliyun", "企业"),
+        ("feishu", "企业"),
+        ("custom", "企业"),
+    ] {
+        let hits = lookup_for_provider("添加邮箱", " ", Some(id));
+        assert_eq!(hits.len(), 3, "{id}");
+        assert!(hits[0].title.contains(title), "{id}");
+        assert_ne!(hits[0].title, hits[2].title);
+    }
+    for (topic, q, id) in [
+        ("添加邮箱", "gmail", "icloud"),
+        ("添加邮箱", "", "unknown"),
+        ("翻译", "", "icloud"),
+    ] {
+        let titles = |hits: Vec<&Article>| hits.into_iter().map(|a| a.title).collect::<Vec<_>>();
+        assert_eq!(
+            titles(lookup_for_provider(topic, q, Some(id))),
+            titles(lookup(topic, q))
+        );
+    }
+}
+
 #[test]
 fn help_is_single_turn_and_rejects_obvious_secrets() -> Result<()> {
     let mut settings = Settings::default();
@@ -329,6 +409,23 @@ fn help_is_single_turn_and_rejects_obvious_secrets() -> Result<()> {
         assert!(settings.settings_help("添加邮箱", None, q).is_err());
     }
     Ok(())
+}
+
+/// 新版的过滤开关只在安全防护中维护，其他页面提问也应命中同一个入口。
+#[test]
+fn spam_help_follows_the_protection_setting() {
+    for query in ["如何启用垃圾邮件过滤？", "反垃圾", "Spam", "JUNK filter"] {
+        let hits = lookup("邮件自动化", query);
+        assert_eq!(hits[0].topic, "安全防护", "{query}");
+        assert!(hits[0].answer.contains("安全防护 → 垃圾邮件过滤"));
+        assert!(!hits.iter().any(|a| a.topic == "邮件自动化"));
+    }
+    assert!(
+        lookup("安全防护", "")
+            .iter()
+            .any(|a| a.title.contains("垃圾邮件过滤"))
+    );
+    assert_eq!(lookup("安全防护", "发票")[0].topic, "邮件自动化");
 }
 
 /// 异页搜索优先于当前页，且未命中时不伪造结果。

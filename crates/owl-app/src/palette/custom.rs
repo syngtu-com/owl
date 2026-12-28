@@ -17,7 +17,7 @@ fn light(color: u32) -> f64 {
 }
 
 /// 两个不透明表面之间的相对对比度。
-pub(super) fn contrast(a: u32, b: u32) -> f64 {
+pub fn contrast(a: u32, b: u32) -> f64 {
     let (a, b) = (light(a), light(b));
     a.max(b) / a.min(b)
 }
@@ -58,7 +58,7 @@ fn adjust(color: u32, toward: u32, against: u32, ratio: f64) -> u32 {
 
 impl Palette {
     /// 首次自定义从当前三栏和强调色起步，保留四个完整不透明色值。
-    pub(crate) fn editable(self) -> CustomColors {
+    pub fn editable(self) -> CustomColors {
         let opaque = |rgb: u32| (rgb << 8) | 255;
         CustomColors {
             accent: opaque(self.accent),
@@ -69,7 +69,7 @@ impl Palette {
     }
 
     /// 阅读区决定深浅，三栏共用一套文字和语义色，按最不利的背景保证可读性。
-    pub(crate) fn custom(colors: CustomColors) -> Self {
+    pub fn custom(colors: CustomColors) -> Self {
         let dark = light(colors.page >> 8) < 0.23;
         let (base, ink, paper) = if dark {
             (NIGHT, 0xffffff, 0)

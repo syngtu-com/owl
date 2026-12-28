@@ -1,30 +1,11 @@
 //! 菜单栏和程序坞只接收总数，不接收邮箱信息。
 //! @author Andersen
-use super::TrayCommand;
+use super::{TrayCommand, owl_mask};
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{
     NSApplication, NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
 };
 use objc2_foundation::{MainThreadMarker, NSData, NSObject, NSSize, NSString};
-
-/// 将现有黑底白色 Owl 标志转成透明模板，保留抗锯齿边缘，由菜单栏决定前景色。
-fn owl_mask() -> image::ImageResult<image::RgbaImage> {
-    let mut mark = image::load_from_memory_with_format(
-        include_bytes!("../../../assets/owl.png"),
-        image::ImageFormat::Png,
-    )?
-    .into_rgba8();
-    for pixel in mark.pixels_mut() {
-        let [white, _, _, alpha] = pixel.0;
-        *pixel = image::Rgba([
-            0,
-            0,
-            0,
-            ((u16::from(white) * u16::from(alpha) + 127) / 255) as u8,
-        ]);
-    }
-    Ok(mark)
-}
 
 /// 仅安装菜单栏项时生成一次模板，更新未读数时沿用同一图像。
 fn owl_image(name: &str) -> Option<Retained<NSImage>> {

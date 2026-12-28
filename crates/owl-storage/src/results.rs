@@ -91,7 +91,7 @@ pub struct Artifact {
     legacy: Option<serde_json::Value>,
 }
 /// 根据来源内容形成可比对的标识。
-fn fingerprint(mail: &Mail) -> [u8; 32] {
+pub fn fingerprint(mail: &Mail) -> [u8; 32] {
     let mut digest = Sha256::new();
     for part in [
         &mail.from,

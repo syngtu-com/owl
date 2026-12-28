@@ -28,7 +28,8 @@ APACHE = 'third-party/LICENSE-APACHE-2.0'
 # 安装包必须同时附带的两份可选许可原文。
 TERMS = ('licenses/PolyForm-Noncommercial-1.0.0.txt', 'licenses/PolyForm-Internal-Use-1.0.0.txt')
 # 修改后必须重新核对许可的构建输入。
-INPUTS = ('LICENSE', 'NOTICE', 'COMMERCIAL.md', 'TRADEMARK.md', *TERMS, 'Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', APACHE,
+INPUTS = ('frontend/package.json', 'frontend/package-lock.json', 'third-party/upstream/webview2-MIT.txt',
+          'third-party/upstream/alloc-stdlib-BSD.txt', 'LICENSE', 'NOTICE', 'COMMERCIAL.md', 'TRADEMARK.md', *TERMS, 'Cargo.toml', 'Cargo.lock', 'scripts/licenses.py', APACHE,
           'third-party/upstream/objc2-MIT.txt', 'third-party/upstream/objc2-LICENSE.md',
           'third-party/upstream/taffy-MIT.txt', 'third-party/upstream/seahash-MIT.txt')
 # 校验和发布共用的生成文件清单。
@@ -44,12 +45,16 @@ REVIEWED = {
     '(Apache-2.0 OR MIT) AND BSD-3-Clause', '(MIT OR Apache-2.0) AND Unicode-3.0',
 }
 # 需要额外核查对应源码交付方式的包和版本。
-MPL = {('option-ext', '0.2.0'), ('cbindgen', '0.28.0')}
+MPL = {('cssparser', '0.38.0'), ('cssparser-macros', '0.7.1'), ('dtoa-short', '0.3.5'), ('selectors', '0.41.0'),
+       ('option-ext', '0.2.0'), ('cbindgen', '0.28.0')}
 
 
 def validate_license(key, expression):
     """只允许已审阅的授权表达式和明确列出的组合例外。"""
     normalized = re.sub(r'\s*/\s*', ' OR ', expression or '')
+    if (key, normalized) in {(('brotli', '9.1.6'), 'BSD-3-Clause AND MIT'),
+                            (('brotli-decompressor', '6.4.2'), 'BSD-3-Clause OR MIT')}:
+        return
     if key == ('dpi', '0.1.2') and normalized == 'Apache-2.0 AND MIT':
         return
     if normalized not in REVIEWED and not (normalized == 'MPL-2.0' and key in MPL):
@@ -65,8 +70,8 @@ def cargo(*args):
 def check_native_ui(name):
     # 检查目标平台的实际依赖，锁文件可能列出未启用的可选后端。
     """检查实际启用的桌面后端，拒绝引入未审核的浏览器依赖。"""
-    if name.startswith(('gpui-fast', 'webview2-')) or name in {'wry', 'objc2-web-kit', 'webkit2gtk'}:
-        raise ValueError(f'桌面界面仅使用 GPUI Kit 默认后端，请复核依赖 {name}')
+    if name.startswith(('gpui-fast', 'cef-sys', 'chromiumoxide')) or name == 'webkit2gtk':
+        raise ValueError(f'当前双平台仅使用 Tauri 系统 WebView，请复核依赖 {name}')
 
 
 def native_tool_dependencies(metadata, active):
@@ -148,6 +153,12 @@ def documents(key, item, selected):
         return [ROOT / APACHE]
     if item['repository'] == 'https://github.com/madsmtm/objc2':
         return [ROOT / 'third-party/upstream/objc2-MIT.txt', ROOT / 'third-party/upstream/objc2-LICENSE.md']
+    if key == ('alloc-stdlib', '0.3.0'):
+        return [ROOT / 'third-party/upstream/alloc-stdlib-BSD.txt']
+    if key == ('selectors', '0.41.0'):
+        return [Path(selected[('cssparser', '0.38.0')][0]['manifest_path']).parent / 'LICENSE']
+    if item['repository'] == 'https://github.com/wravery/webview2-rs':
+        return [ROOT / 'third-party/upstream/webview2-MIT.txt']
     if key == ('taffy', '0.16.1'):
         return [ROOT / 'third-party/upstream/taffy-MIT.txt']
     if key == ('seahash', '4.1.0'):
@@ -167,8 +178,10 @@ def generate():
     for key, (item, platforms) in sorted(selected.items()):
         files = documents(key, item, selected)
         if ' AND ' in item['license'] and not any(
-                f.name in ('LICENSE-UNICODE', 'LICENSE-WHATWG', 'LICENSE-LIBM-MIT') for f in files):
+                f.name in ('LICENSE-UNICODE', 'LICENSE-WHATWG', 'LICENSE-LIBM-MIT', 'LICENSE.MIT') for f in files):
             raise ValueError(f'缺少附加条款 {key}')
+        if key == ('brotli', '9.1.6') and not {'LICENSE.MIT', 'LICENSE.BSD-3-Clause'} <= {f.name for f in files}:
+            raise ValueError('缺少 brotli 许可文件')
         ids = []
         for path in files:
             text = path.read_text(encoding='utf-8-sig').strip()
@@ -180,6 +193,32 @@ def generate():
         lines.append(f'  https://crates.io/crates/{name}/{version}')
         if item['authors']:
             lines.append('  ' + ', '.join(item['authors']))
+    # Vue 与运行时依赖按锁文件逐项核对版本和随包许可。
+    lock = json.loads((ROOT / 'frontend/package-lock.json').read_text(encoding='utf-8'))
+    count = 0
+    for path, info in sorted(lock['packages'].items()):
+        if not path or info.get('dev'):
+            continue
+        root = (ROOT / 'frontend' / path).resolve()
+        if not root.is_relative_to(ROOT / 'frontend/node_modules'):
+            raise ValueError('前端依赖必须位于 node_modules')
+        package = json.loads((root / 'package.json').read_text(encoding='utf-8'))
+        expression = info['license']
+        if package['version'] != info['version'] or expression not in {
+                'MIT', 'ISC', 'Apache-2.0 OR MIT', '(MPL-2.0 OR Apache-2.0)', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0'}:
+            raise ValueError(f'请审核前端依赖 {path}')
+        ids = []
+        for file in sorted(root.glob('LICENSE*')):
+            text = file.read_text(encoding='utf-8-sig').strip()
+            if not text:
+                raise ValueError(f'前端许可为空 {path}')
+            ids.append(str(texts.setdefault(text, len(texts) + 1)))
+        if not ids:
+            raise ValueError(f'缺少前端许可 {path}')
+        name, version = package['name'], package['version']
+        count += 1
+        lines.append(f'npm {name} {version} | macOS, Windows | {expression} | [{", ".join(ids)}]')
+        lines.append(f'  https://www.npmjs.com/package/{name}/v/{version}')
     for text, number in texts.items():
         lines.extend(['', f'===== [{number}] =====', '\n'.join(line.rstrip() for line in text.split('\n'))])
     outputs = {OUTPUT: ('\n'.join(lines) + '\n').encode()}
@@ -193,7 +232,7 @@ def generate():
         path = ROOT / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    manifest = {'packages': len(selected), 'files': fingerprints(ROOT)}
+    manifest = {'packages': len(selected), 'frontend': count, 'files': fingerprints(ROOT)}
     (ROOT / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     print(f'已生成 {len(selected)} 项依赖声明，{len(texts)} 份去重文本')
 

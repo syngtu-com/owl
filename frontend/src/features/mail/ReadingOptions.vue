@@ -1,0 +1,162 @@
+<script setup lang="ts">
+// 只回传已过滤的链接索引，禁止使用邮件原文中的地址直接跳转。@author Andersen
+import {
+  BookOpen,
+  ChevronDown,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Check,
+  ExternalLink,
+} from "lucide-vue-next";
+import { t, readingSize, type Reading } from "../../bridge";
+import ActionMenu from "../../shared/ui/ActionMenu.vue";
+defineProps<{ mail: Pick<Reading, "html" | "links">; blocked: boolean }>();
+const plain = defineModel<boolean>("plain", { required: true });
+const emit = defineEmits<{ open: [index: number] }>();
+</script>
+<template>
+  <div class="bar wrap reading-options">
+    <ActionMenu :label="t('阅读选项', 'Reading options')">
+      <template #trigger="{ show, open }"
+        ><button
+          aria-haspopup="menu"
+          :title="
+            (plain || blocked || !mail.html
+              ? t('纯文本', 'Plain text')
+              : t('原始排版', 'Original layout')) +
+            ' · ' +
+            readingSize +
+            '%'
+          "
+          :aria-expanded="open"
+          @click="show"
+          @keydown.up.down.prevent="show"
+        >
+          <BookOpen /><span>{{ t("阅读选项", "Reading options") }}</span
+          ><span class="reading-size" v-if="readingSize !== 100"
+            >{{ readingSize }}%</span
+          ><ChevronDown /></button
+      ></template>
+      <button
+        role="menuitem"
+        v-if="!blocked && mail.html"
+        @click="plain = false"
+      >
+        <span class="grow">{{ t("原始排版", "Original layout") }}</span><Check
+          v-if="!plain"
+        />
+      </button>
+      <button
+        role="menuitem"
+        :disabled="blocked || !mail.html"
+        @click="plain = true"
+      >
+        <span class="grow">{{ t("纯文本", "Plain text") }}</span><Check
+          v-if="plain || blocked || !mail.html"
+        />
+      </button>
+      <hr />
+      <button
+        role="menuitem"
+        :disabled="readingSize >= 180"
+        @click="readingSize += 10"
+      >
+        <ZoomIn />{{ t("放大正文", "Zoom in") }}
+      </button>
+      <button
+        role="menuitem"
+        :disabled="readingSize <= 70"
+        @click="readingSize -= 10"
+      >
+        <ZoomOut />{{ t("缩小正文", "Zoom out") }}
+      </button>
+      <button
+        role="menuitem"
+        :disabled="readingSize === 100"
+        @click="readingSize = 100"
+      >
+        <RotateCcw />{{ t("恢复默认字号", "Reset size") }} · {{ readingSize }}%
+      </button>
+    </ActionMenu>
+    <details v-if="!blocked && mail.links.length" class="relative reader-links">
+      <summary>
+        <ExternalLink /> {{ t("链接", "Links") }} · {{ mail.links.length }}
+      </summary>
+      <section class="popover links">
+        <div v-for="(l, i) in mail.links" :key="l.id" class="link-row">
+          <div class="bar wrap">
+            <b class="grow"
+              >{{ i + 1 }} ·
+              <bdi dir="ltr">{{ l.host || t("链接", "Link") }}</bdi></b
+            >
+            <span v-if="l.blocked" class="danger">{{
+              t("仅供核对，禁止打开", "Review only")
+            }}</span>
+            <button v-else @click="emit('open', l.id)">
+              <ExternalLink />{{ t("确认在浏览器打开", "Open in browser") }}
+            </button>
+          </div>
+          <small v-if="l.address" dir="ltr">{{ l.address }}</small>
+        </div>
+      </section>
+    </details>
+  </div>
+</template>
+<style scoped>
+.reader-links .links {
+  width: min(416px, 95vw);
+}
+.reading-size {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.reader-links .link-row + .link-row {
+  border-top: 1px solid var(--line);
+}
+.reader-links .link-row button {
+  width: auto;
+  padding: 3px 5px;
+}
+.reader-links .link-row small {
+  display: block;
+  word-break: break-all;
+  user-select: text;
+}
+
+.reader-links .link-row b {
+  min-width: 120px;
+  overflow-wrap: anywhere;
+}
+.reader-links .link-row small {
+  line-height: 1.5;
+  font-size: 12px;
+  color: var(--sub);
+}
+.reading-options {
+  gap: 6px;
+  color: var(--sub);
+}
+.reading-options > button,
+.reading-options > details > summary {
+  min-height: 32px;
+  padding: 4px 7px;
+  gap: 4px;
+  font-size: var(--caption);
+}
+.reading-options > button:hover,
+.reading-options > button[aria-expanded="true"],
+.reading-options > details[open] > summary {
+  background: var(--hover);
+  color: var(--text);
+}
+.reading-options > details > summary::before {
+  display: none;
+}
+.reading-options .reader-links .link-row {
+  padding: 9px;
+}
+.reading-options .reader-links .link-row button {
+  color: var(--accent);
+}
+</style>

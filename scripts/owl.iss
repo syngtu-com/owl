@@ -10,7 +10,8 @@ DefaultDirName={localappdata}\Programs\Owl
 DefaultGroupName=Owl
 DisableProgramGroupPage=yes
 DisableDirPage=yes
-UsePreviousAppDir=no
+; 继承同一用户的既有安装目录。首次安装沿用默认路径，显式 /DIR 仍可选择验收目录。
+UsePreviousAppDir=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -114,5 +115,7 @@ begin
     end;
     if RunningOwl() <> 0 then Exit;
   end;
+  // Tauri 进程在打开数据库之前即取得互斥体。启动期间及退出端点不可用时拒绝覆盖。
+  if CheckForMutexes('com.owl.desktop-sim') then Exit;
   Result := '';
 end;

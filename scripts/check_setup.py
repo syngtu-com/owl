@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from installers import windows_setup
+from installers import check_windows_install, windows_setup
 from release import project_version
 
 
@@ -33,7 +33,7 @@ def check():
         for name in ('Owl.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
             (payload / name).write_bytes(b'installer-only-test')
         setup = root / f'Owl-v{version}-windows-x64-setup.exe'
-        windows_setup(payload, setup, version, False)
+        manifest = windows_setup(payload, setup, version, False)
         dest = root / 'install'
         args = [setup, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', f'/DIR={dest}']
         user = ctypes.WinDLL('user32', use_last_error=True)
@@ -55,11 +55,19 @@ def check():
                     raise ValueError(f'未保护 {caption} 或已覆盖文件，安装器退出码 {result.returncode}')
             finally:
                 user.DestroyWindow(win.HWND(window))
-        for _ in range(2):
-            subprocess.run(args, timeout=45, check=True)
-            if (dest / 'Owl.exe').read_bytes() != b'installer-only-test':
-                raise ValueError('旧窗口正常退出后重试失败')
-        subprocess.run([dest / 'unins000.exe', '/VERYSILENT', '/NORESTART'], timeout=45, check=True)
+        # 模拟 Tauri 已取得互斥体、托盘退出端点尚未注册的启动窗口。
+        kernel.CreateMutexW.argtypes = [win.LPVOID, win.BOOL, win.LPCWSTR]
+        kernel.CreateMutexW.restype = win.HANDLE
+        mutex = kernel.CreateMutexW(None, False, 'com.owl.desktop-sim')
+        if not mutex:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            result = subprocess.run(args, timeout=45)
+            if result.returncode != 7 or dest.exists():
+                raise ValueError('启动中的客户端未受保护')
+        finally:
+            kernel.CloseHandle(win.HANDLE(mutex))
+        check_windows_install(payload, setup, manifest, version, real_binary=False)
 
 
 if __name__ == '__main__':

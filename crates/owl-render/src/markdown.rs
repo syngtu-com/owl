@@ -3,48 +3,9 @@
 mod extensions;
 mod series;
 use super::*;
-use ::markdown::mdast::Node as M;
-use ::markdown::{ParseOptions, mdast::Node, to_mdast};
+use ::markdown::mdast::Node;
 use gpui_kit::base::text::TextView;
-/// 写信与助手共用输入限制，助手不再构造用于发信的排版树。
-pub fn checked<T>(text: &str, render: impl FnOnce(&[M], Vec<&M>) -> T) -> Option<T> {
-    if text.len() > 128 * 1024
-        || text.lines().any(|line| {
-            line.chars()
-                .take_while(|c| matches!(c, '>' | ' ' | '\t' | '-' | '+' | '*'))
-                .filter(|c| *c == '>')
-                .count()
-                > 32
-        })
-    {
-        return None;
-    }
-    let M::Root(root) = std::panic::catch_unwind(|| {
-        let mut options = ParseOptions::gfm();
-        options.constructs.gfm_footnote_definition = false;
-        options.constructs.gfm_label_start_footnote = false;
-        options.gfm_strikethrough_single_tilde = false;
-        to_mdast(text, &options)
-    })
-    .ok()?
-    .ok()?
-    else {
-        return None;
-    };
-    // 限制结构复杂度，并按原文顺序提供引用与图片的位置。
-    let mut nodes = Vec::new();
-    let mut stack: Vec<_> = root.children.iter().rev().map(|n| (n, 0)).collect();
-    while let Some((n, depth)) = stack.pop() {
-        if nodes.len() >= 8192 || depth > 16 {
-            return None;
-        }
-        nodes.push(n);
-        if let Some(children) = n.children() {
-            stack.extend(children.iter().rev().map(|child| (child, depth + 1)));
-        }
-    }
-    Some(render(&root.children, nodes))
-}
+pub use owl_core::model::markup::checked;
 
 /// 用可读的替代文字表示未加载图片。
 fn placeholder(alt: &str) -> String {

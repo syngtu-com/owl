@@ -1,9 +1,11 @@
 //! 先保存草稿，再尝试投递，最后记入已发送。投递成功后本地落盘失败不能触发重发。
 //! @author Andersen
 pub use crate::protocol::remote::normalize as inline_png;
+pub use crate::protocol::sandbox;
 pub use crate::protocol::{
-    LayoutCache, MAX_BYTES, discovery, preview_html, remote::Sources, test_imap, test_smtp,
-    validate,
+    LayoutCache, MAX_BYTES, discovery, preview_html,
+    remote::{PixelProof, Sources},
+    test_imap, test_smtp, validate,
 };
 use crate::{
     model::{Account, Folder, Mail},
@@ -62,7 +64,9 @@ pub async fn image_sources(
         let provider = OFFLINE.get().expect("开发邮箱已注册");
         let raw = (provider.original)(&account.key(), &id, &message_id)
             .ok_or_else(|| anyhow::anyhow!("找不到匹配的离线原信"))?;
-        return Sources::local(raw, &message_id, provider.image);
+        return rt
+            .spawn_blocking(move || Sources::local(raw, &message_id, provider.image))
+            .await?;
     }
     let (location, credential) = store.original_location(account.clone(), id).await??;
     let route = store.mail_route(&account).await??;

@@ -81,6 +81,53 @@ class ReleaseTests(unittest.TestCase):
             data = json.loads(manifest.read_bytes())
             self.assertEqual(data['files'], {name: hashlib.sha256(b'fixture').hexdigest() for name in required})
 
+    def test_windows_coverage_respects_prior_directory_and_personal_files(self):
+        """离线模拟同版覆盖与卸载，若安装程序替换未知内容，验收必须报错。"""
+        installer = release.installers
+        for corrupt in (None, 'upgrade', 'uninstall'):
+            with self.subTest(corrupt=corrupt), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                payload = root / 'payload'
+                payload.mkdir()
+                (payload / 'Owl.exe').write_bytes(b'program')
+                setup = root / 'setup.exe'
+                manifest = root / 'runtime.json'
+                manifest.write_bytes(b'{}')
+                dest = root / 'Install Test'
+                steps = []
+
+                def simulate(args, **kwargs):
+                    """模拟首次显式路径、沿用上次安装位置、卸载应用文件三步。"""
+                    if args[0] == setup:
+                        stage = 'upgrade' if steps else 'install'
+                        flags = [arg for arg in args[1:] if arg.startswith('/DIR=')]
+                        self.assertEqual(flags, [] if steps else [f'/DIR={dest}'])
+                        self.assertNotIn('/NOICONS', args)
+                        dest.mkdir(exist_ok=True)
+                        (dest / 'Owl.exe').write_bytes(b'program')
+                        (dest / manifest.name).write_bytes(manifest.read_bytes())
+                    else:
+                        self.assertEqual(args[0], dest / 'unins000.exe')
+                        stage = 'uninstall'
+                        (dest / 'Owl.exe').unlink()
+                    steps.append(stage)
+                    if corrupt == stage:
+                        (dest / 'notes' / 'draft.eml').write_bytes(b'changed')
+
+                with patch.object(installer, 'os') as environment, \
+                        patch.object(installer, 'check_windows_registration') as registration, \
+                        patch.object(installer.subprocess, 'run', side_effect=simulate):
+                    environment.name = 'nt'
+                    environment.environ = {'OWL_INSTALLER_RUNNER': 'github-hosted'}
+                    if corrupt:
+                        with self.assertRaisesRegex(ValueError, '自建文件'):
+                            installer.check_windows_install(payload, setup, manifest, '2.0.0', real_binary=False)
+                    else:
+                        installer.check_windows_install(payload, setup, manifest, '2.0.0', real_binary=False)
+                        self.assertEqual(steps, ['install', 'upgrade', 'uninstall'])
+                        self.assertEqual([call.args for call in registration.call_args_list],
+                                         [(dest, False), (dest, True), (dest, True), (dest, False)])
+
     def test_readme_links_and_downloads(self):
         """各语言互链完整，徽章指向本项目，截图及站内文档真实存在。"""
         pages = {release.ROOT / 'README.md'} | {
@@ -146,6 +193,14 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('#define OWL_TITLE "Owl"', rc)
         self.assertIn('#define OWL_TITLE "Owl 开发版"', rc)
         self.assertIn('#include <owl_version.rc>', rc)
+        # 产品入口与 Tauri 库是不同 Cargo 包。最终 exe 缺少 v6 时不能加载 TaskDialogIndirect。
+        self.assertIn('1 24 "assets/windows/app.manifest"', rc)
+        from xml.etree import ElementTree
+        app = ElementTree.parse(release.ROOT / 'assets/windows/app.manifest')
+        dependency = app.find('.//{*}assemblyIdentity[@name="Microsoft.Windows.Common-Controls"]')
+        self.assertIsNotNone(dependency)
+        self.assertEqual(dependency.get('version'), '6.0.0.0')
+        self.assertIn('PerMonitorV2', app.findtext('.//{*}dpiAwareness'))
         self.assertIn(homepage, rc)
         rc = (release.ROOT / 'assets/windows/owl_version.rc').read_text(encoding='utf-8')
         self.assertIn(f'VALUE "CompanyName", "{owner}', rc)

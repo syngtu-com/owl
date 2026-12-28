@@ -1,4 +1,5 @@
 [package]
+build = false
 name = "owl-desktop"
 version.workspace = true
 edition.workspace = true
@@ -12,12 +13,5 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 owl-app.workspace = true
-owl-ui.workspace = true
 owl-platform.workspace = true
-gpui-kit.workspace = true
-# 通过 links 元数据定位与 GPUI 当前版本完全一致的图标目录。
-gpui-kit-assets = "=1.1.0"
-flate2 = "1"
-
-[build-dependencies]
-flate2 = "1"
+owl-tauri = { path = "../owl-tauri" }

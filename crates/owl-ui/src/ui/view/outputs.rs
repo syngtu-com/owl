@@ -202,24 +202,7 @@ fn summary_preview(body: &str) -> String {
     }
     excerpt
 }
-/// 为报告提取不带链接目标的预览。
-fn report_preview(body: &str) -> String {
-    let line: String = body
-        .lines()
-        .find(|l| !l.trim().is_empty() && !l.contains(" 封 · "))
-        .unwrap_or("")
-        .chars()
-        .take(240)
-        .collect();
-    owl_render::markdown::checked(&line, |nodes, _| {
-        nodes.iter().map(ToString::to_string).collect::<String>()
-    })
-    .filter(|s| !s.trim().is_empty())
-    .unwrap_or(line)
-    .chars()
-    .take(120)
-    .collect()
-}
+use owl_app::model::markup::report_preview;
 impl Outputs {
     /// 阅读区异步回调还需要原窗口处理结果。
     pub(in crate::ui) fn window_busy(&self) -> bool {

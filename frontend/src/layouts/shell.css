@@ -1,0 +1,416 @@
+/* 不透明的导航区和内容画布。保留系统按钮、标题拖动及阅读区域的独立命中范围。@author Andersen */
+main > .top {
+  padding-left: 15px;
+  gap: 6px;
+  background: var(--side);
+  border-bottom-color: var(--edge);
+}
+main > .top.overlay {
+  padding-left: 82px;
+}
+main > .top > .brand {
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
+}
+main > .top strong {
+  letter-spacing: -0.035em;
+  padding: 0 8px 0 2px;
+}
+main > .top > .icon-button,
+.top .skin-menu > summary {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  justify-content: center;
+}
+main > .top > .icon-button svg,
+.top .skin-menu > summary svg {
+  width: 17px;
+  height: 17px;
+}
+main > .top .search {
+  height: 34px;
+  border-radius: 10px;
+  padding-inline: 11px;
+  gap: 8px;
+  background: var(--field);
+  color: var(--dim);
+  border-color: var(--edge);
+}
+main > .top .search input {
+  color: var(--text);
+  min-width: 0;
+  font-size: 13px;
+}
+main > .top .search input::placeholder {
+  color: var(--dim);
+}
+main > .top .search kbd {
+  padding: 0 5px;
+  background: var(--side);
+  font-size: 11px;
+  line-height: 19px;
+}
+main > .top .search:focus-within > svg {
+  color: var(--accent);
+}
+main > .top .icon-button:has(.lucide-sparkles) {
+  color: var(--accent);
+}
+main > .top .icon-button:has(.lucide-sparkles)::after {
+  content: attr(aria-label);
+  font-weight: 560;
+  font-size: 13px;
+}
+main > .top .icon-button:has(.lucide-sparkles) {
+  width: auto;
+  padding-inline: 10px;
+  background: var(--selected);
+}
+main > .top .icon-button:has(.lucide-sparkles):is(:hover, .active) {
+  background: var(--accent);
+  color: var(--on_accent);
+}
+main > .top .skin-menu {
+  margin-left: 4px;
+  padding-left: 9px;
+  border-left: 1px solid var(--edge);
+}
+main > .top.windows .caption {
+  margin-left: 6px;
+}
+main > .top.windows .caption button {
+  width: 40px;
+}
+.work-area > .sidebar {
+  padding: 14px 11px 10px;
+}
+.work-area > .sidebar > .primary {
+  min-height: 39px;
+  font-size: 14px;
+  border-radius: 11px;
+  margin: 0 0 5px;
+  gap: 9px;
+  font-weight: 620;
+}
+.work-area > .sidebar > .primary svg {
+  width: 17px;
+  height: 17px;
+}
+.work-area > .sidebar:not(.narrow) > .primary {
+  justify-content: flex-start;
+  padding-inline: 12px;
+}
+.work-area > .sidebar > .primary kbd {
+  margin-left: auto;
+  color: inherit;
+  font-size: 11px;
+}
+.work-area > .sidebar nav {
+  padding: 0;
+}
+.work-area > .sidebar nav > small {
+  margin: 14px 11px 5px;
+  padding-top: 0;
+  border: 0;
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: 0.015em;
+}
+.work-area > .sidebar nav button {
+  padding: 0 11px;
+  gap: 11px;
+  min-height: 35px;
+  margin: 1px 0;
+  border-radius: 9px;
+  font-size: 13.5px;
+}
+.work-area > .sidebar nav button > svg {
+  color: var(--sub);
+  height: 17px;
+  width: 17px;
+  stroke-width: 1.75;
+}
+.work-area > .sidebar nav button[data-folder="Security"] svg {
+  color: var(--success);
+}
+.work-area > .sidebar nav button[data-folder="Tasks"] svg {
+  color: var(--info);
+}
+.work-area > .sidebar nav button[data-folder="Reports"] svg {
+  color: var(--warning);
+}
+.work-area > .sidebar nav button[data-folder="Starred"] svg {
+  color: var(--star);
+}
+.work-area > .sidebar nav button[data-folder="Unread"] svg {
+  color: var(--unread);
+}
+.work-area > .sidebar nav button.active svg {
+  color: var(--accent);
+  stroke-width: 2;
+}
+.work-area > .sidebar nav button.active {
+  font-weight: 630;
+}
+.work-area > .sidebar .account {
+  background: var(--field);
+}
+.work-area > .sidebar .account:hover {
+  background: var(--active);
+}
+.work-area > .sidebar.narrow {
+  width: 62px;
+  padding-inline: 9px;
+}
+.work-area > .sidebar.narrow kbd {
+  display: none;
+}
+.work-area > .sidebar.narrow nav button {
+  justify-content: center;
+}
+.work-area > .sidebar.narrow .account {
+  padding-inline: 3px;
+}
+.work-area > .list > .tools {
+  min-height: 54px;
+  padding-inline: 15px 9px;
+  gap: 4px;
+  border-bottom-color: var(--edge);
+}
+.work-area > .list > .tools b {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+}
+.work-area > .list > .tools b + small {
+  font-size: 12px;
+  color: var(--dim);
+  margin-left: 3px;
+}
+.work-area > .list > .tools button {
+  min-height: 31px;
+  gap: 5px;
+}
+.work-area > .list > .tools button.show-matrix {
+  font-weight: 600;
+}
+.work-area > .list > .tools .show-matrix svg {
+  stroke-width: 2.1;
+}
+.work-area > .list > .tools .show-matrix:hover {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.work-area > .list > .tools .show-matrix:hover,
+.work-area > .list > .tools button.active {
+  color: var(--accent);
+}
+.work-area > .list > .tools button:not(.show-matrix):not(.primary) {
+  padding: 5px 6px;
+}
+.work-area > .list > .tools b.ellipsis {
+  min-width: 42px;
+}
+main > .work-area > .center.page {
+  padding: 22px;
+  text-align: center;
+}
+.welcome-mark {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 108px;
+  height: 88px;
+  isolation: isolate;
+  margin-bottom: 8px;
+}
+.welcome-mark i,
+.welcome-mark:before,
+.welcome-mark:after {
+  content: "";
+  position: absolute;
+  width: 74px;
+  height: 54px;
+  border-radius: 13px;
+  background: var(--list);
+  border: 1px solid var(--outline);
+  z-index: -1;
+}
+.welcome-mark:before {
+  transform: translate(-11px, -8px) rotate(-13deg);
+  background: var(--field);
+  border-color: var(--edge);
+}
+.welcome-mark:after {
+  transform: translate(11px, -7px) rotate(11deg);
+  background: var(--selected);
+  border-color: var(--edge);
+}
+.welcome-mark i {
+  background: var(--side);
+  top: 22px;
+  z-index: 0;
+  box-shadow: 0 3px 8px #0001;
+}
+.welcome-mark img {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  margin-top: 10px;
+}
+.work-area > .center.page h2 {
+  font-size: 20px;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+}
+.work-area > .center.page small {
+  font-size: 13px;
+  line-height: 1.6;
+}
+main > footer {
+  padding-inline: 14px;
+  min-height: 30px;
+}
+@media (max-height: 790px) {
+  .work-area > .sidebar nav > small {
+    margin-top: 10px;
+  }
+  .work-area > .sidebar nav button {
+    min-height: 32px;
+  }
+}
+@media (max-width: 1250px) {
+  main > .top .icon-button:has(.lucide-sparkles)::after {
+    display: none;
+  }
+  main > .top.windows .caption button {
+    width: 33px;
+  }
+  main > .top .skin-menu {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  main > .top > .icon-button,
+  main > .top .skin-menu > summary,
+  main > .top .icon-button:has(.lucide-sparkles) {
+    width: 31px;
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 1060px) {
+  main > .top {
+    gap: 3px;
+  }
+  main > .top.windows .search {
+    left: 44%;
+    width: 31%;
+  }
+  .work-area > .list > .tools {
+    padding-inline: 8px;
+    min-height: 48px;
+    gap: 1px;
+  }
+  .work-area > .list > .tools b {
+    font-size: 15px;
+  }
+  .work-area > .list > .tools b + small {
+    margin: 0;
+  }
+  .work-area > .list > .tools button.show-matrix {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 900px) {
+  main > .top.overlay .search {
+    width: 32%;
+    left: 50%;
+  }
+  main > .top .search kbd {
+    display: none;
+  }
+}
+/* 虚拟列表的占位高度可能达到数十万像素，不能作为换行容器的交叉轴基准。 */
+main > .work-area {
+  position: relative;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+main > .work-area:has(> .assistant:not(.minimized)) {
+  --bottom: 0px;
+}
+main > .work-area > .assistant.minimized {
+  bottom: 0;
+}
+main > .work-area > .assistant:not(.minimized) {
+  width: min(var(--dock-w, clamp(308px, 25vw, 360px)), var(--dock-limit));
+  height: 100%;
+  overflow: auto;
+  border: 0;
+  border-left: 1px solid var(--line);
+}
+main > .work-area > .dock-resize {
+  width: 6px;
+  height: 100%;
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+main > .work-area.bottom-dock.has-dock:has(> .assistant:not(.minimized)) {
+  --bottom: clamp(270px, var(--dock-h, 300px), var(--dock-limit));
+}
+main > .work-area.bottom-dock > .assistant:not(.minimized) {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--bottom);
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+main > .work-area.bottom-dock > .dock-resize {
+  position: absolute;
+  inset: auto 0 var(--bottom);
+  width: 100%;
+  height: 6px;
+  margin: -3px 0;
+  cursor: row-resize;
+}
+main > .work-area.overlay-dock > .assistant:not(.minimized) {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 4;
+  width: min(340px, calc(100% - 64px));
+  box-shadow: var(--elevation-menu);
+}
+main > .work-area > .center.page {
+  overflow: auto;
+}
+@media (max-height: 640px) {
+  main > .work-area > .sidebar {
+    padding-block: 7px;
+  }
+  .work-area > .sidebar > .primary {
+    min-height: 34px;
+    margin-bottom: 1px;
+  }
+  .work-area > .sidebar nav button {
+    min-height: 30px;
+  }
+  .work-area > .sidebar.narrow nav {
+    margin-top: 3px;
+  }
+}
+@media (max-width: 720px) {
+  main > .top.windows .search {
+    width: 28%;
+    left: 41%;
+  }
+  main > .top:has(.search) > strong {
+    max-width: 72px;
+  }
+  main > .top {
+    padding-left: 8px;
+    gap: 1px;
+  }
+}

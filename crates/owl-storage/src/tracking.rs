@@ -106,6 +106,31 @@ impl Store {
             Ok(())
         })
     }
+    /// 阅读器只查活动中心可见的最近 2000 项，按邮箱和邮件双键取最新一次运行。
+    /// 不读取主题、正文和其他邮箱的执行明细。按序号保留最近 32 步，避免长任务撑大读信响应。
+    pub fn mail_trace(
+        &self,
+        owner: String,
+        source: String,
+    ) -> oneshot::Receiver<Result<Option<TaskRun>>> {
+        self.run(move |db| {
+            let mut query = db.prepare(
+                "SELECT id,label,state,detail,updated,kind,parent FROM (SELECT rowid AS seq,* FROM task_runs ORDER BY updated DESC,rowid DESC LIMIT 2000)
+                 WHERE account=? AND source=? AND kind IN ('mail','provider') ORDER BY updated DESC,seq DESC LIMIT 1"
+            )?;
+            let mut rows = query.query(params![owner, source])?;
+            let Some(row) = rows.next()? else {return Ok(None)};
+            let id: String = row.get(0)?;
+            let mut timeline = db.prepare("SELECT at,state,detail FROM task_events WHERE run=? ORDER BY seq DESC LIMIT 32")?;
+            let mut events = timeline.query_map([&id],|r|Ok(Event{at:r.get(0)?,state:r.get(1)?,detail:r.get(2)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            events.reverse();
+            Ok(Some(TaskRun{
+                id, account:owner, title:String::new(),label:row.get(1)?,state:row.get(2)?,
+                detail:row.get(3)?,updated:row.get(4)?,remote:row.get::<_,String>(5)?=="provider",parent:row.get(6)?,events
+            }))
+        })
+    }
+
     /// 按筛选条件读取任务历史。
     pub fn task_runs(&self) -> oneshot::Receiver<Result<Vec<TaskRun>>> {
         self.run(move|db|{
@@ -123,4 +148,43 @@ impl Store {
             Ok(runs)
         })
     }
+}
+
+/// 同 ID 的其他账号和报告不得串入阅读器。相同时间戳按插入顺序选取，事件按执行顺序返回。
+#[test]
+fn trace_is_bound_to_mail_and_account() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (db, _, _) = Store::open_managed(tmp.path())?;
+    db.run(|db| {
+        db.execute_batch(
+            "INSERT INTO task_runs(id,account,source,kind,label,state,detail) VALUES
+        ('a','one','id','mail','rules','done',''),
+        ('b','one','id','provider','star','queued',''),
+        ('c','two','id','provider','move','failed',''),
+        ('d','one','id','report','report','done','');
+        UPDATE task_runs SET state='uncertain' WHERE id='b';
+        UPDATE task_runs SET updated=10;",
+        )?;
+        Ok(())
+    })
+    .blocking_recv()??;
+    let run = db
+        .mail_trace("one".into(), "id".into())
+        .blocking_recv()??
+        .unwrap();
+    assert_eq!(run.id, "b");
+    assert!(run.remote);
+    assert_eq!(
+        run.events
+            .iter()
+            .map(|e| e.state.as_str())
+            .collect::<Vec<_>>(),
+        ["queued", "uncertain"]
+    );
+    assert!(
+        db.mail_trace("one".into(), "missing".into())
+            .blocking_recv()??
+            .is_none()
+    );
+    Ok(())
 }

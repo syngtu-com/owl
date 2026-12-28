@@ -53,6 +53,21 @@ pub enum Skin {
     Night,
 }
 
+/// 本机所有邮箱共享的邮件顺序，独立于主题和窗口布局。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailSort {
+    /// 默认按时间从新到旧。
+    #[default]
+    Newest,
+    /// 按时间从旧到新。
+    Oldest,
+    /// 优先显示第一象限，未分类排在第四象限之后。
+    Priority,
+    /// 未读在前，组内按时间从新到旧。
+    Unread,
+}
+
 /// 列表行间距和摘要显示策略。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,22 +114,63 @@ pub struct AssistantLayout {
     pub dock_height: Option<f32>,
 }
 
+/// 在数据库线程读取指定布局，旧偏好缺字段或无法解码时沿用首次启动行为。
+fn load_layout<T: serde::de::DeserializeOwned + Default>(
+    db: &Connection,
+    key: &'static str,
+) -> Result<T> {
+    let value: Option<String> = db
+        .query_row("SELECT value FROM preferences WHERE key=?", [key], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(value
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
 impl Store {
     /// 读取可恢复的窗口偏好。
     fn read_layout<T: serde::de::DeserializeOwned + Default + Send + 'static>(
         &self,
         key: &'static str,
     ) -> oneshot::Receiver<Result<T>> {
+        self.run(move |db| load_layout(db, key))
+    }
+
+    /// 读、合并、写入只排队一次，关窗与面板调整交错时不会互相覆盖。
+    fn update_layout<T: serde::de::DeserializeOwned + Default + Serialize>(
+        &self,
+        key: &'static str,
+        change: impl FnOnce(&mut T) + Send + 'static,
+    ) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
-            let value: Option<String> = db
-                .query_row("SELECT value FROM preferences WHERE key=?", [key], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            Ok(value
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default())
+            let tx = db.transaction()?;
+            let mut value = load_layout(&tx, key)?;
+            change(&mut value);
+            tx.execute(
+                "INSERT OR REPLACE INTO preferences VALUES(?,?)",
+                params![key, serde_json::to_string(&value)?],
+            )?;
+            tx.commit()?;
+            Ok(())
         })
+    }
+
+    /// 在存储队列更新主窗口布局。闭包只可修改字段，不访问 UI 或阻塞等待。
+    pub fn update_main_layout(
+        &self,
+        change: impl FnOnce(&mut MainLayout) + Send + 'static,
+    ) -> oneshot::Receiver<Result<()>> {
+        self.update_layout("main_layout", change)
+    }
+
+    /// 在存储队列更新独立助手布局。闭包只可修改字段，不访问 UI 或阻塞等待。
+    pub fn update_assistant_layout(
+        &self,
+        change: impl FnOnce(&mut AssistantLayout) + Send + 'static,
+    ) -> oneshot::Receiver<Result<()>> {
+        self.update_layout("assistant_layout", change)
     }
 
     /// 正式版允许关闭自动检查，不存储下载链接或安装指令。
@@ -132,6 +188,16 @@ impl Store {
         self.save_preference("appearance", value)
     }
 
+    /// 旧数据库缺失或无法识别此偏好时保持原有的最新优先。
+    pub fn mail_sort(&self) -> oneshot::Receiver<Result<MailSort>> {
+        self.read_layout("mail_sort")
+    }
+
+    /// 只写入排序标识，不触碰外观、邮箱选择或邮件状态。
+    pub fn save_mail_sort(&self, value: MailSort) -> oneshot::Receiver<Result<()>> {
+        self.save_preference("mail_sort", value)
+    }
+
     /// 查询主窗口上次布局。
     pub fn main_layout(&self) -> oneshot::Receiver<Result<MainLayout>> {
         self.read_layout("main_layout")
@@ -140,6 +206,28 @@ impl Store {
     pub fn assistant_layout(&self) -> oneshot::Receiver<Result<AssistantLayout>> {
         self.read_layout("assistant_layout")
     }
+}
+
+/// 兼容未保存过排序的数据库，重开时恢复最后一次选择。
+#[test]
+fn mail_sort_survives_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("mail.sqlite");
+    let (db, _, _) = Store::open(&path)?;
+    assert_eq!(db.mail_sort().blocking_recv()??, MailSort::Newest);
+    db.save_mail_sort(MailSort::Oldest).blocking_recv()??;
+    db.save_mail_sort(MailSort::Priority).blocking_recv()??;
+    drop(db);
+    let (db, _, _) = Store::open(&path)?;
+    assert_eq!(db.mail_sort().blocking_recv()??, MailSort::Priority);
+    db.save_mail_sort(MailSort::Unread).blocking_recv()??;
+    db.save_appearance(Appearance::default())
+        .blocking_recv()??;
+    assert_eq!(db.mail_sort().blocking_recv()??, MailSort::Unread);
+    db.save_preference("mail_sort", "future")
+        .blocking_recv()??;
+    assert_eq!(db.mail_sort().blocking_recv()??, MailSort::Newest);
+    Ok(())
 }
 
 /// 主窗口布局可恢复且忽略无效值。
@@ -181,6 +269,36 @@ fn main_layout_survives_restart_and_ignores_invalid_data() -> Result<()> {
     db.save_preference("main_layout", "broken")
         .blocking_recv()??;
     assert_eq!(db.main_layout().blocking_recv()??, MainLayout::default());
+    Ok(())
+}
+
+/// 慢任务期间关窗只排队；不持有应答也能写入，立即恢复应读取合并后的最终布局。
+#[test]
+fn closing_windows_does_not_wait_for_storage_or_lose_pending_panel_changes() -> Result<()> {
+    let (db, _, _) = Store::open(Path::new(":memory:"))?;
+    let (release, gate) = mpsc::channel();
+    let blocked = db.run(move |_| {
+        gate.recv_timeout(std::time::Duration::from_secs(5))?;
+        Ok(())
+    });
+    let bounds = Some([100., 30., 800., 600.]);
+    drop(db.update_main_layout(|v| v.list_width = Some(420.)));
+    drop(db.update_main_layout(move |v| v.bounds = bounds));
+    drop(db.update_assistant_layout(move |v| v.bounds = bounds));
+    drop(db.update_assistant_layout(|v| v.detached = true));
+    let mut main = db.main_layout();
+    assert!(matches!(
+        main.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    release.send(())?;
+    blocked.blocking_recv()??;
+    let restored = main.blocking_recv()??;
+    assert_eq!(restored.bounds, bounds);
+    assert_eq!(restored.list_width, Some(420.));
+    let assistant = db.assistant_layout().blocking_recv()??;
+    assert_eq!(assistant.bounds, bounds);
+    assert!(assistant.detached);
     Ok(())
 }
 

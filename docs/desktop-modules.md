@@ -37,7 +37,7 @@ impl DesktopModule for LocalReports {
 | policy | 必须恰好有一个本地能力策略实现。无法授予用户未允许的操作 |
 | guard | 按规则和来源收紧执行，多个模块取交集。收件、附件工作流和报告执行前检查，恢复审批时重新检查。仅覆盖进入步骤授权的规则，不能代替发送确认和重试边界 |
 | protection | 可选的组织风险策略，最多一个。需要 EnterpriseSecurity 能力和用户已授权的安全步骤。只读检测特征，只能追加组织风险 |
-| settings | 每个模块可注册一个独立 GPUI 设置页。用户选中时创建 AnyView，原有页面顺序保持不变。未注册时没有占位项 |
+| settings | [SettingsPage](../crates/owl-desktop/src/modules.rs) 提供名称和返回文字的工厂函数，参数为模块偏好、产品和字符串上下文。注册描述不会自动产生 Vue 页面。产品内置页面由[前端设置注册表](../frontend/src/features/settings/registry.ts)维护，模块不能注入前端代码 |
 | start | 按注册顺序启动，返回同步清理函数。退出或后续模块启动失败时逆序释放，失败模块应自行回收未交付资源。避免阻塞 UI，应自行停止后台任务 |
 
 模块仅获得自身的 ModulePreferences。可异步加载、保存、清除一份非敏感 JSON，最多 64 KiB。沿用应用数据库队列及迁移路径。模块 ID 变化会更换配置键，数据结构升级需带版本并兼容旧值。认证材料仍须经系统凭据库处理。

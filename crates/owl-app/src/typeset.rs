@@ -1,17 +1,20 @@
 //! 自写正文共用的排版。只在生成预览、模板和发信节点时调用，不覆盖来信和原信引用。
 //! @author Andersen
-use super::{Align, Block, Font, Node, Style};
 use crate::model::reading::Family;
+use crate::model::{
+    File,
+    reading::{Align, Block, Font, ImageSource, Node, Run, Style, Width},
+};
 
 /// 邮件正文默认墨色。
 const INK: u32 = 0x243550;
 /// 链接和强调文字的显示色。
 const BLUE: u32 = 0x3667b3;
 /// 正文参考栏宽，单位为像素。
-pub(in crate::ui) const COLUMN: f32 = 780.;
+pub const COLUMN: f32 = 780.;
 
 /// 根据文字大小选择阅读行高。
-pub(in crate::ui) fn leading(size: u8) -> u8 {
+pub fn leading(size: u8) -> u8 {
     match size {
         0..=16 => (size as f32 * 1.73).round() as u8,
         17..=23 => (size as f32 * 1.52).round() as u8,
@@ -20,7 +23,7 @@ pub(in crate::ui) fn leading(size: u8) -> u8 {
 }
 
 /// 按字号、位置和列表状态安排段间距。
-pub(in crate::ui) fn spacing(size: u8, first: bool, listed: bool) -> (u8, u8) {
+pub fn spacing(size: u8, first: bool, listed: bool) -> (u8, u8) {
     if listed {
         return (2, 2);
     }
@@ -32,7 +35,7 @@ pub(in crate::ui) fn spacing(size: u8, first: bool, listed: bool) -> (u8, u8) {
 }
 
 /// 为图片与表格选择独立留白。
-pub(in crate::ui) fn object_spacing(node: &Node) -> Option<(u8, u8)> {
+pub fn object_spacing(node: &Node) -> Option<(u8, u8)> {
     match node {
         Node::Group(Block::Table, _, _) => Some((4, 10)),
         Node::Group(Block::Section, _, _) => Some((0, 0)),
@@ -54,7 +57,7 @@ fn text_size(nodes: &[Node]) -> u8 {
 }
 
 /// 统一表格的边界和单元格间距。
-fn table(rows: &mut [Node]) {
+fn style_cells(rows: &mut [Node]) {
     for (i, row) in rows.iter_mut().enumerate() {
         let Node::Group(Block::Row, _, cells) = row else {
             continue;
@@ -93,7 +96,7 @@ fn table(rows: &mut [Node]) {
 }
 
 /// 按正文节点类型整理排版层级。
-pub(in crate::ui) fn arrange(nodes: &mut [Node]) {
+pub fn arrange(nodes: &mut [Node]) {
     for (index, node) in nodes.iter_mut().enumerate() {
         let Node::Group(kind, style, children) = node else {
             continue;
@@ -102,7 +105,7 @@ pub(in crate::ui) fn arrange(nodes: &mut [Node]) {
             Block::Table => {
                 style.border = Some(0xdce3ee);
                 style.radius = 8;
-                table(children);
+                style_cells(children);
                 continue;
             }
             Block::Paragraph | Block::ListItem(_) => {
@@ -146,7 +149,7 @@ pub(in crate::ui) fn arrange(nodes: &mut [Node]) {
 }
 
 /// 为待投递内容应用整体版式。
-pub(super) fn body(nodes: &mut [Node]) {
+pub fn body(nodes: &mut [Node]) {
     arrange(nodes);
     // Markdown 的独立表格没有富文本编辑器的外层段落。
     for n in nodes {
@@ -161,6 +164,79 @@ pub(super) fn body(nodes: &mut [Node]) {
                 },
                 vec![table],
             );
+        }
+    }
+}
+
+/// 创建只含普通文字的正文行。
+pub fn line(text: String) -> Node {
+    Node::Line(vec![Run {
+        anchor: None,
+        text,
+        font: Font::default(),
+        href: None,
+    }])
+}
+
+/// 从单元格文字构造表格节点。
+pub fn table(rows: Vec<Vec<String>>) -> Node {
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let cells = row
+                .into_iter()
+                .map(|value| {
+                    Node::Group(
+                        Block::Cell(1),
+                        Style {
+                            background: (i == 0).then_some(0xeff2f6),
+                            border: Some(0xd1d6df),
+                            padding: [7; 4],
+                            ..Default::default()
+                        },
+                        vec![line(value)],
+                    )
+                })
+                .collect();
+            Node::Group(Block::Row, Style::default(), cells)
+        })
+        .collect();
+    let mut node = Node::Group(
+        Block::Table,
+        Style {
+            width: Some(Width::Percent(100)),
+            ..Default::default()
+        },
+        rows,
+    );
+    arrange(std::slice::from_mut(&mut node));
+    node
+}
+
+/// 正文内图片与普通附件分开管理。只收集仍被引用的文件，重排附件后重新计算 CID 序号。
+pub fn collect(nodes: &mut [Node], src: &[File], dest: &mut Vec<File>) {
+    for n in nodes {
+        match n {
+            Node::Group(_, _, children) => collect(children, src, dest),
+            Node::Image {
+                index,
+                source: ImageSource::Embedded,
+                ..
+            } => {
+                if let Some(file) = src.get(*index) {
+                    *index = dest
+                        .iter()
+                        .position(|f| f.id == file.id)
+                        .unwrap_or_else(|| {
+                            dest.push(file.clone());
+                            dest.len() - 1
+                        });
+                } else {
+                    *n = line("[图片缺失]".into());
+                }
+            }
+            _ => (),
         }
     }
 }

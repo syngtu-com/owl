@@ -32,6 +32,37 @@ pub enum ReportType {
     ThisWeek,
 }
 impl ReportType {
+    /// 计划与执行共用邮箱范围、模型数据保护和手动报告权限。
+    pub fn exclusion(
+        self,
+        profiles: &owl_core::model::Profiles,
+        settings: &Settings,
+        a: &Account,
+    ) -> Option<&'static str> {
+        if !profiles.includes(a) {
+            return Some("不在当前视图");
+        }
+        if !profiles.can_process(&a.key()) {
+            return Some("邮箱未就绪");
+        }
+        if !settings.automation.includes(self.rule(), &a.key()) {
+            return Some("不在报告规则范围");
+        }
+        let Some(model) = settings.current() else {
+            return Some("未启用模型");
+        };
+        let access = settings
+            .access
+            .scoped([a.key().as_str()], owl_ai::Source::ManualReport);
+        if !access.controls.privacy.permits(model) {
+            return Some("数据保护限制");
+        }
+        if !self.rule().missing(&access).is_empty() {
+            return Some("缺少权限");
+        }
+        None
+    }
+
     /// 选择对应周期的自动化规则。
     pub fn rule(self) -> RuleId {
         match self {

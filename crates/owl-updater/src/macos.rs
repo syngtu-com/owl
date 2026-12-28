@@ -141,7 +141,11 @@ struct Swap {
 
 /// 交换前复核旧应用并登记，异常时引导用户手动安装。
 fn register(stage: &TempDir, app: &Path, target: &str) -> Result<()> {
-    let previous = env!("CARGO_PKG_VERSION");
+    register_from(stage, app, env!("CARGO_PKG_VERSION"), target)
+}
+
+/// 旧版进程写入自身编译版本，供替换后的新进程校验。
+fn register_from(stage: &TempDir, app: &Path, previous: &str, target: &str) -> Result<()> {
     inspect(app, previous)?;
     let next = stage.path().join("Owl.app");
     let mut entries = Vec::new();
@@ -275,7 +279,14 @@ fn upgrade_from_disk_image() -> Result<()> {
     let root = tempfile::tempdir()?;
     let app = root.path().join("Owl.app");
     let exe = app.join("Contents/MacOS/owl");
-    copy_app(Path::new(&image), &app)?;
+    // 可选使用上一稳定版作为起点，同时验证旧包识别、替换及安全清理。
+    let previous_version = if let Some(previous) = std::env::var_os("OWL_TEST_PREVIOUS_DMG") {
+        copy_app(Path::new(&previous), &app)?;
+        "1.0.6"
+    } else {
+        copy_app(Path::new(&image), &app)?;
+        version
+    };
     let ino = fs::metadata(&exe)?.ino();
     let staging = tempfile::Builder::new()
         .prefix(STAGE)
@@ -286,7 +297,7 @@ fn upgrade_from_disk_image() -> Result<()> {
     inspect(&next, version)?;
     assert!(inspect(&next, "wrong-version").is_err());
     let stage = staging.path().to_owned();
-    register(&staging, &app, version)?;
+    register_from(&staging, &app, previous_version, version)?;
     reclaim(&stage, &app)?;
     assert!(next.is_dir());
     assert!(matches!(replace(staging, &app, ino)?, Finish::Restart(p) if p == app));

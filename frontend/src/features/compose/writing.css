@@ -1,0 +1,517 @@
+/* 写信时信封、格式栏、正文共享边线。仅预览模拟收件设备的阅读宽度。@author Andersen */
+.composer {
+  --compose-inset: clamp(10px, 1.25vw, 24px);
+  --paper-inset: clamp(12px, 1.3vw, 22px);
+  position: fixed;
+  inset: var(--titlebar-height, 50px) 0 0;
+  z-index: 8;
+  background: var(--page);
+  color: var(--text);
+}
+.composer .tools {
+  background: var(--side);
+  gap: 6px;
+  flex: none;
+  min-height: 46px;
+  padding-inline: var(--compose-inset);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.composer .tools .compose-title {
+  gap: 7px;
+  letter-spacing: -0.02em;
+}
+.composer .tools .compose-title svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.composer .tools > button {
+  min-width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--radius-control);
+}
+.composer .tools > .primary {
+  padding-inline: 15px;
+  margin-inline: 4px;
+}
+.composer .tools [role="status"] svg {
+  color: var(--accent);
+  margin-right: 3px;
+}
+.composer .tools > :not(.grow) {
+  flex-shrink: 0;
+}
+.composer .tools [role="status"] {
+  display: inline-flex;
+  align-items: center;
+  color: var(--sub);
+  font-size: 12px;
+}
+.modes {
+  gap: 2px;
+  margin-left: 12px;
+  background: var(--list);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 2px;
+}
+.modes button {
+  padding: 3px 8px;
+  height: 28px;
+  border-radius: 5px;
+}
+.composer .format button[aria-expanded="true"] {
+  background: var(--selected);
+}
+.composer .format button {
+  min-width: 31px;
+}
+.composer .table-editor {
+  overflow: auto;
+  max-height: min(420px, 44vh);
+  scroll-padding-bottom: 52px;
+}
+.composer .table-editor .bar:last-child {
+  position: sticky;
+  bottom: 0;
+  background: var(--list);
+  padding: 5px 0;
+  border-top: 1px solid var(--edge);
+}
+.composer .table-editor .bar {
+  width: max-content;
+  min-width: 100%;
+}
+.composer .table-editor input {
+  width: 90px;
+}
+.composer .link-editor input {
+  min-width: min(100%, 160px);
+}
+.compose-scroll {
+  overscroll-behavior: contain;
+  padding: 0 var(--compose-inset) 12px;
+  scroll-padding-block: 52px 14px;
+  display: flex;
+  flex-direction: column;
+}
+.compose-column {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 8px;
+}
+.compose-column > * {
+  flex-shrink: 0;
+}
+.envelope {
+  border: 0;
+  padding: 3px 0 0;
+  margin: 0;
+  min-width: 0;
+}
+.envelope > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 36px;
+}
+.envelope > div + div {
+  border-top: 1px solid var(--line);
+}
+.envelope label svg {
+  width: 15px;
+  height: 15px;
+  color: var(--dim);
+}
+.envelope > div:focus-within label svg {
+  color: inherit;
+}
+.envelope label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--body-size);
+  color: var(--sub);
+  font-weight: 500;
+  justify-content: flex-start;
+}
+.envelope input:not([type="checkbox"]),
+.envelope select,
+.format select {
+  border: 0;
+  background-color: transparent;
+  padding: 0;
+  height: var(--control-height);
+  width: 100%;
+}
+.envelope select {
+  padding: 0 20px 0 25px;
+  font-weight: 600;
+}
+.envelope .sender {
+  position: relative;
+}
+.envelope .only-sender {
+  margin-inline-start: 25px;
+  min-width: 0;
+  user-select: text;
+  cursor: text;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.sender .mail-badge {
+  position: absolute;
+  pointer-events: none;
+}
+.envelope:focus-within > div:focus-within {
+  box-shadow: inset 0 -1px var(--accent);
+}
+.envelope > div:focus-within label {
+  color: var(--accent);
+}
+main .composer .envelope input:focus,
+main .composer .envelope select:focus {
+  outline: 0;
+}
+.envelope #subject {
+  font-weight: 600;
+  font-size: 15px;
+}
+.envelope button,
+.format button {
+  font-size: 12px;
+  padding: 5px;
+  gap: 3px;
+  height: 31px;
+}
+.format {
+  border: 1px solid var(--edge);
+  padding: 4px 8px;
+  min-height: 42px;
+  border-radius: var(--radius-control);
+  background: var(--side);
+  gap: 3px;
+}
+/* 长信滚动时保留格式操作。过矮窗口优先让出书写空间。 */
+@media (min-height: 520px) {
+  .composer .format {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+}
+.composer .format:has(+ .paper:not(.phone)) {
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  border-bottom: 0;
+}
+.composer .format + .paper:not(.phone) {
+  margin-top: -8px;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+}
+.format select {
+  width: auto;
+  max-width: 130px;
+  field-sizing: content;
+  padding: 0 22px 0 5px;
+  font-size: 12px;
+}
+.composer .format button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--selected);
+  color: var(--accent);
+}
+.composer .format button:enabled:hover {
+  color: var(--accent);
+}
+.composer .format i {
+  margin-inline: 4px;
+}
+.format select:hover {
+  background-color: var(--hover);
+}
+.format i {
+  height: 16px;
+  border-left: 1px solid var(--edge);
+  margin: 0 6px;
+}
+.format .lucide-chevron-down,
+.format .lucide-chevron-up,
+.envelope button svg {
+  width: 12px;
+}
+.ink {
+  width: 15px;
+  height: 15px;
+  border: 1px solid #979ba6;
+  border-radius: 50%;
+}
+.composer .ink-options {
+  align-self: flex-start;
+  gap: 4px;
+  padding: 6px;
+}
+.composer .ink-options button[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+.composer .ink-options .ink {
+  width: 18px;
+  height: 18px;
+}
+.composer .draft-files {
+  gap: 8px;
+}
+.paper {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 180px;
+  background: white;
+  color: #202124;
+  color-scheme: light;
+  user-select: text;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--edge);
+  padding: 14px var(--paper-inset);
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.paper[data-preview] {
+  cursor: auto;
+}
+.paper.phone {
+  width: min(390px, 100%);
+  align-self: center;
+  padding: 20px 16px;
+}
+.paper .editor {
+  flex: 1 0 auto;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  min-height: 148px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  font-synthesis: weight style;
+}
+.paper[data-preview] .editor,
+.paper[data-preview] .original-quote,
+.composer .paper[data-preview] .quote-layout {
+  max-width: 780px;
+  margin-inline: auto;
+}
+.paper:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.paper article.editor {
+  white-space: normal;
+}
+.paper article.editor :is(pre, blockquote, table) {
+  margin: 12px 0;
+}
+.paper article.editor pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.paper article.editor blockquote {
+  border-left: 3px solid #dce3ee;
+  padding-left: 12px;
+}
+.paper article.editor p + p {
+  margin-top: 8px;
+}
+.paper textarea.editor {
+  background: #fff;
+  border: 0;
+  padding: 0;
+  resize: vertical;
+  min-height: 148px;
+  line-height: 1.55;
+  font-family: monospace;
+}
+.tiptap {
+  min-height: max(148px, 100%);
+  outline: 0;
+}
+.tiptap p {
+  margin: 0;
+  padding: 0;
+}
+.tiptap > p + p {
+  margin-top: 3px;
+}
+.tiptap h1,
+.tiptap h2,
+.tiptap h3 {
+  font-size: 28px;
+  line-height: 1.4;
+  padding-bottom: 10px;
+}
+.tiptap h2 {
+  font-size: 24px;
+}
+.tiptap h3 {
+  font-size: 21px;
+}
+.tiptap img,
+.paper table {
+  max-width: 100%;
+}
+.tiptap .ProseMirror-selectednode {
+  outline: 2px solid #2872d2;
+}
+.paper article.editor table,
+.tiptap table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.tiptap tr:first-child {
+  font-weight: 600;
+  background: #e9eff8;
+}
+.paper article.editor :is(th, td),
+.tiptap td {
+  border: 1px solid #dce3ee;
+  padding: 8px 12px;
+  min-width: 30px;
+}
+.draft-link {
+  color: #3667b3;
+  text-decoration: underline;
+}
+.editor.is-blank:before {
+  pointer-events: none;
+  content: attr(data-placeholder);
+  position: absolute;
+  color: #697180;
+  top: 0;
+}
+@media (max-width: 920px) {
+  .composer .tools {
+    padding-inline: 10px;
+    gap: 4px;
+  }
+  .composer .modes {
+    margin-left: 4px;
+  }
+  .compose-scroll {
+    padding-bottom: 8px;
+  }
+  .composer .format {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .envelope > div {
+    grid-template-columns: 86px minmax(0, 1fr) auto;
+  }
+  .composer .tools button span,
+  .composer .tools [role="status"] span {
+    display: none;
+  }
+}
+/* 同一表单对齐标签、输入框和选择器，复选框与开关保留行末位置。 */
+:is(.settings, .task-dialog)
+  label:where(
+    :has(> input:not([type="checkbox"], [type="color"]), > select):not(.bar)
+  ) {
+  display: grid;
+  grid-template-columns: minmax(85px, min(28%, 134px)) minmax(0, 1fr);
+  gap: 12px;
+  text-align: left;
+}
+:is(.settings, .task-dialog)
+  label
+  > input:not([type="checkbox"], [type="color"]),
+:is(.settings, .task-dialog) label > select {
+  width: 100%;
+  max-width: none;
+}
+.settings fieldset {
+  min-width: 0;
+  margin: 0;
+}
+.settings .stack > label:has(> input[type="checkbox"]:first-child) {
+  justify-content: flex-start;
+}
+.settings
+  .panel
+  > label:has(> select, > input:not([type="checkbox"], [type="color"])):not(
+    .login-field,
+    .limit-row,
+    .model-fields > label
+  ) {
+  min-height: 33px;
+}
+
+.tiptap .inline-picture {
+  display: inline-block;
+  max-width: 100%;
+  position: relative;
+  line-height: 0;
+}
+.inline-picture img {
+  height: auto;
+}
+.tiptap[contenteditable="true"]
+  .inline-picture:is(:hover, .ProseMirror-selectednode)
+  .resize-picture {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 12px;
+  height: 12px;
+  background: #2872d2;
+  border: 2px solid white;
+  border-radius: 3px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.composer .stationery {
+  gap: 8px;
+  padding: 12px;
+  color: var(--sub);
+}
+.composer .stationery-items {
+  max-height: 170px;
+  overflow-y: auto;
+  color: var(--text);
+}
+.composer .stationery-items .bar + .bar {
+  margin-top: 4px;
+}
+
+.composer .original-summary {
+  color: var(--sub);
+  font-size: 12px;
+  gap: 6px;
+}
+.composer .original-summary > svg {
+  color: var(--accent);
+}
+.composer .original-quote {
+  width: 100%;
+  margin: 14px 0 0;
+  padding-inline-start: 14px;
+  border-inline-start: 3px solid #c4cad3;
+  color: #515c6c;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: 14px;
+  user-select: text;
+}
+
+.composer .paper .quote-layout {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: clamp(260px, 50vh, 620px);
+  border: 0;
+  margin: 14px 0 0;
+}

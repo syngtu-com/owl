@@ -8,6 +8,12 @@ Owl 随包提供未经修改的 [option-ext 0.2.0 源码](third-party/option-ext
 
 解压后请打开 `third-party/option-ext-0.2.0/`，macOS 也可在 Owl.app 上选择「显示包内容」，进入 `Contents/Resources/third-party/option-ext-0.2.0/`。原始发布包见 [crates.io](https://crates.io/crates/option-ext/0.2.0)。[cbindgen 0.28.0](https://crates.io/crates/cbindgen/0.28.0) 是 macOS 构建工具，没有随 Owl 分发该工具的可执行程序。
 
+Tauri 构建中的下列 MPL 组件使用未经修改的上游发布包。可直接下载 [selectors 0.41.0](https://crates.io/api/v1/crates/selectors/0.41.0/download)、[cssparser 0.38.0](https://crates.io/api/v1/crates/cssparser/0.38.0/download)、[cssparser-macros 0.7.1](https://crates.io/api/v1/crates/cssparser-macros/0.7.1/download) 和 [dtoa-short 0.3.5](https://crates.io/api/v1/crates/dtoa-short/0.3.5/download) 源码。版本与校验值见 Cargo.lock。
+
+## 桌面界面依赖
+
+Vue 界面的运行依赖由 frontend/package-lock.json 锁定，声明随 THIRD_PARTY_LICENSES.txt 提供。WebView2 绑定与 alloc-stdlib 的许可分别取自 [webview2-rs](https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328) 和 [rust-alloc-no-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib/tree/0a81fd6928ea3b33c8cd484aa4575d50ffb98012) 上游仓库。
+
 ## macOS 兼容补丁
 
 - [core-text 21.0.0](vendor/core-text/PATCHES.md) 对 macOS 13.0 返回的特定字体属性值做兼容处理。保留 [原始署名](vendor/core-text/COPYRIGHT)、[MIT](vendor/core-text/LICENSE-MIT) 和 [Apache-2.0](vendor/core-text/LICENSE-APACHE) 许可。

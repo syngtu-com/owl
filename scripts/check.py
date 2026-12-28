@@ -17,12 +17,15 @@ PUBLIC_DOCS = {
     'THIRD_PARTY_SOURCES.md', 'TRADEMARK.md', 'docs/ai-permissions.md', 'docs/ai-results.md',
     'docs/readme/en.md', 'docs/readme/zh-Hant.md', 'docs/readme/ja.md', 'docs/readme/ko.md',
     'docs/architecture.md', 'docs/commercial-release.md', 'docs/credentials.md',
-    'docs/desktop-modules.md', 'docs/distribution.md', 'docs/mail-rendering.md',
+    'docs/design-system.md', 'docs/desktop-modules.md', 'docs/distribution.md', 'docs/mail-rendering.md',
     'docs/oauth.md', 'docs/security-center.md', 'docs/size-budget.md', 'docs/user-guide.md',
 }
 # 首页仅使用逐张审核的模拟邮件截图，其他设计稿和截图仍然拒绝。
-PUBLIC_SCREENSHOTS = {'docs/screenshots/inbox.png', 'docs/screenshots/compose.png',
-                      'docs/screenshots/tasks.png'}
+PUBLIC_SCREENSHOTS = {
+    'docs/screenshots/inbox.png', 'docs/screenshots/compose.png', 'docs/screenshots/tasks.png',
+    'docs/screenshots/assistant.png', 'docs/screenshots/matrix.png', 'docs/screenshots/reports.png',
+    'docs/screenshots/automation.png', 'docs/screenshots/security.png', 'docs/screenshots/appearance.png',
+}
 # 构建时需要的图像、资源定义及随附授权文本以外的设计资料独立保管。
 ASSET_TYPES = {'.png', '.svg', '.icns', '.ico', '.rs', '.rc'}
 # 真实邮件、数据库、凭据、证书及历史归档不得进入源码。
@@ -40,7 +43,9 @@ def check_path(name, mode):
     path = PurePosixPath(name)
     parts = tuple(part.lower() for part in path.parts)
     document = parts[0] == 'docs' or (len(parts) == 1 and path.suffix.lower() in {'.md', '.txt'})
-    asset = parts[0] == 'assets' and name != 'assets/providers/LICENSE'
+    asset = parts[0] == 'assets' and name not in {
+        'assets/providers/LICENSE', 'assets/windows/app.manifest',
+    }
     if (mode not in ('100644', '100755')
             or any(part in {'private', 'internal', 'target', '.idea', '.vscode', '.env'}
                    or part.startswith('.env.') for part in parts)

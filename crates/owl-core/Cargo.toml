@@ -21,3 +21,4 @@ url.workspace = true
 regex = "1"
 percent-encoding = "2"
 zeroize = "1.8"
+markdown = "=1.0.0"
