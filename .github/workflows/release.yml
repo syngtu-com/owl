@@ -1,6 +1,7 @@
 # @author Andersen
 # 只响应首次创建的官方轻量标签。普通构建与手动验收均无发行写权限。
-name: Owl 正式发布
+name: Owl · 正式发布
+run-name: Owl · 正式发布 · ${{ github.ref_name }}
 
 on:
   push:
@@ -15,6 +16,7 @@ concurrency:
 
 jobs:
   source:
+    name: 核验候选产物 · ${{ github.ref_name }}
     permissions:
       contents: read
       actions: read
@@ -68,6 +70,7 @@ jobs:
           compression-level: 0
 
   publish:
+    name: 审批与发布 · ${{ github.ref_name }}
     needs: source
     if: github.event_name == 'push' && github.repository == 'syngtu-com/owl' && startsWith(github.ref, 'refs/tags/v')
     environment: public-release

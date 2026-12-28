@@ -1,7 +1,16 @@
 # Owl 维护的构建流程，原始脚本版权归 Andersen，许可见 NOTICE。
 # @author Andersen
 # 构建全程只读。正式候选包在 main 验收一次，标签流程按提交号复用。
-name: Owl 客户端验证
+name: Owl · 变更验证
+# 创建运行时还没有文件差异。标题使用提交分类，实际范围由 plan 校验，写入运行摘要。
+run-name: >-
+  Owl · ${{ github.event_name == 'workflow_dispatch' && '安装升级验收' ||
+    github.event_name == 'pull_request' && format('PR 验证 · #{0}', github.event.number) ||
+    contains(github.event.head_commit.message, '[RELEASE]') && '正式候选构建' ||
+    contains(github.event.head_commit.message, '[NATIVE]') && '安装升级验收' ||
+    contains(github.event.head_commit.message, '[DOC]') && '文档验证' ||
+    contains(github.event.head_commit.message, '[UI]') && '前端验证' || '客户端验证' }}
+  · ${{ github.ref_name }} · #${{ github.run_number }}
 
 on:
   push:
@@ -24,21 +33,52 @@ env:
 
 jobs:
   plan:
+    name: 变更范围与文档验证
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
+      level: ${{ steps.plan.outputs.level }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: 识别主分支发版提交
+      - name: 识别发版提交与变更范围
         id: plan
         run: python3 scripts/candidate.py plan
+      - name: 检查分级规则、公开文件、截图和文档链接
+        run: |
+          PYTHONPATH=scripts python3 -m unittest test_ci_plan test_candidate test_public_files \
+            test_release.ReleaseTests.test_readme_links_and_downloads
+
+  frontend:
+    name: 前端验证 · Chromium 与 WebKit
+    needs: plan
+    if: needs.plan.outputs.level == 'frontend' || needs.plan.outputs.level == 'workflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 类型检查与生产构建
+        run: python3 scripts/frontend.py --ci
+      - name: 验证邮件隔离、助手和编辑器
+        working-directory: frontend
+        run: |
+          ./node_modules/.bin/playwright install --with-deps chromium webkit
+          sudo apt-get install -y fonts-noto-cjk
+          npm test
 
   build:
     needs: plan
+    if: needs.plan.outputs.level != 'docs' && needs.plan.outputs.level != 'frontend'
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -69,8 +109,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # 正式候选需要固定的 v1.0.6 旧源码生成升级样本。
-          fetch-depth: ${{ needs.plan.outputs.tag != '' && '0' || '1' }}
+          # 安装验收和正式候选需要固定的 v1.0.6 旧源码生成升级样本。
+          fetch-depth: ${{ (needs.plan.outputs.tag != '' || needs.plan.outputs.level == 'acceptance') && '0' || '1' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -132,7 +172,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - name: 验证安装器保护运行中的便携版及退出后重试
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref_type == 'branch'
+        if: runner.os == 'Windows' && (needs.plan.outputs.level == 'acceptance' || github.event_name == 'push')
         env:
           OWL_INSTALLER_RUNNER: ${{ runner.environment }}
         run: python scripts/check_setup.py
@@ -141,7 +181,7 @@ jobs:
       - name: 测试客户端和调试模拟隔离
         run: cargo test --locked --workspace --target '${{ matrix.target }}'
       - name: 校验从 v1.0.6 升级及草稿回写
-        if: needs.plan.outputs.tag != ''
+        if: needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != ''
         run: python scripts/compatibility.py --ci-target '${{ matrix.target }}'
       - name: 核对隔离权限、复用和故障恢复
         run: python scripts/sandbox_checks.py --target '${{ matrix.target }}'
@@ -151,10 +191,10 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo test --locked -p core-text font_traits_compatibility_tests --target '${{ matrix.target }}'
       - name: 构建调试程序
-        if: github.event_name != 'workflow_dispatch' && needs.plan.outputs.tag == ''
+        if: (needs.plan.outputs.level == 'desktop' || needs.plan.outputs.level == 'workflow') && needs.plan.outputs.tag == ''
         run: cargo build --locked -p owl --target '${{ matrix.target }}'
       - name: 构建 Owl 验收包
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.plan.outputs.level == 'acceptance' && needs.plan.outputs.tag == ''
         run: python scripts/compile_release.py --target '${{ matrix.target }}'
       - name: 构建正式版
         if: >-
@@ -167,7 +207,7 @@ jobs:
           OWL_GOOGLE_CLIENT_SECRET: ${{ secrets.OWL_GOOGLE_CLIENT_SECRET }}
         run: python scripts/compile_release.py --official --target '${{ matrix.target }}'
       - name: 安装 macOS 镜像布局工具
-        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
+        if: runner.os == 'macOS' && (needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != '')
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-dmg.txt
       - name: 固定自签名打包 Owl
@@ -182,18 +222,18 @@ jobs:
           OWL_MACOS_P12_PASSWORD: ${{ secrets.OWL_MACOS_P12_PASSWORD }}
         run: python -I scripts/sign_macos_ci.py
       - name: 打包 Owl
-        if: github.event_name == 'workflow_dispatch' || (runner.os == 'Windows' && needs.plan.outputs.tag != '')
+        if: needs.plan.outputs.level == 'acceptance' || (runner.os == 'Windows' && needs.plan.outputs.tag != '')
         env:
           OWL_INSTALLER_RUNNER: ${{ runner.environment }}
         run: python scripts/release.py package --smoke-installer --revision '${{ github.sha }}' --platform '${{ matrix.platform }}' --binary-dir 'target/${{ matrix.target }}/release'
       - name: 通过真实 DMG 验证 macOS 升级
-        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
+        if: runner.os == 'macOS' && (needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != '')
         run: |
           python -c "import subprocess; subprocess.run(['target/${{ matrix.target }}/release/owl', '--check-isolation'], timeout=35, check=True)"
           export OWL_TEST_DMG="$PWD/target/dist/Owl-v$(python scripts/release.py metadata)-macos-arm64.dmg"
           cargo test --locked -p owl-updater --target '${{ matrix.target }}' upgrade_from_disk_image -- --ignored
       - name: 从 Windows 验收包启动并核对程序身份
-        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
+        if: runner.os == 'Windows' && (needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != '')
         shell: bash
         run: |
           python - <<'PY'
@@ -221,7 +261,7 @@ jobs:
               sandbox_checks.verify(exe, target='${{ matrix.target }}', release=True)
           PY
       - name: 保存体积报告
-        if: always() && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.tag != '')
+        if: always() && (needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != '')
         uses: actions/upload-artifact@v4
         with:
           name: size-report-owl-${{ matrix.platform }}

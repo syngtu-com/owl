@@ -3,12 +3,14 @@
 @author Andersen
 """
 import os
+import re
+from urllib.parse import unquote
 import struct
 import unittest
 
 from compile_release import release_environment
 from release import verify_build_paths
-from check import PUBLIC_SCREENSHOTS, ROOT, check_icon, check_path, check_public_files
+from check import PUBLIC_DOCS, PUBLIC_SCREENSHOTS, ROOT, check_icon, check_path, check_public_files
 
 
 class PublicFilesTests(unittest.TestCase):
@@ -61,6 +63,18 @@ class PublicFilesTests(unittest.TestCase):
         check_path('assets/providers/LICENSE', '100644')
         check_path('assets/windows/app.manifest', '100644')
         check_path('docs/design-system.md', '100644')
+
+    def test_document_links(self):
+        """只核对站内相对链接，不请求外网，不读取仓库外的文件。"""
+        for name in PUBLIC_DOCS:
+            page = ROOT / name
+            source = page.read_text(encoding='utf-8')
+            for link in re.findall(r'(?:href="|src="|\]\()([^")#]+)', source):
+                if ':' in link:
+                    continue
+                target = (page.parent / unquote(link)).resolve()
+                with self.subTest(page=name, link=link):
+                    self.assertTrue(target.is_relative_to(ROOT) and target.exists())
 
     def test_public_screenshots(self):
         """仅允许审核过的模拟邮件产品截图，拒绝其他本机截屏。"""

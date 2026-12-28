@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 
+import ci_plan
 import publish
 import release
 from publish import require
@@ -105,7 +106,15 @@ def main():
         tagged = subprocess.check_output(
             ['git', 'tag', '--list', '--format=%(objectname)', 'v' + version],
             cwd=publish.ROOT, text=True).strip()
-        outputs = {'tag': candidate_tag(os.environ['GITHUB_EVENT_NAME'], payload, version, pin, tagged)}
+        event = os.environ['GITHUB_EVENT_NAME']
+        tag = candidate_tag(event, payload, version, pin, tagged)
+        level = ci_plan.scope(event, payload, pin, tag)
+        outputs = {'tag': tag, 'level': level}
+        summary = f"Owl · {ci_plan.LABELS[level]} · {tag or pin[:7]}"
+        print(summary)
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as notes:
+                print(f'### {summary}', file=notes)
     else:
         tag = os.environ['GITHUB_REF_NAME']
         release.check_tag(version, tag)
