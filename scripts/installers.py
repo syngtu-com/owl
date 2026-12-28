@@ -172,9 +172,9 @@ if ($env:OWL_TEST_PHASE -eq 'clean') {
         throw 'Invalid installation path or missing shortcut'
     }
     $info = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-    if ($info.TargetPath -ne (Join-Path $dest 'Owl.exe') -or $info.WorkingDirectory -ne $dest -or $info.Arguments) {
-        throw 'Incorrect shortcut'
-    }
+    if ($info.TargetPath -ne (Join-Path $dest 'Owl.exe')) { throw 'Incorrect shortcut target' }
+    if ($info.WorkingDirectory -ne $dest) { throw 'Incorrect shortcut working directory' }
+    if ($info.Arguments) { throw 'Unexpected shortcut arguments' }
 }
 """
     subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
@@ -187,7 +187,9 @@ def check_windows_install(payload, setup, manifest, version, *, real_binary):
     """在一次性运行器内安装到非默认目录，再不传 /DIR 覆盖，最后卸载并检查用户文件。"""
     if os.name != 'nt' or os.environ.get('OWL_INSTALLER_RUNNER') != 'github-hosted':
         raise ValueError('安装验收只在 GitHub 临时 Windows 运行器运行')
-    dest = setup.parent / 'Install Test'
+    # Windows 运行器的 TEMP 可能使用 8.3 短名。WScript.Shell 只展开目标路径，
+    # 不展开工作目录。安装前统一为真实长路径，仍逐项严格核对注册项和快捷方式。
+    dest = setup.parent.resolve(strict=True) / 'Install Test'
     if dest.exists() or dest.is_symlink():
         raise ValueError('安装验收目录已存在')
     check_windows_registration(dest, False)

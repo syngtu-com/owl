@@ -93,7 +93,8 @@ class ReleaseTests(unittest.TestCase):
                 setup = root / 'setup.exe'
                 manifest = root / 'runtime.json'
                 manifest.write_bytes(b'{}')
-                dest = root / 'Install Test'
+                # 临时目录可能包含 Windows 短名或 macOS /var 别名。
+                dest = root.resolve(strict=True) / 'Install Test'
                 steps = []
 
                 def simulate(args, **kwargs):

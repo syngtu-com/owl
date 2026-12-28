@@ -1029,8 +1029,19 @@ for (const engine of [chromium, webkit])
       await page.evaluate(() => Math.round(performance.now())),
     );
     // 验证窄窗口中输入框、工具和窗口按钮不相交，拖动仅在空白区生效。
+    // setViewportSize 可能早于 resize 事件返回。菜单会在窗口变化时关闭，
+    // 等到布局和 ResizeObserver 更新完成再用键盘打开，避免误测为零个选项。
+    const resizeWindow = async (size) => {
+      await page.setViewportSize(size);
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+    };
     const before = page.viewportSize();
-    await page.setViewportSize({ width: 800, height: 650 });
+    await resizeWindow({ width: 800, height: 650 });
     await checkMailSort(page, engine.name());
     // 列表滚到边缘后继续滚轮，或程序请求滚到文档末尾，外壳都不能露白。
     const assertShell = async () => {
@@ -1130,7 +1141,7 @@ for (const engine of [chromium, webkit])
       ),
       ["toggle", "toggle", "drag"],
     );
-    await page.setViewportSize(before);
+    await resizeWindow(before);
     // 键盘移动不触发读信或远程加载。
     const rows = page.locator(".list .row");
     await rows.first().focus();
@@ -1394,10 +1405,10 @@ for (const engine of [chromium, webkit])
     assert.equal(request.permit, undefined);
     assert.equal(request.session, "prior");
     await page.getByTitle("新会话").click();
-    await page.setViewportSize({ width: 1550, height: 845 });
+    await resizeWindow({ width: 1550, height: 845 });
     await capture("mail");
     await page.locator(".assistant .tools button").last().click();
-    await page.setViewportSize({ width: 1320, height: 820 });
+    await resizeWindow({ width: 1320, height: 820 });
     await page.getByText("继续翻译", { exact: true }).click();
     const resume = await page.evaluate(
       () => window.operations.filter((v) => v.op === "ask").at(-1).input,
@@ -1501,13 +1512,13 @@ for (const engine of [chromium, webkit])
     assert.equal(await library.locator(".report-filters button").count(), 6);
     assert.equal(await library.locator(".graph").count(), 0);
     const oldSize = page.viewportSize();
-    await page.setViewportSize({ width: 1897, height: 1051 });
+    await resizeWindow({ width: 1897, height: 1051 });
     await capture("reports");
     const bounds = await library.locator(".report-empty").boundingBox();
     assert.equal(bounds.width, 892);
-    await page.setViewportSize({ width: 800, height: 650 });
+    await resizeWindow({ width: 800, height: 650 });
     assert.ok(await library.evaluate((e) => e.scrollWidth === e.clientWidth));
-    await page.setViewportSize(oldSize);
+    await resizeWindow(oldSize);
     await page.evaluate(() => {
       window.failOnce = true;
     });
@@ -1658,7 +1669,7 @@ for (const engine of [chromium, webkit])
     await envelope.locator("button").click();
     await page.locator("#cc").fill("qa@example.invalid");
     for (const width of [800, 1320]) {
-      await page.setViewportSize({ width, height: 820 });
+      await resizeWindow({ width, height: 820 });
       const left = await envelope
         .locator(".sender, input")
         .evaluateAll((items) =>
@@ -1787,7 +1798,7 @@ for (const engine of [chromium, webkit])
       () => window.operations.filter((x) => x.op === "ask").length,
     );
     for (const width of [1320, 1140, 800]) {
-      await page.setViewportSize({ width, height: 820 });
+      await resizeWindow({ width, height: 820 });
       await page.evaluate(
         () =>
           new Promise((r) =>
@@ -1825,7 +1836,7 @@ for (const engine of [chromium, webkit])
       }
       if (width === 800) await capture("guide-bottom");
     }
-    await page.setViewportSize(previousSize);
+    await resizeWindow(previousSize);
     await page.locator(".guide-form input").fill("跨页未发送问题");
     await panelTab("chat").click();
     await page
@@ -2020,7 +2031,7 @@ for (const engine of [chromium, webkit])
     assert.equal(await page.locator(".rule-line").count(), 2);
     await page.locator("[data-section=activity]").click();
     await page.locator(".activity-results details").first().waitFor();
-    await page.setViewportSize({ width: 800, height: 500 });
+    await resizeWindow({ width: 800, height: 500 });
     const resultList = page.locator(".activity-results");
     const searchField = page.locator(".activity-filters input");
     await resultList.focus();
@@ -2035,7 +2046,7 @@ for (const engine of [chromium, webkit])
     await searchField.fill("SYNC-01");
     assert.equal(await resultList.evaluate((el) => el.scrollTop), 0);
     await searchField.fill("");
-    await page.setViewportSize({ width: 1320, height: 820 });
+    await resizeWindow({ width: 1320, height: 820 });
     await page.locator("[data-subpage=logs]").click();
     await page.locator(".activity details").first().waitFor();
     const range = page.locator(".activity select").first();
@@ -2075,7 +2086,7 @@ for (const engine of [chromium, webkit])
       2,
     );
     await checkProtection(page, capture);
-    await page.setViewportSize({ width: 1320, height: 1020 });
+    await resizeWindow({ width: 1320, height: 1020 });
     await page.locator("[data-section=about]").click();
     // 对照 1.0.6 的内容列，允许 WebKit 和 Chromium 有亚像素取整差异。
     const rect = (selector) => page.locator(selector).boundingBox();
@@ -2203,7 +2214,7 @@ for (const engine of [chromium, webkit])
       3,
     );
     await capture("account");
-    await page.setViewportSize({ width: 800, height: 780 });
+    await resizeWindow({ width: 800, height: 780 });
     await capture("account-narrow");
     assert.equal(
       await providerCards.evaluateAll(
@@ -2216,7 +2227,7 @@ for (const engine of [chromium, webkit])
         .locator(".settings")
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     );
-    await page.setViewportSize({ width: 1320, height: 1020 });
+    await resizeWindow({ width: 1320, height: 1020 });
     await page.locator(".address-probe input").fill("example@msn.com");
     await page.locator(".address-probe img").waitFor();
     await page.locator("[data-account-route]").click();
@@ -2278,7 +2289,7 @@ for (const engine of [chromium, webkit])
         .locator(".login-field input[type=password]")
         .evaluate((el) => el === document.activeElement),
     );
-    await page.setViewportSize({ width: 800, height: 760 });
+    await resizeWindow({ width: 800, height: 760 });
     await capture("narrow-icloud");
     assert.ok(
       await page
@@ -2303,7 +2314,7 @@ for (const engine of [chromium, webkit])
         .locator(".settings")
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     );
-    await page.setViewportSize({ width: 1320, height: 1020 });
+    await resizeWindow({ width: 1320, height: 1020 });
     await capture("icloud-expanded");
     await page.locator(".top .lucide-sparkles").click();
     await page

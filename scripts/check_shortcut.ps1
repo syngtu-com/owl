@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 if (Get-Process Owl -ErrorAction SilentlyContinue) { throw 'Exit Owl before this isolated test.' }
 $root = Join-Path ([IO.Path]::GetTempPath()) ("owl-shortcut-" + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root
+# 与系统进程报告的完整路径一致，避免 TEMP 的短名触发冷启动误报。
+$root = (Get-Item -LiteralPath $root -ErrorAction Stop).FullName
 $exe = Join-Path $root 'Owl.exe'
 Copy-Item -LiteralPath $Client -Destination $exe
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $Sha256) { throw 'Unexpected client hash' }
