@@ -657,6 +657,10 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
             s.stop_sync.store(true, Ordering::Release);
             Ok(Value::Null)
         }
+        "syncAccount" => {
+            jobs::sync_scoped(app, s, true, Some(text(p, "key"))).await?;
+            Ok(Value::Null)
+        }
         "sync" => {
             let a = app.clone();
             tauri::async_runtime::spawn(async move {

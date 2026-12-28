@@ -49,6 +49,8 @@ pub struct Sources {
     layout: layout::Layout,
     /// 经限制的网页文档。
     pub web: Option<std::sync::Arc<owl_core::model::reading::WebDocument>>,
+    /// v1.0.6 完整排版及槽位摘要，仅用于本次沙箱回读。
+    pub(super) previous: Option<[u8; 32]>,
     /// 原生静态阅读结构与邮箱记录共享，避免同步和预览各复制一份。
     pub reading: std::sync::Arc<owl_core::model::reading::Body>,
     /// 按类别与来源登记的目标地址。
@@ -62,6 +64,27 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// 版本、完整标记、槽位偏移和来源一起绑定，不按域名或数量猜测对应关系。
+    pub(super) fn document_digest(doc: &owl_core::model::reading::WebDocument) -> Option<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        Some(Sha256::digest(serde_json::to_vec(doc).ok()?).into())
+    }
+    /// 回读原信必须匹配缓存文档。旧格式的字节偏移可不同，所有来源、次序及资源编号必须一致。
+    pub fn matches_document(&self, cached: &owl_core::model::reading::WebDocument) -> bool {
+        let Some(web) = self.web.as_deref() else {
+            return false;
+        };
+        web == cached
+            || (web.version == cached.version
+                && self.previous.is_some()
+                && web
+                    .images
+                    .iter()
+                    .map(|(_, s, i)| (s, i))
+                    .eq(cached.images.iter().map(|(_, s, i)| (s, i)))
+                && self.previous == Self::document_digest(cached))
+    }
+
     /// 本机调试适配器仍经过原信解析和图片分组，未匹配的 URL 禁止回退网络。
     #[cfg(debug_assertions)]
     pub fn local(raw: &[u8], expected: &str, image: LocalImage) -> Result<Self> {
@@ -248,7 +271,9 @@ impl Sources {
             })
             .await?;
         }
-        let client = timeout(Duration::from_secs(5), client_for(domain)).await??;
+        let client = timeout(Duration::from_secs(5), client_for(domain))
+            .await
+            .context("解析图片来源超时")??;
         /// 限制进程内并发下载的数量。
         static GLOBAL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
         let mut pictures = Vec::new();
@@ -376,11 +401,12 @@ fn public_ip(ip: IpAddr) -> bool {
 /// 为指定来源建立受约束的请求客户端。
 async fn client_for(domain: &str) -> Result<Client> {
     let addresses = tokio::net::lookup_host((domain, 443))
-        .await?
+        .await
+        .context("无法解析图片来源，请检查网络")?
         .collect::<Vec<_>>();
     ensure!(
         !addresses.is_empty() && addresses.iter().all(|a| public_ip(a.ip())),
-        "来源受限"
+        "图片来源解析到了受限地址"
     );
     // 校验后固定连接地址，禁用代理和重定向，防止请求被转向未授权的主机。
     Ok(Client::builder()

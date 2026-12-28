@@ -41,14 +41,33 @@ export async function checkReaderData(page, capture) {
   await page.evaluate(() => {
     const host = window.__TAURI_INTERNALS__;
     const invoke = host.invoke;
+    let attempts = 0;
     host.invoke = async (cmd, request) => {
+      // 正文没有内嵌图片。两次同域加载各成功一张，再模拟一次延迟返回。
+      if (request?.op === "images" && request.input.domain === "") return {};
       const response = await invoke(cmd, request);
+      if (
+        request?.op === "images" &&
+        request.input.domain === "studio.invalid"
+      ) {
+        attempts++;
+        if (attempts === 4) {
+          host.invoke = invoke;
+          await new Promise((resolve) => (window.finishRetry = resolve));
+        }
+        return { [attempts % 2 ? 1 : 2]: response[0] };
+      }
       if (request?.op !== "read") return response;
-      host.invoke = invoke;
       return {
         ...response,
+        sources: response.sources.map((src) =>
+          src.host === "studio.invalid" ? { ...src, count: 2 } : src,
+        ),
         // 长信保留原来的模拟样式和图片，邮件自带的焦点顺序必须丢弃。
-        html: response.html + '<p tabindex="1">滚动样本</p>'.repeat(80),
+        html:
+          response.html +
+          '<img src="1.png"><img src="2.png">' +
+          '<p tabindex="1">滚动样本</p>'.repeat(80),
         files: [
           { name: "表格.csv", len: 1536 },
           { name: "受限附件.exe", len: 8, blocked: true },
@@ -81,6 +100,36 @@ export async function checkReaderData(page, capture) {
       () => window.operations.filter((v) => v.op === "images").length,
     ),
     1,
+  );
+  // 部分成功时保留已显示图片。重试补齐槽位后隐藏要清空整组。
+  const load = source.getByRole("button", { name: "加载图片" });
+  const retry = source.getByRole("button", { name: "重试" });
+  const hide = source.getByRole("button", { name: "隐藏图片" });
+  const displayed = page.frameLocator(".reader iframe").locator("img[src]");
+  await load.click();
+  await source.getByText("已加载 1/2 张，其余加载失败").waitFor();
+  await expect(displayed).toHaveCount(1);
+  await retry.click();
+  await source.getByText("已加载", { exact: true }).waitFor();
+  await expect(displayed).toHaveCount(2);
+  await expect(retry).toHaveCount(0);
+  await hide.click();
+  await expect(displayed).toHaveCount(0);
+  // 用户在重试中隐藏该来源，迟到的响应不能让图片重新出现。
+  await load.click();
+  await retry.click();
+  await page.waitForFunction(() => !!window.finishRetry);
+  await hide.click();
+  await page.evaluate(() => window.finishRetry());
+  await expect(load).toBeEnabled();
+  await expect(displayed).toHaveCount(0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.operations
+        .filter((v) => v.op === "images" && v.input.domain === "studio.invalid")
+        .map((v) => v.input.automatic),
+    ),
+    [false, false, false, false],
   );
   const links = page.locator(".reader-links");
   await links.locator("summary").click();
@@ -134,4 +183,106 @@ async function checkReaderScroll(page) {
     await page.locator(".top").evaluate((el) => el.getBoundingClientRect().top),
     top,
   );
+}
+
+// 覆盖真实宿主的小写分析类型、摘要优先、切换目标语言和禁止持久化的临时结果。
+export async function checkReaderTranslations(page, capture) {
+  const reader = page.locator(".reader");
+  const button = (name) => reader.getByRole("button", { name, exact: true });
+  const asks = () =>
+    page.evaluate(() =>
+      window.operations
+        .filter((v) => v.op === "ask" && v.input.reader)
+        .map((v) => v.input),
+    );
+  await button("译成简体中文").click();
+  await reader.getByText("本机译文", { exact: true }).waitFor();
+  assert.equal(await page.locator(".assistant").count(), 0);
+  const [first] = await asks();
+  assert.deepEqual(first.mail, { owner: "qa", id: "0" });
+  assert.equal(first.target, "zh-Hans");
+  assert.equal(first.session, undefined);
+  await button("总结邮件").click();
+  await reader.getByText("本机摘要", { exact: true }).waitFor();
+  await button("双语对照").click();
+  await reader.getByText("对照段落", { exact: true }).waitFor();
+  await button("查看摘要").click();
+  await button("查看译文").click();
+  assert.equal((await asks()).length, 2);
+  const choose = async (name) => {
+    await button("选择译文语言").click();
+    assert.equal(await page.getByRole("menuitemradio").count(), 7);
+    await page.getByRole("menuitemradio", { name }).click();
+  };
+  await choose("日本語");
+  await expect(reader.locator(".versions select option:checked")).toContainText(
+    "日本語",
+  );
+  await choose("简体中文");
+  await expect(reader.locator(".versions select option:checked")).toContainText(
+    "简体中文",
+  );
+  assert.equal((await asks()).length, 3);
+  await button("重新翻译").click();
+  await expect.poll(async () => (await asks()).length).toBe(4);
+  assert.equal((await asks()).at(-1).target, "zh-Hans");
+  // 模拟未授权存档，核对临时摘要与两种译文在同一次阅读中可共存。
+  await page.evaluate(() => {
+    const host = window.__TAURI_INTERNALS__;
+    const invoke = host.invoke;
+    window.restoreReaderHost = () => {
+      host.invoke = invoke;
+      delete window.restoreReaderHost;
+    };
+    host.invoke = async (cmd, request) => {
+      const result = await invoke(cmd, request);
+      if (request?.op === "config" && request.input.page === "analysis")
+        return { ...result, source: "qa-mail" };
+      if (request?.op !== "ask" || !request.input.reader) return result;
+      if (request.input.target === "de")
+        await new Promise((done) => (window.finishGerman = done));
+      const item = result.temporary ?? window.readerVersions.shift();
+      return { temporary: { ...item, temporary: true, source: "qa-mail" } };
+    };
+  });
+  // 更改图片规则会重新读取排版，不能丢弃同一封原信正在生成的临时译文。
+  await button("原文").click();
+  await choose("Deutsch");
+  await page.waitForFunction(() => !!window.finishGerman);
+  const expand = reader.locator("[data-sources]");
+  if ((await expand.getAttribute("aria-expanded")) === "false")
+    await expand.click();
+  const domain = reader.locator('[data-source="studio.invalid"]');
+  await domain.locator("[data-permission]").click();
+  await page.getByRole("menuitem", { name: "阻止此邮件的此类内容" }).click();
+  const reads = () =>
+    page.evaluate(
+      () => window.operations.filter((v) => v.op === "read").length,
+    );
+  const before = await reads();
+  await domain.getByText("保存规则", { exact: true }).click();
+  await expect.poll(reads).toBeGreaterThan(before);
+  await page.evaluate(() => window.finishGerman());
+  await reader.getByText(/仅本次查看/).waitFor();
+  await button("双语对照").click();
+  await reader.getByText("对照段落", { exact: true }).waitFor();
+  await capture("reader-translations");
+  await button("查看摘要").click();
+  await button("重新总结").click();
+  const selected = reader.locator(".versions select option:checked");
+  await expect(selected).toContainText("AI 摘要");
+  await reader.getByText(/仅本次查看/).waitFor();
+  await choose("Français");
+  await expect(selected).toContainText("Français");
+  await choose("Deutsch");
+  await expect(selected).toContainText("Deutsch");
+  await button("查看摘要").click();
+  await expect(selected).toContainText("AI 摘要");
+  await reader.getByText(/仅本次查看/).waitFor();
+  await button("双语对照").click();
+  await expect(selected).toContainText("Deutsch");
+  await reader.getByText("对照段落", { exact: true }).waitFor();
+  assert.equal((await asks()).length, 7);
+  await page.evaluate(() => window.restoreReaderHost());
+  await button("原文").click();
 }

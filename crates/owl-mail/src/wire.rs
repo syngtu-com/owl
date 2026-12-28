@@ -309,6 +309,29 @@ mod tests {
         assert!(receive(&process(SOURCES, raw).unwrap()).is_err());
     }
 
+    /// 同一原信在旧版会生成不同占位和槽位偏移，新版必须精确匹配旧排版才可复用。
+    #[test]
+    fn verified_v1_images_keep_source_identity() {
+        let raw = b"Message-ID: <old@example.invalid>\r\nContent-Type: text/html\r\n\r\n<p>Hi<img width='16px' src='https://a.example/x.png'><img alt='ok' height='18' src='https://b.example/y.png'></p>";
+        let (mail, sync) = decode(raw).unwrap();
+        assert!(sync.previous.is_none());
+        let source = sources(raw, &mail.message_id).unwrap();
+        let current = mail.web.unwrap();
+        assert!(source.matches_document(&current));
+        let mut cached = (*current).clone();
+        cached.markup =
+            r#"<p>Hi<img width="16px" alt="图片未加载"><img alt="ok" height="18"></p>"#.into();
+        cached.images[1].0 = cached.markup.rfind("<img").unwrap() + 4;
+        assert_ne!(cached, *current);
+        assert!(source.matches_document(&cached), "{current:?}");
+        let mut changed = cached.clone();
+        changed.markup.push('!');
+        assert!(!source.matches_document(&changed));
+        cached.images[1].1 = cached.images[0].1.clone();
+        assert!(!source.matches_document(&cached));
+        assert!(sources(raw, "another@example.invalid").is_err());
+    }
+
     /// 混合换行、孤立回车与多字节字符的还原必须与原规则一致。
     #[test]
     fn body_line_endings_match_original() {

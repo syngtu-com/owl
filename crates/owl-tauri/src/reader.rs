@@ -187,6 +187,28 @@ fn unchanged_file(m: &Mail, index: usize, expected: &owl_app::model::File) -> bo
         })
 }
 
+/// 存储层复核文档、规则、有效期和摘要。缓存命中仍须在沙箱重新解码。
+async fn cached_pixels(
+    db: &store::Store,
+    doc: store::pictures::Document,
+    item: Item,
+) -> Option<store::pictures::Pixels> {
+    let (_, pixels) = db
+        .cached_pictures(doc, vec![(item, vec![])])
+        .await
+        .ok()?
+        .ok()?
+        .pop()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        pixels
+            .into_iter()
+            .map(|(i, bytes)| Some((i, mail::inline_png(&bytes).ok()?)))
+            .collect::<Option<Vec<_>>>()
+    })
+    .await
+    .ok()?
+}
+
 /// 每封邮件只有当前显示的内容可以被访问。
 pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<Value> {
     let d = s.data.lock().await;
@@ -456,30 +478,61 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                 "图片授权或邮件已变化"
             );
         }
-        let source =
-            mail::image_sources(db.clone(), rt, a, m.id.clone(), m.message_id.clone()).await?;
-        ensure!(source.web.as_ref() == Some(web), "原信已变化");
-        {
-            let d = s.data.lock().await;
-            let live = find(&d, p)?.1;
-            let decision = guard(&d, live, Kind::Image, domain).await?;
+        // 仅持续授权允许命中同一邮箱、原信、文档、域名的完整缓存。
+        let document = allowed
+            .then(|| store::pictures::Document::new(&m))
+            .flatten();
+        let mut item = Item::new(Kind::Image, domain);
+        let cached = if let Some(doc) = &document {
+            cached_pixels(&db, doc.clone(), item.clone()).await
+        } else {
+            None
+        };
+        let mut save = None;
+        let loaded = if let Some(pixels) = cached {
+            pixels
+        } else {
+            let source = mail::image_sources(db.clone(), rt, a, m.id.clone(), m.message_id.clone())
+                .await
+                .context("无法回读原信，请检查邮箱连接和原信是否可用")?;
             ensure!(
-                live.web == m.web && (!allowed || matches!(decision, Decision::Allow)),
-                "授权已变化"
+                source.matches_document(web),
+                "原信与本地排版不一致，已停止加载图片"
             );
-        }
-        db.content_event(
-            m.owner.clone(),
-            m.id.clone(),
-            Kind::Image,
-            if allowed {
-                "按授权加载"
-            } else {
-                "仅本次加载"
-            },
-        )
-        .await??;
-        let loaded = source.load_indexed(Kind::Image, domain).await?;
+            {
+                let d = s.data.lock().await;
+                let live = find(&d, p)?.1;
+                let decision = guard(&d, live, Kind::Image, domain).await?;
+                ensure!(
+                    live.web == m.web
+                        && live.message_id == m.message_id
+                        && (!allowed || matches!(decision, Decision::Allow)),
+                    "授权已变化"
+                );
+            }
+            db.content_event(
+                m.owner.clone(),
+                m.id.clone(),
+                Kind::Image,
+                if allowed {
+                    "按授权加载"
+                } else {
+                    "仅本次加载"
+                },
+            )
+            .await??;
+            let pixels = source.load_indexed(Kind::Image, domain).await?;
+            if let Some(doc) = document
+                && !source.is_local()
+            {
+                let keys = source.static_keys(domain);
+                if keys.len() == pixels.len() {
+                    item.count = keys.len();
+                    save = Some((doc, keys));
+                }
+            }
+            pixels
+        };
         for (i, (_, source, index)) in web.images.iter().enumerate() {
             if matches!(source,ImageSource::Remote(host) if host==domain)
                 && let Some((_, png)) = loaded.iter().find(|(n, _)| n == index)
@@ -493,9 +546,16 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         let live = find(&d, p)?.1;
         let decision = guard(&d, live, Kind::Image, domain).await?;
         ensure!(
-            live.web == m.web && (!allowed || decision == Decision::Allow),
+            live.web == m.web
+                && live.message_id == m.message_id
+                && (!allowed || decision == Decision::Allow),
             "图片授权或邮件已变化"
         );
+        ensure!(!images.is_empty(), "没有与原信匹配的普通图片");
+        if let Some((doc, keys)) = save {
+            // 入库时再次核对持续授权，缓存失败不影响本次展示。
+            drop(db.put_pictures(doc, item, keys, loaded));
+        }
         let mut displayed = s.pixels.lock().unwrap();
         if displayed.matches(live) {
             for (&slot, encoded) in &images {

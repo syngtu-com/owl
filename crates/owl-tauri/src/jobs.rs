@@ -435,9 +435,36 @@ async fn writeback_loop(app: AppHandle) {
 /// 与旧版一致按启用状态同步，不把首次索引当作新信。
 pub(super) async fn sync(app: &AppHandle, manual: bool) {
     let s = app.state::<Session>();
-    let Ok(_guard) = Guard::claim(&s.syncing) else {
-        return;
-    };
+    let _ = sync_scoped(app, &s, manual, None).await;
+}
+
+/// 只有全局任务允许省略目标。指定的邮箱失效时不扩大到其他账号。
+fn sync_targets<'a>(
+    profiles: &'a Profiles,
+    key: Option<&str>,
+) -> Result<Vec<(usize, &'a Account)>> {
+    let targets = profiles
+        .enabled()
+        .filter(|(_, a)| {
+            key.is_none_or(|k| a.key() == k)
+                && !owl_app::mail::simulated(a)
+                && profiles.vault.contains_key(&a.key())
+        })
+        .collect::<Vec<_>>();
+    if key.is_some() {
+        ensure!(targets.len() == 1, "邮箱不可用，请检查启用状态和登录信息");
+    }
+    Ok(targets)
+}
+
+/// 手动刷新与定时同步共用互斥锁、写回确认、收信规则及取消通道。
+pub(super) async fn sync_scoped(
+    app: &AppHandle,
+    s: &Session,
+    manual: bool,
+    key: Option<&str>,
+) -> Result<()> {
+    let _guard = Guard::claim(&s.syncing)?;
     let stop = s.stop_sync.clone();
     stop.store(false, Ordering::Release);
     let d = s.data.lock().await;
@@ -445,18 +472,15 @@ pub(super) async fn sync(app: &AppHandle, manual: bool) {
     drop(d);
     let mut items = vec![];
     let mut errors = 0;
-    for (i, a) in profiles.enabled() {
+    for (i, a) in sync_targets(&profiles, key)? {
         if stop.load(Ordering::Acquire) {
             break;
-        }
-        if owl_app::mail::simulated(a) {
-            continue;
         }
         let Some(id) = profiles.vault.get(&a.key()).cloned() else {
             continue;
         };
         s.writers.lock().unwrap().remove(&a.key());
-        if flush_account(&s, i, a).await {
+        if flush_account(s, i, a).await {
             errors += 1;
         }
         if stop.load(Ordering::Acquire) {
@@ -514,10 +538,10 @@ pub(super) async fn sync(app: &AppHandle, manual: bool) {
             }
         }
     }
-    if refresh(&s).await.is_err() {
+    if refresh(s).await.is_err() {
         errors += 1
     }
-    if !items.is_empty() && workflow(&s, "incoming", &Value::Null, items).await.is_err() {
+    if !items.is_empty() && workflow(s, "incoming", &Value::Null, items).await.is_err() {
         errors += 1
     }
     s.status(if stop.load(Ordering::Acquire) {
@@ -527,6 +551,7 @@ pub(super) async fn sync(app: &AppHandle, manual: bool) {
     } else {
         "部分任务未完成，请查看活动记录"
     });
+    Ok(())
 }
 /// 只汇总已入库的新到未读收件，受限内容不触发系统提醒。
 fn incoming_count(incoming: &[Mail], historical: bool, enabled: bool) -> usize {
@@ -813,6 +838,28 @@ pub(super) fn start(app: AppHandle) {
 #[cfg(test)]
 mod approval_tests {
     use super::*;
+    /// 单邮箱同步与视图选择独立，失效键、停用或缺少凭据时不回退到全量。
+    #[test]
+    fn single_account_sync_scope() {
+        let [a, b] = ["work", "life"].map(|name| Account {
+            email: format!("{name}@example.invalid"),
+            imap: "imap.example.invalid".into(),
+            ..Default::default()
+        });
+        let key = b.key();
+        let mut p = Profiles::from_legacy(a.clone());
+        p.accounts = vec![a.clone(), b];
+        p.vault.insert(a.key(), "a".into());
+        assert!(sync_targets(&p, Some(&key)).is_err());
+        p.vault.insert(key.clone(), "b".into());
+        assert_eq!(sync_targets(&p, None).unwrap().len(), 2);
+        assert_eq!(sync_targets(&p, Some(&key)).unwrap()[0].0, 1);
+        assert!(sync_targets(&p, Some("")).is_err());
+        p.toggle(1).unwrap();
+        assert!(sync_targets(&p, Some(&key)).is_err());
+        assert_eq!(sync_targets(&p, None).unwrap().len(), 1);
+    }
+
     /// 仅新收件发出汇总，历史导入、禁用账号及已读或垃圾邮件不触发通知。
     #[test]
     fn incoming_limits() {

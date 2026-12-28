@@ -5,6 +5,7 @@ import {
   contextKey,
 } from "../../shared/composables/keyboard";
 import { viewLabel } from "../../shared/composables/mailboxScope";
+import { translationLanguages } from "../../bridge";
 import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 // 不同邮件隔离上下文。知识库默认离线，不携带表单。@author Andersen
 import { nextTick, ref, computed, watch, onBeforeUnmount } from "vue";
@@ -1359,18 +1360,7 @@ defineExpose({
           <option value="">
             {{ t("自动选择译文语言", "Automatic translation language") }}
           </option>
-          <option
-            v-for="(v, k) in {
-              'zh-Hans': '简体中文',
-              'zh-Hant': '繁體中文',
-              en: 'English',
-              ja: '日本語',
-              ko: '한국어',
-              fr: 'Français',
-              de: 'Deutsch',
-            }"
-            :value="k"
-          >
+          <option v-for="(v, k) in translationLanguages" :value="k">
             {{ v }}
           </option>
         </select>

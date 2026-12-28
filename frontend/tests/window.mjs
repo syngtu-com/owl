@@ -10,7 +10,10 @@ import { checkMailSort } from "./checks/mail-sort.mjs";
 import { checkDisplayScales } from "./checks/display-scales.mjs";
 import { checkViewportShell } from "./checks/viewport-shell.mjs";
 import { checkDesktopInput } from "./checks/desktop-input.mjs";
-import { checkReaderData } from "./checks/reader-data.mjs";
+import {
+  checkReaderData,
+  checkReaderTranslations,
+} from "./checks/reader-data.mjs";
 import { checkProtection } from "./checks/protection.mjs";
 import { checkPopulated } from "./checks/populated.mjs";
 import { checkAccounts } from "./checks/accounts.mjs";
@@ -177,6 +180,21 @@ for (const engine of [chromium, webkit])
             window.operations.push({ op, input });
             if (op === "attach") return [{ name: "表格.csv", len: 1536 }];
             if (op === "detach") return [];
+            if (op === "syncAccount") {
+              await new Promise(
+                (resolve) => (window.finishSyncAccount = resolve),
+              );
+              window.statusFixture = {
+                deliveries: {
+                  qa: {
+                    syncLevel: "warning",
+                    syncStatus:
+                      "13:48 已同步 · 新增 0 封，跳过 1 封（单封超过 16 MiB）",
+                  },
+                },
+              };
+              return;
+            }
             if (op === "authorize" && window.holdLogin) {
               await new Promise((done) => (window.finishLogin = done));
               window.finishLogin = undefined;
@@ -421,7 +439,8 @@ for (const engine of [chromium, webkit])
                 return input.id === "qa-manual" ? [sample, null] : [];
               if (input.page === "analysis")
                 return {
-                  versions: [],
+                  versions: window.readerVersions ?? [],
+                  suggested: "zh-Hans",
                   paused: [
                     {
                       id: "translation-1",
@@ -986,6 +1005,23 @@ for (const engine of [chromium, webkit])
                 )
                 .slice(0, 3);
             }
+            if (op === "ask" && input.reader && !input.resume) {
+              const summary = input.kind === "summary";
+              const item = {
+                id: "result-" + window.operations.length,
+                time: 1710000000,
+                model: "QA",
+                kind: summary ? "summary" : "translation",
+                title: summary ? "AI 摘要" : "译文与摘要",
+                target: input.target,
+                body: summary ? "本机摘要" : "本机译文",
+                pairs: summary ? undefined : [["Original", "对照段落"]],
+              };
+              if (input.target === "de")
+                return { temporary: { ...item, temporary: true } };
+              window.readerVersions = [item, ...(window.readerVersions ?? [])];
+              return { version: item.id };
+            }
             if (op === "ask" && input.guideTicket && window.deferGuide) {
               return new Promise((resolve) => {
                 window.endGuide = resolve;
@@ -1241,7 +1277,12 @@ for (const engine of [chromium, webkit])
     assert.equal(await page.locator("#owl-choices .priority").count(), 4);
     await capture("quadrant-options");
     await page.keyboard.press("Escape");
-    await page.getByText("总结邮件", { exact: true }).click();
+    // 会话临时授权只在用户从助手主动操作时建立。
+    await page.locator(".top > button .lucide-sparkles").click();
+    await page
+      .locator(".assistant")
+      .getByRole("button", { name: "总结", exact: true })
+      .click();
     await page.locator(".assistant article strong").waitFor();
     await page.locator(".assistant").getByText("撤销授权").click();
     await page.waitForFunction(() =>
@@ -1409,6 +1450,7 @@ for (const engine of [chromium, webkit])
     await capture("mail");
     await page.locator(".assistant .tools button").last().click();
     await resizeWindow({ width: 1320, height: 820 });
+    await checkReaderTranslations(page, capture);
     await page.getByText("继续翻译", { exact: true }).click();
     const resume = await page.evaluate(
       () => window.operations.filter((v) => v.op === "ask").at(-1).input,

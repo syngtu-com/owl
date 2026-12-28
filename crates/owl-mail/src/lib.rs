@@ -306,6 +306,8 @@ pub struct SyncInfo {
     pub images: Vec<(String, remote::Sources)>,
     /// 未能接收的项目数。
     pub skipped: usize,
+    /// 仅汇总固定原因，避免在状态栏泄露主题、邮件标识或服务器返回的原文。
+    skip_reasons: std::collections::BTreeMap<&'static str, usize>,
     /// 沙箱无法启动时停止本轮下载，保留已成功解析的邮件和未接收的服务器原信。
     sandbox_unavailable: bool,
     /// 已发送目录的同步提示。
@@ -313,6 +315,11 @@ pub struct SyncInfo {
 }
 
 impl SyncInfo {
+    /// 每个未接收项目只记一个原因，已知和已删除的邮件不计入。
+    fn skip(&mut self, reason: &'static str) {
+        self.skipped += 1;
+        *self.skip_reasons.entry(reason).or_default() += 1;
+    }
     /// 判断是否仅完成部分同步。
     pub fn partial(&self) -> bool {
         self.sandbox_unavailable || self.sent_hint.is_some() || self.skipped > 0
@@ -329,6 +336,20 @@ impl SyncInfo {
         msg.push_str(&format!(" · 新增 {added} 封"));
         if self.skipped > 0 {
             msg.push_str(&format!("，跳过 {} 封", self.skipped));
+            if !self.skip_reasons.is_empty() {
+                let reasons = self
+                    .skip_reasons
+                    .iter()
+                    .map(|(reason, count)| {
+                        if self.skip_reasons.len() == 1 {
+                            reason.to_string()
+                        } else {
+                            format!("{reason} {count} 封")
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                msg.push_str(&format!("（{}）", reasons.join("、")));
+            }
         }
         msg
     }
@@ -438,9 +459,16 @@ fn pull_folder(
             if known.contains(&id) || item.flags().contains(&imap::types::Flag::Deleted) {
                 continue;
             }
-            let size = item.size.unwrap_or(u32::MAX) as usize;
-            if size > MAX_BYTES || size > batch.budget {
-                batch.info.skipped += 1;
+            let Some(size) = item.size.map(|size| size as usize) else {
+                batch.info.skip("服务器未返回邮件大小");
+                continue;
+            };
+            if size > MAX_BYTES {
+                batch.info.skip("单封超过 16 MiB");
+                continue;
+            }
+            if size > batch.budget {
+                batch.info.skip("本轮 64 MiB 额度不足");
                 continue;
             }
             let data = session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")?;
@@ -449,16 +477,20 @@ fn pull_folder(
                 .find(|d| d.uid == Some(uid))
                 .and_then(|m| m.body())
             else {
-                batch.info.skipped += 1;
+                batch.info.skip("服务器未返回原信");
                 continue;
             };
             // 不能只依赖服务器预报的大小，超出本批预算时不再解析。
             let Some(remaining) = batch.budget.checked_sub(raw.len()) else {
-                batch.info.skipped += 1;
+                batch.info.skip("本轮 64 MiB 额度不足");
                 batch.budget = 0;
                 continue;
             };
             batch.budget = remaining;
+            if raw.len() > MAX_BYTES {
+                batch.info.skip("单封超过 16 MiB");
+                continue;
+            }
             let (mut mail, sources) = match decode_indexed(raw) {
                 Ok(pair) => pair,
                 Err(err) if err.is::<owl_sandbox::StartupError>() => {
@@ -466,7 +498,7 @@ fn pull_folder(
                     return Ok(());
                 }
                 Err(_) => {
-                    batch.info.skipped += 1;
+                    batch.info.skip("邮件解析失败");
                     continue;
                 }
             };
@@ -832,6 +864,19 @@ mod tests {
         }
     }
 
+    /// 混合原因分别计数，不展示服务器提供的敏感文本。
+    #[test]
+    fn partial_counts_by_reason() {
+        let mut info = SyncInfo::default();
+        assert_eq!(info.status(0), "已同步 · 新增 0 封");
+        info.skip("服务器未返回原信");
+        info.skip("邮件解析失败");
+        info.skip("邮件解析失败");
+        let status = info.status(0);
+        assert!(info.partial() && status.contains("跳过 3 封"));
+        assert!(status.contains("服务器未返回原信 1 封") && status.contains("邮件解析失败 2 封"));
+    }
+
     /// 验证收信过程不改动服务器状态。
     #[test]
     fn imap_read_only_session() {
@@ -856,6 +901,8 @@ mod tests {
         assert!(commands.contains("EXAMINE") && commands.contains("FETCH 4:*"));
         assert!(commands.contains("UID FETCH 103 (UID BODY.PEEK[])"));
         assert_eq!(info.skipped, 1);
+        assert!(info.status(1).contains("跳过 1 封（单封超过 16 MiB）"));
+        assert!(!commands.contains("UID FETCH 102 "));
         assert!(info.sent_hint.is_some());
         assert_eq!(mails.len(), 1);
         assert!(mails[0].starred && mails[0].unread);

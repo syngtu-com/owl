@@ -90,8 +90,33 @@ const allSimulated = computed(
     prefs.value.accounts.some((a) => a.enabled) &&
     prefs.value.accounts.every((a) => !a.enabled || a.simulated),
 );
+// 单账号同步不改变左下角的邮箱视图。宿主仍会校验启用状态、凭据和全局同步锁。
+const refreshing = ref("");
+function syncing(a: Account) {
+  return (
+    refreshing.value === a.key ||
+    (pulse.value.syncing && a.syncLevel === "syncing")
+  );
+}
+// 不为未登录、停用和离线样本账号提供网络同步入口。
+function canSync(a: Account) {
+  return a.enabled && !a.simulated && a.hasCredential;
+}
+// 等待宿主完成，轮询间隙也要立即反馈，并阻止连续点击重复提交。
+async function syncAccount(a: Account) {
+  if (!canSync(a) || waiting.value || refreshing.value || pulse.value.syncing)
+    return;
+  refreshing.value = a.key;
+  notice.value = "";
+  try {
+    await call("syncAccount", { key: a.key });
+  } finally {
+    refreshing.value = "";
+  }
+}
 // 仅根据宿主是否已有凭据展示状态，未读取任何密钥。
 function accountStatus(a: Account) {
+  if (syncing(a)) return t("正在同步此邮箱…", "Syncing this account…");
   const hint = !a.enabled
     ? t("已停用 · 不参与收发", "Disabled · No mail activity")
     : a.simulated
@@ -100,7 +125,9 @@ function accountStatus(a: Account) {
           "Offline sample · Local delivery only",
         )
       : a.linkError
-        ? t("联动异常 · ", "Link error · ") + a.linkError
+        ? [t("联动异常 · ", "Link error · ") + a.linkError, a.syncStatus]
+            .filter(Boolean)
+            .join(" · ")
         : a.syncLevel === "syncing"
           ? t("正在同步…", "Syncing…")
           : a.syncStatus
@@ -828,18 +855,22 @@ watch(
           <small
             class="ellipsis"
             data-account-status
+            role="status"
             :data-sync-level="
-              a.enabled && !a.simulated
-                ? a.linkError
-                  ? 'warning'
-                  : a.syncLevel
-                : undefined
+              syncing(a)
+                ? 'syncing'
+                : a.enabled && !a.simulated
+                  ? a.linkError
+                    ? 'warning'
+                    : a.syncLevel
+                  : undefined
             "
             :title="accountStatus(a)"
             ><CircleAlert
               v-if="
                 a.enabled &&
                 !a.simulated &&
+                !syncing(a) &&
                 (a.linkError ||
                   a.syncLevel === 'error' ||
                   a.syncLevel === 'warning' ||
@@ -851,11 +882,23 @@ watch(
           >
         </div>
         <div class="bar account-actions">
-          <RefreshCw
-            v-if="a.link?.enabled"
-            :aria-label="t('联动开启', 'Linked')"
-            class="linked"
-          />
+          <button
+            v-if="canSync(a)"
+            data-account-sync
+            :disabled="waiting || !!refreshing || pulse.syncing"
+            :aria-busy="syncing(a)"
+            :aria-label="t('同步此邮箱', 'Sync this account') + ' · ' + a.email"
+            :title="
+              syncing(a)
+                ? t('正在同步此邮箱…', 'Syncing this account…')
+                : refreshing || pulse.syncing
+                  ? t('正在同步，请稍候', 'Sync in progress')
+                  : t('同步此邮箱', 'Sync this account')
+            "
+            @click="syncAccount(a)"
+          >
+            <RefreshCw :class="{ spin: syncing(a) }" />
+          </button>
           <button
             :class="{ active: a.enabled }"
             :disabled="waiting"
@@ -1680,10 +1723,15 @@ watch(
 .account-actions > button {
   padding-inline: 5px;
 }
-.account-actions .linked {
+.account-actions [data-account-sync] {
   color: var(--accent);
-  width: 13px;
-  height: 13px;
+  width: 34px;
+  height: 34px;
+}
+.account-row [data-sync-level="warning"],
+.account-row [data-sync-level="error"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .account-actions summary {
   display: flex;

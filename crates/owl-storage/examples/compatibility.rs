@@ -137,13 +137,17 @@ fn main() -> anyhow::Result<()> {
         smtp: "smtp.example.invalid".into(),
     };
     let phase = std::env::args().nth(2).unwrap_or_default();
-    anyhow::ensure!(if env!("CARGO_PKG_VERSION") == "1.0.6" {
+    // 仅选定版本的二进制可以创建样本，禁止以当前版本冒充旧库。
+    let baseline = std::env::args().nth(3).unwrap_or_else(|| "1.0.6".into());
+    anyhow::ensure!(matches!(baseline.as_str(), "1.0.6" | "2.0.0"));
+    let seed = env!("CARGO_PKG_VERSION") == baseline;
+    anyhow::ensure!(if seed {
         phase == "seed"
     } else {
         matches!(phase.as_str(), "upgrade" | "reopen")
     });
     let (db, profiles, messages) = Store::open_managed(&home)?;
-    if env!("CARGO_PKG_VERSION") == "1.0.6" {
+    if seed {
         assert!(messages.is_empty());
         let m = Mail {
             id: "old-test".into(),

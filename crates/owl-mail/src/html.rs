@@ -28,6 +28,8 @@ struct Collector {
     builder: reading::Builder,
     /// 受限标记文档的生成状态。
     web: web::Builder,
+    /// 回读时共用分词及来源索引，仅额外计算旧版排版摘要。
+    previous: Option<web::Builder>,
     /// 已识别的信内资源。
     embedded: std::collections::HashMap<String, usize>,
     /// 记录图片及链接的访问来源。
@@ -108,11 +110,15 @@ impl Collector {
         {
             if tag.name.as_ref() != "img" {
                 if self.builder.backdrop(ImageSource::Embedded, index) {
-                    self.web.backdrop(ImageSource::Embedded, index);
+                    for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                        web.backdrop(ImageSource::Embedded, index);
+                    }
                 }
                 return;
             }
-            self.web.image(tag, ImageSource::Embedded, index);
+            for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                web.image(tag, ImageSource::Embedded, index);
+            }
             self.builder.picture(ImageSource::Embedded, index, tag);
             return;
         }
@@ -139,10 +145,14 @@ impl Collector {
                 if paint && !hidden && self.sources.mark_count() > mark {
                     let source = ImageSource::Remote(String::new());
                     if tag.name.as_ref() == "img" {
-                        self.web.image(tag, source.clone(), mark);
+                        for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                            web.image(tag, source.clone(), mark);
+                        }
                         self.builder.picture(source, mark, tag);
                     } else if self.builder.backdrop(source.clone(), mark) {
-                        self.web.backdrop(source, mark);
+                        for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                            web.backdrop(source.clone(), mark);
+                        }
                     }
                 }
             }
@@ -165,7 +175,9 @@ impl TokenSink for Collector {
                 if !self.builder.hidden() {
                     self.sources.visible_text(&text)
                 }
-                self.web.text(&text, self.builder.hidden());
+                for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                    web.text(&text, self.builder.hidden());
+                }
                 self.builder.text(&text, false);
                 if let Some((_, label)) = &mut self.anchor
                     && label.len() < 2048
@@ -186,10 +198,14 @@ impl TokenSink for Collector {
                     if name == "svg"
                         && let Some(shape) = self.builder.finish_icon()
                     {
-                        self.web.icon(shape);
+                        for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                            web.icon(&shape);
+                        }
                         return TokenSinkResult::Continue;
                     }
-                    self.web.end(name, self.builder.hidden());
+                    for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                        web.end(name, self.builder.hidden());
+                    }
                     self.builder.end(name);
                     return TokenSinkResult::Continue;
                 }
@@ -213,7 +229,9 @@ impl TokenSink for Collector {
                             || style.contains("visibility:hidden")
                             || (style.contains("width:1px") && style.contains("height:1px"))
                     });
-                self.web.open(&tag, hidden);
+                for web in std::iter::once(&mut self.web).chain(&mut self.previous) {
+                    web.open(&tag, hidden);
+                }
                 let from_picture = (name == "img").then(|| self.candidate.take()).flatten();
                 let mut painted = None;
                 if name == "img" {
@@ -313,11 +331,24 @@ fn signals(msg: &Message<'_>) -> Option<Findings> {
 }
 /// 汇总原信中的受控资源。
 pub(super) fn sources(msg: &Message<'_>) -> Sources {
-    parse(msg, &super::attachment_parts(msg)).1
+    collect(msg, &super::attachment_parts(msg), true).1
 }
 /// 解析并生成可阅读的正文。
 pub(super) fn parse(msg: &Message<'_>, parts: &[(usize, bool)]) -> (Option<Findings>, Sources) {
+    collect(msg, parts, false)
+}
+/// 只在回读原信时同时重建旧格式，不增加收件解析开销。
+fn collect(
+    msg: &Message<'_>,
+    parts: &[(usize, bool)],
+    verify_previous: bool,
+) -> (Option<Findings>, Sources) {
     let mut sink = Collector::default();
+    if verify_previous {
+        let mut old = web::Builder::default();
+        old.legacy = true;
+        sink.previous = Some(old);
+    }
     for (index, (part, _)) in parts.iter().copied().enumerate() {
         let file = &msg.parts[part];
         if let Some(cid) = file
@@ -373,6 +404,15 @@ pub(super) fn parse(msg: &Message<'_>, parts: &[(usize, bool)]) -> (Option<Findi
         owl_core::model::reading::Body::Html(_)
     ) {
         sink.sources.web = sink.web.finish(&sink.sources).map(Into::into);
+        if let Some(web) = &sink.sources.web
+            && !web.images.is_empty()
+            && let Some(old) = sink
+                .previous
+                .and_then(|builder| builder.finish(&sink.sources))
+            && old != **web
+        {
+            sink.sources.previous = Sources::document_digest(&old);
+        }
     }
     (
         (sink.facts != Findings::default()).then_some(sink.facts),

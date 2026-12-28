@@ -42,7 +42,7 @@ import ReadingOptions from "./ReadingOptions.vue";
 import AttachmentCard from "./AttachmentCard.vue";
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 import { type Task } from "../tasks/planner";
-import { pulse, readingSize } from "../../bridge";
+import { pulse, readingSize, translationLanguages } from "../../bridge";
 import MailFrame from "../../render/MailFrame.vue";
 import { vMarkdown } from "../../render/index";
 const props = defineProps<{ row: Row; position: number; total: number }>();
@@ -72,8 +72,10 @@ const html = computed(() =>
   !blocked.value && !plain.value ? mail.value?.html : undefined,
 );
 let generation = 0;
+// 仅切换原信或受限状态时使模型请求失效。调整图片权限只重读排版。
+let analysisContext = 0;
 const expanded = ref(false),
-  failed = ref(new Set<string>());
+  failed = ref(new Map<string, string>());
 const sources = computed(
   () =>
     mail.value?.sources ??
@@ -129,9 +131,16 @@ function hideImages(domain: string) {
   for (const slot of loadedHosts.value[domain] ?? []) delete next[slot];
   images.value = next;
   delete loadedHosts.value[domain];
+  failed.value.delete(domain);
 }
 async function loadImages(domain: string, automatic = false) {
   const seq = generation;
+  const previous = loadedHosts.value[domain];
+  // 重试过程中仍可隐藏图片，迟到的成功或失败都不能重新显示该组。
+  const stale = () =>
+    seq !== generation ||
+    blocked.value ||
+    previous !== loadedHosts.value[domain];
   loading.value = true;
   try {
     const loaded = await call<Record<string, string>>("images", {
@@ -139,9 +148,10 @@ async function loadImages(domain: string, automatic = false) {
       domain,
       automatic,
     });
-    if (seq !== generation || blocked.value) return;
-    if (domain && !Object.keys(loaded).length) {
-      failed.value.add(domain);
+    if (stale()) return;
+    const received = Object.keys(loaded);
+    if (domain && !received.length) {
+      failed.value.set(domain, t("没有匹配的图片", "No matching images"));
       return;
     }
     failed.value.delete(domain);
@@ -152,13 +162,34 @@ async function loadImages(domain: string, automatic = false) {
     )
       throw new Error(t("本封邮件已达到图片容量上限", "Image limit reached"));
     images.value = slots;
-    if (domain && Object.keys(loaded).length) {
+    if (domain) {
       hiddenHosts.delete(domain);
-      loadedHosts.value[domain] = Object.keys(loaded);
+      // 同域重试可能仅补回缺失的图片，隐藏与引用均须覆盖已显示的全部槽位。
+      loadedHosts.value[domain] = [
+        ...new Set([...(previous ?? []), ...received]),
+      ];
     }
   } catch (e) {
-    if (seq !== generation) return;
-    if (domain && !String(e).includes("已取消")) failed.value.add(domain);
+    if (stale()) return;
+    // 只展示已知失败阶段，不把下载地址、服务器响应或凭据拼入提示。
+    if (domain && !String(e).includes("已取消")) {
+      const stages: Record<string, string> = {
+        "无法回读原信，请检查邮箱连接和原信是否可用":
+          "Check your mailbox connection and whether the message is available",
+        "原信与本地排版不一致，已停止加载图片":
+          "Images blocked because the message no longer matches the saved layout",
+        图片来源解析到了受限地址: "Address blocked by network policy",
+        解析图片来源超时: "DNS lookup timed out",
+        "无法解析图片来源，请检查网络": "Check DNS and network connection",
+        未加载到可显示的图片: "Could not download or decode images",
+        图片授权或邮件已变化: "Message or permission changed",
+      };
+      const reason = String(e);
+      failed.value.set(
+        domain,
+        Object.hasOwn(stages, reason) ? t(reason, stages[reason]) : "",
+      );
+    }
     throw e;
   } finally {
     if (seq === generation) loading.value = false;
@@ -200,6 +231,7 @@ onMounted(read);
 watch(
   blocked,
   () => {
+    analysisContext++;
     mail.value = undefined;
     return read();
   },
@@ -210,58 +242,95 @@ const view = ref("original"),
   zoom = ref(100),
   asText = ref(false);
 async function removeAnalysis(id: string) {
-  await call("settings", { action: "deleteResult", ...key, result: id });
+  const item = analysis.value.find((v) => v.id === id);
+  if (item?.temporary) temporary.delete(item.target || "summary");
+  else await call("settings", { action: "deleteResult", ...key, result: id });
   analysis.value = analysis.value.filter((r) => r.id !== id);
   result.value = 0;
   view.value = "original";
 }
 const copyAnalysis = (text: string) => navigator.clipboard.writeText(text);
-const analysis = ref<
-  {
-    time: number;
-    id: string;
-    model: string;
-    body: string;
-    title: string;
-    // 使用宿主的稳定分析类型，旧接口兼容原固定标签。
-    kind?: "Summary" | "Translation";
-    target?: string;
-    partial?: boolean;
-    pairs?: [string, string][];
-    structured?: boolean;
-    revise?: boolean;
-    summary?: string;
-  }[]
->([]);
+// 宿主按 snake_case 返回分析类型，不能用界面文案判定新版数据。
+type Version = {
+  time: number;
+  id: string;
+  model: string;
+  body: string;
+  title: string;
+  kind?: "summary" | "translation";
+  target?: string;
+  partial?: boolean;
+  temporary?: boolean;
+  // 仅临时版本携带宿主核验过的原信标识。
+  source?: string;
+  pairs?: [string, string][];
+  structured?: boolean;
+  revise?: boolean;
+  summary?: string;
+};
+const analysis = ref<Version[]>([]);
+const suggested = ref("");
+const language = ref("");
+// 仅在当前阅读组件中各保留一份摘要和每种语言的最新译文，不写入存储或助手历史。
+const temporary = new Map<string, Version>();
+onBeforeUnmount(() => {
+  analysisContext++;
+  analysisRequest++;
+  temporary.clear();
+});
 // 有可用的本地结果时点击快捷动作只切换视图，不发起新的模型请求。
 // 保持已选择的历史版本，收起后重新展开不会悄悄改成最新一版。
-function matchingVersion(kind: "Translation" | "Summary") {
-  const matches = (v: (typeof analysis.value)[number]) =>
-    v.kind === kind ||
-    (!v.kind && (kind === "Summary" ? v.title === "AI 摘要" : !!v.target));
+function matchingVersion(kind: "translation" | "summary", target = "") {
+  const matches = (v: Version) =>
+    kind === "translation"
+      ? !!v.target && (!target || v.target === target)
+      : v.kind === "summary" || (!v.kind && v.title === "AI 摘要");
   const current = analysis.value[result.value];
   return current && matches(current)
     ? result.value
     : analysis.value.findIndex(matches);
 }
-const summaryIndex = computed(() => matchingVersion("Summary"));
-const translationIndex = computed(() => matchingVersion("Translation"));
+const summaryIndex = computed(() => matchingVersion("summary"));
+const translationIndex = computed(() => {
+  const preferred = matchingVersion("translation", language.value);
+  return preferred >= 0 ? preferred : matchingVersion("translation");
+});
+const targetLanguage = computed(
+  () =>
+    language.value ||
+    analysis.value[translationIndex.value]?.target ||
+    suggested.value,
+);
 const showingSummary = computed(
   () => view.value !== "original" && result.value === summaryIndex.value,
 );
 const showingTranslation = computed(
   () => view.value !== "original" && result.value === translationIndex.value,
 );
-function quickResult(kind: "summary" | "translate") {
-  const index =
-    kind === "summary" ? summaryIndex.value : translationIndex.value;
-  if (index < 0) {
-    emit("ask", kind);
-    return;
+// 选中摘要时也能直接切到已保存的译文，切视图绝不调用模型。
+function selectView(next: string) {
+  if (next === "paired") {
+    if (translationIndex.value < 0) return;
+    result.value = translationIndex.value;
   }
-  const close = view.value !== "original" && result.value === index;
+  view.value = next;
+}
+function chooseVersion() {
+  language.value = analysis.value[result.value]?.target || language.value;
+  view.value = "translated";
+}
+function quickResult(kind: "summary" | "translate", target = "") {
+  const index =
+    kind === "summary"
+      ? summaryIndex.value
+      : target
+        ? matchingVersion("translation", target)
+        : translationIndex.value;
+  if (index < 0) return runReader(kind, target || targetLanguage.value);
+  const close = !target && view.value !== "original" && result.value === index;
   result.value = index;
-  view.value = close ? "original" : "translated";
+  chooseVersion();
+  if (close) view.value = "original";
 }
 // 进度不包含邮件正文，恢复时仅提交原信标识和进度编号。
 type Progress = {
@@ -318,10 +387,11 @@ async function revise(index: number) {
     const reply = await call<{ version: string }>("ask", {
       kind: "translate",
       mail: key,
+      reader: true,
       revision: prior.id,
       paragraph: index,
     });
-    await loadAnalysis();
+    await refreshAfterAction();
     if (
       analysis.value[result.value]?.id !== prior.id ||
       view.value !== "paired"
@@ -333,15 +403,35 @@ async function revise(index: number) {
     resuming.value = false;
   }
 }
-async function loadAnalysis() {
+// 同步轮询可能抢先刷新版本。手动生成须等待最后一次有效查询完成再选择结果。
+let latestAnalysis: Promise<void> | undefined;
+function loadAnalysis() {
+  latestAnalysis = queryAnalysis();
+  return latestAnalysis;
+}
+async function refreshAfterAction() {
+  let pending = loadAnalysis();
+  while (true) {
+    await pending;
+    if (!latestAnalysis || pending === latestAnalysis) return;
+    pending = latestAnalysis;
+  }
+}
+async function queryAnalysis() {
   const seq = ++analysisRequest;
   const data = blocked.value
     ? undefined
     : await call<{
-        versions: typeof analysis.value;
+        suggested?: string;
+        source?: string;
+        versions: Version[];
         paused: Progress[];
         running?: string;
-      }>("config", { page: "analysis", ...key }).catch((error) => {
+      }>("config", {
+        page: "analysis",
+        ...key,
+        checkSource: temporary.size > 0,
+      }).catch((error) => {
         if (seq === analysisRequest) analysisFailed.value = true;
         throw error;
       });
@@ -349,7 +439,14 @@ async function loadAnalysis() {
   analysisReady.value = !!data;
   analysisFailed.value = false;
   const previous = analysis.value[result.value]?.id;
+  // 邮件编号不变也可能收到新正文。权限收紧或原信核验失败时丢弃临时结果。
+  for (const [slot, version] of temporary) {
+    if (!data?.source || version.source !== data.source) temporary.delete(slot);
+  }
+  if (!data) language.value = "";
+  suggested.value = data?.suggested ?? "";
   analysis.value = data?.versions ?? [];
+  for (const version of temporary.values()) analysis.value.unshift(version);
   result.value = Math.max(
     0,
     analysis.value.findIndex((v) => v.id === previous),
@@ -359,31 +456,56 @@ async function loadAnalysis() {
   paused.value = data?.paused ?? [];
   running.value = data?.running;
 }
-// 不沿用聊天上下文，模型和权限变化会使旧的进度失效。
-async function resumeTranslation(id: string) {
-  if (resuming.value || running.value || blocked.value) return;
+// 复用宿主的邮件权限、预算、分段翻译及进度。仅本次返回的具体版本可以自动展开。
+async function runReader(
+  kind: "translate" | "summary",
+  target = "",
+  resume?: string,
+) {
+  if (
+    resuming.value ||
+    running.value ||
+    blocked.value ||
+    !analysisReady.value ||
+    analysisFailed.value
+  )
+    return;
+  const seq = analysisContext;
   resuming.value = true;
   try {
-    const reply = await call<{ version?: string | null }>("ask", {
-      kind: "translate",
-      resume: id,
-      mail: key,
-      prompt: t("继续翻译", "Resume translation"),
-    });
-    await loadAnalysis();
-    // 只有本次操作成功写入的版本才可自动展开，未留档时不误指向旧译文或摘要。
-    const index = analysis.value.findIndex((v) => v.id === reply.version);
+    const reply = await call<{ version?: string | null; temporary?: Version }>(
+      "ask",
+      {
+        reader: true,
+        kind,
+        mail: key,
+        resume,
+        target: kind === "translate" && !resume ? target : undefined,
+      },
+    );
+    if (seq !== analysisContext || blocked.value) return;
+    if (reply.temporary) {
+      const slot = reply.temporary.target || "summary";
+      temporary.delete(slot);
+      temporary.set(slot, reply.temporary);
+    }
+    const id = reply.temporary?.id || reply.version;
+    await refreshAfterAction();
+    if (seq !== analysisContext || blocked.value) return;
+    const index = analysis.value.findIndex((v) => v.id === id);
     if (index >= 0) {
       result.value = index;
-      view.value = "translated";
-    } else if (!reply.version) {
+      chooseVersion();
+    } else {
       warn(
         t(
-          "本次译文未存入原信，请在助手历史中查看。",
-          "Translation was not stored with this message. See assistant history.",
+          "未找到本次结果，请刷新本地版本。",
+          "Result unavailable. Refresh saved versions.",
         ),
       );
     }
+  } catch (error) {
+    if (seq === analysisContext) warn(error);
   } finally {
     resuming.value = false;
   }
@@ -567,7 +689,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
             }}
           </button>
           <button
-            :disabled="!analysisReady || analysisFailed"
+            :disabled="resuming || !analysisReady || analysisFailed"
             :aria-pressed="showingSummary"
             @click="quickResult('summary')"
           >
@@ -579,26 +701,64 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                   : t("总结邮件", "Summarize")
             }}
           </button>
-          <button
-            v-if="running"
-            @click="call('stopTranslation', { ticket: running })"
-          >
-            <Languages />{{ t("暂停翻译", "Pause translation") }}
-          </button>
-          <button
-            v-else
-            :disabled="resuming || !analysisReady || analysisFailed"
-            :aria-pressed="showingTranslation"
-            @click="quickResult('translate')"
-          >
-            <Languages />{{
-              showingTranslation
-                ? t("返回原文", "Show original")
-                : translationIndex >= 0
-                  ? t("查看译文", "Show translation")
-                  : t("翻译正文", "Translate")
-            }}
-          </button>
+          <span class="bar translation-actions">
+            <button
+              v-if="running"
+              @click="call('stopTranslation', { ticket: running })"
+            >
+              <Languages />{{ t("暂停翻译", "Pause translation") }}
+            </button>
+            <button
+              v-else
+              :disabled="resuming || !analysisReady || analysisFailed"
+              :aria-pressed="showingTranslation"
+              @click="quickResult('translate')"
+            >
+              <Languages />{{
+                showingTranslation
+                  ? t("返回原文", "Show original")
+                  : translationIndex >= 0
+                    ? t("查看译文", "Show translation")
+                    : targetLanguage
+                      ? t("译成", "Translate to ") +
+                        translationLanguages[targetLanguage]
+                      : t("翻译正文", "Translate")
+              }}
+            </button>
+            <ActionMenu
+              v-if="!running"
+              :label="t('译文语言', 'Translation language')"
+            >
+              <template #trigger="{ show, open }">
+                <button
+                  class="language-picker"
+                  :disabled="resuming || !analysisReady || analysisFailed"
+                  :aria-label="t('选择译文语言', 'Choose translation language')"
+                  aria-haspopup="menu"
+                  :aria-expanded="open"
+                  @click="show($event)"
+                  @keydown.up.down.prevent="show($event)"
+                >
+                  <ChevronDown />
+                </button>
+              </template>
+              <button
+                v-for="(name, code) in translationLanguages"
+                :key="code"
+                role="menuitemradio"
+                :aria-checked="code === targetLanguage"
+                @click="quickResult('translate', code)"
+              >
+                <span class="grow">{{ name }}</span>
+                <small>{{
+                  matchingVersion("translation", code) >= 0
+                    ? t("查看译文", "View")
+                    : t("翻译", "Translate")
+                }}</small>
+                <Check v-if="code === targetLanguage" />
+              </button>
+            </ActionMenu>
+          </span>
           <ActionMenu :label="t('邮件待办', 'Mail tasks')">
             <template #trigger="{ show, open }"
               ><button
@@ -654,7 +814,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         <button
           v-if="!running"
           :disabled="resuming"
-          @click="resumeTranslation(p.id)"
+          @click="runReader('translate', '', p.id)"
         >
           <Languages />{{ t("继续翻译", "Resume translation") }}
         </button>
@@ -688,18 +848,24 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           }"
           :aria-pressed="view === k"
           :class="{ active: view === k }"
-          @click="view = k"
-          :disabled="k === 'paired' && !analysis[result]?.target"
+          @click="selectView(k)"
+          :disabled="k === 'paired' && translationIndex < 0"
+          :title="
+            k === 'paired' && translationIndex < 0
+              ? t('请先翻译正文', 'Translate the message first')
+              : undefined
+          "
         >
           {{ label }}
         </button>
         <select
           v-model="result"
           :aria-label="t('历史版本', 'Version')"
-          @change="view = 'translated'"
+          @change="chooseVersion"
         >
-          <option v-for="(v, i) in analysis" :value="i">
-            {{ v.title }} {{ v.target }} ·
+          <option v-for="(v, i) in analysis" :key="v.id" :value="i">
+            {{ v.title }}
+            {{ v.target ? translationLanguages[v.target] || v.target : "" }} ·
             {{ new Date(v.time * 1000).toLocaleString() }}
           </option>
         </select>
@@ -709,22 +875,26 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         class="stack report-output"
       >
         <div class="bar wrap">
-          <small class="grow">{{ analysis[result].model }}</small>
+          <small class="grow"
+            >{{ analysis[result].model }}
+            {{
+              analysis[result].temporary
+                ? t("· 仅本次查看，未保存", "· Temporary, not saved")
+                : ""
+            }}</small
+          >
           <button
             v-if="!['Trash', 'Drafts'].includes(row.folder)"
             :disabled="running != null || resuming"
             @click="
-              emit(
-                'ask',
-                analysis[result].kind === 'Translation' ||
-                  analysis[result].target
-                  ? 'translate'
-                  : 'summary',
+              runReader(
+                analysis[result].target ? 'translate' : 'summary',
+                analysis[result].target,
               )
             "
           >
             <Sparkles />{{
-              analysis[result].kind === "Translation" || analysis[result].target
+              analysis[result].target
                 ? t("重新翻译", "Translate again")
                 : t("重新总结", "Summarize again")
             }}
@@ -1010,6 +1180,16 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
 }
 .message .safety-notice .grow {
   min-width: 120px;
+}
+.message .translation-actions {
+  gap: 0;
+}
+.message .translation-actions button:first-child {
+  padding-right: 3px;
+}
+.message .translation-actions .language-picker {
+  padding: 0 4px;
+  min-width: 24px;
 }
 .message .versions {
   gap: 4px;

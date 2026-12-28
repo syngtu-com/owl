@@ -11,11 +11,11 @@ import {
 } from "lucide-vue-next";
 import { t, type ImageSource, type Key } from "../../bridge";
 import ImageRules from "./ImageRules.vue";
-defineProps<{
+const props = defineProps<{
   row: Key;
   sources: ImageSource[];
   loadedHosts: Record<string, string[]>;
-  failed: ReadonlySet<string>;
+  failed: ReadonlyMap<string, string>;
   loading: boolean;
 }>();
 const expanded = defineModel<boolean>("expanded", { required: true });
@@ -24,6 +24,37 @@ const emit = defineEmits<{
   load: [domain: string];
   changed: [];
 }>();
+// 宿主按正文中可见的槽位计数，同一图片在多个位置出现时也要逐一核对。
+function partial(src: ImageSource) {
+  const count = props.loadedHosts[src.host]?.length ?? 0;
+  return count > 0 && count < src.count;
+}
+function status(src: ImageSource) {
+  if (src.locked) return t("组织策略禁止加载", "Blocked by policy");
+  if (src.blocked) return t("已阻止", "Blocked");
+  if (partial(src)) {
+    const count = props.loadedHosts[src.host].length;
+    return [
+      t(
+        `已加载 ${count}/${src.count} 张，其余加载失败`,
+        `Loaded ${count} of ${src.count} images. The rest failed.`,
+      ),
+      props.failed.get(src.host),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  if (props.loadedHosts[src.host]) return t("已加载", "Loaded");
+  if (props.failed.has(src.host))
+    return [t("加载失败", "Loading failed"), props.failed.get(src.host)]
+      .filter(Boolean)
+      .join(" · ");
+  if (src.approved) return t("已允许", "Allowed");
+  return t(
+    "仅本次加载，可能向图片来源透露 IP 和阅读时间。",
+    "Loading may reveal your IP address and reading time.",
+  );
+}
 </script>
 <template>
   <div
@@ -60,7 +91,8 @@ const emit = defineEmits<{
         <CircleCheck
           class="source-trusted"
           v-else-if="
-            loadedHosts[src.host] || (src.approved && !failed.has(src.host))
+            !partial(src) &&
+            (loadedHosts[src.host] || (src.approved && !failed.has(src.host)))
           "
         />
         <Picture v-else />
@@ -70,35 +102,20 @@ const emit = defineEmits<{
               sources.length === 1 ? t("远程图片 · ", "Remote images · ") : ""
             }}<bdi dir="ltr">{{ src.host }}</bdi></b
           >
-          <small>{{
-            src.locked
-              ? t("组织策略禁止加载", "Blocked by policy")
-              : src.blocked
-                ? t("已阻止", "Blocked")
-                : loadedHosts[src.host]
-                  ? t("已加载", "Loaded")
-                  : failed.has(src.host)
-                    ? t("加载失败", "Loading failed")
-                    : src.approved
-                      ? t("已允许", "Allowed")
-                      : t(
-                          "仅本次加载，可能向图片来源透露 IP 和阅读时间。",
-                          "Loading may reveal your IP address and reading time.",
-                        )
-          }}</small>
+          <small role="status">{{ status(src) }}</small>
         </div>
         <button v-if="loadedHosts[src.host]" @click="emit('hide', src.host)">
           <EyeOff />{{ t("隐藏图片", "Hide images") }}
         </button>
         <button
-          v-else
+          v-if="!loadedHosts[src.host] || partial(src)"
           class="primary"
           :disabled="loading || src.locked || src.blocked"
           @click="emit('load', src.host)"
         >
-          <RotateCcw v-if="failed.has(src.host)" />
+          <RotateCcw v-if="partial(src) || failed.has(src.host)" />
           {{
-            failed.has(src.host)
+            partial(src) || failed.has(src.host)
               ? t("重试", "Retry")
               : t("加载图片", "Load images")
           }}

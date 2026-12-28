@@ -8,6 +8,8 @@ use std::fmt::Write;
 /// 生成只含安全标记与资源占位的文档。
 #[derive(Default)]
 pub(super) struct Builder {
+    /// 仅回读时核对 v1.0.6 生成的文档摘要，绝不作为新排版输出。
+    pub(super) legacy: bool,
     /// 正在组装的缓存文档。
     doc: WebDocument,
     /// 已收集的布局样式。
@@ -86,7 +88,7 @@ fn safe_tag(name: &str) -> bool {
 }
 
 /// 值的语法不允许转义、注释、分隔符、变量或任何资源函数。
-fn declarations(raw: &str) -> String {
+fn declarations(raw: &str, legacy: bool) -> String {
     let mut out = String::new();
     for pair in raw.split(';').take(96) {
         let Some((k, v)) = pair.split_once(':') else {
@@ -179,14 +181,14 @@ fn declarations(raw: &str) -> String {
             continue;
         }
         let folded;
-        let v = if v.contains(['\n', '\r', '\t']) {
+        let v = if !legacy && v.contains(['\n', '\r', '\t']) {
             folded = v.replace(['\n', '\r', '\t'], " ");
             folded.as_str()
         } else {
             v
         };
         let quoted;
-        let v = if matches!(key.as_str(), "font" | "font-family") && v.contains('"') {
+        let v = if !legacy && matches!(key.as_str(), "font" | "font-family") && v.contains('"') {
             quoted = v.replace('"', "'");
             quoted.as_str()
         } else {
@@ -222,10 +224,14 @@ fn declarations(raw: &str) -> String {
         {
             continue;
         }
-        let function = lower
-            .strip_suffix("!important")
-            .unwrap_or(&lower)
-            .trim_end();
+        let function = if legacy {
+            lower.as_str()
+        } else {
+            lower
+                .strip_suffix("!important")
+                .unwrap_or(&lower)
+                .trim_end()
+        };
         if v.contains(['(', ')'])
             && !([
                 "linear-gradient(",
@@ -253,7 +259,7 @@ fn declarations(raw: &str) -> String {
 }
 
 /// 仅保留允许的样式规则。
-fn stylesheet(raw: &str, media: bool) -> String {
+fn stylesheet(raw: &str, media: bool, legacy: bool) -> String {
     let mut out = String::new();
     super::css::blocks(raw, |selector, body| {
         if selector.len() > 200 {
@@ -268,14 +274,14 @@ fn stylesheet(raw: &str, media: bool) -> String {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " .-():,".contains(c))
         {
-            let rules = stylesheet(body, false);
+            let rules = stylesheet(body, false, legacy);
             let _ = write!(out, "{selector}{{{rules}}}");
         } else if !selector.is_empty()
             && selector
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " -_.,#*>".contains(c))
         {
-            let css = declarations(body);
+            let css = declarations(body, legacy);
             if !css.is_empty() {
                 let _ = write!(out, "{selector}{{{css}}}");
             }
@@ -301,7 +307,7 @@ impl Builder {
             }
             match name {
                 "style" => {
-                    let css = declarations(val);
+                    let css = declarations(val, self.legacy);
                     if !css.is_empty() {
                         let _ = write!(out, " style=\"{css}\"");
                     }
@@ -327,7 +333,10 @@ impl Builder {
                         let _ = write!(out, " {name}=\"{}\"", n.clamp(1, 9999));
                     }
                 }
-                "width" | "height" => {
+                "alt" if self.legacy && tag.name.as_ref() == "img" => {
+                    let _ = write!(out, " alt=\"{}\"", escape(val));
+                }
+                "width" | "height" if !self.legacy => {
                     // HTML 尺寸只认数字或百分比。把常见的 px 写法规范化，保留百分比列宽。
                     let raw = val.to_ascii_lowercase();
                     let percent = raw.ends_with('%');
@@ -346,7 +355,8 @@ impl Builder {
                         let _ = write!(out, r#" {name}="{n}{unit}""#);
                     }
                 }
-                "align" | "valign" | "dir" | "bgcolor" | "color" | "face" | "class" | "id"
+                "width" | "height" | "align" | "valign" | "dir" | "bgcolor" | "color" | "face"
+                | "class" | "id"
                     if val.len() <= 200
                         && val
                             .chars()
@@ -359,8 +369,17 @@ impl Builder {
         }
     }
     /// 静态缓存只记数值化的色块，不保留任何 SVG 属性。
-    pub fn icon(&mut self, shape: super::svg::Shape) {
-        if !self.full() {
+    pub fn icon(&mut self, shape: &super::svg::Shape) {
+        if self.full() {
+            return;
+        }
+        if self.legacy {
+            let _ = write!(
+                self.doc.markup,
+                r#"<div style="width:{}px;height:{}px;background-color:#{:06x};border-radius:{}px"></div>"#,
+                shape.width, shape.height, shape.color, shape.radius
+            );
+        } else {
             let _ = write!(
                 self.doc.markup,
                 r#"<span style="display:inline-block;vertical-align:middle;width:{}px;height:{}px;background-color:#{:06x};border-radius:{}px"></span>"#,
@@ -395,7 +414,7 @@ impl Builder {
         if name == "style"
             && let Some(css) = self.css.take()
         {
-            let css = stylesheet(&css, true);
+            let css = stylesheet(&css, true, self.legacy);
             let _ = write!(self.doc.markup, "<style>{css}</style>");
         }
         if name == "a" {
@@ -447,6 +466,13 @@ impl Builder {
         self.doc.markup.push_str("<img");
         self.doc.images.push((self.doc.markup.len(), source, index));
         self.attributes(tag);
+        if self.legacy {
+            if super::style::attr(tag, "alt").is_none_or(str::is_empty) {
+                self.doc.markup.push_str(" alt=\"图片未加载\"");
+            }
+            self.doc.markup.push('>');
+            return;
+        }
         // 不向小尺寸占位塞入说明文案。权限提示在应用工具栏展示。
         let alt = super::style::attr(tag, "alt")
             .filter(|v| v.len() <= 2048)

@@ -22,6 +22,8 @@ pub(crate) struct Index {
     omitted: bool,
     /// 原生排版树与邮件共享。
     reading: Arc<Body>,
+    /// 仅回读时提供，旧版标记不离开沙箱。
+    previous: Option<[u8; 32]>,
     /// 前端仍会单独清洗此受限排版。
     web: Option<Arc<WebDocument>>,
 }
@@ -63,6 +65,7 @@ impl From<Sources> for Index {
             omitted: src.omitted,
             reading: src.reading,
             web: src.web,
+            previous: src.previous,
         }
     }
 }
@@ -80,6 +83,7 @@ impl Index {
         let mut src = Sources {
             reading: self.reading,
             web: self.web,
+            previous: self.previous,
             omitted: self.omitted,
             ..Sources::default()
         };

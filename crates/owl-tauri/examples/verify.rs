@@ -47,7 +47,15 @@ impl ai::Backend for Offline {
                 }
                 ai::Kind::TranslateMail => {
                     let data = input.body.to_string();
-                    if data.contains("第1段") {
+                    if data.contains("第1段")
+                        && data.contains("第2段")
+                        && std::env::args().any(|s| s == "--reader-ui")
+                    {
+                        Ok((1..=32)
+                            .map(|i| format!("[[{i}]] translated-{i}"))
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    } else if data.contains("第1段") {
                         assert!(
                             !data.contains("第2段")
                                 && !data.contains("第33段")
@@ -863,6 +871,56 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
         "return !!document.querySelector('.top .search input') && !!document.querySelector('main footer')",
     )?;
     fixed_shell(a)?;
+    // 真实 WebView 和本机数据库，全部使用临时邮箱、缓存 PNG 和离线模型。
+    if std::env::args().any(|arg| arg == "--reader-ui") {
+        let before = db.sessions().blocking_recv()??.len();
+        check(
+            a,
+            "select-message",
+            "document.querySelector('.list .row').click(); return true",
+        )?;
+        check(
+            a,
+            "authorized-cached-image",
+            r#"return document.querySelector('.reader iframe')?.srcdoc.split('data:image/png;base64,').length === 3"#,
+        )?;
+        check(
+            a,
+            "reader-languages",
+            "const b=document.querySelector('.reader .language-picker');if(!b||b.disabled)return false;b.click();return true",
+        )?;
+        check(
+            a,
+            "reader-translate",
+            "const list=document.querySelectorAll('[role=menuitemradio]');if(list.length!==7)return false;[...list].find(b=>b.textContent.includes('English')).click();return true",
+        )?;
+        check(
+            a,
+            "reader-translation",
+            "const panel=document.querySelector('.reader .report-output');return panel?.textContent.includes('translated-34')&&!document.querySelector('.assistant')",
+        )?;
+        check(
+            a,
+            "reader-summary",
+            "const b=[...document.querySelectorAll('.reader button')].find(b=>b.textContent.includes('查看摘要'));if(!b||b.disabled)return false;b.click();return true",
+        )?;
+        check(
+            a,
+            "reader-pair-from-summary",
+            "if(!document.querySelector('.reader .versions option:checked')?.textContent.includes('AI 摘要'))return false;const b=[...document.querySelectorAll('.reader button')].find(b=>b.textContent.includes('双语对照'));if(!b||b.disabled)return false;b.click();return true",
+        )?;
+        check(
+            a,
+            "reader-alignment",
+            "const pairs=document.querySelectorAll('.reader .parallel[tabindex]');return pairs.length===34&&pairs[0].textContent.includes('第1段')&&pairs[0].textContent.includes('translated-1')",
+        )?;
+        ensure!(
+            db.sessions().blocking_recv()??.len() == before,
+            "阅读操作不应新增会话"
+        );
+        println!("PASS reader-no-chat");
+        return Ok(());
+    }
     if std::env::args().any(|arg| arg == "--assistant-tap") {
         check(
             a,
@@ -2917,6 +2975,53 @@ fn main() -> Result<()> {
             subject: "QA review".into(),
             ..Default::default()
         };
+        if std::env::args().any(|arg| arg == "--reader-ui") {
+            use owl_app::safety::content::{Item, Kind};
+            // 首个来源只存在于缓存，第二个只通过旧排版和原信回读匹配。禁止外联。
+            #[cfg(debug_assertions)]
+            owl_app::mail::register_offline(owl_app::mail::OfflineMail {
+                matches: |email, imap, smtp| {
+                    email == "work@example.com"
+                        && imap == "imap.example.invalid"
+                        && smtp == "smtp.example.invalid"
+                },
+                original: |_, id, mid| {
+                    (id == "probe" && mid == "cached@example.invalid").then_some(
+                    b"Message-ID: <cached@example.invalid>\r\nContent-Type: text/html\r\n\r\n<p>Hi<img width='16px' src='https://img.example.invalid/x.png'><img alt='ok' height='18' src='https://old.example.invalid/y.png'></p>"
+                )
+                },
+                image: |url| {
+                    (url == "https://old.example.invalid/y.png")
+                        .then_some(include_bytes!("../../../assets/owl.png"))
+                },
+            });
+            m.message_id = "cached@example.invalid".into();
+            m.html_signals = Some(owl_app::safety::Findings {
+                remote_images: true,
+                resources: vec![
+                    Item::new(Kind::Image, "img.example.invalid"),
+                    Item::new(Kind::Image, "old.example.invalid"),
+                ],
+                ..Default::default()
+            });
+            m.web = Some(Arc::new(WebDocument {
+                version: WebDocument::VERSION,
+                markup: r#"<p>Hi<img width="16px" alt="图片未加载"><img alt="ok" height="18"></p>"#
+                    .into(),
+                images: vec![
+                    (
+                        9,
+                        owl_app::model::reading::ImageSource::Remote("img.example.invalid".into()),
+                        0,
+                    ),
+                    (
+                        r#"<p>Hi<img width="16px" alt="图片未加载"><img"#.len(),
+                        owl_app::model::reading::ImageSource::Remote("old.example.invalid".into()),
+                        0,
+                    ),
+                ],
+            }));
+        }
         data.mails = db
             .activate(profiles.clone(), vec![m, draft])
             .blocking_recv()??;
@@ -2928,6 +3033,44 @@ fn main() -> Result<()> {
             &ai::Config::preset(0),
         );
         db.save_mail_result(summary).blocking_recv()??;
+        if std::env::args().any(|arg| arg == "--reader-ui") {
+            use owl_app::safety::content::{Item, Kind, Rule};
+            let mail = data
+                .mails
+                .iter()
+                .find(|m| m.id == "probe")
+                .context("没有测试原信")?;
+            let old = Item::new(Kind::Image, "old.example.invalid");
+            db.set_content_rule(
+                None,
+                Some(Rule::sender(mail, &old).context("缺少旧版图片来源")?),
+            )
+            .blocking_recv()??;
+            let item = Item::new(Kind::Image, "img.example.invalid");
+            let doc = owl_app::store::pictures::Document::new(mail).context("缺少排版")?;
+            db.set_content_rule(None, Some(Rule::sender(mail, &item).context("缺少来源")?))
+                .blocking_recv()??;
+            db.put_pictures(
+                doc,
+                item,
+                vec![None],
+                vec![(0, include_bytes!("../../../assets/owl.png").to_vec())],
+            )
+            .blocking_recv()??;
+            let key = ai::Config::preset(0);
+            let mut settings = ai::Settings {
+                active: Some(key.id.clone()),
+                keys: vec![key],
+                ..Default::default()
+            };
+            settings.access.allowed.extend([
+                ai::Capability::MailRead,
+                ai::Capability::Read,
+                ai::Capability::Archive,
+            ]);
+            db.save_preference("ai_config", settings)
+                .blocking_recv()??;
+        }
     }
     data.profiles = profiles.clone();
     if std::env::args().any(|arg| arg == "--services-ui") {

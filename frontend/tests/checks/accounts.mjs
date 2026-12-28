@@ -37,6 +37,25 @@ export async function checkAccounts(page, capture) {
   const status = page.locator("[data-account-status]").first();
   assert.match(await status.innerText(), /联动异常 · 测试写回失败/);
   assert.equal(await status.getAttribute("data-sync-level"), "warning");
+  // 未启用联动仍能独立收信。点击立即反馈，完成后同时保留联动错误和跳过原因。
+  const sync = page.locator("[data-account-sync]").first();
+  await sync.click();
+  assert.ok(await sync.isDisabled());
+  assert.match(await status.innerText(), /正在同步此邮箱/);
+  await page.waitForFunction(() => !!window.finishSyncAccount);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.operations.filter(({ op }) => op === "syncAccount"),
+    ),
+    [{ op: "syncAccount", input: { key: "qa" } }],
+  );
+  await page.evaluate(() => window.finishSyncAccount());
+  await status.filter({ hasText: "单封超过 16 MiB" }).waitFor();
+  assert.match(await status.innerText(), /联动异常 · 测试写回失败/);
+  assert.ok(await sync.isEnabled());
+  await page.evaluate(() => {
+    window.statusFixture = undefined;
+  });
   await page.locator("[data-account-edit]").first().click();
   await page
     .locator(".login-actions")

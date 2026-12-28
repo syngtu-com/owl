@@ -555,8 +555,10 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
                 let language=ai::Language::parse(&progress.target)?;
                 Some(json!({"id":r.id,"target":language.label(),"done":done,"total":total,"model":r.model}))
             }).collect::<Vec<_>>();
-            let versions=result.iter().filter(|r|r.progress.is_none()&&r.matches(m)).take(20).map(|r|json!({"id":r.id,"model":r.model,"kind":r.kind,"title":r.kind.label(),"time":r.created,"body":r.body,"summary":r.companion,"partial":r.translation.as_ref().is_some_and(|v|v.partial),"structured":r.translation.as_ref().is_some_and(|t|!t.blocks.is_empty()),"revise":r.translation.as_ref().is_some_and(|t|!t.blocks.is_empty()&&!t.automatic)&&settings.available(ai::Kind::TranslateMail)&&d.assistant.allows(ai::Kind::TranslateMail),"pairs":r.translation.as_ref().and_then(|v|v.pairs(&m.body,&r.body)),"target":r.translation.as_ref().map(|v|&v.target)})).collect::<Vec<_>>();
-            json!({"running":running,"paused":paused,"versions":versions})
+            let revise=settings.available(ai::Kind::TranslateMail)&&d.assistant.allows(ai::Kind::TranslateMail);
+            let versions=reader_versions(&result,m,revise);
+            let source=(p["checkSource"]==true).then(||reader_source(m));
+            json!({"running":running,"paused":paused,"versions":versions,"suggested":ai::Language::suggest(&m.body).code(),"source":source})
         }
         "accounts"=>{let templates=ModulePreferences::new(db,"owl.oauth")?.load::<oauth::Applications>().await?.unwrap_or_default();
             json!({"templates":templates.entries(),"managed":oauth::Policy::current()?.managed,"blockDevice":oauth::Policy::current()?.block_device})}
@@ -640,6 +642,66 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
     Ok(value)
 }
 
+/// 仅在有临时结果时核对此次阅读的原信，防止同一邮箱复用邮件编号后混入旧译文。
+fn reader_source(m: &Mail) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    STANDARD.encode(store::results::fingerprint(m))
+}
+
+/// 保留最近 20 份结果，额外补齐缺失的摘要及各支持语言的最新译文，避免历史截断触发付费请求。
+fn reader_versions(items: &[store::results::Artifact], m: &Mail, revise: bool) -> Vec<Value> {
+    use store::results::Kind;
+    let mut versions = Vec::new();
+    let mut seen = std::collections::HashSet::<&str>::new();
+    for r in items {
+        let group = match r.kind {
+            Kind::Summary => Some("summary"),
+            Kind::Translation => r
+                .translation
+                .as_ref()
+                .and_then(|v| ai::Language::parse(&v.target))
+                .map(ai::Language::code),
+            _ => None,
+        };
+        if r.progress.is_some()
+            || (versions.len() >= 20 && group.is_none_or(|k| seen.contains(k)))
+            || !r.matches(m)
+        {
+            continue;
+        }
+        seen.extend(group);
+        versions.push(reader_version(r, m, revise, false));
+    }
+    versions
+}
+
+/// 已存版本和只读临时结果共用同一传输格式。临时译文不能从数据库再取段落。
+fn reader_version(r: &store::results::Artifact, m: &Mail, revise: bool, temporary: bool) -> Value {
+    let info = r.translation.as_ref();
+    let structured = info.is_some_and(|t| !t.blocks.is_empty());
+    let mut version = json!({
+        "id":r.id,"model":r.model,"kind":r.kind,"title":r.kind.label(),"time":r.created,
+        "body":r.body,"summary":r.companion,"partial":info.is_some_and(|v|v.partial),
+        "structured":structured && !temporary,"temporary":temporary,
+        "revise":!temporary && structured && revise && info.is_some_and(|t|!t.automatic),
+        "pairs":info.and_then(|v|v.pairs(&m.body,&r.body)),"target":info.map(|v|&v.target)
+    });
+    if temporary {
+        version["source"] = json!(reader_source(m));
+    }
+    if temporary
+        && structured
+        && let Ok(rows) = reader::paragraphs(m, r)
+    {
+        version["pairs"] = json!(
+            rows.into_iter()
+                .map(|row| (row.original, row.translated))
+                .collect::<Vec<_>>()
+        );
+    }
+    version
+}
+
 /// 模型调用重用历史授权、预算、隐私脱敏和翻译计划。
 async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let d = s.data.lock().await;
@@ -697,6 +759,18 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     } else {
         None
     };
+    // 阅读器只接受单封原信，复用现有授权与预算，不读写聊天或继承会话临时授权。
+    let from_reader = p["reader"] == true;
+    if from_reader {
+        ensure!(
+            !resuming
+                && p["permit"].is_null()
+                && text(p, "topic").is_empty()
+                && matches!(kind, ai::Kind::TranslateMail | ai::Kind::Summary)
+                && mail.is_some_and(|m| !matches!(m.folder, Folder::Trash | Folder::Drafts)),
+            "阅读操作需要一封可用的原信"
+        );
+    }
     let active = s.conversations.enter(id, origin)?;
     let topic = text(p, "topic");
     if !topic.is_empty() {
@@ -727,7 +801,10 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let approved = match scoped.access.check(needs) {
         ai::Decision::Deny => anyhow::bail!("当前权限不允许此操作"),
         ai::Decision::Ask => {
-            if !text(p, "topic").is_empty() || p["resume"].is_string() || p["revision"].is_string()
+            if from_reader
+                || !text(p, "topic").is_empty()
+                || p["resume"].is_string()
+                || p["revision"].is_string()
             {
                 alerts::require(
                     app,
@@ -866,24 +943,26 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     }
     let plan = request.translation_plan();
     let key = approved.current().context("请先启用模型")?;
-    session.begin(
-        ai::Turn {
-            sources: session.mails.clone(),
-            action: kind.label().into(),
-            context: stamp.clone(),
-            proposals: None,
-            time: chrono::Local::now().timestamp(),
-            key_name: key.name.clone(),
-            key_id: key.usage_id().to_owned(),
-            model: key.model.clone(),
-            used_mail: !mails.is_empty(),
-            error: None,
-            ask: prompt.into(),
-            answer: String::new(),
-        },
-        prompt,
-    );
-    db.save_session(&session, true).await??;
+    if !from_reader {
+        session.begin(
+            ai::Turn {
+                sources: session.mails.clone(),
+                action: kind.label().into(),
+                context: stamp.clone(),
+                proposals: None,
+                time: chrono::Local::now().timestamp(),
+                key_name: key.name.clone(),
+                key_id: key.usage_id().to_owned(),
+                model: key.model.clone(),
+                used_mail: !mails.is_empty(),
+                error: None,
+                ask: prompt.into(),
+                answer: String::new(),
+            },
+            prompt,
+        );
+        db.save_session(&session, true).await??;
+    }
     if translating {
         s.changed();
     }
@@ -955,6 +1034,10 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     };
     // 只有落库成功后才向阅读区返回具体版本，列表顺序可能已随后台分析改变。
     let mut saved_version = None;
+    let mut temporary = None;
+    if from_reader {
+        ensure!(!active.stopped(), "操作已取消");
+    }
     if let (Some(m), Ok(raw)) = (mail, &mut result) {
         let mut artifact = None;
         if let Some(plan) = plan {
@@ -983,20 +1066,27 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
             turn.proposals = Some(items);
         }
         if let Some(item) = artifact
-            && approved.access.allows(ai::Capability::Archive)
+            && (from_reader || approved.access.allows(ai::Capability::Archive))
         {
             let d = s.data.lock().await;
             if keys
                 .first()
                 .and_then(|k| find(&d, k).ok())
                 .is_some_and(|(_, live, _)| {
-                    item.matches(live) && !live.restricted() && live.folder != Folder::Spam
+                    item.matches(live)
+                        && !live.restricted()
+                        && !matches!(live.folder, Folder::Trash | Folder::Spam | Folder::Drafts)
                 })
             {
                 let version = item.id;
-                if matches!(db.save_mail_result(item).await, Ok(Ok(()))) {
+                if from_reader && !approved.access.allows(ai::Capability::Archive) {
+                    temporary = Some(reader_version(&item, m, false, true));
+                } else if matches!(db.save_mail_result(item.clone()).await, Ok(Ok(()))) {
                     saved_version = Some(version);
                 } else {
+                    if from_reader {
+                        temporary = Some(reader_version(&item, m, false, true));
+                    }
                     s.status("已生成结果，未能存入原信");
                 }
                 s.changed();
@@ -1005,6 +1095,15 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     }
     let stopped = active.stopped();
     let ok = result.is_ok();
+    if from_reader {
+        ensure!(ok || !stopped, "操作已取消");
+        ensure!(ok, "模型调用失败，请检查连接、预算及权限");
+        ensure!(
+            saved_version.is_some() || temporary.is_some(),
+            "原信已变化，请重新打开"
+        );
+        return Ok(json!({"version":saved_version,"temporary":temporary}));
+    }
     session.finish(result.map_err(|_| anyhow::anyhow!("模型请求失败")));
     db.save_session(&session, true).await??;
     ensure!(ok || !stopped, "操作已取消");
@@ -2264,6 +2363,61 @@ fn apply_rules(profiles: &Profiles, next: &mut ai::Settings, p: &Value) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 较旧的本地结果仍可直接查看，其他邮箱及内容变化的同编号原信不能占据补齐名额。
+    #[test]
+    fn reader_history_keeps_each_language_and_summary() {
+        use store::results::{Artifact, Kind};
+        let mail = Mail {
+            owner: "work".into(),
+            id: "1".into(),
+            body: "Hello".into(),
+            ..Default::default()
+        };
+        let key = ai::Config::preset(0);
+        let version = |language: Option<ai::Language>| {
+            let mut r = Artifact::new(
+                Kind::Summary,
+                &mail,
+                "摘要".into(),
+                ai::Source::Assistant,
+                &key,
+            );
+            if let Some(target) = language {
+                r.kind = Kind::Translation;
+                r.set_translation(
+                    ai::TranslationPlan::new(&mail.body, target, false),
+                    "[[1]] 译文",
+                );
+            }
+            r
+        };
+        let mut items = (0..21)
+            .map(|_| version(Some(ai::Language::Chinese)))
+            .collect::<Vec<_>>();
+        let mut foreign = version(None);
+        foreign.owner = "life".into();
+        items.push(foreign);
+        let mut changed = mail.clone();
+        changed.body = "Updated".into();
+        assert_ne!(reader_source(&changed), reader_source(&mail));
+        items.push(Artifact::new(
+            Kind::Summary,
+            &changed,
+            "旧摘要".into(),
+            ai::Source::Assistant,
+            &key,
+        ));
+        items.push(version(None));
+        items.push(version(Some(ai::Language::Japanese)));
+        items.push(version(None));
+        items.push(version(Some(ai::Language::Japanese)));
+        let versions = reader_versions(&items, &mail, false);
+        assert_eq!(versions.len(), 22);
+        assert_eq!(versions[19]["id"], json!(items[19].id));
+        assert_eq!(versions[20]["id"], json!(items[23].id));
+        assert_eq!(versions[21]["id"], json!(items[24].id));
+    }
+
     /// 即使 IMAP 缓存键未变，SMTP 或服务商更改也不得复用原来的 OAuth 身份。
     #[test]
     fn saved_application_is_bound_to_original_endpoints() -> Result<()> {

@@ -1,4 +1,4 @@
-"""使用固定历史源码和合成记录检查从 v1.0.6 升级、保存和再次启动。
+"""使用固定历史源码和合成记录检查从 v1.0.6 或 v2.0.0 升级、保存和再次启动。
 @author Andersen
 """
 import argparse
@@ -13,7 +13,10 @@ import tempfile
 from release import ROOT
 
 # 固定基线对象，避免误用同名分支、移动的标签或工作区中的旧二进制。
-BASE = "6de487e8f605946ffbc9b7ca471b4eaa3841e2ec"
+BASELINES = {
+    "1.0.6": "6de487e8f605946ffbc9b7ca471b4eaa3841e2ec",
+    "2.0.0": "3ac8035ecf504cf911d0097b43a4f2709ed7c688",
+}
 DRIVER = Path("crates/owl-storage/examples/compatibility.rs")
 
 
@@ -41,8 +44,10 @@ def snapshot(path):
 def main():
     """旧版和新版分别编译同一驱动。每次运行创建独立库，离线执行。"""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--from-version", choices=BASELINES, default="1.0.6",
+                        help="选择固定发布版本生成离线数据，默认保留 v1.0.6 升级验收")
     parser.add_argument("--desktop-fixture", action="store_true",
-                        help="额外生成 v1.0.6 原生窗口回归用合成库，输出到独立临时目录")
+                        help="额外生成旧版原生窗口回归用合成库，输出到独立临时目录")
     parser.add_argument("--ci-target", choices=("aarch64-apple-darwin", "x86_64-pc-windows-msvc"),
                         help="候选构建按当前平台预取锁定的旧版依赖，测试阶段仍离线运行")
     args = parser.parse_args()
@@ -54,7 +59,7 @@ def main():
         archive = work / "old.tar"
         old = work / "baseline"
         old.mkdir()
-        subprocess.run(["git", "archive", "--format=tar", "-o", archive, BASE],
+        subprocess.run(["git", "archive", "--format=tar", "-o", archive, BASELINES[args.from_version]],
                        cwd=ROOT, check=True)
         subprocess.run(["tar", "-xf", archive, "-C", old], check=True)
         (old / DRIVER).parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +75,7 @@ def main():
             subprocess.run(["cargo", "run", "--offline", "--locked", *target_args,
                             "--manifest-path", project / "Cargo.toml",
                             "-p", "owl-storage", "--example", "compatibility",
-                            "--", work.name, phase], cwd=ROOT, check=True,
+                            "--", work.name, phase, args.from_version], cwd=ROOT, check=True,
                            env={**os.environ, "CARGO_TARGET_DIR": str(target)})
             current = snapshot(src)
             if project == old:
