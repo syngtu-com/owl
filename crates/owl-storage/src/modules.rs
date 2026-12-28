@@ -15,6 +15,16 @@ pub struct ModulePreferences {
 }
 
 impl ModulePreferences {
+    /// 为账户级偏好生成稳定的本地索引，不把原始地址、主机或凭据引用写入模块配置。
+    pub fn scope(key: &str) -> String {
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write;
+        let mut output = String::with_capacity(64);
+        for byte in Sha256::digest(key.as_bytes()) {
+            let _ = write!(output, "{byte:02x}");
+        }
+        output
+    }
     /// 验证模块标识的长度与字符范围。
     pub fn valid_id(id: &str) -> bool {
         (1..=80).contains(&id.len())

@@ -453,6 +453,14 @@ async fn account(
             && d.profiles.vault.get(key) == next.vault.get(key)
             && next.links.get(key) == d.profiles.links.get(key)
     });
+    if d.profiles
+        .accounts
+        .iter()
+        .any(|a| !next.accounts.iter().any(|n| a.key() == n.key()))
+    {
+        // 账号变更已提交，清理失效偏好失败不得回滚凭据状态。
+        let _ = s.smart.override_mode(&db, &next, "", None).await;
+    }
     d.profiles = next;
     s.smart.changed(matches!(change, Change::Switch));
     if s.foreground.load(Ordering::Acquire) {
@@ -1121,6 +1129,13 @@ async fn settings(
     let db = d.db.clone();
     let action = text(p, "action");
     match action {
+        "accountDelivery" => {
+            let key = text(p, "key");
+            ensure!(!key.is_empty(), "请选择邮箱");
+            s.smart
+                .override_mode(&db, &d.profiles, key, arg(p, "value")?)
+                .await?;
+        }
         "delivery" => {
             s.smart.save(&db, arg(p, "value")?).await?;
         }
@@ -1897,6 +1912,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                     | "mailSort"
                     | "translationFirst"
                     | "delivery"
+                    | "accountDelivery"
                     | "appearance"
                     | "pinSession"
                     | "renameSession"

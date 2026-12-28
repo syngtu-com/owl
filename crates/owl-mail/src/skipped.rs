@@ -143,18 +143,16 @@ impl Skipped {
     pub(super) fn enrich(
         session: &mut imap::Session<impl std::io::Read + std::io::Write>,
         pending: &mut [Self],
-    ) {
+    ) -> imap::error::Result<()> {
         if pending.is_empty() {
-            return;
+            return Ok(());
         }
         let ids = pending
             .iter()
             .map(|m| m.uid.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        let Ok(headers) = session.uid_fetch(ids, "(UID ENVELOPE INTERNALDATE)") else {
-            return;
-        };
+        let headers = session.uid_fetch(ids, "(UID ENVELOPE INTERNALDATE)")?;
         for item in pending {
             if let Some(header) = headers.iter().find(|h| h.uid == Some(item.uid)) {
                 let details = Self::new(
@@ -171,6 +169,7 @@ impl Skipped {
                 item.time = details.time;
             }
         }
+        Ok(())
     }
 
     /// 只认同一目录中大小未变的原信。

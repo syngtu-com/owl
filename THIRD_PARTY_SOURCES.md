@@ -14,6 +14,10 @@ Tauri 构建中的下列 MPL 组件使用未经修改的上游发布包。可直
 
 Vue 界面的运行依赖由 frontend/package-lock.json 锁定，声明随 THIRD_PARTY_LICENSES.txt 提供。WebView2 绑定与 alloc-stdlib 的许可分别取自 [webview2-rs](https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328) 和 [rust-alloc-no-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib/tree/0a81fd6928ea3b33c8cd484aa4575d50ffb98012) 上游仓库。
 
+## 邮件协议兼容补丁
+
+[imap 2.4.1](vendor/imap/PATCHES.md) 使用仓库内的响应解析与监听结束修正。保留上游 [MIT](vendor/imap/LICENSE-MIT) 和 [Apache-2.0](vendor/imap/LICENSE-APACHE) 许可。
+
 ## macOS 兼容补丁
 
 - [core-text 21.0.0](vendor/core-text/PATCHES.md) 对 macOS 13.0 返回的特定字体属性值做兼容处理。保留 [原始署名](vendor/core-text/COPYRIGHT)、[MIT](vendor/core-text/LICENSE-MIT) 和 [Apache-2.0](vendor/core-text/LICENSE-APACHE) 许可。

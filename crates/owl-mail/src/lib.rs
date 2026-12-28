@@ -121,45 +121,6 @@ impl imap::Authenticator for Xoauth<'_> {
         }
     }
 }
-/// 仅映射已知拒绝原因，不显示或记录服务端回显的账号和认证材料。
-fn password_failure(error: imap::Error) -> anyhow::Error {
-    match error {
-        imap::Error::Io(_) | imap::Error::ConnectionLost => {
-            anyhow!("收件连接已中断，请检查网络或代理")
-        }
-        imap::Error::No(message) | imap::Error::Bad(message) => {
-            let reason = message.to_ascii_lowercase();
-            if [
-                "imap disabled",
-                "imap is disabled",
-                "imap access is disabled",
-                "imap not enabled",
-                "未开启",
-                "未开通",
-            ]
-            .iter()
-            .any(|s| reason.contains(s))
-            {
-                anyhow!("邮箱未开启 IMAP，请先在服务商设置中启用客户端访问")
-            } else if [
-                "authenticationfailed",
-                "invalid credentials",
-                "invalid password",
-                "app password",
-                "application-specific password",
-                "授权码错误",
-            ]
-            .iter()
-            .any(|s| reason.contains(s))
-            {
-                anyhow!("登录凭据被拒绝，请核对地址并重新生成授权码或应用专用密码")
-            } else {
-                anyhow!("登录失败，请检查邮箱、授权码及 IMAP 服务")
-            }
-        }
-        _ => anyhow!("收件登录未完成，请检查服务器配置"),
-    }
-}
 /// 根据现有凭据种类选择登录方式。
 fn login<T: std::io::Read + std::io::Write>(
     client: imap::Client<T>,
@@ -268,7 +229,12 @@ fn pull(
     let mut session = login(client, a, password)?;
     let mailbox = session.examine("INBOX")?;
     let result = receive_selected(&mut session, mailbox, &known, stop, true);
-    let _ = session.logout();
+    if result
+        .as_ref()
+        .is_ok_and(|(_, info)| info.discard.is_none())
+    {
+        let _ = session.logout();
+    }
     result
 }
 
@@ -298,7 +264,7 @@ fn receive_selected(
         &mut batch,
     )?;
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
-    if sent && !batch.info.sandbox_unavailable {
+    if sent && !batch.info.sandbox_unavailable && batch.info.discard.is_none() {
         // 已发送失败不能丢弃先前已成功接收的收件箱。
         batch.info.sent_hint = match session.list(Some(""), Some("*")) {
             Ok(names) => match sent_folder(&names) {
@@ -309,10 +275,16 @@ fn receive_selected(
                         pull_folder(session, folder, name, Folder::Sent, known, stop, &mut batch)
                     })
                     .err()
-                    .map(|_| "已发送读取失败"),
+                    .map(|e| {
+                        batch.info.optional_error("已发送读取", &e);
+                        "已发送读取失败"
+                    }),
                 None => Some("未找到已发送文件夹"),
             },
-            Err(_) => Some("无法获取文件夹列表"),
+            Err(e) => {
+                batch.info.optional_error("文件夹列表", &e.into());
+                Some("无法获取文件夹列表")
+            }
         };
     }
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
@@ -322,6 +294,8 @@ fn receive_selected(
 /// 单次同步的补充状态。
 #[derive(Default)]
 pub struct SyncInfo {
+    /// 可选命令未完整结束，保留收件结果但禁止复用本连接。仅包含固定阶段与原因。
+    pub discard: Option<(&'static str, &'static str)>,
     /// 本轮开始时本地没有已知编号，避免把历史导入当成新信。
     pub initial: bool,
     /// 仅在收信到阅读区之间传递，绝不序列化到邮件、日志或模型。
@@ -343,6 +317,15 @@ pub struct SyncInfo {
 }
 
 impl SyncInfo {
+    /// 仅带当前编号的完整拒绝允许继续。其余错误可能残留响应。
+    fn optional_error(&mut self, stage: &'static str, e: &anyhow::Error) {
+        if !matches!(
+            e.downcast_ref::<imap::Error>(),
+            Some(imap::Error::No(_) | imap::Error::Bad(_))
+        ) {
+            self.discard = Some((stage, inbox::sync_reason(e).unwrap_or("可选命令未完成")));
+        }
+    }
     /// 每个未接收项目只记一个原因，已知和已删除的邮件不计入。
     fn skip(&mut self, reason: &'static str) {
         self.skipped += 1;
@@ -559,8 +542,11 @@ fn pull_folder(
             }
             batch.mails.push(mail);
         }
-        if !sent && !stop.load(Ordering::Acquire) {
-            Skipped::enrich(session, &mut batch.info.pending[start..]);
+        if !sent
+            && !stop.load(Ordering::Acquire)
+            && let Err(e) = Skipped::enrich(session, &mut batch.info.pending[start..])
+        {
+            batch.info.optional_error("补取信封", &e.into());
         }
     }
     batch.info.scanned[usize::from(sent)] = true;
@@ -770,7 +756,8 @@ mod tests {
             ("[AUTHENTICATIONFAILED]", "凭据被拒绝"),
             ("NO", "登录失败"),
         ] {
-            let text = password_failure(imap::Error::No(format!("{raw} secret-data"))).to_string();
+            let text = inbox::login_error(imap::Error::No(format!("{raw} secret-data")), false)
+                .to_string();
             assert!(text.contains(hint) && !text.contains("secret-data"));
         }
     }

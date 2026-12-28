@@ -340,6 +340,17 @@ async fn run_workflow(
 #[derive(Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Delivery {
+    /// 随机会话关联日志，前端不能传入编号选择其他邮箱。
+    #[serde(skip)]
+    session: u64,
+    /// 只有展开时才根据版本获取日志。
+    trace_version: u64,
+    /// 上次成功检查收件箱的 Unix 秒数，不受补收单封影响。
+    last_success: Option<i64>,
+    /// 预计自动检查时间，Unix 秒。
+    next_check: Option<i64>,
+    /// 实时监听最早恢复时间，Unix 秒。
+    next_live: Option<i64>,
     /// 当前收信方式，独立于上一次同步的结果。
     reception: &'static str,
     /// 本邮箱发生连接错误时距离重试的秒数。
@@ -393,6 +404,25 @@ impl Delivery {
     }
 }
 
+/// 只在用户展开时投影当前邮箱会话的脱敏日志，不通过心跳发送历史记录。
+pub(super) async fn sync_logs(s: &Session, key: &str) -> Result<Value> {
+    let d = s.data.lock().await;
+    sync_targets(&d.profiles, Some(key))?;
+    let Some(session) = s
+        .deliveries
+        .lock()
+        .unwrap()
+        .get(key)
+        .map(|v| v.session)
+        .filter(|v| *v != 0)
+    else {
+        return Ok(json!([]));
+    };
+    let rows=d.db.sync_logs(session).await??.rows.into_iter()
+        .map(|r|json!({"id":r.id,"at":r.at,"code":r.event.detail().code,"title":r.event.detail().title,"detail":r.summary()}))
+        .collect::<Vec<_>>();
+    Ok(json!(rows))
+}
 /// 仅开发身份和已注册的离线工作邮箱可体验，不接管真实邮箱或原生验收账号。
 #[cfg(debug_assertions)]
 pub(super) fn skipped_samples(

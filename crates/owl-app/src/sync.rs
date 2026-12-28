@@ -66,7 +66,7 @@ pub async fn receive(
 /// 智能收信只公开取消句柄和经过分类的拒绝信息。
 pub use crate::protocol::{
     Skipped, SyncInfo,
-    inbox::{Interrupt, Rejected},
+    inbox::{Interrupt, Limited, Rejected, interrupted, sync_reason},
 };
 
 /// 跨轮复用的 IMAP 连接，与当前服务器、路由及凭据引用绑定。
@@ -81,9 +81,13 @@ pub struct Connection {
     inner: protocol::inbox::Inbox,
 }
 impl Connection {
-    /// 当前连接是否可进入实时监听。
-    pub fn supports_idle(&self) -> bool {
-        self.inner.supports_idle()
+    /// 收信完成后是否允许尝试监听。
+    pub fn can_listen(&self) -> bool {
+        self.inner.can_listen()
+    }
+    /// 首次监听前探测能力，出错时丢弃连接。
+    pub fn probe_idle(&mut self) -> Result<bool> {
+        self.inner.probe_idle()
     }
     /// 只用来主动中断阻塞的监听。
     pub fn interrupt(&self) -> Result<Interrupt> {

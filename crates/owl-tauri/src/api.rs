@@ -105,7 +105,7 @@ async fn initial(app: &AppHandle, s: &Session) -> Result<Value> {
         }
     }
     let a = &d.profiles;
-    let accounts=a.accounts.iter().enumerate().map(|(i,x)|json!({"key":x.key(),"link":a.links.get(&x.key()).copied().unwrap_or_default(),"imap":x.imap,"smtp":x.smtp,"email":x.email,"provider":a.provider(x).id,"icon":a.custom_icon(x),"simulated":owl_app::mail::simulated(x),
+    let accounts=a.accounts.iter().enumerate().map(|(i,x)|json!({"key":x.key(),"deliveryMode":s.smart.mode(&x.key()),"link":a.links.get(&x.key()).copied().unwrap_or_default(),"imap":x.imap,"smtp":x.smtp,"email":x.email,"provider":a.provider(x).id,"icon":a.custom_icon(x),"simulated":owl_app::mail::simulated(x),
         "visible":a.includes(x),"enabled":a.can_process(&x.key()),"index":i,"hasCredential":a.vault.contains_key(&x.key()),"oauth":a.vault.get(&x.key()).is_some_and(|id|id.starts_with("oauth:"))})).collect::<Vec<_>>();
     let providers = model::PROVIDERS
         .iter()
@@ -674,6 +674,9 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
             jobs::cancel_skipped(s);
             Ok(Value::Null)
         }
+        #[cfg(debug_assertions)]
+        "deliveryPreview" => jobs::smart::preview(s, text(p, "key")).await,
+        "syncLogs" => jobs::sync_logs(s, text(p, "key")).await,
         "skippedMail" => jobs::skipped(s, text(p, "key"), None).await,
         "recoverMail" => jobs::skipped(s, text(p, "key"), Some(text(p, "token"))).await,
         "syncAccount" => {

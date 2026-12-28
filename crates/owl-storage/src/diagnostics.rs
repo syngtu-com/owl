@@ -117,10 +117,17 @@ events! {
     OAuth,"AUTH-102",Error,Account,"浏览器授权未完成","核对桌面客户端配置和访问权限，重新发起登录。";
     Vault,"AUTH-201",Warning,Account,"旧凭据清理失败","检查系统凭据库权限。如需撤销授权，请在服务商安全设置中操作。";
     Profiles,"AUTH-103",Error,Account,"邮箱设置更新失败","检查本机凭据库和存储权限，重新打开邮箱管理核对配置。";
-    Receive,"SYNC-101",Error,Sync,"收件同步失败","检查网络、IMAP 服务器与登录状态，可在邮箱管理中重新授权后同步。";
+    Receive,"SYNC-101",Error,Sync,"收件同步失败","请在对应邮箱的同步详情中查看原因与下一步操作。";
     Partial,"SYNC-201",Warning,Sync,"部分邮件未能同步","检查已发送文件夹、邮件大小和同步限制。已成功读取的邮件仍会保留。";
     Manual,"SYNC-001",Info,Sync,"手动同步完成","已完成该邮箱的增量同步。";
+    SyncLive,"SYNC-002",Info,Sync,"实时监听已恢复","此邮箱已从定时检查恢复为实时接收。";
     NoAccount,"SYNC-202",Warning,Sync,"没有可同步的邮箱","在邮箱管理中启用邮箱并完成登录后重试。";
+    SyncRecovered,"SYNC-003",Info,Sync,"收信已恢复","已成功检查收件箱。";
+    SyncOptional,"SYNC-207",Warning,Sync,"附加信息未能完整读取","已保留收件结果，异常连接已释放。";
+    SyncProbe,"SYNC-203",Warning,Sync,"实时收信能力探测失败","本轮收信结果已保留。此邮箱暂用普通连接定时收信，稍后自动重试监听，预计时间见同步详情。";
+    SyncIdle,"SYNC-204",Warning,Sync,"实时监听中断","此邮箱已退出监听，暂用普通连接定时收信，稍后自动重试监听，预计时间见同步详情。";
+    SyncReuse,"SYNC-205",Warning,Sync,"复用连接收信失败","已丢弃旧连接，将按重试间隔用新连接收信。稍后自动重试监听，预计时间见同步详情。";
+    SyncWorker,"SYNC-206",Warning,Sync,"智能收信任务异常退出","此邮箱将按重试间隔用普通连接收信，稍后自动重试监听，预计时间见同步详情。";
     Delivery,"SEND-101",Error,Send,"邮件投递未确认","草稿已保留。请检查服务器已发送文件夹，再决定是否重新发送。";
     SentCopy,"SEND-102",Error,Send,"邮件已投递，本地存档失败","请勿重复发送。检查本地可用空间及存储权限。";
     Draft,"SEND-103",Error,Send,"草稿未能保存","请先保留编辑内容，检查本地磁盘空间后重试。";
@@ -179,6 +186,8 @@ pub(super) fn reason(err: &anyhow::Error) -> String {
             ("拒绝访问", "服务商拒绝访问"),
             ("不支持模型列表", "接口未开放模型列表"),
             ("频率", "服务商限流"),
+            ("邮箱服务暂不可用", "邮箱服务暂不可用"),
+            ("收件连接已中断", "收件连接已中断"),
             ("预算", "预算限制"),
             ("超时", "请求超时"),
             ("timeout", "请求超时"),
@@ -313,6 +322,19 @@ impl Journal {
     pub(super) fn write(&mut self, event: Event, reason: String, mailbox: Option<usize>, at: i64) {
         let result: Result<()> = (|| {
             let tx = self.connection()?.transaction()?;
+            // 同一故障的重复记录使用新序号，用户清空旧快照时不会一并删除后到的更新。
+            if reason.starts_with("会话 ")
+                && let Some((group, _)) = reason.split_once(" · 首次 ")
+            {
+                tx.execute(
+                    "DELETE FROM events WHERE code=? AND mailbox=? AND reason LIKE ?",
+                    params![
+                        event.detail().code,
+                        mailbox.map(|v| v as i64),
+                        format!("{group} · 首次 %")
+                    ],
+                )?;
+            }
             tx.execute(
                 "INSERT INTO events(at,code,reason,mailbox,version,system) VALUES(?,?,?,?,?,?)",
                 params![
@@ -335,30 +357,41 @@ impl Journal {
     }
     /// 按显示顺序返回诊断快照。
     fn read(&mut self, clear: Option<i64>) -> Result<Snapshot> {
+        self.query(clear, None)
+    }
+    /// 会话筛选和条数限制在 SQLite 内完成，不为单个邮箱构造整个活动记录。
+    fn query(&mut self, clear: Option<i64>, session: Option<u64>) -> Result<Snapshot> {
         let temporary = self.temporary;
         let db = self.connection()?;
         if let Some(id) = clear {
             db.execute("DELETE FROM events WHERE id<=?", [id])?;
         }
-        let mut q=db.prepare("SELECT id,at,code,reason,mailbox,version,system FROM events WHERE at>=? ORDER BY id DESC LIMIT ?")?;
+        let mut q=db.prepare("SELECT id,at,code,reason,mailbox,version,system FROM events WHERE at>=? AND (?2 IS NULL OR reason LIKE ?2) ORDER BY id DESC LIMIT ?3")?;
         let rows = q
-            .query_map(params![Local::now().timestamp() - PERIOD, LIMIT], |r| {
-                let code: String = r.get(2)?;
-                let Some(event) = Event::decode(&code) else {
-                    return Ok(None);
-                };
-                Ok(Some(Entry {
-                    id: r.get(0)?,
-                    at: r.get(1)?,
-                    event,
-                    reason: r.get(3)?,
-                    mailbox: r
-                        .get::<_, Option<i64>>(4)?
-                        .and_then(|i| usize::try_from(i).ok()),
-                    version: r.get(5)?,
-                    system: r.get(6)?,
-                }))
-            })?
+            .query_map(
+                params![
+                    Local::now().timestamp() - PERIOD,
+                    session.map(|id| format!("会话 {id:016x} · %")),
+                    if session.is_some() { 10 } else { LIMIT }
+                ],
+                |r| {
+                    let code: String = r.get(2)?;
+                    let Some(event) = Event::decode(&code) else {
+                        return Ok(None);
+                    };
+                    Ok(Some(Entry {
+                        id: r.get(0)?,
+                        at: r.get(1)?,
+                        event,
+                        reason: r.get(3)?,
+                        mailbox: r
+                            .get::<_, Option<i64>>(4)?
+                            .and_then(|i| usize::try_from(i).ok()),
+                        version: r.get(5)?,
+                        system: r.get(6)?,
+                    }))
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .flatten()
@@ -382,7 +415,62 @@ pub fn emergency(root: &Path, event: Event, err: Option<&anyhow::Error>) {
         Local::now().timestamp(),
     );
 }
+/// 调度器只提交固定文案和计数。会话与事件编号随机生成，不从账号推导。
+#[derive(Clone, Copy)]
+pub struct SyncTrace {
+    /// 当前账号会话随机编号。
+    pub session: u64,
+    /// 单次故障的随机编号，连续重复时保持不变。
+    pub group: u64,
+    /// 最近一次检查的随机编号。
+    pub run: u64,
+    /// 本次连续出现次数。
+    pub count: u32,
+    /// 首次发生的 Unix 秒数。
+    pub first: i64,
+    /// 触发来源。
+    pub source: &'static str,
+    /// 协议阶段。
+    pub phase: &'static str,
+    /// 分类后的固定原因。
+    pub cause: &'static str,
+    /// 已保留的收件数，失败时没有本轮统计。
+    pub added: Option<usize>,
+    /// 连接方式。
+    pub reused: bool,
+    /// 下次检查或尝试监听的等待秒数。
+    pub delay: Option<u64>,
+}
 impl Store {
+    /// 同一会话的重复异常合并保存，仅在实际发生或恢复时写入。
+    pub fn trace_sync(&self, event: Event, mailbox: usize, t: SyncTrace) {
+        let mut reason = format!(
+            "会话 {:016x} · 事件 {:016x} · 首次 {} · 共 {} 次 · 检查 {:016x} · {} · {} · {} · {}",
+            t.session,
+            t.group,
+            DateTime::from_timestamp(t.first, 0)
+                .unwrap_or_default()
+                .with_timezone(&Local)
+                .format("%m-%d %H:%M:%S"),
+            t.count,
+            t.run,
+            t.source,
+            t.phase,
+            t.cause,
+            if t.reused {
+                "复用连接"
+            } else {
+                "新连接"
+            }
+        );
+        if let Some(n) = t.added {
+            reason.push_str(&format!(" · 已保留新增 {n} 封"));
+        }
+        if let Some(delay) = t.delay {
+            reason.push_str(&format!(" · 预计 {delay} 秒后再试"));
+        }
+        self.enqueue_event(event, reason, Some(mailbox));
+    }
     /// 记录无需异常对象的运行事件。
     pub fn note(&self, event: Event) {
         self.log_event(event, None, None);
@@ -393,11 +481,27 @@ impl Store {
     }
     /// 将应用事件转交串行日志队列。
     pub fn log_event(&self, event: Event, error: Option<&anyhow::Error>, mailbox: Option<usize>) {
-        let at = Local::now().timestamp();
         let reason = error.map(reason).unwrap_or_default();
+        self.enqueue_event(event, reason, mailbox);
+    }
+    /// 仅接受收信层预定义的静态原因，其他错误沿用本机诊断的脱敏分类。
+    pub fn log_sync_issue(&self, event: Event, cause: &'static str, mailbox: usize) {
+        self.enqueue_event(event, cause.into(), Some(mailbox));
+    }
+    /// 仅向串行日志队列传递已脱敏内容，避免持有原始异常。
+    fn enqueue_event(&self, event: Event, reason: String, mailbox: Option<usize>) {
+        let at = Local::now().timestamp();
         let _ = self.0.send(Box::new(move |_, _, journal| {
             journal.write(event, reason, mailbox, at)
         }));
+    }
+    /// 仅为当前账号会话提取最近十条脱敏记录，不支持清理。
+    pub fn sync_logs(&self, session: u64) -> oneshot::Receiver<Result<Snapshot>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.0.send(Box::new(move |_, _, journal| {
+            let _ = tx.send(journal.query(None, Some(session)));
+        }));
+        rx
     }
     /// 只清理用户确认时已经存在的条目，保留新到的错误。
     pub fn runtime_logs(&self, clear_through: Option<i64>) -> oneshot::Receiver<Result<Snapshot>> {
@@ -454,6 +558,57 @@ mod tests {
         Ok(())
     }
 
+    /// 监听回退事件可按阶段定位，并明确普通收信和重新探测的时机。
+    #[test]
+    fn sync_issue_contains_phase_and_recovery() -> Result<()> {
+        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        for event in [
+            Event::SyncProbe,
+            Event::SyncIdle,
+            Event::SyncReuse,
+            Event::SyncWorker,
+        ] {
+            db.log_sync_issue(event, "IMAP 响应格式异常", 3);
+        }
+        let snapshot = db.runtime_logs(None).blocking_recv()??;
+        assert_eq!(snapshot.rows.len(), 4);
+        for row in snapshot.rows {
+            assert_eq!(row.context(), "邮箱 #3 · IMAP 响应格式异常");
+            assert!(row.summary().contains("同步详情"));
+        }
+        Ok(())
+    }
+
+    /// 重复事件只保留最近一次，清除旧快照不能删除新故障或其他邮箱的事件。
+    #[test]
+    fn merged_sync_trace_keeps_new_sequence() -> Result<()> {
+        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        let mut t = SyncTrace {
+            session: 1,
+            group: 2,
+            run: 3,
+            count: 1,
+            first: Local::now().timestamp(),
+            source: "自动检查",
+            phase: "能力探测",
+            cause: "协议异常",
+            added: Some(1),
+            reused: true,
+            delay: Some(300),
+        };
+        db.trace_sync(Event::SyncProbe, 0, t);
+        let first = db.runtime_logs(None).blocking_recv()??.rows[0].id;
+        t.count += 1;
+        db.trace_sync(Event::SyncProbe, 0, t);
+        db.trace_sync(Event::SyncProbe, 1, t);
+        let rows = db.runtime_logs(None).blocking_recv()??.rows;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(db.sync_logs(1).blocking_recv()??.rows.len(), 2);
+        assert!(db.sync_logs(3).blocking_recv()??.rows.is_empty());
+        assert!(rows[1].id > first && rows[1].reason.contains("共 2 次"));
+        assert_eq!(db.runtime_logs(Some(first)).blocking_recv()??.rows.len(), 2);
+        Ok(())
+    }
     /// 日志数量有界且清理不波及邮件。
     #[test]
     fn retention_is_bounded_and_clear_is_isolated() -> Result<()> {

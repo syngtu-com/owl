@@ -52,7 +52,7 @@ export async function checkAccounts(page, capture) {
   const rows = page.locator("[data-account-status]");
   assert.equal(await rows.count(), 4);
   assert.match(await rows.nth(2).innerText(), /自动检查/);
-  assert.match(await rows.last().innerText(), /30 秒后重试/);
+  assert.match(await rows.last().innerText(), /自动重试/);
   // ChoiceLayer 使用覆层显示原生下拉框的选项。
   const setMode = async (value) => {
     await mode.evaluate((el, value) => {
@@ -81,6 +81,53 @@ export async function checkAccounts(page, capture) {
     await Promise.allSettled(animations.map((item) => item.finished));
   });
   await capture("delivery-smart");
+  // 离线示例不提供真实同步入口，展示的日志也只来自调试宿主。
+  const simulated = page.locator('[data-delivery-details="daily"]');
+  await simulated.click();
+  await page.locator(".delivery-details").getByText("模拟检查").click();
+  await page.locator("[data-sync-logs]").click();
+  await page
+    .locator(".entries summary")
+    .filter({ hasText: "SYNC-203" })
+    .click();
+  await page.locator(".entries p").filter({ hasText: "离线示例" }).waitFor();
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.operations.filter(
+          ({ op }) => op === "syncAccount" || op === "syncLogs",
+        ).length,
+    ),
+    0,
+  );
+  await capture("delivery-preview");
+  await simulated.click();
+  // 仅修改当前邮箱。展开详情不会向服务器触发同步。
+  const details = page.locator('[data-delivery-details="team"]');
+  await details.click();
+  const individual = page.locator("[data-account-delivery]");
+  assert.equal(await individual.inputValue(), "");
+  for (const value of ["5", "manual", ""]) {
+    await individual.evaluate((el, v) => {
+      el.value = v;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, value);
+    await page.waitForFunction(
+      (v) => document.querySelector("[data-account-delivery]")?.value === v,
+      value,
+    );
+    assert.equal(await mode.inputValue(), "smart");
+  }
+  await page.locator("[data-sync-logs]").click();
+  await page
+    .locator(".entries summary")
+    .filter({ hasText: "SYNC-203" })
+    .click();
+  await page.locator(".entries p").filter({ hasText: "共 2 次" }).waitFor();
+  await capture("delivery-details");
+  await individual.press("Escape");
+  assert.equal(await individual.count(), 0);
+  assert.ok(await details.evaluate((el) => el === document.activeElement));
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 800, height: 500 });
   await capture("delivery-narrow");
@@ -124,7 +171,23 @@ export async function checkAccounts(page, capture) {
       retrySeconds: 15,
     });
   });
-  await status.filter({ hasText: "15 秒后重试" }).waitFor();
+  await status.filter({ hasText: "稍后重试" }).waitFor();
+  for (const [reception, label] of [
+    ["queued", "等待同步"],
+    ["disabled", "开启 IMAP"],
+    ["limited", "限制访问"],
+    ["offline", "等待网络恢复"],
+    ["fallback", "暂时定时检查"],
+  ]) {
+    await page.evaluate((r) => {
+      window.statusFixture.deliveries.qa.reception = r;
+    }, reception);
+    await status.filter({ hasText: label }).waitFor();
+    if (reception === "queued" || reception === "limited") {
+      assert.ok(await sync.isDisabled());
+      assert.equal(await sync.locator(".spin").count(), 0);
+    }
+  }
   // 展开和收起不会下载邮件。超限项仅展示说明，显式单击才提交邮箱与随机引用。
   const skipped = page.locator("[data-skipped-toggle]").first();
   await skipped.click();

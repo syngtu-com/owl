@@ -98,6 +98,16 @@ export type SkippedMail = {
   address: string;
 };
 export type Account = {
+  /** null 或缺省时跟随全局。 */
+  deliveryMode?: DeliveryPreferences["mode"] | null;
+  /** 最近成功检查的 Unix 秒，补收单封不更新。 */
+  lastSuccess?: number | null;
+  /** 下一次自动检查的预计 Unix 秒。 */
+  nextCheck?: number | null;
+  /** 最早恢复监听的 Unix 秒。 */
+  nextLive?: number | null;
+  /** 同步日志变动版本，仅展开详情时拉取。 */
+  traceVersion?: number;
   /** 当前仍可查看的遗漏数量。 */
   skippedCount?: number;
   /** 增量刷新信封的版本。 */
@@ -248,6 +258,10 @@ export type Pulse = {
       | "recovering"
       | "reception"
       | "retrySeconds"
+      | "lastSuccess"
+      | "nextCheck"
+      | "nextLive"
+      | "traceVersion"
       | "syncStatus"
       | "syncLevel"
       | "linkError"

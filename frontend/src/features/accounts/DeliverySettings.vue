@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // 邮箱管理中的收信偏好。显示已保存的值，网络工作完全由宿主负责。@author Andersen
+import { minutes, modeTitle } from "./delivery";
 import { computed, ref } from "vue";
 import { ChevronDown, ChevronUp } from "lucide-vue-next";
 import SettingsRow from "../../shared/ui/SettingsRow.vue";
@@ -21,20 +22,35 @@ const delivery = computed<DeliveryPreferences>(
 const open = ref(false);
 const saving = ref(false);
 const failed = ref(false);
-const automatic = computed(() => delivery.value.mode !== "manual");
-const smart = computed(() => delivery.value.mode === "smart");
+const overrides = computed(
+  () =>
+    initial.value?.accounts.filter((a) => a.enabled && a.deliveryMode) ?? [],
+);
+const automatic = computed(
+  () =>
+    delivery.value.mode !== "manual" ||
+    overrides.value.some((a) => a.deliveryMode !== "manual"),
+);
+const smart = computed(
+  () =>
+    delivery.value.mode === "smart" ||
+    overrides.value.some((a) => a.deliveryMode === "smart"),
+);
 const hint = computed(() =>
-  smart.value
+  delivery.value.mode === "smart"
     ? t(
         "优先实时接收。邮箱不支持时，根据使用情况自动调整检查频率。",
         "Receive mail in real time when supported. Otherwise, check based on activity.",
       )
-    : automatic.value
+    : delivery.value.mode !== "manual"
       ? t(
-          "所有已登录并启用的邮箱按所选间隔检查新邮件。",
+          "跟随全局的邮箱按所选间隔检查新邮件。",
           "Check signed-in, enabled accounts at the selected interval.",
         )
-      : t("仅在你点击同步时收取新邮件。", "Get new mail only when you sync."),
+      : t(
+          "跟随全局的邮箱仅在你点击同步时收取新邮件。",
+          "Get new mail only when you sync.",
+        ),
 );
 // 切换模式时保留子项偏好，避免来回选择时丢失个性化设置。
 const options = computed(
@@ -50,7 +66,7 @@ const options = computed(
       },
       {
         id: "reconnect",
-        label: t("联网或唤醒后立即检查", "Check on reconnect or wake"),
+        label: t("联网或唤醒后检查", "Check on reconnect or wake"),
       },
       ...(smart.value
         ? ([
@@ -103,7 +119,15 @@ function choose(event: Event) {
     <SettingsRow
       multiple
       :title="t('收信与同步', 'Mail delivery')"
-      :hint="hint"
+      :hint="
+        hint +
+        (overrides.length
+          ? t(
+              ' ' + overrides.length + ' 个邮箱已单独设置。',
+              ' ' + overrides.length + ' account overrides.',
+            )
+          : '')
+      "
       class="delivery-main"
     >
       <div class="bar delivery-options">
@@ -117,13 +141,8 @@ function choose(event: Event) {
           <option value="smart">
             {{ t("智能同步（推荐）", "Smart (recommended)") }}
           </option>
-          <option v-for="n in [1, 3, 5, 15, 30]" :key="n" :value="String(n)">
-            {{
-              t(
-                "每 " + n + " 分钟",
-                n === 1 ? "Every minute" : "Every " + n + " minutes",
-              )
-            }}
+          <option v-for="n in minutes" :key="n" :value="String(n)">
+            {{ modeTitle(`${n}`) }}
           </option>
           <option value="manual">{{ t("手动", "Manual") }}</option>
         </select>

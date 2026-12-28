@@ -202,6 +202,36 @@ for (const engine of [chromium, webkit])
               return;
             }
             // 仅用会话引用模拟按封补同步，超限项不允许发起请求。
+            if (op === "deliveryPreview")
+              return {
+                reception: "fallback",
+                lastSuccess: new Date().setHours(14, 31, 0, 0) / 1000,
+                nextCheck: new Date().setHours(14, 32, 0, 0) / 1000,
+                nextLive: new Date().setHours(14, 36, 0, 0) / 1000,
+                logs: [
+                  {
+                    id: 1,
+                    at: new Date().setHours(14, 31, 0, 0) / 1000,
+                    code: "SYNC-203",
+                    title: "实时收信能力探测失败",
+                    detail: "离线示例 · 已转为定时检查",
+                  },
+                ],
+              };
+            if (op === "syncLogs")
+              return [
+                {
+                  id: 1,
+                  at: new Date().setHours(14, 31, 0, 0) / 1000,
+                  code: "SYNC-203",
+                  title: "实时收信能力探测失败",
+                  detail: "能力探测 · IMAP 响应格式异常 · 共 2 次",
+                },
+              ];
+            if (op === "settings" && input.action === "accountDelivery") {
+              window.demoMode = input.value;
+              return;
+            }
             if (op === "skippedMail")
               return [
                 {
@@ -275,6 +305,13 @@ for (const engine of [chromium, webkit])
                       "14:31 连接超时",
                     ][index],
                     reception: ["live", "live", "poll", "retry"][index],
+                    simulated: index === 1,
+                    deliveryMode: index === 2 ? window.demoMode : null,
+                    nextCheck:
+                      index > 1
+                        ? new Date().setHours(14, 32, 0, 0) / 1000
+                        : null,
+                    lastSuccess: new Date().setHours(14, 31, 0, 0) / 1000,
                     retrySeconds: index === 3 ? 30 : null,
                   }),
                 );

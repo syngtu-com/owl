@@ -34,7 +34,10 @@ const deliveryStatus = computed(() => {
       (a) => state.deliveries?.[a.key]?.reception === "waiting",
     )
   ) {
-    return t("已同步 · 正在等待新邮件", "Synced · Waiting for new mail");
+    return t(
+      "正在等待新邮件 · 已临时加快检查",
+      "Synced · Waiting for new mail",
+    );
   }
   return state.status || prefs.value?.name || "Owl";
 });

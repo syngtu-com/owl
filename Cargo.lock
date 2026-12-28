@@ -5962,8 +5962,6 @@ checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 [[package]]
 name = "imap"
 version = "2.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c617c55def8c42129e0dd503f11d7ee39d73f5c7e01eff55768b3879ff1d107d"
 dependencies = [
  "base64 0.13.1",
  "bufstream",
@@ -8753,7 +8751,7 @@ dependencies = [
 
 [[package]]
 name = "owl"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "embed-resource",
  "owl-desktop",
@@ -8762,7 +8760,7 @@ dependencies = [
 
 [[package]]
 name = "owl-ai"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8780,7 +8778,7 @@ dependencies = [
 
 [[package]]
 name = "owl-app"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8802,7 +8800,7 @@ dependencies = [
 
 [[package]]
 name = "owl-core"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8817,7 +8815,7 @@ dependencies = [
 
 [[package]]
 name = "owl-desktop"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "owl-app",
@@ -8827,7 +8825,7 @@ dependencies = [
 
 [[package]]
 name = "owl-mail"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "html5ever 0.27.0",
@@ -8851,7 +8849,7 @@ dependencies = [
 
 [[package]]
 name = "owl-oauth"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8869,7 +8867,7 @@ dependencies = [
 
 [[package]]
 name = "owl-platform"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "block2 0.6.2",
  "gpui-kit",
@@ -8884,7 +8882,7 @@ dependencies = [
 
 [[package]]
 name = "owl-render"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "gpui-kit",
  "markdown",
@@ -8894,7 +8892,7 @@ dependencies = [
 
 [[package]]
 name = "owl-rig"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8913,11 +8911,11 @@ dependencies = [
 
 [[package]]
 name = "owl-runtime"
-version = "2.0.2"
+version = "2.0.3"
 
 [[package]]
 name = "owl-sandbox"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "libc",
@@ -8927,7 +8925,7 @@ dependencies = [
 
 [[package]]
 name = "owl-security"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -8945,7 +8943,7 @@ dependencies = [
 
 [[package]]
 name = "owl-skills"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "cc",
@@ -8958,7 +8956,7 @@ dependencies = [
 
 [[package]]
 name = "owl-storage"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8977,7 +8975,7 @@ dependencies = [
 
 [[package]]
 name = "owl-tasks"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8989,7 +8987,7 @@ dependencies = [
 
 [[package]]
 name = "owl-tauri"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -9017,7 +9015,7 @@ dependencies = [
 
 [[package]]
 name = "owl-tools"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -9029,7 +9027,7 @@ dependencies = [
 
 [[package]]
 name = "owl-ui"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -9047,7 +9045,7 @@ dependencies = [
 
 [[package]]
 name = "owl-updater"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "libc",
@@ -9063,7 +9061,7 @@ dependencies = [
 
 [[package]]
 name = "owl-workflow"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "anyhow",
  "chrono",

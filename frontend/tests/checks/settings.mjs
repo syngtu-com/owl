@@ -297,7 +297,30 @@ export async function checkSettings(page, capture) {
   await tab("usage").click();
   const limits = page.locator("[data-limit]");
   await page.locator("[data-total-tokens]").waitFor();
-  assert.equal(await page.locator("[data-total-tokens]").innerText(), "243098");
+  const total = page.locator("[data-total-tokens] abbr");
+  assert.equal(await total.innerText(), "243.1K");
+  assert.equal(await total.getAttribute("title"), "243,098");
+  assert.equal(await total.getAttribute("aria-label"), "243,098");
+  assert.deepEqual(await page.locator(".token-count abbr").allTextContents(), [
+    "243.1K",
+    "172.4K",
+    "70.69K",
+  ]);
+  assert.equal(
+    await page.locator(".usage-remaining abbr").innerText(),
+    "243.1K",
+  );
+  await limits.nth(3).fill("243099");
+  assert.match(
+    await page.locator(".usage-remaining").nth(3).innerText(),
+    /接近上限/,
+  );
+  await limits.nth(3).fill("243098");
+  assert.match(
+    await page.locator(".usage-remaining").nth(3).innerText(),
+    /已达上限/,
+  );
+  await page.locator("[data-budget-undo]").click();
   assert.equal(await page.locator(".key-usage").count(), 1);
   assert.deepEqual(
     await limits.evaluateAll((nodes) => nodes.map((n) => n.offsetWidth)),

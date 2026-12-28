@@ -3,6 +3,7 @@ import { globalAccountsLabel } from "../../shared/composables/mailboxScope";
 // 用量、权限和模型数据保护均使用宿主的真实策略与审计记录。@author Andersen
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 import StatusLabel from "../../shared/ui/StatusLabel.vue";
+import TokenAmount from "../../shared/ui/TokenAmount.vue";
 import ProviderMark from "../../shared/icons/ProviderMark.vue";
 import { computed, ref, watch } from "vue";
 import {
@@ -1014,8 +1015,10 @@ async function update(action: string, value: unknown, extra: object = {}) {
               as="small"
               :tone="nearLimit(i) ? 'star' : undefined"
               :class="{ threshold: nearLimit(i) }"
-              >{{ t("已用", "Used") }} {{ usage.used[i]
-              }}<template v-if="nearLimit(i)">
+              >{{ t("已用", "Used") }}
+              <TokenAmount v-if="i >= 2" :count="usage.used[i] ?? 0" />
+              <template v-else>{{ usage.used[i] }}</template>
+              <template v-if="nearLimit(i)">
                 ·
                 {{
                   usage.used[i] >= Number(limits[i])
@@ -1107,7 +1110,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
             <div class="bar wrap token-heading">
               <Sparkles />
               <h3 class="grow">{{ t("累计 Token", "Total tokens") }}</h3>
-              <b data-total-tokens>{{ usage.total ?? 0 }}</b>
+              <b data-total-tokens><TokenAmount :count="usage.total ?? 0" /></b>
             </div>
             <small>{{
               t(
@@ -1160,15 +1163,19 @@ async function update(action: string, value: unknown, extra: object = {}) {
               >
             </div>
             <div class="token-count">
-              <b
-                >{{ (v.totals?.input ?? 0) + (v.totals?.output ?? 0) }} Token</b
-              >
-              <small
-                >{{ t("输入", "Input") }} {{ v.totals?.input ?? 0 }}　/　{{
+              <b>
+                <TokenAmount
+                  :count="(v.totals?.input ?? 0) + (v.totals?.output ?? 0)"
+                />
+                Token
+              </b>
+              <small>
+                {{ t("输入", "Input") }}
+                <TokenAmount :count="v.totals?.input ?? 0" /> 　/　{{
                   t("输出", "Output")
                 }}
-                {{ v.totals?.output ?? 0 }}</small
-              >
+                <TokenAmount :count="v.totals?.output ?? 0" />
+              </small>
             </div>
           </div>
         </section>

@@ -12,6 +12,8 @@ import {
 } from "vue";
 import { providerIcon } from "../tasks/planner";
 import SkippedMessages from "./SkippedMessages.vue";
+import DeliveryDetails from "./DeliveryDetails.vue";
+import { deliveryTime, modeTitle } from "./delivery";
 import DeliverySettings from "./DeliverySettings.vue";
 import AccountRoute from "./AccountRoute.vue";
 import MailBadge from "../../shared/icons/MailBadge.vue";
@@ -94,6 +96,17 @@ const allSimulated = computed(
     prefs.value.accounts.every((a) => !a.enabled || a.simulated),
 );
 // 单账号同步不改变左下角的邮箱视图。宿主仍会逐一校验启用状态、凭据和账号范围。
+// 同一时间仅展开一个邮箱，避免大量邮箱同时查询日志。
+const expandedKey = ref("");
+// 收起后把键盘焦点交回同一个邮箱。
+function closeDetails(key: string) {
+  expandedKey.value = "";
+  results.value
+    ?.querySelectorAll<HTMLButtonElement>("[data-delivery-details]")
+    .forEach((button) => {
+      if (button.dataset.deliveryDetails === key) button.focus();
+    });
+}
 const refreshing = reactive(new Set<string>());
 function syncing(a: Account) {
   return (
@@ -110,7 +123,8 @@ function canSync(a: Account) {
 }
 // 等待宿主完成，轮询间隙也要立即反馈，并阻止连续点击重复提交。
 async function syncAccount(a: Account) {
-  if (!canSync(a) || waiting.value || syncing(a)) return;
+  if (!canSync(a) || waiting.value || syncing(a) || a.reception === "limited")
+    return;
   refreshing.add(a.key);
   notice.value = "";
   try {
@@ -123,26 +137,57 @@ async function syncAccount(a: Account) {
 function accountStatus(a: Account) {
   const result = lastResult(a);
   if (!canSync(a) || syncing(a) || !a.reception) return result;
+  const next = ["limited", "retry"].includes(a.reception)
+    ? deliveryTime(a.nextCheck)
+    : "";
   const labels: Record<string, string> = {
+    fallback:
+      a.lastSuccess && a.syncLevel === "ok"
+        ? t("收信正常，已转为定时检查", "Receiving mail on a schedule")
+        : t("暂时定时检查", "Scheduled temporarily"),
+    disabled: t("需要开启 IMAP", "Enable IMAP"),
+    offline: t("等待网络恢复", "Waiting for network"),
+    limited:
+      t("服务商限制访问", "Provider rate limit") +
+      (a.nextCheck ? " · " + next + t(" 重试", " retry") : ""),
     live: t("实时接收中", "Live"),
     connecting: t("正在连接", "Connecting"),
     poll: t("自动检查", "Adaptive checks"),
-    fixed: t("定时检查", "Scheduled"),
-    waiting: t("正在等待新邮件", "Waiting for mail"),
+    fixed: a.deliveryMode
+      ? modeTitle(a.deliveryMode)
+      : t("定时检查", "Scheduled"),
+    waiting: t(
+      "正在等待新邮件，已临时加快检查",
+      "Temporarily checking more often",
+    ),
     manual: t("手动同步", "Manual"),
     paused: t("已暂停自动收信", "Automatic checks paused"),
     login: t("需要重新登录", "Sign in again"),
-    retry: t(
-      (a.retrySeconds ?? 0) + " 秒后重试",
-      "Retry in " + (a.retrySeconds ?? 0) + "s",
-    ),
+    retry:
+      t("暂时无法收信", "Check failed") +
+      (a.nextCheck
+        ? " · " + next + t(" 自动重试", " retry")
+        : t(" · 稍后重试", " · Retrying soon")),
   };
+  if (
+    ["disabled", "login", "offline", "limited", "retry"].includes(a.reception)
+  )
+    return [
+      labels[a.reception],
+      a.lastSuccess
+        ? t("上次成功 ", "Last check ") + deliveryTime(a.lastSuccess)
+        : "",
+      a.linkError,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   return [labels[a.reception], result].filter(Boolean).join(" · ");
 }
 // 独立保留联动错误和收件跳过原因。
 function lastResult(a: Account) {
   if (a.recovering)
     return t("正在补同步 1 封邮件…", "Syncing one skipped message…");
+  if (a.reception === "queued") return t("等待同步", "Queued");
   if (syncing(a)) return t("正在同步此邮箱…", "Syncing this account…");
   const hint = !a.enabled
     ? t("已停用 · 不参与收发", "Disabled · No mail activity")
@@ -881,13 +926,15 @@ watch(
             data-account-status
             role="status"
             :data-sync-level="
-              syncing(a)
-                ? 'syncing'
-                : a.enabled && !a.simulated
-                  ? a.linkError
-                    ? 'warning'
-                    : a.syncLevel
-                  : undefined
+              ['retry', 'offline', 'limited'].includes(a.reception ?? '')
+                ? 'warning'
+                : syncing(a)
+                  ? 'syncing'
+                  : a.enabled && !a.simulated
+                    ? a.linkError
+                      ? 'warning'
+                      : a.syncLevel
+                    : undefined
             "
             :title="accountStatus(a)"
             ><CircleAlert
@@ -907,19 +954,39 @@ watch(
         </div>
         <div class="bar account-actions">
           <button
+            v-if="a.enabled && (canSync(a) || a.simulated)"
+            class="sync-disclosure"
+            :data-delivery-details="a.key"
+            :aria-expanded="expandedKey === a.key"
+            :aria-label="t('同步详情', 'Delivery details') + ' · ' + a.email"
+            @click="expandedKey = expandedKey === a.key ? '' : a.key"
+          >
+            {{
+              expandedKey === a.key
+                ? t("收起详情", "Hide details")
+                : t("同步详情", "Details")
+            }}<ChevronUp v-if="expandedKey === a.key" /><ChevronDown v-else />
+          </button>
+          <button
             v-if="canSync(a)"
             data-account-sync
-            :disabled="waiting || syncing(a)"
+            :disabled="waiting || syncing(a) || a.reception === 'limited'"
             :aria-busy="syncing(a)"
             :aria-label="t('同步此邮箱', 'Sync this account') + ' · ' + a.email"
             :title="
-              syncing(a)
-                ? t('正在同步此邮箱…', 'Syncing this account…')
-                : t('同步此邮箱', 'Sync this account')
+              a.reception === 'queued'
+                ? t('等待同步', 'Queued')
+                : a.reception === 'limited'
+                  ? t('服务商限制访问，请稍后重试', 'Provider rate limit')
+                  : syncing(a)
+                    ? t('正在同步此邮箱…', 'Syncing this account…')
+                    : t('同步此邮箱', 'Sync this account')
             "
             @click="syncAccount(a)"
           >
-            <RefreshCw :class="{ spin: syncing(a) }" />
+            <RefreshCw
+              :class="{ spin: syncing(a) && a.reception !== 'queued' }"
+            />
           </button>
           <button
             :class="{ active: a.enabled }"
@@ -989,10 +1056,20 @@ watch(
             </section>
           </details>
         </div>
+        <DeliveryDetails
+          v-if="
+            expandedKey === a.key && a.enabled && (canSync(a) || a.simulated)
+          "
+          :account="a"
+          :busy="waiting || syncing(a)"
+          @renew="edit(a, true)"
+          @check="syncAccount(a)"
+          @close="closeDetails(a.key)"
+        />
         <SkippedMessages
           v-if="canSync(a) || (a.enabled && a.simulated && a.skippedCount)"
           :account="a"
-          :busy="waiting || syncing(a)"
+          :busy="waiting || syncing(a) || a.reception === 'limited'"
         />
       </div>
     </div>
@@ -1739,9 +1816,19 @@ watch(
   font-weight: 500;
   margin-bottom: 4px;
 }
+.account-row .sync-disclosure {
+  color: var(--accent);
+  font-size: var(--caption);
+  gap: 3px;
+}
+.account-row .sync-disclosure svg {
+  width: 14px;
+}
 .account-row .account-actions {
   flex: none;
   gap: 4px;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 .account-actions [data-account-toggle] {
   min-width: 74px;
