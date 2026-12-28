@@ -1,0 +1,61 @@
+/* 仅用于双语邮件的隔离文档。双栏随段落或单元格宽度折行。@author Andersen */
+[data-owl-pair] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 12px;
+  align-items: start;
+  margin-block: 3px;
+}
+[data-owl-pair] > span {
+  flex: 1 1 384px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+/* 优先阅读的一侧保留原字号，另一侧略小，原信本就很小时保持原字号。 */
+[data-owl-pair] > span + span {
+  font-size: min(1em, max(13px, 0.95em));
+}
+/* 只对深色、近灰的正文着色。按继承的实际 RGB 计算，避免重写红绿状态、
+   浅色反白文字或原信内嵌样式，也不需要读取或执行沙箱文档。 */
+@supports (color: rgb(from currentColor r g b)) {
+  [data-owl-pair] > [data-owl-translation] {
+    --owl-neutral: clamp(
+      0,
+      min(112 - max(r, g, b), 32 - max(r, g, b) + min(r, g, b)) / 12,
+      1
+    );
+    color: rgb(
+      from currentColor calc(r + (70 - r) * var(--owl-neutral))
+        calc(g + (89 - g) * var(--owl-neutral))
+        calc(b + (107 - b) * var(--owl-neutral))
+    );
+  }
+}
+/* 独立按钮、链接和表头保持在同一控件内，按钮前景色由发件人决定。 */
+a [data-owl-pair],
+th [data-owl-pair] {
+  display: block;
+}
+a [data-owl-pair] > span,
+th [data-owl-pair] > span {
+  display: block;
+  overflow-wrap: break-word;
+}
+a [data-owl-pair] > [data-owl-translation] {
+  color: inherit;
+}
+:is(a, th) [data-owl-pair] > span + span {
+  margin-block-start: 0.18em;
+}
+[data-owl-pair]:hover {
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: 3px;
+}
+@media (forced-colors: active), (prefers-contrast: more) {
+  [data-owl-pair] > [data-owl-translation] {
+    color: inherit;
+    border-inline-start: 2px solid currentColor;
+    padding-inline-start: 0.45em;
+  }
+}

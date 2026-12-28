@@ -86,7 +86,7 @@ Release builds check for stable updates shortly after launch and every 12 hours.
 ## Read, reply and follow up
 
 1. Open **设置 → 邮箱管理 → 添加邮箱**. Choose a provider or enter IMAP and SMTP details. Official builds include Microsoft sign-in. Choose **Outlook / Hotmail** for personal accounts or **Microsoft 365** for work and school accounts. See [OAuth setup](../oauth.md) for Gmail and custom apps.
-2. Select **添加邮箱**. While open, Owl checks the latest 50 messages in the inbox and recognized Sent folder every five minutes. Server-side changes are opt-in per account.
+2. Select **添加邮箱**. Smart sync uses IMAP IDLE when available and adaptive polling otherwise. Incremental sync checks the latest 50 messages in the inbox and recognized Sent folder. Server-side changes are opt-in per account.
 3. Write in rich text or Markdown, preview the result and save reusable signatures. Turn a message into a task and return to the original from the priority board.
 
 ![Composing a reply with an attachment](../screenshots/v2/compose.png)

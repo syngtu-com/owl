@@ -43,6 +43,10 @@ export type MailTrace = {
   events: [number, string, string][];
 };
 export type Reading = {
+  /** 仅宿主确认仍能只读回取的旧邮件可补齐。 */
+  restoreLayout?: boolean;
+  /** 无可用排版时区分纯文本、旧缓存和解析限制。 */
+  fallback?: "plain" | "limited" | "invalid" | "missing" | null;
   trace?: MailTrace | null;
   from: string;
   to: string;
@@ -54,10 +58,56 @@ export type Reading = {
   domains: string[];
   sources?: ImageSource[];
   approved?: string[];
-  links: { id: number; host: string; address?: string; blocked?: boolean }[];
+  links: {
+    id: number;
+    /** 原信锚点只传可见标签，地址需按需回读。 */ label?: string;
+    host: string;
+    address?: string;
+    blocked?: boolean;
+  }[];
   reason: string | null;
 };
+/** 所有启用邮箱共用的调度偏好。固定频率以分钟表示。 */
+export type DeliveryPreferences = {
+  /** 智能、固定分钟或仅手动。 */
+  mode: "smart" | "1" | "3" | "5" | "15" | "30" | "manual";
+  /** 应用退到后台时继续收信。 */
+  background: boolean;
+  /** 联网或唤醒后补齐。 */
+  reconnect: boolean;
+  /** 短时等待新邮件。 */
+  boost: boolean;
+  /** 电池或节能状态下降低轮询频率。 */
+  conserve: boolean;
+};
+/** 仅在用户展开对应邮箱时获取，令牌仅用于本次选择。 */
+export type SkippedMail = {
+  /** 随机引用，不暴露服务器编号。 */
+  token: string;
+  /** 已发送时显示收件地址。 */
+  sent: boolean;
+  /** 收件时间，Unix 秒。 */
+  time: number | null;
+  /** 原信字节数，未知时仅重新查询。 */
+  size: number | null;
+  /** 宿主提供的固定跳过原因。 */
+  reason: string;
+  /** 截断的纯文本信封主题。 */
+  subject: string;
+  /** 截断的首个收发地址。 */
+  address: string;
+};
 export type Account = {
+  /** 当前仍可查看的遗漏数量。 */
+  skippedCount?: number;
+  /** 增量刷新信封的版本。 */
+  skippedVersion?: number;
+  /** 正在补同步的单封引用。 */
+  recovering?: string | null;
+  /** 当前实际收信状态，和上次同步结果分开。 */
+  reception?: string;
+  /** 单个邮箱的重试剩余秒数。 */
+  retrySeconds?: number | null;
   /** 同步会话内的状态快照，联动异常独立于收信。 */
   syncStatus?: string;
   syncLevel?: "syncing" | "error" | "warning" | "ok";
@@ -123,6 +173,10 @@ export type Appearance = {
 // 顺序名称与 Rust 的 MailSort 序列化约定一致。
 export type MailSort = "newest" | "oldest" | "priority" | "unread";
 export type Initial = {
+  /** 原生调度器保存的收信策略。 */
+  delivery?: DeliveryPreferences;
+  /** 旧版未设置时，双语对照默认先显示原文。 */
+  translationFirst?: boolean;
   mailSort: MailSort;
   models?: { provider?: string; id: string; name: string; model: string }[];
   activeModel?: string;
@@ -187,7 +241,17 @@ export type Pulse = {
   /** 仅传递内存中的同步和联动结果。 */
   deliveries?: Record<
     string,
-    Pick<Account, "syncStatus" | "syncLevel" | "linkError">
+    Pick<
+      Account,
+      | "skippedCount"
+      | "skippedVersion"
+      | "recovering"
+      | "reception"
+      | "retrySeconds"
+      | "syncStatus"
+      | "syncLevel"
+      | "linkError"
+    >
   >;
   dueBatch?: number;
   revision: number;

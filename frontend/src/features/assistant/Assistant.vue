@@ -851,7 +851,12 @@ defineExpose({
         </IconButton>
         <IconButton
           v-if="!detached"
-          :label="t('折叠或展开助手', 'Collapse or expand')"
+          :label="
+            minimized
+              ? t('展开助手', 'Expand assistant')
+              : t('收起助手', 'Collapse assistant')
+          "
+          :aria-expanded="!minimized"
           @click="minimized = !minimized"
         >
           <ChevronUp v-if="minimized" /><ChevronDown v-else /></IconButton
@@ -1152,7 +1157,7 @@ defineExpose({
             :disabled="waiting"
             @click="clearHistory"
           >
-            {{ t("清空全部历史", "Clear all history") }}
+            {{ t("清空全部对话", "Clear all chats") }}
           </button>
           <template v-for="(h, i) in matching" :key="h.id">
             <small

@@ -1,4 +1,9 @@
 // 邮件 HTML 只在空权限 iframe 中渲染。@author Andersen
+import {
+  bilingualStyle,
+  translateMail,
+  type MailTranslation,
+} from "./mailTranslation";
 import DOMPurify from "dompurify";
 import { fitLayout, missingPicture } from "./mailLayout";
 import { inertFragment } from "./inert";
@@ -23,10 +28,11 @@ export function documentFor(
   html: string,
   slots: Record<string, string>,
   scale = 100,
+  translation?: MailTranslation,
 ) {
   if (!DOMPurify.isSupported || !html) return "";
   try {
-    return buildDocument(html, slots, scale);
+    return buildDocument(html, slots, scale, translation);
   } catch {
     // 缓存损坏或清洗失败时绝不返回原始标记。
     return "";
@@ -38,6 +44,7 @@ function buildDocument(
   html: string,
   slots: Record<string, string>,
   scale: number,
+  translation?: MailTranslation,
 ) {
   const content = DOMPurify.sanitize(inertFragment(html), {
     RETURN_DOM_FRAGMENT: true,
@@ -129,6 +136,8 @@ function buildDocument(
     ALLOWED_URI_REGEXP: /^\d{1,3}\.png$/,
   });
   if (!content || !content.hasChildNodes()) return "";
+  // 先匹配文字，避免把占位图的说明误认为正文。无法核对时由调用方保留文本译文。
+  if (translation && !translateMail(content, translation)) return "";
   // 相同槽位可能被多次引用，按展开后的 Base64 长度扣减预算。
   let remaining = 32 * 1024 * 1024;
   for (const img of content.querySelectorAll("img")) {
@@ -166,7 +175,7 @@ function buildDocument(
   const focus =
     "html:focus-visible::after{content:'';position:fixed;inset:0;pointer-events:none;border:2px solid Highlight}";
   return (
-    `<!doctype html><html tabindex="0"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>${focus}html{zoom:` +
+    `<!doctype html><html tabindex="0"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>${focus}${translation?.paired ? bilingualStyle : ""}html{zoom:` +
     Math.min(180, Math.max(70, Number(scale) || 100)) +
     "%;overscroll-behavior-x:none}body{background:white;color:#20262e;font:14px/1.52 system-ui;margin:16px;overflow-wrap:anywhere}:where(img,table,div,section,article,main,center){max-width:100%;box-sizing:border-box}@media(max-width:480px){body{margin:8px}}img{object-fit:contain;-webkit-user-drag:none}a{color:#0969da}pre{white-space:pre-wrap}</style></head><body>" +
     clean +

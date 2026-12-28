@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use owl_app::{
     automation::Dispatcher,
     mail,
-    model::reading::{Body, ImageSource},
+    model::reading::{Body, ImageSource, LAYOUT_VERSION, WebDocument},
     safety::content::{self, Decision, Item, Kind},
 };
 
@@ -16,12 +16,15 @@ pub(super) struct Paragraph {
     pub original: String,
     /// 已对应的文字。
     pub translated: String,
+    /// 原文、译文及是否属于原信链接。绝不传递链接地址或样式指令。
+    edits: Vec<(String, String, bool)>,
     /// 仅供重新核对单段请求。
     pub keys: Vec<[u8; 32]>,
 }
 /// 遍历本地可见行，不按行号猜测合并或未对齐的译文。
 pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Vec<Paragraph>> {
     use owl_app::model::reading::{Node, Run};
+    /// 只遍历安全阅读树中已显示的行。
     fn lines<'a>(nodes: &'a [Node], f: &mut impl FnMut(&'a [Run])) {
         for node in nodes {
             match node {
@@ -35,9 +38,23 @@ pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Ve
         anyhow::bail!("原文排版已变化")
     };
     let info = item.translation.as_ref().context("缺少译文")?;
-    let layout = info
-        .layout(&m.body, &item.body)
-        .context("原文或译文已变化")?;
+    let layout = if info.blocks.is_empty() {
+        // 旧版仅接受已核对且原文唯一的行，不允许普通文字替换链接。
+        let mut unique = std::collections::HashMap::new();
+        for (src, dst) in info
+            .pairs(&m.body, &item.body)
+            .context("原文或译文已变化")?
+        {
+            unique
+                .entry(src.split_whitespace().collect::<Vec<_>>().join(" "))
+                .and_modify(|v| *v = "")
+                .or_insert(dst);
+        }
+        ai::TranslatedLayout::new(unique.iter().map(|(src, dst)| (src.as_str(), *dst)))
+    } else {
+        info.layout(&m.body, &item.body)
+            .context("原文或译文已变化")?
+    };
     let mut pairs = vec![];
     let text = |runs: &[Run]| runs.iter().map(|r| r.text.as_str()).collect::<String>();
     let mut bytes = 0;
@@ -54,7 +71,14 @@ pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Ve
             let original = text(runs);
             let translated = text(&mapped);
             bytes += original.len() + translated.len();
+            let edits = runs
+                .iter()
+                .zip(&mapped)
+                .filter(|(src, dst)| src.text != dst.text)
+                .map(|(src, dst)| (src.text.clone(), dst.text.clone(), src.anchor.is_some()))
+                .collect();
             pairs.push(Paragraph {
+                edits,
                 original,
                 translated,
                 keys,
@@ -67,6 +91,15 @@ pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Ve
     );
     Ok(pairs)
 }
+/// 原位排版和单段操作共享同一份已验证的顺序。仅为正在查看的版本生成。
+pub(super) fn presentation(m: &Mail, item: &store::results::Artifact) -> Value {
+    let rows = paragraphs(m, item).unwrap_or_default();
+    json!({
+        "pairs":rows.iter().map(|r| (&r.original, &r.translated)).collect::<Vec<_>>(),
+        "edits":rows.iter().flat_map(|r| &r.edits).collect::<Vec<_>>()
+    })
+}
+
 /// 受限内容只允许过滤后的纯文本。
 fn permitted(m: &Mail) -> bool {
     !m.restricted() && m.folder != Folder::Spam
@@ -164,21 +197,117 @@ fn markup(m: &Mail) -> Option<String> {
     if !permitted(m) {
         return None;
     }
-    if let Some(web) = &m.web {
-        let mut n = 0;
-        return web.materialize(|_, _| {
-            n += 1;
-            Some(n - 1)
-        });
+    if let Some(web) = &m.web
+        && !web.markup.trim().is_empty()
+        && let Some(html) = web.materialize({
+            let mut slots = 0..;
+            move |_, _| slots.next()
+        })
+    {
+        return Some(html);
     }
     if let Some(Body::Html(nodes)) = m.reading.as_deref() {
         return mail::preview_html(nodes, None, |source, index| {
-            matches!(source, ImageSource::Embedded).then_some(index)
+            // 静态文档损坏时，不能把附件编号当成该文档的授权图片槽。
+            (m.web.is_none() && matches!(source, ImageSource::Embedded)).then_some(index)
         })
         .ok();
     }
     None
 }
+
+/// 只有持有原信定位和授权的普通邮件可以只读回取，包括离线验证账号。
+fn can_read_source(m: &Mail, account: &Account, authorized: bool) -> bool {
+    permitted(m)
+        && m.folder != Folder::Drafts
+        && !m.message_id.is_empty()
+        && (mail::simulated(account)
+            || (authorized && owl_app::link::Location::original(&m.id).is_some()))
+}
+
+/// 明确的纯文本和本版解析超限不反复回读。
+fn can_restore(m: &Mail, account: &Account, authorized: bool) -> bool {
+    can_read_source(m, account, authorized)
+        && m.web
+            .as_ref()
+            .is_none_or(|w| w.version < WebDocument::VERSION)
+        && !matches!(m.reading.as_deref(), Some(Body::Plain))
+        && !(matches!(m.reading.as_deref(), Some(Body::Fallback))
+            && m.layout_version >= LAYOUT_VERSION)
+}
+
+/// 普通文本链接占用前 64 个编号，独立保留 HTML 目标的原始槽位。
+const ANCHOR_BASE: usize = 64;
+
+/// 每个槽位只展示首个可读标签。核对目标使用完整文字，不使用译文或前端传来的标签。
+fn anchors(body: Option<&Body>) -> std::collections::BTreeMap<usize, &str> {
+    use owl_app::model::reading::Node;
+    let mut labels = std::collections::BTreeMap::new();
+    if let Some(Body::Html(nodes)) = body {
+        let mut pending = vec![nodes.iter()];
+        while let Some(iter) = pending.last_mut() {
+            match iter.next() {
+                Some(Node::Group(_, _, children)) => pending.push(children.iter()),
+                Some(Node::Line(runs)) => {
+                    for run in runs {
+                        if let Some(slot) = run.anchor
+                            && usize::from(slot) < ANCHOR_BASE
+                            && !run.text.trim().is_empty()
+                        {
+                            labels.entry(usize::from(slot)).or_insert(run.text.as_str());
+                        }
+                    }
+                }
+                None => {
+                    pending.pop();
+                }
+                _ => (),
+            }
+        }
+    }
+    labels
+}
+
+/// 链接确认前后都须仍是同一份原信；内容刷新时旧编号失效。
+fn same_source(before: &Mail, live: &Mail) -> bool {
+    permitted(live)
+        && before.owner == live.owner
+        && before.id == live.id
+        && store::results::fingerprint(before) == store::results::fingerprint(live)
+        && live.web == before.web
+        && live.reading.as_deref().map(std::ptr::from_ref)
+            == before.reading.as_deref().map(std::ptr::from_ref)
+}
+
+/// 只修改排版字段。原信被替换、状态收紧或其他窗口已补齐时丢弃延迟结果。
+fn restored_mail(before: &Mail, live: &Mail, sources: mail::Sources) -> Result<Mail> {
+    ensure!(
+        same_source(before, live)
+            && live.folder != Folder::Drafts
+            && live
+                .files
+                .iter()
+                .map(|f| &f.id)
+                .eq(before.files.iter().map(|f| &f.id)),
+        "邮件已变化，请重新打开"
+    );
+    let web = sources.web.context("原信没有可安全显示的排版")?;
+    ensure!(
+        web.version == WebDocument::VERSION
+            && matches!(*sources.reading, Body::Html(_))
+            && web
+                .images
+                .iter()
+                .all(|(_, src, i)| *src != ImageSource::Embedded || *i < live.files.len()),
+        "原信排版与本地记录不匹配"
+    );
+    let mut next = live.clone();
+    next.web = Some(web);
+    next.reading = Some(sources.reading);
+    next.layout_version = LAYOUT_VERSION;
+    Ok(next)
+}
+
 /// 存储对话框打开后可能发生同步，不能把旧索引套到替换过的附件上。
 fn unchanged_file(m: &Mail, index: usize, expected: &owl_app::model::File) -> bool {
     permitted(m)
@@ -215,6 +344,34 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
     let (_, m, a) = find(&d, p)?;
     let db = d.db.clone();
     let title = m.filtered(m.title()).to_string();
+    let restore = can_restore(m, a, d.profiles.vault.contains_key(&m.owner));
+    if op == "restoreLayout" {
+        ensure!(restore, "此邮件无法补齐排版");
+        let (before, account, rt) = (m.clone(), a.clone(), d.runtime.clone());
+        drop(d);
+        // 复用原信只读通道。这里只请求邮箱，不访问图片或链接目标。
+        let sources = mail::image_sources(
+            db.clone(),
+            rt,
+            account.clone(),
+            before.id.clone(),
+            before.message_id.clone(),
+        )
+        .await
+        .context("无法回读原信，请检查邮箱连接和原信是否可用")?;
+        let mut d = s.data.lock().await;
+        let (index, live, current) = find(&d, p)?;
+        ensure!(
+            s.foreground.load(Ordering::Acquire)
+                && *current == account
+                && can_restore(live, current, d.profiles.vault.contains_key(&live.owner)),
+            "邮箱或权限已变化"
+        );
+        let next = restored_mail(&before, live, sources)?;
+        ensure!(db.cache_reading(&next).await??, "邮件已变化，请重新打开");
+        d.mails[index] = next;
+        return Ok(Value::Null);
+    }
     if op == "read" {
         {
             // 排队期间主窗口可能已经销毁，不能再写回旧视图。
@@ -298,7 +455,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             }
         }
         // 目的地来自核心的受控枚举，已去除 URL 账户和密码。仅供当前阅读窗口核对。
-        let links = targets
+        let mut links = targets
             .iter()
             .enumerate()
             .map(|(id, l)| {
@@ -310,6 +467,13 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                 json!({"id":id,"host":l.host,"address":l.address,"blocked":!visit})
             })
             .collect::<Vec<_>>();
+        if can_read_source(m, a, d.profiles.vault.contains_key(&m.owner)) {
+            for (slot, label) in anchors(m.reading.as_deref()) {
+                if !targets.iter().any(|l| l.address == label.trim()) {
+                    links.push(json!({"id":ANCHOR_BASE + slot,"label":label.trim().chars().take(96).collect::<String>(),"host":""}));
+                }
+            }
+        }
         // 处理记录只用已核对的邮件双键读取。辅助数据缺失时仍可正常阅读，受限内容不显示记录。
         let trace = if permitted(m) {
             db.mail_trace(m.owner.clone(),m.id.clone()).await.ok().and_then(Result::ok).flatten().map(|run| json!({
@@ -319,8 +483,19 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         } else {
             None
         };
+        let html = markup(m);
+        let fallback = if html.is_some() || !permitted(m) {
+            None
+        } else {
+            Some(match m.reading.as_deref() {
+                Some(Body::Plain) => "plain",
+                Some(Body::Fallback) => "limited",
+                Some(Body::Html(_)) => "invalid",
+                None => "missing",
+            })
+        };
         return Ok(
-            json!({"trace":trace,"title":title,"from":m.filtered(&m.from),"to":m.filtered(&m.to),"cc":m.filtered(&m.cc),"body":m.display_body(),"html":markup(m),"files":files,"links":links,"domains":domains,"approved":approved,"sources":sources,"remote":m.has_remote_images(),"reason":m.security.as_ref().map(|v|v.reason())}),
+            json!({"restoreLayout":restore,"fallback":fallback,"trace":trace,"title":title,"from":m.filtered(&m.from),"to":m.filtered(&m.to),"cc":m.filtered(&m.cc),"body":m.display_body(),"html":html,"files":files,"links":links,"domains":domains,"approved":approved,"sources":sources,"remote":m.has_remote_images(),"reason":m.security.as_ref().map(|v|v.reason())}),
         );
     }
     let m = m.clone();
@@ -338,15 +513,50 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
     if op == "file" {
         guard(&d, &m, Kind::Attachment, "").await?;
     }
-    if op == "link" {
-        let links = content::links(&m);
-        let l = links
-            .get(index)
-            .filter(|l| l.visit)
-            .context("链接不可访问")?;
-        guard(&d, &m, Kind::Link, &l.host).await?;
-    }
-    drop(d);
+    let link = if op == "link" {
+        if let Some(slot) = index.checked_sub(ANCHOR_BASE) {
+            ensure!(
+                can_read_source(&m, &a, d.profiles.vault.contains_key(&m.owner)),
+                "原信不可用"
+            );
+            let label = *anchors(m.reading.as_deref())
+                .get(&slot)
+                .context("链接不可用")?;
+            drop(d);
+            let src = mail::image_sources(
+                db.clone(),
+                rt.clone(),
+                a.clone(),
+                m.id.clone(),
+                m.message_id.clone(),
+            )
+            .await
+            .context("无法回读原信，请检查邮箱连接和原信是否可用")?;
+            ensure!(
+                anchors(Some(&src.reading)).get(&slot) == Some(&label),
+                "原信链接已变化"
+            );
+            Some(
+                src.links
+                    .get(slot)
+                    .filter(|l| l.visit)
+                    .context("链接不可访问")?
+                    .clone(),
+            )
+        } else {
+            drop(d);
+            Some(
+                content::links(&m)
+                    .get(index)
+                    .filter(|l| l.visit)
+                    .context("链接不可访问")?
+                    .clone(),
+            )
+        }
+    } else {
+        drop(d);
+        None
+    };
     if op == "file" {
         let f = m.files.get(index).context("附件已变化")?.clone();
         ensure!(!owl_app::safety::executable(&f.name), "请勿导出可执行附件");
@@ -375,22 +585,29 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         )?;
         return Ok(Value::Null);
     }
-    if op == "link" {
-        let links = content::links(&m);
-        let l = links
-            .get(index)
-            .filter(|l| l.visit)
-            .context("链接不可访问")?;
+    if let Some(l) = link {
+        // 回读和用户确认均在锁外，前后分别复核账号、原信、来源限制和组织策略。
+        let check = async || -> Result<()> {
+            let d = s.data.lock().await;
+            let (_, live, current) = find(&d, p)?;
+            ensure!(
+                same_source(&m, live)
+                    && *current == a
+                    && s.foreground.load(Ordering::Acquire)
+                    && (index < ANCHOR_BASE
+                        || can_read_source(
+                            live,
+                            current,
+                            d.profiles.vault.contains_key(&live.owner)
+                        )),
+                "链接已变化"
+            );
+            guard(&d, live, Kind::Link, &l.host).await?;
+            Ok(())
+        };
+        check().await?;
         alerts::require(app, "在浏览器中打开链接？", l.address.clone(), "打开链接").await?;
-        let d = s.data.lock().await;
-        let live = find(&d, p)?.1;
-        ensure!(
-            content::links(live)
-                .get(index)
-                .is_some_and(|v| v.visit && v.address == l.address),
-            "链接已变化"
-        );
-        guard(&d, live, Kind::Link, &l.host).await?;
+        check().await?;
         db.content_event(m.owner, m.id, Kind::Link, "打开链接")
             .await??;
         open::that(&l.address)?;
@@ -570,6 +787,117 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 损坏的槽位不能让整封邮件降级，也不能把远程图序号当作本地附件。
+    #[test]
+    fn invalid_document_uses_reading_tree_without_mixing_slots() {
+        use owl_app::model::reading::{Node, Run};
+        let mut m = Mail {
+            web: Some(Arc::new(WebDocument {
+                version: WebDocument::VERSION,
+                markup: "<p>old</p>".into(),
+                images: vec![(99, ImageSource::Embedded, 0)],
+            })),
+            reading: Some(Arc::new(Body::Html(vec![
+                Node::Line(vec![Run {
+                    text: "Recovered".into(),
+                    font: Default::default(),
+                    anchor: None,
+                    href: None,
+                }]),
+                Node::Image {
+                    source: ImageSource::Embedded,
+                    index: 0,
+                    width: None,
+                    height: None,
+                    alt: String::new(),
+                },
+            ]))),
+            ..Default::default()
+        };
+        let html = markup(&m).unwrap();
+        assert!(html.contains("Recovered") && !html.contains("src="));
+        m.folder = Folder::Spam;
+        assert!(markup(&m).is_none());
+    }
+
+    /// 回读只补排版。保留并发星标和已读变化，拒绝同编号替换、垃圾邮件和本来就是纯文本的邮件。
+    #[test]
+    fn restore_rechecks_original_and_keeps_flags() {
+        let before = Mail {
+            id: "imap-1-2".into(),
+            message_id: "test".into(),
+            folder: Folder::Inbox,
+            ..Default::default()
+        };
+        let account = Account::default();
+        assert!(can_restore(&before, &account, true));
+        assert!(!can_restore(&before, &account, false));
+        let source = || {
+            let mut src = mail::Sources::default();
+            src.web = Some(Arc::new(WebDocument {
+                version: WebDocument::VERSION,
+                markup: "<hr>".into(),
+                images: vec![],
+            }));
+            src.reading = Arc::new(Body::Html(vec![owl_app::model::reading::Node::Divider]));
+            src
+        };
+        let mut live = before.clone();
+        live.starred = true;
+        live.unread = false;
+        let next = restored_mail(&before, &live, source()).unwrap();
+        assert!(next.starred && !next.unread && next.web.is_some());
+        assert!(!can_restore(&next, &account, true));
+        live.body = "changed".into();
+        assert!(restored_mail(&before, &live, source()).is_err());
+        live = before.clone();
+        live.folder = Folder::Spam;
+        assert!(restored_mail(&before, &live, source()).is_err());
+        live.folder = Folder::Inbox;
+        live.reading = Some(Arc::new(Body::Plain));
+        assert!(!can_restore(&live, &account, true));
+    }
+
+    /// 文字与链接标签同名也必须分开核验，未匹配的行不占用重译序号。
+    #[test]
+    fn presentation_keeps_roles_and_paragraph_order() {
+        use owl_app::model::reading::{Node, Run};
+        let line = |text: &str, anchor| {
+            Node::Line(vec![Run {
+                text: text.into(),
+                font: Default::default(),
+                anchor,
+                href: None,
+            }])
+        };
+        let m = Mail {
+            body: "Review".into(),
+            reading: Some(Arc::new(Body::Html(vec![
+                line("Review", Some(0)),
+                line("unmatched", None),
+                line("Review", None),
+            ]))),
+            ..Default::default()
+        };
+        let mut item = store::results::Artifact::new(
+            store::results::Kind::Translation,
+            &m,
+            String::new(),
+            ai::Source::Assistant,
+            &ai::Config::preset(0),
+        );
+        item.set_translation(
+            ai::TranslationPlan::for_mail(&m, &m.body, ai::Language::Chinese, false),
+            "[[1]] 查看\n[[2]] 审查",
+        );
+        let value = presentation(&m, &item);
+        assert_eq!(
+            value["edits"],
+            json!([["Review", "查看", true], ["Review", "审查", false]])
+        );
+        assert_eq!(value["pairs"][1][1], "审查");
+    }
+
     /// 同名附件换了编号、被删除或进入垃圾箱，旧的另存为回调一律失效。
     #[test]
     fn save_dialog_rechecks_attachment_identity() {

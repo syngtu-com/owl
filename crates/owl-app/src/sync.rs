@@ -63,6 +63,131 @@ pub async fn receive(
     )
     .await
 }
+/// 智能收信只公开取消句柄和经过分类的拒绝信息。
+pub use crate::protocol::{
+    Skipped, SyncInfo,
+    inbox::{Interrupt, Rejected},
+};
+
+/// 跨轮复用的 IMAP 连接，与当前服务器、路由及凭据引用绑定。
+pub struct Connection {
+    /// 不持有凭据明文。
+    account: Account,
+    /// 当前凭据索引。
+    credential: String,
+    /// 代理路径变化必须重连。
+    route: crate::network::Route,
+    /// 只读协议状态。
+    inner: protocol::inbox::Inbox,
+}
+impl Connection {
+    /// 当前连接是否可进入实时监听。
+    pub fn supports_idle(&self) -> bool {
+        self.inner.supports_idle()
+    }
+    /// 只用来主动中断阻塞的监听。
+    pub fn interrupt(&self) -> Result<Interrupt> {
+        self.inner.interrupt()
+    }
+    /// 监听期间不持有数据库或应用锁。
+    pub fn wait(&mut self, timeout: std::time::Duration, ready: impl FnOnce()) -> Result<bool> {
+        self.inner.wait(timeout, ready)
+    }
+}
+
+/// 单邮箱同步计划，由原生调度器生成。
+pub struct Check {
+    /// 账号快照。
+    pub account: Account,
+    /// 已有凭据索引。
+    pub credential: String,
+    /// 只有用户明确触发时才允许前台读取授权。
+    pub manual: bool,
+    /// 定期补偿或手动刷新包含已发送。
+    pub full: bool,
+    /// 允许对新连接探测 IDLE。
+    pub listen: bool,
+    /// 指定补收只能来自用户选中的原信。
+    pub selected: Option<Skipped>,
+}
+/// 增量检查完成后仅保留已入库记录和可继续使用的连接。
+pub async fn check(
+    db: Store,
+    rt: Arc<Runtime>,
+    request: Check,
+    stop: Arc<AtomicBool>,
+    reuse: Option<Connection>,
+) -> Result<(Vec<Mail>, protocol::SyncInfo, Connection)> {
+    let Check {
+        account,
+        credential,
+        manual,
+        full,
+        listen,
+        selected,
+    } = request;
+    anyhow::ensure!(manual || selected.is_none(), "只有手动操作允许补同步");
+    let route = db.mail_route(&account).await??;
+    let a = account.clone();
+    let flag = stop.clone();
+    let store = db.clone();
+    let (incoming, mut info, connection) = rt
+        .spawn_blocking(move || -> Result<_> {
+            let _active = Active::enter();
+            anyhow::ensure!(
+                !flag.load(Ordering::Acquire) && crate::credentials_available(),
+                "收信已暂停"
+            );
+            let mut connection = match reuse
+                .filter(|c| c.account == a && c.credential == credential && c.route == route)
+            {
+                Some(c) => c,
+                None => {
+                    let auth = if manual {
+                        crate::oauth::load(&a, &credential, &route)?
+                    } else {
+                        crate::oauth::load_background(&a, &credential, &route)?
+                    };
+                    let inner = protocol::inbox::Inbox::open(&a, &auth, &route, listen)?;
+                    Connection {
+                        account: a.clone(),
+                        credential,
+                        route,
+                        inner,
+                    }
+                }
+            };
+            let (mails, info) = if let Some(item) = selected {
+                connection
+                    .inner
+                    .recover(&item, &flag, store.known(&a).blocking_recv()??)?
+            } else {
+                connection
+                    .inner
+                    .check(full, &flag, || store.known(&a).blocking_recv()?)?
+            };
+            Ok((mails, info, connection))
+        })
+        .await??;
+    anyhow::ensure!(
+        !stop.load(Ordering::Acquire) && crate::credentials_available(),
+        "收信已暂停"
+    );
+    // 桌面端图片按阅读权限另行获取，释放原信中的图片源信息。
+    info.images.clear();
+    let added = if incoming.is_empty() {
+        vec![]
+    } else {
+        db.ingest_checked(
+            account,
+            incoming,
+            Some((connection.credential.clone(), connection.route.clone())),
+        )
+        .await??
+    };
+    Ok((added, info, connection))
+}
+
 /// 拉取单个邮箱的增量数据。
 async fn fetch_one(
     db: Store,

@@ -1,6 +1,6 @@
 // @author Andersen
 // 每个 WebView 独立持有非敏感展示状态。串行保存，失败不覆盖下一次请求。
-import { ref, shallowRef } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { desktop, call } from "../platform/commands";
 import type { Initial, Pulse } from "../platform/contracts";
 export const initial = shallowRef<Initial>();
@@ -11,6 +11,10 @@ export const pulse = ref<Pulse>({
   update: "",
 });
 export const readingSize = ref(100);
+// 仅在宿主确认写入后更新阅读顺序，首次使用和旧版升级都保持原文在前。
+export const translationFirst = computed(
+  () => initial.value?.translationFirst ?? false,
+);
 export const error = ref("");
 export const t = (zh: string, en: string) =>
   initial.value?.lang === "en" ? en : zh;

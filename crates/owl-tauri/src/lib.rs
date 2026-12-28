@@ -85,7 +85,9 @@ struct Session {
     writeback: tokio::sync::Notify,
     /// 批量操作合并为每个邮箱一次唤醒，操作本身仍在 SQLite 排队。
     writers: std::sync::Mutex<std::collections::HashSet<String>>,
-    /// 防止多批手动和定时同步并发。
+    /// 已登录邮箱独立调度，托盘与主窗口共用。
+    smart: jobs::smart::Control,
+    /// 收信期间禁止重叠清理、安装和联动写回。
     syncing: AtomicBool,
     /// 仅取消本次同步，下一轮恢复使用新令牌。
     stop_sync: Arc<AtomicBool>,
@@ -446,6 +448,9 @@ pub fn launch<T: 'static>(
     let prefs = data.db.desktop_preferences().blocking_recv()??;
     data.db.note(store::diagnostics::Event::Started);
     let db = data.db.clone();
+    // 离线开发账号仅创建轻量信封，不在启动时解析或写入样本。
+    #[cfg(debug_assertions)]
+    let samples = jobs::skipped_samples(&data)?;
     shell.manage(Session {
         showing: AtomicBool::new(false),
         dialog_skin: Default::default(),
@@ -470,9 +475,13 @@ pub fn launch<T: 'static>(
         checks: Default::default(),
         pixels: Default::default(),
         login: Default::default(),
+        #[cfg(debug_assertions)]
+        deliveries: std::sync::Mutex::new(samples),
+        #[cfg(not(debug_assertions))]
         deliveries: Default::default(),
         writeback: Default::default(),
         writers: Default::default(),
+        smart: tauri::async_runtime::block_on(jobs::smart::Control::load(&db)),
         syncing: false.into(),
         stop_sync: Default::default(),
         status: Default::default(),
@@ -526,6 +535,14 @@ pub fn launch<T: 'static>(
             }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => request(a, "open"),
+            // 原生焦点事件即时唤醒，不依赖后台 WebView 定时器是否被限速。
+            RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Focused(focused),
+                ..
+            } if label == "main" => {
+                s.smart.activity(focused, false, focused);
+            }
             RunEvent::WindowEvent {
                 label,
                 event: WindowEvent::ScaleFactorChanged { .. },
@@ -576,6 +593,7 @@ pub fn launch<T: 'static>(
                     webview_env::expire_after_close(a);
                     services::cancel_login(&s);
                     s.foreground.store(false, Ordering::Release);
+                    s.smart.activity(false, false, false);
                     *s.pixels.lock().unwrap() = Default::default();
                     // 不阻塞窗口消息循环。再次打开时在同一把锁内按最新邮箱范围还原。
                     let handle = a.clone();
@@ -615,6 +633,9 @@ pub fn launch<T: 'static>(
                 }
             }
             RunEvent::Exit => {
+                s.quit.store(true, Ordering::Release);
+                s.stop_sync.store(true, Ordering::Release);
+                s.smart.cancel();
                 #[cfg(windows)]
                 drop(setup_window.take());
                 #[cfg(target_os = "macos")]

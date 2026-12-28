@@ -11,6 +11,8 @@ import {
   watch,
 } from "vue";
 import { providerIcon } from "../tasks/planner";
+import SkippedMessages from "./SkippedMessages.vue";
+import DeliverySettings from "./DeliverySettings.vue";
 import AccountRoute from "./AccountRoute.vue";
 import MailBadge from "../../shared/icons/MailBadge.vue";
 import {
@@ -51,6 +53,7 @@ import {
   initial,
   pulse,
   dismissError,
+  connectionTestLabel,
   type Account,
 } from "../../bridge";
 const emit = defineEmits<{
@@ -90,11 +93,14 @@ const allSimulated = computed(
     prefs.value.accounts.some((a) => a.enabled) &&
     prefs.value.accounts.every((a) => !a.enabled || a.simulated),
 );
-// 单账号同步不改变左下角的邮箱视图。宿主仍会校验启用状态、凭据和全局同步锁。
-const refreshing = ref("");
+// 单账号同步不改变左下角的邮箱视图。宿主仍会逐一校验启用状态、凭据和账号范围。
+const refreshing = reactive(new Set<string>());
 function syncing(a: Account) {
   return (
-    refreshing.value === a.key ||
+    !!a.recovering ||
+    refreshing.has(a.key) ||
+    a.reception === "checking" ||
+    a.reception === "queued" ||
     (pulse.value.syncing && a.syncLevel === "syncing")
   );
 }
@@ -104,18 +110,39 @@ function canSync(a: Account) {
 }
 // 等待宿主完成，轮询间隙也要立即反馈，并阻止连续点击重复提交。
 async function syncAccount(a: Account) {
-  if (!canSync(a) || waiting.value || refreshing.value || pulse.value.syncing)
-    return;
-  refreshing.value = a.key;
+  if (!canSync(a) || waiting.value || syncing(a)) return;
+  refreshing.add(a.key);
   notice.value = "";
   try {
     await call("syncAccount", { key: a.key });
   } finally {
-    refreshing.value = "";
+    refreshing.delete(a.key);
   }
 }
 // 仅根据宿主是否已有凭据展示状态，未读取任何密钥。
 function accountStatus(a: Account) {
+  const result = lastResult(a);
+  if (!canSync(a) || syncing(a) || !a.reception) return result;
+  const labels: Record<string, string> = {
+    live: t("实时接收中", "Live"),
+    connecting: t("正在连接", "Connecting"),
+    poll: t("自动检查", "Adaptive checks"),
+    fixed: t("定时检查", "Scheduled"),
+    waiting: t("正在等待新邮件", "Waiting for mail"),
+    manual: t("手动同步", "Manual"),
+    paused: t("已暂停自动收信", "Automatic checks paused"),
+    login: t("需要重新登录", "Sign in again"),
+    retry: t(
+      (a.retrySeconds ?? 0) + " 秒后重试",
+      "Retry in " + (a.retrySeconds ?? 0) + "s",
+    ),
+  };
+  return [labels[a.reception], result].filter(Boolean).join(" · ");
+}
+// 独立保留联动错误和收件跳过原因。
+function lastResult(a: Account) {
+  if (a.recovering)
+    return t("正在补同步 1 封邮件…", "Syncing one skipped message…");
   if (syncing(a)) return t("正在同步此邮箱…", "Syncing this account…");
   const hint = !a.enabled
     ? t("已停用 · 不参与收发", "Disabled · No mail activity")
@@ -517,7 +544,8 @@ async function submit(mode: string) {
     loginPending.value = false;
     editing.value = false;
     emit("changed");
-    if (mode !== "local") await call("sync");
+    if (mode !== "local" && prefs.value.delivery?.mode !== "manual")
+      await call("sync");
   } catch (e) {
     if (disposed || e === "已取消登录" || e === "操作已取消") return;
     throw e;
@@ -802,16 +830,12 @@ watch(
     >
   </div>
   <template v-if="!editing && !link">
-    <small>{{
-      allSimulated
-        ? t(
-            "当前启用的都是离线模拟邮箱，仅使用本地邮件，不会同步或向外投递。",
-            "All enabled accounts use local sample mail. Sync and external delivery are disabled.",
-          )
-        : t(
-            "已启用的邮箱会合并显示，已登录的邮箱每 5 分钟自动同步。停用后保留本地邮件和登录凭据。",
-            "Signed-in accounts sync every five minutes. Disabling an account keeps local messages and credentials.",
-          )
+    <DeliverySettings />
+    <small v-if="allSimulated">{{
+      t(
+        "当前启用的都是离线模拟邮箱，仅使用本地邮件，不连接邮箱服务器或向外投递。",
+        "All enabled accounts use local sample mail. No server connection or external delivery.",
+      )
     }}</small>
     <div v-if="searchable" class="bar account-search">
       <Search aria-hidden="true" /><input
@@ -885,15 +909,13 @@ watch(
           <button
             v-if="canSync(a)"
             data-account-sync
-            :disabled="waiting || !!refreshing || pulse.syncing"
+            :disabled="waiting || syncing(a)"
             :aria-busy="syncing(a)"
             :aria-label="t('同步此邮箱', 'Sync this account') + ' · ' + a.email"
             :title="
               syncing(a)
                 ? t('正在同步此邮箱…', 'Syncing this account…')
-                : refreshing || pulse.syncing
-                  ? t('正在同步，请稍候', 'Sync in progress')
-                  : t('同步此邮箱', 'Sync this account')
+                : t('同步此邮箱', 'Sync this account')
             "
             @click="syncAccount(a)"
           >
@@ -941,21 +963,21 @@ watch(
                 :disabled="waiting"
                 @click="act('verify', a)"
               >
-                <Inbox />{{ t("检查 IMAP 收件", "Check IMAP") }}
+                <Inbox />{{ t("验证 IMAP 权限", "Verify IMAP access") }}
               </button>
               <button
                 v-if="a.oauth"
                 :disabled="waiting"
                 @click="act('verify', a, true)"
               >
-                <Send />{{ t("检查 SMTP 发件", "Check SMTP") }}
+                <Send />{{ t("验证 SMTP 权限", "Verify SMTP access") }}
               </button>
               <button
                 v-if="a.hasCredential || a.oauth"
                 :disabled="waiting"
                 @click="act('clear', a)"
               >
-                <Unplug />{{ t("清除凭据", "Clear credentials") }}
+                <Unplug />{{ t("清除本机登录凭据", "Clear saved credentials") }}
               </button>
               <button
                 class="danger"
@@ -967,6 +989,11 @@ watch(
             </section>
           </details>
         </div>
+        <SkippedMessages
+          v-if="canSync(a) || (a.enabled && a.simulated && a.skippedCount)"
+          :account="a"
+          :busy="waiting || syncing(a)"
+        />
       </div>
     </div>
     <div v-else class="panel stack empty-account">
@@ -1532,8 +1559,8 @@ watch(
               /></label>
               <small>{{
                 t(
-                  "默认使用 TLS 端口 993 和 465。SMTP 端口 587 使用 STARTTLS。",
-                  "TLS uses 993 and 465. SMTP on port 587 uses STARTTLS.",
+                  "默认使用 TLS 端口 993 和 465。SMTP 端口 587 使用 STARTTLS。测试连接不会登录或收发邮件。",
+                  "TLS uses 993 and 465. SMTP on port 587 uses STARTTLS. Connection tests never sign in or send or receive mail.",
                 )
               }}</small>
               <div class="bar wrap">
@@ -1545,10 +1572,10 @@ watch(
                   <Search />{{ t("查找配置", "Discover settings") }}
                 </button>
                 <button @click="probe('probe')">
-                  <Inbox />{{ t("测试收信", "Test IMAP") }}
+                  <Inbox />{{ connectionTestLabel("IMAP") }}
                 </button>
                 <button @click="probe('probe', true)">
-                  <Send />{{ t("测试发信", "Test SMTP") }}
+                  <Send />{{ connectionTestLabel("SMTP") }}
                 </button>
               </div>
             </template>
@@ -1578,14 +1605,14 @@ watch(
                 data-verify-imap
                 @click="act('verify', current)"
               >
-                <Inbox />{{ t("检查 IMAP 收件", "Check IMAP") }}
+                <Inbox />{{ t("验证 IMAP 权限", "Verify IMAP access") }}
               </button>
               <button
                 :disabled="editDirty"
                 data-verify-smtp
                 @click="act('verify', current, true)"
               >
-                <Send />{{ t("检查 SMTP 发件", "Check SMTP") }}
+                <Send />{{ t("验证 SMTP 权限", "Verify SMTP access") }}
               </button>
             </div>
           </template>
@@ -1698,8 +1725,10 @@ watch(
 }
 .settings .account-list .account-row {
   min-height: 70px;
+  flex-wrap: wrap;
+  row-gap: 0;
   padding: 10px 2px;
-  gap: 12px;
+  column-gap: 12px;
 }
 .account-row b,
 .account-row small {

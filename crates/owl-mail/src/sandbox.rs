@@ -9,7 +9,7 @@ pub fn enter() {
 /// 受限进程仅识别固定的内存转换操作。
 fn process(kind: u8, data: &[u8]) -> Result<Vec<u8>> {
     match kind {
-        1 | 2 => crate::wire::process(kind, data),
+        1 | 2 | 5 => crate::wire::process(kind, data),
         3 | 4 => crate::remote::decode_image(data, kind == 4),
         _ => anyhow::bail!("未知的隔离任务"),
     }

@@ -189,7 +189,7 @@ async function change(action: string, extra: object = {}) {
       class="back-to-cache"
       @click="emit('tab', 'mailboxes')"
     >
-      <ChevronLeft />{{ t("邮箱缓存", "Account cache") }}
+      <ChevronLeft />{{ t("返回邮箱缓存", "Back to account cache") }}
     </button>
     <details
       v-if="group === 'manual'"
@@ -349,7 +349,7 @@ async function change(action: string, extra: object = {}) {
           :disabled="waiting"
           @click="change('maintainNow')"
         >
-          <RefreshCw />{{ t("立即执行", "Run now") }}
+          <RefreshCw />{{ t("立即清理", "Run cleanup now") }}
         </button>
         <small>{{
           maintenanceDirty

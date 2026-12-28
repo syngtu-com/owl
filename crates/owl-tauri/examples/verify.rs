@@ -871,6 +871,42 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
         "return !!document.querySelector('.top .search input') && !!document.querySelector('main footer')",
     )?;
     fixed_shell(a)?;
+    // 离线账户无凭据，经过真实窗口和命令通道检查默认值、切换以及偏好持久化。
+    if std::env::args().any(|arg| arg == "--delivery-ui") {
+        check(
+            a,
+            "delivery-settings",
+            r#"const b=document.querySelector('.top > button .lucide-settings');if(!b)return false;b.parentElement.click();return true"#,
+        )?;
+        check(
+            a,
+            "delivery-default-smart",
+            r#"const el=document.querySelector('[data-delivery-mode]');if(el?.value!=='smart')return false;document.querySelector('[data-delivery-options]').click();return true"#,
+        )?;
+        check(
+            a,
+            "delivery-switch",
+            r#"const rows=document.querySelectorAll('.delivery [role=switch]');if(rows.length!==4||![...rows].every(e=>e.checked))return false;rows[2].click();return true"#,
+        )?;
+        check(
+            a,
+            "delivery-manual",
+            r#"const el=document.querySelector('[data-delivery-mode]');if(!el || el.disabled||document.querySelectorAll('.delivery [role=switch]')[2]?.checked!==false)return false;el.value='manual';el.dispatchEvent(new Event('change',{bubbles:true}));return true"#,
+        )?;
+        check(
+            a,
+            "delivery-persisted",
+            r#"const el=document.querySelector('[data-delivery-mode]');return el?.value==='manual'&&!el.disabled&&!document.querySelector('[data-delivery-options]')"#,
+        )?;
+        let store = owl_app::store::modules::ModulePreferences::new(&db, "owl.delivery")?;
+        let prefs = tauri::async_runtime::block_on(store.load::<serde_json::Value>())?
+            .context("缺少同步设置")?;
+        ensure!(
+            prefs["mode"] == "manual" && prefs["boost"] == false && prefs["background"] == true
+        );
+        println!("PASS delivery-database");
+        return Ok(());
+    }
     // 真实 WebView 和本机数据库，全部使用临时邮箱、缓存 PNG 和离线模型。
     if std::env::args().any(|arg| arg == "--reader-ui") {
         let before = db.sessions().blocking_recv()??.len();
@@ -914,6 +950,39 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
             "reader-alignment",
             "const pairs=document.querySelectorAll('.reader .parallel[tabindex]');return pairs.length===34&&pairs[0].textContent.includes('第1段')&&pairs[0].textContent.includes('translated-1')",
         )?;
+        // 老缓存和已有译文不含 HTML。按需回读后应原位展示，不再请求离线模型。
+        check(
+            a,
+            "reader-legacy-select",
+            "document.querySelectorAll('.list .row')[1].click();return true",
+        )?;
+        check(
+            a,
+            "reader-restore-layout",
+            "const b=document.querySelector('.reader .layout-notice button');if(!b)return false;b.click();return true",
+        )?;
+        check(
+            a,
+            "reader-restored-table",
+            "const html=document.querySelector('.reader iframe')?.srcdoc;if(!html?.includes('<table')||!html.includes('Order ready')||html.includes('private-token'))return false;const b=[...document.querySelectorAll('.reader button')].find(b=>b.textContent.includes('查看译文'));if(!b)return false;b.click();return true",
+        )?;
+        check(
+            a,
+            "reader-in-place",
+            "const html=document.querySelector('.report-output iframe')?.srcdoc;if(!html?.includes('订单已就绪')||html.includes('Order ready')||!html.includes('<table'))return false;document.querySelector('.reader .versions button:last-of-type').click();return true",
+        )?;
+        check(
+            a,
+            "reader-rich-pair",
+            "const html=document.querySelector('.report-output iframe')?.srcdoc;return html?.includes('订单已就绪')&&html.includes('Order ready')&&html.includes('data-owl-pair=')&&html.includes('Unmatched')&&!html.includes('private-token')",
+        )?;
+        let restored = db
+            .visible(profiles.clone())
+            .blocking_recv()??
+            .into_iter()
+            .find(|m| m.id == "legacy")
+            .context("缺少历史邮件")?;
+        ensure!(restored.web.is_some() && restored.body == "Order ready" && restored.starred);
         ensure!(
             db.sessions().blocking_recv()??.len() == before,
             "阅读操作不应新增会话"
@@ -2620,7 +2689,7 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
         ),
         (
             "report-delete",
-            "document.querySelector('.report-detail [title=删除结果]').click();return true",
+            "document.querySelector('.report-detail [title=删除报告]').click();return true",
         ),
         ("report-confirm", "删除"),
         (
@@ -2810,6 +2879,9 @@ fn verify_sandbox() -> Result<()> {
     ensure!(inline_png(b"not an image").is_err());
     ensure!(inline_png(png)?.starts_with(b"\x89PNG"));
     println!("PASS isolated-mail-and-images");
+    // 同一封模拟原信自动同步拒绝，只有单选通道允许超过 16 MiB。
+    owl_app::sync::Skipped::decode_sample()?;
+    println!("PASS isolated-selected-mail");
     // 可选的进程观测窗口。保留宿主，便于独立核对两个通道的空闲回收与内存占用。
     if std::env::args().any(|arg| arg == "--measure-idle") {
         std::thread::sleep(std::time::Duration::from_millis(6500));
@@ -2986,6 +3058,9 @@ fn main() -> Result<()> {
                         && smtp == "smtp.example.invalid"
                 },
                 original: |_, id, mid| {
+                    if id == "legacy" && mid == "legacy@example.invalid" {
+                        return Some(b"Message-ID: <legacy@example.invalid>\r\nContent-Type: text/html\r\n\r\n<table><tr><td><b>Order ready</b></td><td><a href='https://example.org/private-token'>Unmatched</a></td></tr></table>");
+                    }
                     (id == "probe" && mid == "cached@example.invalid").then_some(
                     b"Message-ID: <cached@example.invalid>\r\nContent-Type: text/html\r\n\r\n<p>Hi<img width='16px' src='https://img.example.invalid/x.png'><img alt='ok' height='18' src='https://old.example.invalid/y.png'></p>"
                 )
@@ -3022,9 +3097,37 @@ fn main() -> Result<()> {
                 ],
             }));
         }
-        data.mails = db
-            .activate(profiles.clone(), vec![m, draft])
-            .blocking_recv()??;
+        let mut samples = vec![m, draft];
+        if std::env::args().any(|arg| arg == "--reader-ui") {
+            let old = Mail {
+                id: "legacy".into(),
+                owner: a.key(),
+                folder: owl_app::model::Folder::Inbox,
+                subject: "Old notification".into(),
+                message_id: "legacy@example.invalid".into(),
+                body: "Order ready".into(),
+                from: "orders@example.invalid".into(),
+                starred: true,
+                time: samples[0].time - 60,
+                ..Default::default()
+            };
+            samples.push(old);
+        }
+        data.mails = db.activate(profiles.clone(), samples).blocking_recv()??;
+        if let Some(old) = data.mails.iter().find(|m| m.id == "legacy") {
+            let mut item = owl_app::store::results::Artifact::new(
+                owl_app::store::results::Kind::Translation,
+                old,
+                String::new(),
+                ai::Source::Assistant,
+                &ai::Config::preset(0),
+            );
+            item.set_translation(
+                ai::TranslationPlan::new(&old.body, ai::Language::Chinese, false),
+                "[[1]] 订单已就绪",
+            );
+            db.save_mail_result(item).blocking_recv()??;
+        }
         let summary = owl_app::store::results::Artifact::new(
             owl_app::store::results::Kind::Summary,
             data.mails.iter().find(|m| m.id == "probe").unwrap(),

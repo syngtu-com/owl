@@ -73,7 +73,7 @@ async function dismiss() {
       :disabled="acknowledging"
       @click="box?.showModal()"
     >
-      <ListTodo />{{ t("查看", "View") }}
+      <ListTodo />{{ t("查看提醒", "View reminders") }}
     </button>
     <button
       :disabled="acknowledging"

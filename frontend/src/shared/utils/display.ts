@@ -2,6 +2,10 @@
 // 不读取邮箱和模型内容，只使用当前语言格式化界面值。
 import { t } from "../../app/state";
 import { computed } from "vue";
+// 邮箱和代理页仅探测服务器连接，与使用已保存凭据的权限检查分开。
+export function connectionTestLabel(protocol: "IMAP" | "SMTP") {
+  return t(`测试 ${protocol} 连接`, `Test ${protocol} connection`);
+}
 // 邮件列表、选信和阅读页沿用本机日期分界。时间戳单位为秒，昨天按日历计算以兼容夏令时。
 export function date(n: number, full = false) {
   const d = new Date(n * 1000);

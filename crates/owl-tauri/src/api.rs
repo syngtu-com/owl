@@ -4,6 +4,10 @@ use super::*;
 use owl_app::store::layout::MailSort;
 use owl_app::{model, store::modules::ModulePreferences, todo};
 use serde::de::DeserializeOwned;
+
+/// 全部邮箱共用的本机双语顺序，不关联邮件内容或模型权限。
+pub(super) const TRANSLATION_FIRST: &str = "owl.translation-first";
+
 /// 仅展示宿主已校验的操作对象，按邮箱去重，禁止将原始组合键写入确认框。
 pub(super) fn mailbox_scope<'a>(
     profiles: &Profiles,
@@ -117,10 +121,15 @@ async fn initial(app: &AppHandle, s: &Session) -> Result<Value> {
         .load::<String>()
         .await?
         .unwrap_or_else(|| "zh".into());
+    let translation_first = ModulePreferences::new(&d.db, TRANSLATION_FIRST)?
+        .load::<bool>()
+        .await?
+        .unwrap_or(false);
     Ok(
         json!({"name":d.product.name,"version":d.product.version,"platform":format!("{} · {}",std::env::consts::OS,std::env::consts::ARCH),"debug":cfg!(debug_assertions),
         "models":models.keys.iter().map(|m|json!({"id":m.id,"name":m.name,"model":m.model,"provider":m.provider})).collect::<Vec<_>>(),"activeModel":models.active,"canAskGuide":models.available(ai::Kind::Chat)&&d.assistant.allows(ai::Kind::Chat),"onDemand":models.access.on_demand,"accounts":accounts,"all":a.all_selected(),"providers":providers,"active":a.active,"lang":lang,
-        "mailSort":d.db.mail_sort().await??,"appearance":appearance,"palettes":palettes(appearance.custom),"notifications":d.db.desktop_preferences().await??,
+        "translationFirst":translation_first,
+        "delivery":s.smart.prefs(),"mailSort":d.db.mail_sort().await??,"appearance":appearance,"palettes":palettes(appearance.custom),"notifications":d.db.desktop_preferences().await??,
         "proxy":a.network,"auto":!d.db.updates_disabled().await??,"dock":d.db.assistant_layout().await??,"layout":d.db.main_layout().await??}),
     )
 }
@@ -609,13 +618,19 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
         }
         "previewColors" => Ok(palettes(Some(arg(p, "colors")?))["custom"].take()),
         "state" => {
+            if let Some(focused) = p["focused"].as_bool() {
+                s.smart
+                    .activity(focused, p["inbox"] == true, p["active"] == true);
+            }
             let update = s.update.lock().unwrap().clone();
             Ok(
-                json!({"deliveries":s.deliveries.lock().unwrap().clone(),"dueBatch":s.due_batch.load(Ordering::Acquire),"revision":s.revision.load(Ordering::SeqCst),"syncing":s.syncing.load(Ordering::SeqCst),"reporting":s.reporting.load(Ordering::Acquire),"status":s.status.lock().unwrap().clone(),"update":update.as_ref().and_then(|v|v.as_ref().ok()).map(String::as_str).unwrap_or_default(),"checked":update.is_some(),"updateError":update.as_ref().and_then(|v|v.as_ref().err())}),
+                json!({"deliveries":*s.deliveries.lock().unwrap(),"dueBatch":s.due_batch.load(Ordering::Acquire),"revision":s.revision.load(Ordering::SeqCst),"syncing":s.syncing.load(Ordering::SeqCst),"reporting":s.reporting.load(Ordering::Acquire),"status":s.status.lock().unwrap().clone(),"update":update.as_ref().and_then(|v|v.as_ref().ok()).map(String::as_str).unwrap_or_default(),"checked":update.is_some(),"updateError":update.as_ref().and_then(|v|v.as_ref().err())}),
             )
         }
         "list" => list(s, p).await,
-        "read" | "images" | "link" | "file" => reader::handle(app, s, op, p).await,
+        "read" | "restoreLayout" | "images" | "link" | "file" => {
+            reader::handle(app, s, op, p).await
+        }
         "security" => security::handle(app, s, p).await,
         "mutate" => mutate(s, p).await,
         "tasks" => tasks(app, s, p).await,
@@ -655,8 +670,12 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
         }
         "cancelSync" => {
             s.stop_sync.store(true, Ordering::Release);
+            s.smart.cancel();
+            jobs::cancel_skipped(s);
             Ok(Value::Null)
         }
+        "skippedMail" => jobs::skipped(s, text(p, "key"), None).await,
+        "recoverMail" => jobs::skipped(s, text(p, "key"), Some(text(p, "token"))).await,
         "syncAccount" => {
             jobs::sync_scoped(app, s, true, Some(text(p, "key"))).await?;
             Ok(Value::Null)

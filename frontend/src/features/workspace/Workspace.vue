@@ -570,7 +570,11 @@ onBeforeUnmount(() => {
               @click="cancelPlan"
               :disabled="running"
             >
-              <ChevronLeft />{{ t("返回", "Back") }}</button
+              <ChevronLeft />{{
+                current
+                  ? t("返回报告", "Back to report")
+                  : t("返回报告列表", "Back to reports")
+              }}</button
             ><button
               class="primary"
               data-confirm
@@ -590,13 +594,13 @@ onBeforeUnmount(() => {
               }}{{ current.model ? " · " + current.model : "" }}</small
             >
             <button
-              :title="t('复制结果', 'Copy result')"
+              :title="t('复制报告', 'Copy report')"
               @click="copy(current.body)"
             >
               <Copy />
             </button>
             <button
-              :title="t('删除结果', 'Delete result')"
+              :title="t('删除报告', 'Delete report')"
               @click="remove(current.id)"
             >
               <Trash2 />
@@ -623,7 +627,7 @@ onBeforeUnmount(() => {
               r?.title || t("本机暂无此邮件", "Not on this device")
             }}</span
             ><button data-source :disabled="!r" @click="r && emit('source', r)">
-              <ChevronRight />{{ t("查看原信", "Open message") }}
+              <ChevronRight />{{ t("查看原邮件", "View source message") }}
             </button>
           </div>
         </section>

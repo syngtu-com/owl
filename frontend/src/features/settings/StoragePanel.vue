@@ -78,7 +78,7 @@ const rows = computed(() => {
         t(" 封 · ", " messages · ") +
         u.cached +
         t(" 封服务器缓存", " cached"),
-      t("管理邮箱", "Manage"),
+      t("查看邮箱缓存", "View account cache"),
       u.mailSize,
     ),
     row(
@@ -133,7 +133,7 @@ const rows = computed(() => {
       "var(--sub)",
       t("AI 调用日志", "AI call logs"),
       count("calls") + t(" 条 · 保留用量统计", " · Keep usage statistics"),
-      t("清除日志", "Clear logs"),
+      t("清除调用日志", "Clear call logs"),
     ),
     row(
       "tasks",
@@ -158,7 +158,7 @@ const rows = computed(() => {
         ? t("只保存在内存", "Memory only")
         : count("runtime") +
             t(" 条 · 含日志库基础空间", " · Includes database overhead"),
-      t("清除日志", "Clear logs"),
+      t("清除运行日志", "Clear runtime logs"),
     ),
     row(
       "work",
@@ -235,7 +235,7 @@ const rows = computed(() => {
         :disabled="waiting"
         @click="emit('action', 'migrateLog')"
       >
-        {{ t("迁移日志", "Move logs") }}
+        {{ t("迁移运行日志", "Move runtime logs") }}
       </button>
     </div>
     <small>{{

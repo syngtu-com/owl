@@ -37,6 +37,8 @@ fn limits(kind: u8) -> Result<(usize, usize)> {
     const MIB: usize = 1024 * 1024;
     match kind {
         1 | 2 => Ok((16 * MIB, 48 * MIB)),
+        // 用户按封补同步，响应上限和进程资源限额与普通邮件相同。
+        5 => Ok((32 * MIB, 48 * MIB)),
         3 | 4 => Ok((4 * MIB, 6 * MIB)),
         _ => anyhow::bail!("未知的隔离任务"),
     }
@@ -126,6 +128,9 @@ mod tests {
         assert!(read_frame(&mut &u32::MAX.to_le_bytes()[..], 16).is_err());
         assert!(read_frame(&mut &[2, 0, 0, 0, 1][..], 16).is_err());
         assert!(request(0, &[]).is_err());
+        assert_eq!(limits(1).unwrap().0, 16 * 1024 * 1024);
+        assert_eq!(limits(2).unwrap().0, 16 * 1024 * 1024);
+        assert_eq!(limits(5).unwrap(), (32 * 1024 * 1024, 48 * 1024 * 1024));
         assert!(request(3, &vec![0; 4 * 1024 * 1024 + 1]).is_err());
         let mut buf = Vec::new();
         write_frame(&mut buf, 9, 3, &[0, 10, 255]).unwrap();

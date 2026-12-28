@@ -292,9 +292,11 @@ async function toggleAvatar(e: Event) {
       @click="editColors()"
     >
       <Swatches />{{
-        appearance.custom
-          ? t("编辑配色", "Edit colors")
-          : t("创建配色", "New colors")
+        showColors
+          ? t("取消编辑", "Cancel editing")
+          : appearance.custom
+            ? t("编辑配色", "Edit colors")
+            : t("创建配色", "New colors")
       }}
     </button>
   </div>

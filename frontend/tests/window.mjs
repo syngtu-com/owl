@@ -69,6 +69,10 @@ for (const engine of [chromium, webkit])
         });
         Object.defineProperty(navigator, "clipboard", {
           value: {
+            // 仅记录模拟邮件的复制结果，不读写系统剪贴板。
+            writeText: async (text) => {
+              window.copiedText = text;
+            },
             readText: async () => {
               if (window.noPaste) throw new Error("not available");
               return window.pasteSample ?? " qa-test-code ";
@@ -188,11 +192,53 @@ for (const engine of [chromium, webkit])
                 deliveries: {
                   qa: {
                     syncLevel: "warning",
+                    skippedCount: 1,
+                    skippedVersion: 1,
                     syncStatus:
                       "13:48 已同步 · 新增 0 封，跳过 1 封（单封超过 16 MiB）",
                   },
                 },
               };
+              return;
+            }
+            // 仅用会话引用模拟按封补同步，超限项不允许发起请求。
+            if (op === "skippedMail")
+              return [
+                {
+                  token: "demo-one",
+                  subject: "冬季刊 · 印刷校样",
+                  address: "press@example.invalid",
+                  sent: false,
+                  time: 1798426800,
+                  size: 21495808,
+                  reason: "单封超过 16 MiB",
+                },
+                ...(window.statusFixture.deliveries.qa.skippedCount > 1
+                  ? [
+                      {
+                        token: "over-limit",
+                        subject: "冬季刊 · 全部原图",
+                        sent: true,
+                        address: "editor@example.invalid",
+                        size: 44040192,
+                        time: null,
+                        reason: "单封超过 16 MiB",
+                      },
+                    ]
+                  : []),
+              ];
+            if (op === "recoverMail") {
+              if (window.rejectRecovery) throw "邮件列表已更新，请重新选择";
+              const row = window.statusFixture.deliveries.qa;
+              row.recovering = input.token;
+              window.finishRecovery = () =>
+                Object.assign(row, {
+                  recovering: null,
+                  skippedCount: 0,
+                  skippedVersion: 3,
+                  syncLevel: "ok",
+                  syncStatus: "已补同步 1 封邮件",
+                });
               return;
             }
             if (op === "authorize" && window.holdLogin) {
@@ -209,7 +255,31 @@ for (const engine of [chromium, webkit])
               prefs.proxy = { mode, endpoint, selected };
               return "";
             }
-            if (op === "initial") return JSON.parse(JSON.stringify(prefs));
+            if (op === "initial") {
+              const result = JSON.parse(JSON.stringify(prefs));
+              // 仅在收信策略用例中返回多邮箱，不增加范围和实际网络请求。
+              if (window.deliveryDemo)
+                result.accounts = ["work", "daily", "team", "backup"].map(
+                  (name, index) => ({
+                    ...result.accounts[0],
+                    index,
+                    key: name,
+                    email: name + "@example.com",
+                    provider: ["m365", "gmail", "custom", "icloud"][index],
+                    linkError: null,
+                    syncLevel: index === 3 ? "error" : "ok",
+                    syncStatus: [
+                      "14:32 已同步 · 新增 1 封",
+                      "14:32 已同步 · 新增 0 封",
+                      "14:31 已同步 · 新增 0 封",
+                      "14:31 连接超时",
+                    ][index],
+                    reception: ["live", "live", "poll", "retry"][index],
+                    retrySeconds: index === 3 ? 30 : null,
+                  }),
+                );
+              return result;
+            }
             if (op === "security") {
               if (input.action === "open") return sample;
               if (input.action === "list")
@@ -1314,7 +1384,13 @@ for (const engine of [chromium, webkit])
     assert.equal(await question.inputValue(), "");
     await page.locator(".row").nth(0).click();
     assert.equal(await question.inputValue(), "尚未发送的本地问题");
+    await page.getByTitle("收起助手", { exact: true }).click();
+    await page.getByTitle("展开助手", { exact: true }).click();
     const attached = page.locator(".attached-mail");
+    assert.match(
+      await attached.locator("button").getAttribute("aria-label"),
+      /^解除邮件关联/,
+    );
     await attached.locator("button").click();
     await page.getByTitle("附带当前邮件").click();
     assert.equal(await attached.count(), 1);
@@ -1332,7 +1408,10 @@ for (const engine of [chromium, webkit])
     await page.evaluate(() => {
       window.dueBatch = 1;
     });
-    await page.locator(".due-banner .primary").click();
+    await page
+      .locator(".due-banner")
+      .getByRole("button", { name: "查看提醒", exact: true })
+      .click();
     assert.equal(
       await page.locator(".due-banner dialog[open] .due-item").count(),
       2,
@@ -1499,7 +1578,7 @@ for (const engine of [chromium, webkit])
     await page.locator(".seg button").first().click();
     await page.locator(".matrix.single .entry .lucide-mail").click();
     await page.locator(".reader iframe").waitFor();
-    await page.getByTitle("返回看板").click();
+    await page.getByTitle("返回待办事项").click();
     await page.locator(".matrix.single .entry").waitFor();
     await page.locator("[data-folder=Inbox]").click();
     const scrollStart = await page.evaluate(() => performance.now());
@@ -1597,6 +1676,8 @@ for (const engine of [chromium, webkit])
     );
     await library.getByText("工作进展", { exact: true }).waitFor();
     assert.ok(await library.locator("[data-source]").last().isDisabled());
+    await library.getByTitle("复制报告").waitFor();
+    await library.getByTitle("删除报告").waitFor();
     await library.locator("[data-source]").first().click();
     await page.locator(".reader iframe").waitFor();
     await page.getByTitle("返回报告", { exact: true }).click();
@@ -1726,6 +1807,22 @@ for (const engine of [chromium, webkit])
           .evaluate((el) => el.scrollWidth === el.clientWidth),
       );
     }
+    // 表格操作明确增删方向，关闭面板不向草稿插入内容。
+    const tools = page.locator(".composer .format");
+    await tools.getByText("更多格式", { exact: true }).click();
+    await tools.getByTitle("插入表格", { exact: true }).click();
+    const tableEditor = page.locator(".table-editor");
+    for (const [name, count] of [
+      ["添加行", 6],
+      ["添加列", 9],
+      ["删除末行", 6],
+      ["删除末列", 4],
+    ]) {
+      await tableEditor.getByText(name, { exact: true }).click();
+      assert.equal(await tableEditor.locator("input").count(), count);
+    }
+    await tableEditor.getByTitle("关闭面板").click();
+    await tools.getByText("收起格式", { exact: true }).click();
     await page.getByTitle("插入图片", { exact: true }).click();
     const image = page.locator(".inline-picture img");
     await image.evaluate((img) => img.decode());
@@ -2339,6 +2436,12 @@ for (const engine of [chromium, webkit])
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     );
     await page.locator("[data-edit-servers]").click();
+    await page
+      .getByRole("button", { name: "测试 IMAP 连接", exact: true })
+      .waitFor();
+    await page
+      .getByRole("button", { name: "测试 SMTP 连接", exact: true })
+      .waitFor();
     assert.equal(
       await page.locator("input[placeholder*=imap]").inputValue(),
       "imap.mail.me.com:993",

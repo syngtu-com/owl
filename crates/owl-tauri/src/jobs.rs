@@ -1,5 +1,6 @@
 //! 后台调度独立于 WebView。规则、审批及去重由原工作流执行。
 //! @author Andersen
+pub(crate) mod smart;
 use super::*;
 use api::{arg, text};
 use owl_app::{automation as wf, updates};
@@ -339,12 +340,180 @@ async fn run_workflow(
 #[derive(Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Delivery {
+    /// 当前收信方式，独立于上一次同步的结果。
+    reception: &'static str,
+    /// 本邮箱发生连接错误时距离重试的秒数。
+    retry_seconds: Option<u64>,
     /// 时间与收信结果。
     sync_status: String,
     /// 供界面同时渲染图标、文字和状态色。
     sync_level: &'static str,
+    /// 只向心跳提供数量及变更序号，邮件信封按需取回。
+    skipped_count: usize,
+    /// 列表变化时触发已展开的邮箱刷新。
+    skipped_version: u64,
+    /// 当前用户请求，仅传递随机引用。
+    recovering: Option<String>,
+    /// 不向全局状态、活动记录和通知传递信封内容。
+    #[serde(skip)]
+    skipped: Vec<owl_app::sync::Skipped>,
     /// 写回异常由下一次成功的写回清除，收信成功不能覆盖。
     link_error: Option<&'static str>,
+}
+
+impl Delivery {
+    /// 空闲检查和只读收件箱检查均保留未扫描目录中的遗漏。
+    fn update_skipped(&mut self, info: &mut owl_app::sync::SyncInfo, selected: Option<&str>) {
+        let previous = self.skipped.len();
+        if let Some(token) = selected {
+            if !info.partial() {
+                self.skipped.retain(|m| m.token != token);
+            }
+        } else if info.scanned.iter().any(|&v| v) {
+            for mail in &mut info.pending {
+                if let Some(old) = self.skipped.iter().find(|old| old.matches(mail)) {
+                    mail.token.clone_from(&old.token);
+                    mail.historical = old.historical;
+                }
+            }
+            self.skipped
+                .retain(|mail| !info.scanned[usize::from(mail.sent)]);
+            self.skipped.extend(
+                info.pending
+                    .drain(..)
+                    .filter(|m| info.scanned[usize::from(m.sent)]),
+            );
+        } else {
+            return;
+        }
+        self.skipped_count = self.skipped.len();
+        if previous > 0 || self.skipped_count > 0 {
+            self.skipped_version += 1;
+        }
+    }
+}
+
+/// 仅开发身份和已注册的离线工作邮箱可体验，不接管真实邮箱或原生验收账号。
+#[cfg(debug_assertions)]
+pub(super) fn skipped_samples(
+    data: &Application,
+) -> Result<std::collections::HashMap<String, Delivery>> {
+    use owl_app::sync::Skipped;
+    let mut rows = std::collections::HashMap::new();
+    if data.product.identifier == Product::DEVELOPMENT.identifier {
+        for (_, a) in data.profiles.enabled() {
+            if owl_app::mail::simulated(a)
+                && a.email == "work@example.com"
+                && !data
+                    .db
+                    .known(a)
+                    .blocking_recv()??
+                    .contains(Skipped::SAMPLE_ID)
+            {
+                rows.insert(
+                    a.key(),
+                    Delivery {
+                        skipped: vec![Skipped::sample()],
+                        skipped_count: 1,
+                        skipped_version: 1,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// 只允许对已登录且启用的真实邮箱进行操作。一次只授权一封，拒绝任意 UID、重复请求及跨邮箱引用。
+pub(super) async fn skipped(s: &Session, key: &str, token: Option<&str>) -> Result<Value> {
+    let d = s.data.lock().await;
+    #[cfg(debug_assertions)]
+    let offline = d
+        .profiles
+        .enabled()
+        .find(|(_, a)| a.key() == key && owl_app::mail::simulated(a))
+        .map(|(_, a)| a.clone());
+    #[cfg(debug_assertions)]
+    if d.product.identifier == Product::DEVELOPMENT.identifier
+        && let Some(a) = offline
+    {
+        // 模拟通道只写当前开发邮箱，绝不入网、读取凭据、触发外部自动化或发信。
+        let Some(token) = token else {
+            return Ok(json!(
+                s.deliveries
+                    .lock()
+                    .unwrap()
+                    .get(key)
+                    .map(|v| v.skipped.as_slice())
+                    .unwrap_or_default()
+            ));
+        };
+        {
+            let mut rows = s.deliveries.lock().unwrap();
+            let row = rows.get_mut(key).context("样本已同步")?;
+            ensure!(
+                row.recovering.is_none() && row.skipped.iter().any(|m| m.token == token),
+                "样本已更新"
+            );
+            row.recovering = Some(token.to_owned());
+        }
+        drop(d);
+        let result = async {
+            let mut mail =
+                tauri::async_runtime::spawn_blocking(owl_app::sync::Skipped::decode_sample)
+                    .await??;
+            mail.time = chrono::Local::now().timestamp();
+            let d = s.data.lock().await;
+            ensure!(d.profiles.enabled().any(|(_, v)| v == &a), "模拟邮箱已停用");
+            d.db.ingest(a, vec![mail]).await??;
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        if let Some(row) = s.deliveries.lock().unwrap().get_mut(key) {
+            row.recovering = None;
+            if result.is_ok() {
+                row.update_skipped(&mut Default::default(), Some(token));
+            }
+        }
+        result?;
+        refresh(s).await?;
+        s.status("已补同步 1 封离线邮件");
+        return Ok(Value::Null);
+    }
+    sync_targets(&d.profiles, Some(key))?;
+    let mut deliveries = s.deliveries.lock().unwrap();
+    if let Some(token) = token {
+        ensure!(owl_app::credentials_available(), "请先解锁邮箱凭据");
+        ensure!(
+            !deliveries.values().any(|v| v.recovering.is_some()),
+            "已有邮件正在补同步，请稍后再试"
+        );
+        let row = deliveries.get_mut(key).context("请刷新邮箱后重试")?;
+        let mail = row
+            .skipped
+            .iter()
+            .find(|m| m.token == token)
+            .context("邮件列表已更新，请重新选择")?;
+        ensure!(mail.allowed(), "邮件超过 32 MiB，请在邮箱网页版查看");
+        row.recovering = Some(token.to_owned());
+        s.smart.wake.notify_one();
+        Ok(Value::Null)
+    } else {
+        Ok(json!(
+            deliveries
+                .get(key)
+                .map(|v| v.skipped.as_slice())
+                .unwrap_or_default()
+        ))
+    }
+}
+
+/// 取消尚未开始的单封请求，下载中的任务继续由共享停止标志中断。
+pub(super) fn cancel_skipped(s: &Session) {
+    for row in s.deliveries.lock().unwrap().values_mut() {
+        row.recovering = None;
+    }
 }
 
 impl Session {
@@ -432,7 +601,7 @@ async fn writeback_loop(app: AppHandle) {
     }
 }
 
-/// 与旧版一致按启用状态同步，不把首次索引当作新信。
+/// 托盘及工具栏共用全部启用邮箱的刷新入口。
 pub(super) async fn sync(app: &AppHandle, manual: bool) {
     let s = app.state::<Session>();
     let _ = sync_scoped(app, &s, manual, None).await;
@@ -457,100 +626,20 @@ fn sync_targets<'a>(
     Ok(targets)
 }
 
-/// 手动刷新与定时同步共用互斥锁、写回确认、收信规则及取消通道。
+/// 所有手动入口在宿主校验范围，实际网络工作由同一个邮箱调度器合并。
 pub(super) async fn sync_scoped(
-    app: &AppHandle,
+    _app: &AppHandle,
     s: &Session,
     manual: bool,
     key: Option<&str>,
 ) -> Result<()> {
-    let _guard = Guard::claim(&s.syncing)?;
-    let stop = s.stop_sync.clone();
-    stop.store(false, Ordering::Release);
     let d = s.data.lock().await;
-    let (db, rt, profiles) = (d.db.clone(), d.runtime.clone(), d.profiles.clone());
-    drop(d);
-    let mut items = vec![];
-    let mut errors = 0;
-    for (i, a) in sync_targets(&profiles, key)? {
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        let Some(id) = profiles.vault.get(&a.key()).cloned() else {
-            continue;
-        };
-        s.writers.lock().unwrap().remove(&a.key());
-        if flush_account(s, i, a).await {
-            errors += 1;
-        }
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        s.receipt(a, "syncing", "正在同步…".into());
-        let now = || chrono::Local::now().format("%H:%M").to_string();
-        match owl_app::sync::receive(db.clone(), rt.clone(), a.clone(), stop.clone(), id, manual)
-            .await
-        {
-            _ if stop.load(Ordering::Acquire) => {
-                s.receipt(a, "warning", "已取消同步".into());
-                break;
-            }
-            Ok((incoming, info)) => {
-                let level = if info.partial() {
-                    db.log_event(store::diagnostics::Event::Partial, None, Some(i));
-                    errors += 1;
-                    "warning"
-                } else {
-                    if manual {
-                        db.log_event(store::diagnostics::Event::Manual, None, Some(i));
-                    }
-                    "ok"
-                };
-                s.receipt(
-                    a,
-                    level,
-                    format!("{} {}", now(), info.status(incoming.len())),
-                );
-                // 初次同步为空时，下次真正收到的新邮件不再被当作历史导入。
-                let first = s.imported.lock().unwrap().insert(a.key());
-                let enabled = s
-                    .data
-                    .lock()
-                    .await
-                    .profiles
-                    .enabled()
-                    .any(|(_, current)| current == a);
-                let count = incoming_count(&incoming, info.initial && first, enabled);
-                if count > 0 && matches!(db.desktop_preferences().await,Ok(Ok(p)) if p.mail) {
-                    notify(app, "新邮件", format!("收到 {count} 封新邮件"));
-                }
-                items.extend(
-                    incoming
-                        .into_iter()
-                        .filter(|m| m.can_scan())
-                        .map(|m| (m.owner, m.id)),
-                );
-            }
-            Err(e) => {
-                errors += 1;
-                s.receipt(a, "error", format!("{} 同步失败 · 请查看活动记录", now()));
-                db.log_event(store::diagnostics::Event::Receive, Some(&e), Some(i));
-            }
-        }
-    }
-    if refresh(s).await.is_err() {
-        errors += 1
-    }
-    if !items.is_empty() && workflow(s, "incoming", &Value::Null, items).await.is_err() {
-        errors += 1
-    }
-    s.status(if stop.load(Ordering::Acquire) {
-        "已取消同步"
-    } else if errors == 0 {
-        "同步完成"
+    let targets = sync_targets(&d.profiles, key)?;
+    if manual {
+        s.smart.request(targets.into_iter().map(|(_, a)| a.key()));
     } else {
-        "部分任务未完成，请查看活动记录"
-    });
+        s.smart.changed(false);
+    }
     Ok(())
 }
 /// 只汇总已入库的新到未读收件，受限内容不触发系统提醒。
@@ -786,6 +875,8 @@ pub(super) fn start(app: AppHandle) {
             let s = app.state::<Session>();
             if job == "sync" {
                 let _ = workflow(&s, "restore", &Value::Null, vec![]).await;
+                smart::run(app).await;
+                return;
             }
             if job == "update" && !cfg!(debug_assertions) {
                 updates::maintain_installation();
@@ -795,10 +886,6 @@ pub(super) fn start(app: AppHandle) {
             }
             loop {
                 let seconds = match job {
-                    "sync" => {
-                        sync(&app, false).await;
-                        300
-                    }
                     "storage" => {
                         if !s.preferences.load(Ordering::Acquire)
                             && !s.protected()
@@ -838,6 +925,38 @@ pub(super) fn start(app: AppHandle) {
 #[cfg(test)]
 mod approval_tests {
     use super::*;
+    /// 心跳不发送信封。空闲、失败或其他目录刷新不能使用户选中的遗漏消失。
+    #[cfg(debug_assertions)]
+    #[test]
+    fn skipped_visibility_and_recovery() {
+        use owl_app::sync::{Skipped, SyncInfo};
+        let mut row = Delivery::default();
+        let mail = Skipped::sample();
+        let mut sent = Skipped::sample();
+        sent.sent = true;
+        let mut info = SyncInfo::default();
+        info.scanned = [true, true];
+        info.pending = vec![mail.clone(), sent.clone()];
+        row.update_skipped(&mut info, None);
+        let pulse = json!(row);
+        assert_eq!(pulse["skippedCount"], 2);
+        assert!(pulse.get("skipped").is_none() && !pulse.to_string().contains("example.invalid"));
+        row.update_skipped(&mut SyncInfo::default(), None);
+        info.scanned = [true, false];
+        info.pending = vec![Skipped::sample()];
+        row.update_skipped(&mut info, None);
+        assert_eq!(row.skipped_count, 2);
+        info.skipped = 1;
+        row.update_skipped(&mut info, Some(&mail.token));
+        assert_eq!(row.skipped_count, 2);
+        row.update_skipped(&mut SyncInfo::default(), Some(&mail.token));
+        assert_eq!(row.skipped_count, 1);
+        assert_eq!(row.skipped[0].token, sent.token);
+        info.scanned = [false, true];
+        row.update_skipped(&mut info, None);
+        assert_eq!(row.skipped_count, 0);
+    }
+
     /// 单邮箱同步与视图选择独立，失效键、停用或缺少凭据时不回退到全量。
     #[test]
     fn single_account_sync_scope() {

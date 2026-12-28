@@ -206,7 +206,13 @@ impl Backoff {
 pub(super) fn exchange(kind: u8, bytes: &[u8], max: usize) -> Result<Vec<u8>> {
     static MAIL: Mutex<Option<Arc<Session>>> = Mutex::new(None);
     static IMAGE: Mutex<Option<Arc<Session>>> = Mutex::new(None);
-    let mut lane = if kind <= 2 { &MAIL } else { &IMAGE }.lock().unwrap();
+    let mut lane = if matches!(kind, 1 | 2 | 5) {
+        &MAIL
+    } else {
+        &IMAGE
+    }
+    .lock()
+    .unwrap();
     if let Some(active) = lane.as_ref()
         && let Some(result) = active.transfer(kind, bytes, max)
     {

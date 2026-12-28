@@ -842,7 +842,9 @@ function key(e: KeyboardEvent) {
           hidePanel();
         "
       >
-        <Eye />{{ preview ? t("返回编辑", "Edit") : t("预览", "Preview") }}
+        <SquarePen v-if="preview" /><Eye v-else />{{
+          preview ? t("返回编辑", "Back to editing") : t("预览", "Preview")
+        }}
       </button>
       <div class="grow" />
       <small
@@ -1065,7 +1067,9 @@ function key(e: KeyboardEvent) {
           </button>
           <button :aria-expanded="more" @click="more = !more">
             <ChevronUp v-if="more" /><ChevronDown v-else />{{
-              more ? t("收起", "Less") : t("更多格式", "More")
+              more
+                ? t("收起格式", "Hide formatting tools")
+                : t("更多格式", "More formatting tools")
             }}
           </button>
           <template v-if="more">
@@ -1105,10 +1109,24 @@ function key(e: KeyboardEvent) {
             >
               <ListOrdered />
             </button>
-            <button :title="t('插入链接', 'Insert link')" @click="editLink">
+            <button
+              :title="
+                editor.isActive('webLink')
+                  ? t('编辑链接', 'Edit link')
+                  : t('插入链接', 'Insert link')
+              "
+              @click="editLink"
+            >
               <Link />
             </button>
-            <button :title="t('插入表格', 'Insert table')" @click="editTable">
+            <button
+              :title="
+                editor.isActive('grid')
+                  ? t('编辑表格', 'Edit table')
+                  : t('插入表格', 'Insert table')
+              "
+              @click="editTable"
+            >
               <Table />
             </button>
             <button
@@ -1190,7 +1208,11 @@ function key(e: KeyboardEvent) {
             v-model.trim="url"
             @keydown.enter="!composing && confirmEnter($event) && applyLink()"
           /><button @click="applyLink">
-            {{ t("应用链接", "Apply") }}</button
+            {{
+              editor?.isActive("webLink")
+                ? t("更新链接", "Update link")
+                : t("插入链接", "Insert link")
+            }}</button
           ><button
             @click="
               editor?.chain().focus().unsetMark('webLink').run();
@@ -1212,27 +1234,31 @@ function key(e: KeyboardEvent) {
               class="grow"
               v-for="(_, j) in row"
               v-model="row[j]"
-              :aria-label="i + 1 + ' / ' + (j + 1)"
+              :aria-label="
+                t(
+                  `第 ${i + 1} 行，第 ${j + 1} 列`,
+                  `Row ${i + 1}, column ${j + 1}`,
+                )
+              "
             />
           </div>
-          <div class="bar">
+          <div class="bar wrap">
             <button
               @click="grid.push(grid[0].map(() => ''))"
               :disabled="grid.length >= 30"
             >
-              + {{ t("行", "Row") }}</button
-            ><button
+              {{ t("添加行", "Add row") }}</button><button
               @click="grid.forEach((r) => r.push(''))"
               :disabled="grid[0].length >= 10"
             >
-              + {{ t("列", "Column") }}</button
+              {{ t("添加列", "Add column") }}</button
             ><button :disabled="grid.length < 2" @click="grid.pop()">
-              − {{ t("行", "Row") }}</button
+              {{ t("删除末行", "Remove last row") }}</button
             ><button
               :disabled="grid[0].length < 2"
               @click="grid.forEach((r) => r.pop())"
             >
-              − {{ t("列", "Column") }}
+              {{ t("删除末列", "Remove last column") }}
             </button>
             <div class="grow" />
             <button
@@ -1248,7 +1274,11 @@ function key(e: KeyboardEvent) {
                 hidePanel();
               "
             >
-              {{ t("应用表格", "Apply") }}</button><button
+              {{
+                editor?.isActive("grid")
+                  ? t("更新表格", "Update table")
+                  : t("插入表格", "Insert table")
+              }}</button><button
               :title="t('关闭面板', 'Close panel')"
               @click="dismissPanel"
             >
@@ -1281,6 +1311,7 @@ function key(e: KeyboardEvent) {
           <div class="bar">
             <button @click="replaceTranslation">
               {{ t("用译文替换", "Replace with translation") }}</button><button
+              :title="t('关闭翻译预览', 'Close translation preview')"
               @click="dismissPanel"
             >
               <X />

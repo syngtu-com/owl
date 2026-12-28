@@ -670,9 +670,6 @@ button:focus-visible {
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
-.parallel p:first-child {
-  color: var(--sub);
-}
 .report-output {
   user-select: text;
   overflow-wrap: anywhere;

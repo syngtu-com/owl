@@ -2,9 +2,12 @@
 //! @author Andersen
 mod compose;
 pub mod discovery;
+pub mod inbox;
 mod proxy;
+mod skipped;
 pub use compose::preview_html;
 use owl_core::network::Route;
+pub use skipped::{MAX_SELECTED, Skipped};
 mod html;
 pub use html::LayoutCache;
 pub mod link;
@@ -84,9 +87,10 @@ fn decode(bytes: &[u8]) -> Result<Mail> {
 /// 本封结果。仅在内存中构造返回值，不在回调中写数据库、发网络请求或提交授权。
 fn parse_message<T>(
     bytes: &[u8],
+    limit: usize,
     read: impl FnOnce(&mail_parser::Message<'_>) -> Result<T> + std::panic::UnwindSafe,
 ) -> Result<T> {
-    ensure!(bytes.len() <= MAX_BYTES, "原信过大");
+    ensure!(bytes.len() <= limit, "原信过大");
     std::panic::catch_unwind(move || {
         let msg = MessageParser::default()
             .parse(bytes)
@@ -165,12 +169,10 @@ fn login<T: std::io::Read + std::io::Write>(
     match auth {
         MailAuth::Password(code) => client
             .login(&a.email, code)
-            .map_err(|(error, _)| password_failure(error)),
+            .map_err(|(error, _)| inbox::login_error(error, false)),
         MailAuth::Bearer(token) => client
             .authenticate("XOAUTH2", &Xoauth(&a.email, token))
-            .map_err(|_| {
-                anyhow!("授权登录失败，请确认浏览器账号与邮箱地址一致、已允许 IMAP 并重新授权")
-            }),
+            .map_err(|(error, _)| inbox::login_error(error, true)),
     }
 }
 /// 发起邮箱增量接收。
@@ -264,36 +266,56 @@ fn pull(
     let mut client = imap::Client::new(stream);
     client.read_greeting()?;
     let mut session = login(client, a, password)?;
+    let mailbox = session.examine("INBOX")?;
+    let result = receive_selected(&mut session, mailbox, &known, stop, true);
+    let _ = session.logout();
+    result
+}
+
+/// 轻量检查和完整同步复用相同的增量接收、限额及解析路径。
+fn receive_selected(
+    session: &mut imap::Session<impl std::io::Read + std::io::Write>,
+    mailbox: imap::types::Mailbox,
+    known: &HashSet<String>,
+    stop: &AtomicBool,
+    sent: bool,
+) -> Result<(Vec<Mail>, SyncInfo)> {
     let mut batch = Batch {
         mails: Vec::new(),
-        info: SyncInfo::default(),
+        info: SyncInfo {
+            initial: known.is_empty(),
+            ..Default::default()
+        },
         budget: 64 * 1024 * 1024,
     };
     pull_folder(
-        &mut session,
+        session,
+        mailbox,
         "INBOX",
         Folder::Inbox,
-        &known,
+        known,
         stop,
         &mut batch,
     )?;
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
-    if batch.info.sandbox_unavailable {
-        let _ = session.logout();
-        return Ok((batch.mails, batch.info));
+    if sent && !batch.info.sandbox_unavailable {
+        // 已发送失败不能丢弃先前已成功接收的收件箱。
+        batch.info.sent_hint = match session.list(Some(""), Some("*")) {
+            Ok(names) => match sent_folder(&names) {
+                Some(name) => session
+                    .examine(name)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|folder| {
+                        pull_folder(session, folder, name, Folder::Sent, known, stop, &mut batch)
+                    })
+                    .err()
+                    .map(|_| "已发送读取失败"),
+                None => Some("未找到已发送文件夹"),
+            },
+            Err(_) => Some("无法获取文件夹列表"),
+        };
     }
-    // 部分服务器没有已发送文件夹或限制访问，保留已成功读取的收件箱。
-    batch.info.sent_hint = match session.list(Some(""), Some("*")) {
-        Ok(names) => match sent_folder(&names) {
-            Some(name) => pull_folder(&mut session, name, Folder::Sent, &known, stop, &mut batch)
-                .err()
-                .map(|_| "已发送读取失败"),
-            None => Some("未找到已发送文件夹"),
-        },
-        Err(_) => Some("无法获取文件夹列表"),
-    };
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
-    let _ = session.logout();
     Ok((batch.mails, batch.info))
 }
 
@@ -306,6 +328,12 @@ pub struct SyncInfo {
     pub images: Vec<(String, remote::Sources)>,
     /// 未能接收的项目数。
     pub skipped: usize,
+    /// 仅在当前邮箱会话内暂存，摘要与通知不携带信头。
+    pub pending: Vec<Skipped>,
+    /// 只有成功扫描过的目录才能替换此前的跳过列表，按收件箱、已发送排列。
+    pub scanned: [bool; 2],
+    /// 指定原信已移动、大小变化或已由另一次同步处理。
+    pub obsolete: bool,
     /// 仅汇总固定原因，避免在状态栏泄露主题、邮件标识或服务器返回的原文。
     skip_reasons: std::collections::BTreeMap<&'static str, usize>,
     /// 沙箱无法启动时停止本轮下载，保留已成功解析的邮件和未接收的服务器原信。
@@ -423,6 +451,7 @@ fn is_local_copy(raw: &[u8], known: &HashSet<String>) -> bool {
 /// 在指定目录按编号增量拉取。
 fn pull_folder(
     session: &mut imap::Session<impl std::io::Read + std::io::Write>,
+    mailbox: imap::types::Mailbox,
     name: &str,
     folder: Folder,
     known: &HashSet<String>,
@@ -430,17 +459,18 @@ fn pull_folder(
     batch: &mut Batch,
 ) -> Result<()> {
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
-    let mailbox = session.examine(name)?;
     let sent = folder == Folder::Sent;
     if mailbox.exists > 0 {
         let validity = mailbox.uid_validity.context("服务器未返回 UIDVALIDITY")?;
         let range = format!("{}:*", mailbox.exists.saturating_sub(49).max(1));
+        // 常规收件只取轻量索引，已发送依靠信封排除本机副本。
         let fields = if sent {
-            "(UID RFC822.SIZE FLAGS ENVELOPE)"
+            "(UID RFC822.SIZE FLAGS ENVELOPE INTERNALDATE)"
         } else {
             "(UID RFC822.SIZE FLAGS)"
         };
         let heads = session.fetch(range, fields)?;
+        let start = batch.info.pending.len();
         for item in heads.iter().rev() {
             ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
             let Some(uid) = item.uid else { continue };
@@ -459,16 +489,28 @@ fn pull_folder(
             if known.contains(&id) || item.flags().contains(&imap::types::Flag::Deleted) {
                 continue;
             }
+            let mut skip = |reason| {
+                batch.info.skip(reason);
+                batch.info.pending.push(Skipped::new(
+                    item,
+                    sent,
+                    name,
+                    validity,
+                    uid,
+                    reason,
+                    batch.info.initial,
+                ));
+            };
             let Some(size) = item.size.map(|size| size as usize) else {
-                batch.info.skip("服务器未返回邮件大小");
+                skip("服务器未返回邮件大小");
                 continue;
             };
             if size > MAX_BYTES {
-                batch.info.skip("单封超过 16 MiB");
+                skip("单封超过 16 MiB");
                 continue;
             }
             if size > batch.budget {
-                batch.info.skip("本轮 64 MiB 额度不足");
+                skip("本轮 64 MiB 额度不足");
                 continue;
             }
             let data = session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")?;
@@ -477,18 +519,18 @@ fn pull_folder(
                 .find(|d| d.uid == Some(uid))
                 .and_then(|m| m.body())
             else {
-                batch.info.skip("服务器未返回原信");
+                skip("服务器未返回原信");
                 continue;
             };
             // 不能只依赖服务器预报的大小，超出本批预算时不再解析。
             let Some(remaining) = batch.budget.checked_sub(raw.len()) else {
-                batch.info.skip("本轮 64 MiB 额度不足");
+                skip("本轮 64 MiB 额度不足");
                 batch.budget = 0;
                 continue;
             };
             batch.budget = remaining;
             if raw.len() > MAX_BYTES {
-                batch.info.skip("单封超过 16 MiB");
+                skip("单封超过 16 MiB");
                 continue;
             }
             let (mut mail, sources) = match decode_indexed(raw) {
@@ -498,14 +540,11 @@ fn pull_folder(
                     return Ok(());
                 }
                 Err(_) => {
-                    batch.info.skip("邮件解析失败");
+                    skip("邮件解析失败");
                     continue;
                 }
             };
-            mail.id = id;
-            mail.starred = item.flags().contains(&imap::types::Flag::Flagged);
-            mail.folder = folder;
-            mail.unread = !sent && !item.flags().contains(&imap::types::Flag::Seen);
+            assign(&mut mail, id, folder, item);
             if !sent
                 && batch.info.images.len() < 12
                 && mail.web.is_some()
@@ -520,8 +559,21 @@ fn pull_folder(
             }
             batch.mails.push(mail);
         }
+        if !sent && !stop.load(Ordering::Acquire) {
+            Skipped::enrich(session, &mut batch.info.pending[start..]);
+        }
     }
+    batch.info.scanned[usize::from(sent)] = true;
     Ok(())
+}
+
+/// 普通同步和单封补同步保留同一服务器身份、星标和未读状态。
+fn assign(mail: &mut Mail, id: String, folder: Folder, item: &imap::types::Fetch) {
+    let sent = folder == Folder::Sent;
+    mail.id = id;
+    mail.starred = item.flags().contains(&imap::types::Flag::Flagged);
+    mail.folder = folder;
+    mail.unread = !sent && !item.flags().contains(&imap::types::Flag::Seen);
 }
 
 /// 按草稿内容构建可投递的多部分邮件。
@@ -594,7 +646,7 @@ mod tests {
         let raw = b"Subject: Example\r\n\r\nText";
         let oversized = vec![0; MAX_BYTES + 1];
         assert_eq!(
-            parse_message(&oversized, |_| Ok(()))
+            parse_message(&oversized, MAX_BYTES, |_| Ok(()))
                 .unwrap_err()
                 .to_string(),
             "原信过大"
@@ -603,12 +655,12 @@ mod tests {
         parts.push_str(&"--owl\r\nContent-Type: text/plain\r\n\r\nText\r\n".repeat(4097));
         parts.push_str("--owl--\r\n");
         assert_eq!(
-            parse_message(parts.as_bytes(), |_| Ok(()))
+            parse_message(parts.as_bytes(), MAX_BYTES, |_| Ok(()))
                 .unwrap_err()
                 .to_string(),
             "邮件分段过多"
         );
-        let error = parse_message::<()>(raw, |_| panic!("模拟清洗中止")).unwrap_err();
+        let error = parse_message::<()>(raw, MAX_BYTES, |_| panic!("模拟清洗中止")).unwrap_err();
         assert_eq!(error.to_string(), "邮件解析异常，已跳过本封邮件");
         assert_eq!(decode(raw).unwrap().subject, "Example");
     }
@@ -877,13 +929,77 @@ mod tests {
         assert!(status.contains("服务器未返回原信 1 封") && status.contains("邮件解析失败 2 封"));
     }
 
+    /// 模拟用户补收一封已跳过的邮件，重查编号、长度、删除标志及旧目录边界。
+    #[test]
+    fn recover_selected_only() -> Result<()> {
+        let raw = "Subject: Winter\r\nFrom: editor@example.invalid\r\n\r\nHello";
+        let n = raw.len();
+        for (validity, size, deleted) in [
+            (12, n, false),
+            (13, n, false),
+            (12, n + 1, false),
+            (12, n, true),
+        ] {
+            let flags = if deleted { "\\Deleted" } else { "\\Flagged" };
+            let response = format!(
+                "* OK test\r\na1 OK login\r\n* 1 FETCH (UID 87 RFC822.SIZE {n} FLAGS () ENVELOPE (NIL \"Winter\" ((NIL NIL \"editor\" \"example.invalid\")) NIL NIL NIL NIL NIL NIL NIL))\r\na2 OK fetch\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\na3 OK examine\r\n* 1 FETCH (UID 87 RFC822.SIZE {size} FLAGS ({flags}))\r\na4 OK fetch\r\n* 1 FETCH (UID 87 BODY[]<0> {{{n}}}\r\n{raw})\r\na5 OK fetch\r\n"
+            );
+            let mut writes = vec![];
+            let mut client =
+                imap::Client::new(Script(Cursor::new(response.into_bytes()), &mut writes));
+            client.read_greeting()?;
+            let mut session = login(
+                client,
+                &Account::default(),
+                &MailAuth::Password("demo".into()),
+            )?;
+            let heads = session.fetch("1", "(UID RFC822.SIZE FLAGS ENVELOPE)")?;
+            let mut selected = Skipped::new(
+                &heads[0],
+                false,
+                "INBOX",
+                12,
+                87,
+                "本轮 64 MiB 额度不足",
+                false,
+            );
+            let detail = serde_json::to_value(&selected)?;
+            assert_eq!(detail["subject"], "Winter");
+            assert_eq!(detail["address"], "editor@example.invalid");
+            assert!(detail.get("uid").is_none() && detail.get("validity").is_none());
+            let stop = AtomicBool::new(false);
+            assert!(
+                selected
+                    .fetch(&mut session, HashSet::from(["imap-12-87".into()]), &stop)?
+                    .1
+                    .obsolete
+            );
+            let (mails, info) = selected.fetch(&mut session, HashSet::new(), &stop)?;
+            selected.size = Some(MAX_SELECTED as u32 + 1);
+            assert!(selected.fetch(&mut session, HashSet::new(), &stop).is_err());
+            drop(session);
+            let commands = String::from_utf8(writes)?;
+            let valid = validity == 12 && size == n && !deleted;
+            assert_eq!(info.obsolete, !valid);
+            assert_eq!(commands.contains("UID FETCH 87 (UID BODY.PEEK[]<0."), valid);
+            assert!(!commands.contains("STORE") && !commands.contains("SELECT "));
+            if valid {
+                assert_eq!(mails[0].id, "imap-12-87");
+                assert!(mails[0].unread && mails[0].starred);
+            } else {
+                assert!(mails.is_empty());
+            }
+        }
+        Ok(())
+    }
+
     /// 验证收信过程不改动服务器状态。
     #[test]
     fn imap_read_only_session() {
         let raw = "From: Example <a@example.com>\r\nSubject: Test\r\n\r\nHello";
         let n = raw.len();
         let response = format!(
-            "* OK test\r\na1 OK login\r\n* 53 EXISTS\r\n* OK [UIDVALIDITY 12] ok\r\na2 OK [READ-ONLY] ok\r\n* 51 FETCH (UID 101 RFC822.SIZE 11 FLAGS ())\r\n* 52 FETCH (UID 102 RFC822.SIZE 20000000 FLAGS ())\r\n* 53 FETCH (UID 103 RFC822.SIZE {n} FLAGS (\\Flagged))\r\na3 OK fetch\r\n* 53 FETCH (UID 103 BODY[] {{{n}}}\r\n{raw})\r\na4 OK fetch\r\na5 NO list unavailable\r\n* BYE logout\r\na6 OK logout\r\n"
+            "* OK test\r\na1 OK login\r\n* 53 EXISTS\r\n* OK [UIDVALIDITY 12] ok\r\na2 OK [READ-ONLY] ok\r\n* 51 FETCH (UID 101 RFC822.SIZE 11 FLAGS ())\r\n* 52 FETCH (UID 102 RFC822.SIZE 20000000 FLAGS ())\r\n* 53 FETCH (UID 103 RFC822.SIZE {n} FLAGS (\\Flagged))\r\na3 OK fetch\r\n* 53 FETCH (UID 103 BODY[] {{{n}}}\r\n{raw})\r\na4 OK fetch\r\n* 52 FETCH (UID 102 ENVELOPE (NIL \"Skipped\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\na5 OK header\r\na6 NO list unavailable\r\n* BYE logout\r\na7 OK logout\r\n"
         );
         let mut writes = vec![];
         let (mails, info) = pull(
@@ -901,8 +1017,16 @@ mod tests {
         assert!(commands.contains("EXAMINE") && commands.contains("FETCH 4:*"));
         assert!(commands.contains("UID FETCH 103 (UID BODY.PEEK[])"));
         assert_eq!(info.skipped, 1);
+        assert_eq!(info.pending.len(), 1);
+        assert_eq!(info.pending[0].size, Some(20_000_000));
+        assert!(info.pending[0].allowed());
         assert!(info.status(1).contains("跳过 1 封（单封超过 16 MiB）"));
-        assert!(!commands.contains("UID FETCH 102 "));
+        assert!(commands.contains("UID FETCH 102 (UID ENVELOPE INTERNALDATE)"));
+        assert!(!commands.contains("UID FETCH 102 (UID BODY"));
+        assert_eq!(
+            serde_json::to_value(&info.pending[0]).unwrap()["subject"],
+            "Skipped"
+        );
         assert!(info.sent_hint.is_some());
         assert_eq!(mails.len(), 1);
         assert!(mails[0].starred && mails[0].unread);

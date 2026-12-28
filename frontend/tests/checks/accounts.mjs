@@ -34,6 +34,66 @@ export async function checkAccounts(page, capture) {
     .locator(".login-actions")
     .getByRole("button", { name: "取消", exact: true })
     .click();
+  // 同步选项共享宿主偏好。手动模式隐藏后台选项，恢复智能后保留已保存的开关。
+  const mode = page.locator("[data-delivery-mode]");
+  const more = page.locator("[data-delivery-options]");
+  assert.equal(await mode.inputValue(), "smart");
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const boost = page.getByRole("switch", { name: "手动刷新后加快检查" });
+  assert.ok(await boost.isChecked());
+  await page.evaluate(() => {
+    window.deliveryDemo = true;
+  });
+  await boost.click();
+  await page.waitForFunction(
+    () => !document.querySelector('[aria-label="手动刷新后加快检查"]').checked,
+  );
+  const rows = page.locator("[data-account-status]");
+  assert.equal(await rows.count(), 4);
+  assert.match(await rows.nth(2).innerText(), /自动检查/);
+  assert.match(await rows.last().innerText(), /30 秒后重试/);
+  // ChoiceLayer 使用覆层显示原生下拉框的选项。
+  const setMode = async (value) => {
+    await mode.evaluate((el, value) => {
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, value);
+    await page.waitForFunction(
+      (value) => document.querySelector("[data-delivery-mode]").value === value,
+      value,
+    );
+  };
+  await setMode("manual");
+  assert.equal(await more.count(), 0);
+  await setMode("3");
+  assert.equal(await boost.count(), 0);
+  await setMode("smart");
+  assert.ok(!(await boost.isChecked()));
+  await boost.click();
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="手动刷新后加快检查"]').checked,
+  );
+  // 等开关归位后再记录画面，避免截到切换中的位置。
+  await boost.evaluate(async (el) => {
+    el.blur();
+    const animations = el.getAnimations({ subtree: true });
+    await Promise.allSettled(animations.map((item) => item.finished));
+  });
+  await capture("delivery-smart");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 800, height: 500 });
+  await capture("delivery-narrow");
+  assert.ok(
+    await mode.evaluate((el) => el.getBoundingClientRect().right <= innerWidth),
+  );
+  await page.setViewportSize(viewport);
+  await page.evaluate(() => {
+    window.deliveryDemo = false;
+  });
+  await setMode("5");
+  await setMode("smart");
+  await more.click();
   const status = page.locator("[data-account-status]").first();
   assert.match(await status.innerText(), /联动异常 · 测试写回失败/);
   assert.equal(await status.getAttribute("data-sync-level"), "warning");
@@ -53,6 +113,61 @@ export async function checkAccounts(page, capture) {
   await status.filter({ hasText: "单封超过 16 MiB" }).waitFor();
   assert.match(await status.innerText(), /联动异常 · 测试写回失败/);
   assert.ok(await sync.isEnabled());
+  await page.evaluate(() => {
+    window.statusFixture.deliveries.qa.reception = "live";
+  });
+  await status.filter({ hasText: "实时接收中" }).waitFor();
+  assert.match(await status.innerText(), /联动异常/);
+  await page.evaluate(() => {
+    Object.assign(window.statusFixture.deliveries.qa, {
+      reception: "retry",
+      retrySeconds: 15,
+    });
+  });
+  await status.filter({ hasText: "15 秒后重试" }).waitFor();
+  // 展开和收起不会下载邮件。超限项仅展示说明，显式单击才提交邮箱与随机引用。
+  const skipped = page.locator("[data-skipped-toggle]").first();
+  await skipped.click();
+  const recover = page.locator("[data-recover-mail]");
+  await recover.waitFor();
+  await capture("skipped-mail");
+  await recover.press("Escape");
+  await recover.waitFor({ state: "hidden" });
+  assert.equal(
+    await page.evaluate(
+      () => window.operations.filter((o) => o.op === "recoverMail").length,
+    ),
+    0,
+  );
+  await page.evaluate(() => {
+    Object.assign(window.statusFixture.deliveries.qa, {
+      skippedCount: 2,
+      skippedVersion: 2,
+    });
+    window.rejectRecovery = true;
+  });
+  await skipped.click();
+  await page.getByText(/超过 32 MiB，请在邮箱网页版查看/).waitFor();
+  assert.equal(await recover.count(), 1);
+  await recover.click();
+  await page.getByText("邮件列表已更新，请重新选择").waitFor();
+  await page.evaluate(() => {
+    window.rejectRecovery = false;
+  });
+  await recover.click();
+  await page.waitForFunction(() => !!window.finishRecovery);
+  await recover.filter({ hasText: "正在同步" }).waitFor();
+  assert.ok(await recover.isDisabled());
+  assert.deepEqual(
+    await page.evaluate(
+      () =>
+        window.operations.filter((o) => o.op === "recoverMail").at(-1).input,
+    ),
+    { key: "qa", token: "demo-one" },
+  );
+  await page.evaluate(() => window.finishRecovery());
+  await skipped.waitFor({ state: "detached" });
+  await status.filter({ hasText: "已补同步 1 封邮件" }).waitFor();
   await page.evaluate(() => {
     window.statusFixture = undefined;
   });

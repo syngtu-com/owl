@@ -168,7 +168,7 @@ export async function checkMatrixNavigation(page) {
   await menuRoundTrip(page, bucket.locator(".entry-main"));
   await menuRoundTrip(
     page,
-    bucket.locator('button[title="更多"]'),
+    bucket.getByRole("button", { name: "更多邮件操作", exact: true }),
     "ArrowDown",
   );
   await bucket.getByTitle("转为待办").click();

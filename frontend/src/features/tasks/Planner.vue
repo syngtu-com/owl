@@ -247,7 +247,7 @@ async function toggle(v: Task) {
       </template>
       <template v-else>
         <button @click="emit('back')">
-          <ArrowLeft />{{ t("返回列表", "Back") }}
+          <ArrowLeft />{{ t("返回邮件列表", "Back to messages") }}
         </button>
         <h2 class="grow">
           {{
@@ -256,15 +256,13 @@ async function toggle(v: Task) {
           · {{ t("四象限", "Matrix") }}
           <small class="ellipsis" :title="viewLabel">{{ viewLabel }}</small>
         </h2>
-        <button
-          :class="single ? 'primary' : 'outline'"
-          :aria-pressed="single"
-          @click="single = !single"
-        >
+        <button class="outline" @click="single = !single">
           {{
             single
-              ? t("返回四象限", "Matrix")
-              : t("未分类", "Unassigned") + " " + (matrix.none?.total ?? 0)
+              ? t("返回四象限", "Back to matrix")
+              : t("查看未分类", "View unassigned") +
+                " " +
+                (matrix.none?.total ?? 0)
           }}
         </button>
       </template>
@@ -455,7 +453,7 @@ async function toggle(v: Task) {
                 <Plus />
               </button>
               <button
-                :title="t('更多', 'More')"
+                :title="t('更多邮件操作', 'More message actions')"
                 aria-haspopup="menu"
                 @keydown.down.prevent.stop="emit('menu', $event, r)"
                 @keydown.enter.prevent.stop="emit('menu', $event, r)"

@@ -254,13 +254,27 @@ impl Store {
     }
 
     /// 每个后台任务只能追加自己邮箱的新邮件，不会重写活动配置和本地标记。
-    pub fn ingest(
+    pub fn ingest(&self, a: Account, incoming: Vec<Mail>) -> oneshot::Receiver<Result<Vec<Mail>>> {
+        self.ingest_checked(a, incoming, None)
+    }
+    /// 长连接在下载期间可能被停用或换绑。与增量写入在同一事务中核对账号、路由及凭据编号。
+    pub fn ingest_checked(
         &self,
         a: Account,
         mut incoming: Vec<Mail>,
+        binding: Option<(String, owl_core::network::Route)>,
     ) -> oneshot::Receiver<Result<Vec<Mail>>> {
         self.run(move |db| {
             let tx = db.transaction()?;
+            if let Some((id, route)) = binding {
+                let p = link::profiles(&tx)?;
+                anyhow::ensure!(
+                    p.enabled().any(|(_, live)| live == &a)
+                        && p.vault.get(&a.key()) == Some(&id)
+                        && p.network.route(&a)? == route,
+                    "收信授权或网络已变化"
+                );
+            }
             let mut added = Vec::new();
             for mut m in incoming.drain(..) {
                 if write(&tx, &a, std::slice::from_ref(&m), true)? > 0 {
@@ -913,6 +927,38 @@ mod profile_tests {
             imap: "imap.example.com".into(),
             smtp: "smtp.example.com".into(),
         }
+    }
+
+    /// 手动/实时重复通知只产生一个新增结果；凭据、路由或启用状态变化时拒绝迟到批次。
+    #[test]
+    fn recheck_delivery_binding_before_ingest() -> Result<()> {
+        let (db, _, _) = Store::open(std::path::Path::new(":memory:"))?;
+        let a = account("delivery");
+        let mut profiles = Profiles::from_legacy(a.clone());
+        profiles.vault.insert(a.key(), "test".into());
+        db.activate(profiles.clone(), vec![]).blocking_recv()??;
+        let put = |id: &str, credential: &str, route| {
+            db.ingest_checked(
+                a.clone(),
+                vec![Mail {
+                    id: id.into(),
+                    ..Default::default()
+                }],
+                Some((credential.into(), route)),
+            )
+            .blocking_recv()
+            .unwrap()
+        };
+        use owl_core::network::Route;
+        assert_eq!(put("imap-9-1", "test", Route::Direct)?.len(), 1);
+        assert!(put("imap-9-1", "test", Route::Direct)?.is_empty());
+        assert!(put("imap-9-2", "stale", Route::Direct).is_err());
+        assert!(put("imap-9-2", "test", Route::System).is_err());
+        profiles.toggle(0)?;
+        db.activate(profiles, vec![]).blocking_recv()??;
+        assert!(put("imap-9-2", "test", Route::Direct).is_err());
+        assert_eq!(db.known(&a).blocking_recv()??.len(), 1);
+        Ok(())
     }
 
     /// 升级保留旧账号与邮件。

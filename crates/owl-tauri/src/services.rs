@@ -454,6 +454,7 @@ async fn account(
             && next.links.get(key) == d.profiles.links.get(key)
     });
     d.profiles = next;
+    s.smart.changed(matches!(change, Change::Switch));
     if s.foreground.load(Ordering::Acquire) {
         d.mails = result.mails;
     }
@@ -541,8 +542,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             ensure!(!m.restricted()&&m.folder!=Folder::Spam,"受限内容");
             let id:uuid::Uuid=arg(p,"version")?;
             let item=db.reader_results(Some(store::chats::mail_ref(m))).await??.into_iter().find(|r|r.id==id&&r.progress.is_none()&&r.matches(m)).context("译文已变化")?;
-            let rows=reader::paragraphs(m,&item).unwrap_or_default();
-            json!(rows.into_iter().map(|r|(r.original,r.translated)).collect::<Vec<_>>())
+            reader::presentation(m,&item)
         }
         "analysis"=>{
             let m=find(&d,p)?.1;
@@ -683,21 +683,19 @@ fn reader_version(r: &store::results::Artifact, m: &Mail, revise: bool, temporar
         "id":r.id,"model":r.model,"kind":r.kind,"title":r.kind.label(),"time":r.created,
         "body":r.body,"summary":r.companion,"partial":info.is_some_and(|v|v.partial),
         "structured":structured && !temporary,"temporary":temporary,
+        "canMap":!temporary && info.is_some_and(|v| v.alignment.is_some()),
         "revise":!temporary && structured && revise && info.is_some_and(|t|!t.automatic),
         "pairs":info.and_then(|v|v.pairs(&m.body,&r.body)),"target":info.map(|v|&v.target)
     });
     if temporary {
         version["source"] = json!(reader_source(m));
     }
-    if temporary
-        && structured
-        && let Ok(rows) = reader::paragraphs(m, r)
-    {
-        version["pairs"] = json!(
-            rows.into_iter()
-                .map(|row| (row.original, row.translated))
-                .collect::<Vec<_>>()
-        );
+    if temporary && info.is_some() {
+        let mut layout = reader::presentation(m, r);
+        if structured {
+            version["pairs"] = layout["pairs"].take();
+        }
+        version["edits"] = layout["edits"].take();
     }
     version
 }
@@ -1123,8 +1121,16 @@ async fn settings(
     let db = d.db.clone();
     let action = text(p, "action");
     match action {
+        "delivery" => {
+            s.smart.save(&db, arg(p, "value")?).await?;
+        }
         "mailSort" => {
             db.save_mail_sort(arg(p, "value")?).await??;
+        }
+        "translationFirst" => {
+            ModulePreferences::new(&db, api::TRANSLATION_FIRST)?
+                .save(arg::<bool>(p, "value")?)
+                .await?;
         }
         "appearance" => {
             let appearance = arg(p, "value")?;
@@ -1889,6 +1895,8 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                 text(p, "action"),
                 "dock"
                     | "mailSort"
+                    | "translationFirst"
+                    | "delivery"
                     | "appearance"
                     | "pinSession"
                     | "renameSession"

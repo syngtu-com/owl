@@ -864,10 +864,25 @@ async function boot() {
   startupAction = undefined;
   await heartbeat();
 }
+// 只上报是否有交互，不收集按键、指针位置或邮件内容。
+let interacted = true;
+function markInteraction() {
+  interacted = true;
+}
 async function heartbeat() {
   try {
     const previous = pulse.value.revision;
-    pulse.value = await desktop.state();
+    const active = interacted;
+    interacted = false;
+    pulse.value = await desktop.state({
+      active,
+      focused: document.hasFocus() && !document.hidden,
+      inbox:
+        folder.value === "Inbox" &&
+        !settings.value &&
+        !draft.value &&
+        !selected.value,
+    });
     if (previous && previous !== pulse.value.revision) {
       if (folder.value === "Security" || plannerOpen.value) version.value++;
       await Promise.all([load(), validateBindings()]);
@@ -1010,11 +1025,17 @@ function keys(e: KeyboardEvent) {
 }
 onMounted(() => {
   window.addEventListener("keydown", keys);
+  window.addEventListener("keydown", markInteraction, true);
+  window.addEventListener("pointerdown", markInteraction, true);
+  window.addEventListener("wheel", markInteraction, true);
   window.addEventListener("resize", resize);
   boot().catch(warn);
 });
 onUnmounted(() => {
   window.removeEventListener("keydown", keys);
+  window.removeEventListener("keydown", markInteraction, true);
+  window.removeEventListener("pointerdown", markInteraction, true);
+  window.removeEventListener("wheel", markInteraction, true);
   window.removeEventListener("resize", resize);
   clearTimeout(timer);
   clearTimeout(poll);
@@ -1034,7 +1055,12 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
     <ChoiceLayer /><TitleBar>
       <IconButton
         v-if="!settings && !draft"
-        :label="t('侧边栏', 'Sidebar')"
+        :label="
+          narrow
+            ? t('展开侧边栏', 'Expand sidebar')
+            : t('收起侧边栏', 'Collapse sidebar')
+        "
+        :aria-expanded="!narrow"
         @click="
           collapsed = !narrow;
           layout();
@@ -1243,7 +1269,10 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
                   @click="attach(picked)"
                 >
                   <Sparkles />{{ t("添加到助手", "Attach") }}</button
-                ><button @click="resetMulti"><X /></button
+                ><IconButton
+                  :label="t('退出多选', 'Exit selection mode')"
+                  @click="resetMulti"
+                  ><X /></IconButton
               ></template>
               <template v-else>
                 <button
@@ -1254,12 +1283,16 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
                       ? t('返回报告', 'Back to reports')
                       : origin?.folder === 'Security'
                         ? t('返回安全中心', 'Back to security')
-                        : t('返回看板', 'Back')
+                        : origin?.folder === 'Tasks'
+                          ? t('返回待办事项', 'Back to tasks')
+                          : t('返回四象限', 'Back to matrix')
                   "
                 >
                   <ChevronLeft /><ShieldCheck
                     v-if="origin?.folder === 'Security'"
-                  /><Grid2x2 v-else />
+                  /><ListChecks
+                    v-else-if="origin?.folder === 'Tasks'"
+                  /><Grid2x2 v-else-if="origin?.folder !== 'Reports'" />
                 </button>
                 <b class="ellipsis">{{
                   query
@@ -1278,11 +1311,17 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
                   v-if="
                     folder === 'Drafts' && (counts.ReviewDrafts || reviewDrafts)
                   "
-                  :class="{ active: reviewDrafts }"
+                  :title="
+                    reviewDrafts
+                      ? t('显示全部草稿', 'Show all drafts')
+                      : t('只看待核对的草稿', 'Show drafts for review')
+                  "
                   @click="reviewDrafts = !reviewDrafts"
                 >
                   <FilePenLine />{{
-                    reviewDrafts ? t("全部", "All") : t("待核对", "Review")
+                    reviewDrafts
+                      ? t("全部草稿", "All drafts")
+                      : t("待核对", "For review")
                   }}
                 </button>
                 <button
@@ -1512,7 +1551,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
           />
         </button>
         <button @click="mutate(menu.r, 'quadrant', null)">
-          {{ t("未分类", "Unassigned") }}
+          {{ t("取消分类", "Clear priority") }}
         </button>
       </template></ActionMenu
     >

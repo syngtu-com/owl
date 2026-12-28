@@ -9,11 +9,23 @@ import {
   Check,
   ExternalLink,
 } from "lucide-vue-next";
-import { t, readingSize, type Reading } from "../../bridge";
+import {
+  t,
+  readingSize,
+  save,
+  translationFirst,
+  warn,
+  type Reading,
+} from "../../bridge";
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 defineProps<{ mail: Pick<Reading, "html" | "links">; blocked: boolean }>();
 const plain = defineModel<boolean>("plain", { required: true });
 const emit = defineEmits<{ open: [index: number] }>();
+// 所有邮箱共用，切换顺序不改动已保存的译文或原信。
+function setOrder(first: boolean) {
+  if (first !== translationFirst.value)
+    save("translationFirst", first).catch(warn);
+}
 </script>
 <template>
   <div class="bar wrap reading-options">
@@ -57,6 +69,26 @@ const emit = defineEmits<{ open: [index: number] }>();
         />
       </button>
       <hr />
+      <div role="group" :aria-label="t('双语对照顺序', 'Bilingual order')">
+        <small class="order-heading" aria-hidden="true">{{
+          t("双语对照顺序", "Bilingual order")
+        }}</small>
+        <button
+          v-for="first in [false, true]"
+          :key="String(first)"
+          role="menuitemradio"
+          :aria-checked="translationFirst === first"
+          @click="setOrder(first)"
+        >
+          <span class="grow">{{
+            first
+              ? t("译文优先", "Translation first")
+              : t("原文优先", "Original first")
+          }}</span>
+          <Check v-if="translationFirst === first" aria-hidden="true" />
+        </button>
+      </div>
+      <hr />
       <button
         role="menuitem"
         :disabled="readingSize >= 180"
@@ -88,13 +120,19 @@ const emit = defineEmits<{ open: [index: number] }>();
           <div class="bar wrap">
             <b class="grow"
               >{{ i + 1 }} ·
-              <bdi dir="ltr">{{ l.host || t("链接", "Link") }}</bdi></b
+              <bdi dir="ltr">{{
+                l.label || l.host || t("链接", "Link")
+              }}</bdi></b
             >
             <span v-if="l.blocked" class="danger">{{
               t("仅供核对，禁止打开", "Review only")
             }}</span>
             <button v-else @click="emit('open', l.id)">
-              <ExternalLink />{{ t("确认在浏览器打开", "Open in browser") }}
+              <ExternalLink />{{
+                l.label
+                  ? t("从原信核对地址", "Verify original link")
+                  : t("确认在浏览器打开", "Open in browser")
+              }}
             </button>
           </div>
           <small v-if="l.address" dir="ltr">{{ l.address }}</small>
@@ -104,6 +142,12 @@ const emit = defineEmits<{ open: [index: number] }>();
   </div>
 </template>
 <style scoped>
+.order-heading {
+  display: block;
+  padding: 3px 8px;
+  color: var(--sub);
+  font-size: var(--caption);
+}
 .reader-links .links {
   width: min(416px, 95vw);
 }

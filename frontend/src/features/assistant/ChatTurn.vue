@@ -57,10 +57,10 @@ defineEmits<{
       </button>
     </div>
     <button v-if="v.error && v.ask && canEdit" @click="$emit('reuse', v.ask)">
-      <Pencil />{{ t("重新编辑", "Edit question") }}
+      <Pencil />{{ t("编辑问题", "Edit question") }}
     </button>
     <button v-if="v.answer" @click="$emit('copy', v.answer)">
-      <Copy />{{ t("复制", "Copy") }}
+      <Copy />{{ t("复制回答", "Copy answer") }}
     </button>
     <button
       v-if="

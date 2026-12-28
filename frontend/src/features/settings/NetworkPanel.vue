@@ -3,7 +3,13 @@ import { mailboxLabel } from "../../shared/composables/mailboxScope";
 import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 // 共享连接草稿仅保存时写入，测试使用当前选项，不读取凭据。@author Andersen
 import { computed, ref, watch } from "vue";
-import { initial, call, t, type Account } from "../../bridge";
+import {
+  initial,
+  call,
+  t,
+  connectionTestLabel,
+  type Account,
+} from "../../bridge";
 import MailBadge from "../../shared/icons/MailBadge.vue";
 import {
   RotateCcw,
@@ -222,7 +228,7 @@ async function submit(a?: Account) {
           status(a.key)
         }}</small>
         <button v-if="!a.simulated" @click="submit(a)">
-          <Inbox aria-hidden="true" />{{ t("测试收件", "Test IMAP") }}
+          <Inbox aria-hidden="true" />{{ connectionTestLabel("IMAP") }}
         </button>
       </div>
     </SettingsGroup>
@@ -231,7 +237,7 @@ async function submit(a?: Account) {
         message || (dirty ? t("尚未保存修改", "Unsaved changes") : "")
       }}</small>
       <button v-if="dirty" data-proxy-reset @click="reset">
-        <RotateCcw aria-hidden="true" />{{ t("撤销修改", "Revert changes") }}
+        <RotateCcw aria-hidden="true" />{{ t("撤销更改", "Revert changes") }}
       </button>
       <button
         class="primary"

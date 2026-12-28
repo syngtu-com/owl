@@ -25,6 +25,19 @@ const affected = computed(
       (a) => a.enabled && pulse.value.deliveries?.[a.key]?.linkError,
     ).length ?? 0,
 );
+// 短时加速仅补充空闲或同步完成反馈，保留草稿保护、任务失败等重要信息。
+const deliveryStatus = computed(() => {
+  const state = pulse.value;
+  if (
+    (!state.status || state.status === "同步完成") &&
+    visibleAccounts.value.some(
+      (a) => state.deliveries?.[a.key]?.reception === "waiting",
+    )
+  ) {
+    return t("已同步 · 正在等待新邮件", "Synced · Waiting for new mail");
+  }
+  return state.status || prefs.value?.name || "Owl";
+});
 </script>
 <template>
   <footer class="bar">
@@ -56,8 +69,8 @@ const affected = computed(
         {{ folder === "Security" ? t("主视图 · ", "Main view · ") : ""
         }}{{ viewLabel }} ·
       </span>
-      <span role="status" class="ellipsis" :title="pulse.status">{{
-        pulse.status || prefs?.name || "Owl"
+      <span role="status" class="ellipsis" :title="deliveryStatus">{{
+        deliveryStatus
       }}</span></template
     ><button v-if="pulse.update" @click="$emit('update')">
       <ArrowUpCircle />{{ pulse.update }}

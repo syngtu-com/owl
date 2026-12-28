@@ -1,4 +1,5 @@
 // 阅读期的权限、附件和目标地址核对，仅临时扩展离线主窗口替身。@author Andersen
+import { workflow } from "./mail-layout.mjs";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 
@@ -204,9 +205,32 @@ export async function checkReaderTranslations(page, capture) {
   assert.equal(first.session, undefined);
   await button("总结邮件").click();
   await reader.getByText("本机摘要", { exact: true }).waitFor();
+  await button("复制摘要").click();
+  assert.equal(await page.evaluate(() => window.copiedText), "本机摘要");
   await button("双语对照").click();
   await reader.getByText("对照段落", { exact: true }).waitFor();
+  const translated = reader.locator(".parallel [data-owl-translation]").first();
+  await expect(translated).toHaveAttribute("aria-label", "译文 · 简体中文");
+  await expect(translated).toHaveAttribute("title", "译文 · 简体中文");
+  assert.equal(
+    await translated.evaluate((el) => getComputedStyle(el, "::before").content),
+    "none",
+  );
+  assert.ok(
+    await translated.evaluate(
+      (el) =>
+        getComputedStyle(el.querySelector("p")).color !==
+        getComputedStyle(el.previousElementSibling).color,
+    ),
+  );
+  await expect(translated).toHaveText("对照段落");
+  await expect(button("段落对照")).toHaveCount(0);
+  await expect(button("原始排版")).toHaveCount(0);
+  await expect(
+    reader.locator('.parallel [aria-label="原文"]').first(),
+  ).toHaveText("Original");
   await button("查看摘要").click();
+  await expect(reader.locator(".pair-key")).toHaveCount(0);
   await button("查看译文").click();
   assert.equal((await asks()).length, 2);
   const choose = async (name) => {
@@ -266,6 +290,8 @@ export async function checkReaderTranslations(page, capture) {
   await reader.getByText(/仅本次查看/).waitFor();
   await button("双语对照").click();
   await reader.getByText("对照段落", { exact: true }).waitFor();
+  await expect(translated).toHaveAttribute("lang", "de");
+  await expect(reader.locator(".pair-key")).toContainText("Deutsch");
   await capture("reader-translations");
   await button("查看摘要").click();
   await button("重新总结").click();
@@ -285,4 +311,141 @@ export async function checkReaderTranslations(page, capture) {
   assert.equal((await asks()).length, 7);
   await page.evaluate(() => window.restoreReaderHost());
   await button("原文").click();
+  // 第二封旧信缺少排版，首次离线失败可重试。补齐后复用已有结构化译文，无需再次调用模型。
+  await page.evaluate((workflow) => {
+    const host = window.__TAURI_INTERNALS__;
+    const invoke = host.invoke;
+    let restores = 0;
+    window.restoreMailTest = () => {
+      host.invoke = invoke;
+      delete window.restoreMailTest;
+    };
+    host.invoke = async (cmd, request) => {
+      if (request?.input?.id !== "1") return invoke(cmd, request);
+      if (request.op === "restoreLayout") {
+        if (++restores === 1) throw new Error("offline");
+        return;
+      }
+      const value = await invoke(cmd, request);
+      if (request.op === "read")
+        return {
+          ...value,
+          restoreLayout: restores < 2,
+          body: "Plain message",
+          html: restores < 2 ? null : workflow,
+          domains: [],
+          approved: [],
+          sources: [],
+        };
+      if (request.input.page === "analysis")
+        return {
+          ...value,
+          paused: [],
+          versions: [
+            {
+              id: "html",
+              kind: "translation",
+              title: "译文与摘要",
+              model: "Offline",
+              target: "zh-Hans",
+              time: 1710000000,
+              structured: true,
+              revise: true,
+              body: "查看工作流",
+            },
+          ],
+        };
+      if (request.input.page === "paragraphs")
+        return {
+          edits: [
+            ["View workflow run", "查看工作流", true],
+            ["Status", "状态", false],
+            ["Some jobs were not successful", "部分任务未成功", false],
+            ["Job", "任务", false],
+            ["Annotations", "注释", false],
+          ],
+          pairs: [
+            ["View workflow run", "查看工作流"],
+            ["Status", "状态"],
+          ],
+        };
+      return value;
+    };
+  }, workflow);
+  await page.locator(".list .row").nth(1).click();
+  await reader.getByText("Plain message").waitFor();
+  await button("补齐排版").click();
+  await reader.locator(".layout-notice button").getByText("重试").click();
+  const frame = reader.locator("iframe").contentFrame();
+  await frame.getByText("View workflow run").waitFor();
+  await button("查看译文").click();
+  await frame.locator(".cta").getByText("查看工作流").waitFor();
+  await expect(frame.locator("th").first()).toHaveText("状态");
+  await button("纯文本").click();
+  await reader
+    .locator(".report-output .plain")
+    .getByText("查看工作流")
+    .waitFor();
+  await button("原始排版").click();
+  await frame.locator(".cta").getByText("查看工作流").waitFor();
+  await button("双语对照").click();
+  await frame.getByText("查看工作流").waitFor();
+  await frame.getByText("View workflow run").waitFor();
+  await expect(frame.locator(".cta [data-owl-translation]")).toHaveAttribute(
+    "aria-label",
+    "译文 · 简体中文",
+  );
+  await capture("reader-rich-pair");
+  // 顺序与模型、译文版本独立。检查真实 DOM 顺序及菜单回显，避免只调换视觉位置。
+  const order = (name) =>
+    page.getByRole("menuitemradio", { name, exact: true });
+  const legend = reader.locator(".pair-key > span");
+  const labels = frame.locator(".cta [data-owl-pair] > span");
+  await expect(legend).toHaveText(["原文", "简体中文"]);
+  await expect(labels).toHaveText(["View workflow run", "查看工作流"]);
+  await button("阅读选项").click();
+  await expect(order("原文优先")).toHaveAttribute("aria-checked", "true");
+  await capture("reader-order-menu");
+  await order("译文优先").click();
+  await expect(legend).toHaveText(["简体中文", "原文"]);
+  await expect(labels).toHaveText(["查看工作流", "View workflow run"]);
+  await capture("reader-translation-first");
+  // 切换按钮始终标出下一步的显示方式，复制按钮始终只复制译文。
+  await button("复制译文").click();
+  assert.equal(await page.evaluate(() => window.copiedText), "查看工作流");
+  await expect(button("段落对照")).toHaveAttribute("title", /可单独复制或重译/);
+  await button("段落对照").click();
+  await expect(button("原始排版")).toHaveAttribute(
+    "title",
+    "恢复原邮件的图文排版",
+  );
+  await expect(reader.getByText(/可复制或重译此段/)).toBeVisible();
+  await capture("reader-paragraphs");
+  await expect(translated).toHaveAttribute("lang", "zh-Hans");
+  await expect(
+    reader.locator(".parallel[tabindex]").first().locator(":scope > *"),
+  ).toHaveText(["查看工作流", "View workflow run"]);
+  await reader.locator(".parallel[tabindex]").first().press("Enter");
+  await page.locator("[data-retranslate]").waitFor();
+  await page.keyboard.press("Escape");
+  for (const [name, text] of [
+    ["复制译文", "查看工作流"],
+    ["复制原文", "View workflow run"],
+  ]) {
+    await reader.locator(".parallel[tabindex]").first().press("Enter");
+    await page.getByRole("menuitem", { name, exact: true }).click();
+    assert.equal(await page.evaluate(() => window.copiedText), text);
+  }
+  await button("阅读选项").click();
+  await expect(order("译文优先")).toHaveAttribute("aria-checked", "true");
+  await order("原文优先").click();
+  await expect(legend).toHaveText(["原文", "简体中文"]);
+  await button("原始排版").click();
+  await expect(button("段落对照")).toBeVisible();
+  await expect(labels).toHaveText(["View workflow run", "查看工作流"]);
+  await frame.getByText("查看工作流").waitFor();
+  assert.equal((await asks()).length, 7);
+  await page.evaluate(() => window.restoreMailTest());
+  await page.locator(".list .row").first().click();
+  await frame.getByText("View workflow").waitFor();
 }

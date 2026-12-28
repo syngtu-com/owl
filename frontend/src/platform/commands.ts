@@ -31,7 +31,8 @@ export type ListResult = {
 // 固定命令名和响应类型，业务边界负责检查可见性和权限。
 export const desktop = {
   initial: () => call<Initial>("initial"),
-  state: () => call<Pulse>("state"),
+  state: (activity?: { focused: boolean; inbox: boolean; active: boolean }) =>
+    call<Pulse>("state", activity),
   list: (request: ListRequest) => call<ListResult>("list", request),
   sync: (cancel: boolean) => call(cancel ? "cancelSync" : "sync"),
   switchMailbox: (

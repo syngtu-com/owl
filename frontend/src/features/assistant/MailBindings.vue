@@ -26,8 +26,12 @@ const labelFor = (r: ChatMail) =>
       class="ellipsis grow"
       >{{ r.title }}</span
     ><button
-      :title="t('移除邮件', 'Remove mail')"
-      :aria-label="t('移除邮件 ', 'Remove mail ') + r.title"
+      :title="
+        t('解除邮件关联，保留原邮件', 'Detach from chat and keep the message')
+      "
+      :aria-label="
+        t('解除邮件关联 · ', 'Detach message from chat · ') + r.title
+      "
       :disabled="busy"
       @click="$emit('remove', r)"
     >

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 邮件正文和原信引用仅允许通过此入口展示，调用方不能透传权限或导航属性。@author Andersen
 import { computed } from "vue";
+import type { MailTranslation } from "./mailTranslation";
 import { documentFor } from "./mail";
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{
@@ -9,10 +10,19 @@ const props = defineProps<{
   pictures?: Record<string, string>;
   scale?: number;
   quote?: boolean;
+  /** 仅阅读视图提供已核验的译文。 */
+  translation?: MailTranslation;
 }>();
 const content = computed(() =>
-  documentFor(props.html ?? "", props.pictures ?? {}, props.scale),
+  documentFor(
+    props.html ?? "",
+    props.pictures ?? {},
+    props.scale,
+    props.translation,
+  ),
 );
+// 只暴露本次排版是否成功，不向调用方提供沙箱内容或文档引用。
+defineExpose({ hasLayout: computed(() => !!content.value) });
 </script>
 
 <template>

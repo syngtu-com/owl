@@ -105,7 +105,7 @@ function hideCc() {
         @click="preferred = pinned ? '' : owner"
       >
         <Pin aria-hidden="true" />{{
-          pinned ? t("已设默认", "Default") : t("设为默认", "Set default")
+          pinned ? t("取消默认", "Clear default") : t("设为默认", "Set default")
         }}
       </button>
     </div>

@@ -20,6 +20,8 @@ use std::{
 
 /// 同步收件，需要正文及附件。
 const DECODE: u8 = 1;
+/// 只接受经宿主核对的单封补同步，不影响普通解析或回读。
+const SELECTED: u8 = 5;
 /// 按原信回读排版及来源，不传输附件。
 const SOURCES: u8 = 2;
 /// 受限静态排版、索引和信头合计的字节上限。
@@ -131,11 +133,16 @@ impl Write for Metadata {
 
 /// 子进程唯一 MIME 入口。长度前缀 + 元数据 + 顺序附件 + 剩余纯文本。
 pub(crate) fn process(kind: u8, bytes: &[u8]) -> Result<Vec<u8>> {
-    ensure!(matches!(kind, DECODE | SOURCES), "未知原信请求");
-    parse_message(bytes, |msg| {
+    ensure!(matches!(kind, DECODE | SOURCES | SELECTED), "未知原信请求");
+    let limit = if kind == SELECTED {
+        super::MAX_SELECTED
+    } else {
+        MAX_BYTES
+    };
+    parse_message(bytes, limit, |msg| {
         let mut files = Vec::new();
         let mut body = std::borrow::Cow::Borrowed("");
-        let (header, index, parts) = if kind == DECODE {
+        let (header, index, parts) = if kind != SOURCES {
             files = attachment_parts(msg);
             body = msg.body_text(0).unwrap_or_default();
             let (facts, sources) = html::parse(msg, &files);
@@ -158,7 +165,7 @@ pub(crate) fn process(kind: u8, bytes: &[u8]) -> Result<Vec<u8>> {
         let mut output = meta.0;
         let len = (output.len() - 4) as u32;
         output[..4].copy_from_slice(&len.to_le_bytes());
-        if kind == DECODE {
+        if kind != SOURCES {
             let total = files
                 .iter()
                 .try_fold(output.len() + body.len(), |n, (i, _)| {
@@ -206,6 +213,15 @@ pub(super) fn sources(raw: &[u8], expected: &str) -> Result<Sources> {
 pub(super) fn decode(raw: &[u8]) -> Result<(Mail, Sources)> {
     ensure!(raw.len() <= MAX_BYTES, "原信过大");
     receive(&sandbox::dispatch(DECODE, raw)?)
+}
+
+/// 只有显式选中的超限原信走扩展请求，仍由同一受限进程解析。
+pub(super) fn selected(raw: &[u8]) -> Result<(Mail, Sources)> {
+    if raw.len() <= MAX_BYTES {
+        return decode(raw);
+    }
+    ensure!(raw.len() <= super::MAX_SELECTED, "单封超过补同步上限");
+    receive(&sandbox::dispatch(SELECTED, raw)?)
 }
 
 /// 预留原文长度，按回车分段复制正文。只合并 CRLF，保留独立回车与所有 UTF-8 字符。

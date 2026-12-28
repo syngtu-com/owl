@@ -32,7 +32,7 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
             &item("owl.compose", "写邮件", Some("CmdOrCtrl+N"))?,
             &item("owl.save", "保存草稿", Some("CmdOrCtrl+S"))?,
             &Native::separator(app)?,
-            &item("owl.search", "搜索邮件", Some("CmdOrCtrl+K"))?,
+            &item("owl.search", "搜索邮件、报告或待办", Some("CmdOrCtrl+K"))?,
         ],
     )?;
     let edit = Submenu::with_items(

@@ -1,0 +1,1137 @@
+//! 每个邮箱独立计时；后台监听不占用下载名额、同步锁或 WebView。@author Andersen
+use super::*;
+use owl_app::{
+    network::Route,
+    store::modules::ModulePreferences,
+    sync::{self, Connection, Interrupt},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant, SystemTime},
+};
+use tokio::task::JoinHandle;
+
+/// 同时执行的收信批次上限，每批仍受原单信及总字节限制。
+const PARALLEL: usize = 3;
+/// 含 IDLE 在内保留的连接上限；额外邮箱按需短连。
+const RETAIN: usize = 8;
+/// 智能模式最长五分钟重新校准收件箱，早于 IDLE 的续期间隔。
+const RECONCILE: u64 = 300;
+/// 非敏感同步偏好的命名空间。
+const MODULE: &str = "owl.delivery";
+
+/// 互斥调度选项。固定间隔单位为分钟，手动模式不建立后台连接。
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    /// 优先实时监听。
+    #[default]
+    Smart,
+    /// 一分钟。
+    #[serde(rename = "1")]
+    One,
+    /// 三分钟。
+    #[serde(rename = "3")]
+    Three,
+    /// 五分钟。
+    #[serde(rename = "5")]
+    Five,
+    /// 十五分钟。
+    #[serde(rename = "15")]
+    Fifteen,
+    /// 三十分钟。
+    #[serde(rename = "30")]
+    Thirty,
+    /// 仅手动刷新。
+    Manual,
+}
+/// 设置同步至原生调度器。后台偏好与是否保留托盘相互独立。
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Preferences {
+    /// 收信频率。
+    mode: Mode,
+    /// 允许在应用退到后台时接收。
+    background: bool,
+    /// 联网和唤醒补偿。
+    reconnect: bool,
+    /// 用户手动刷新后的短时加速。
+    boost: bool,
+    /// 使用电池时减少轮询。
+    conserve: bool,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Smart,
+            background: true,
+            reconnect: true,
+            boost: true,
+            conserve: true,
+        }
+    }
+}
+/// 主窗口心跳只提供活动类别，不读取操作内容。
+#[derive(Default, Copy, Clone)]
+struct Activity {
+    /// 窗口可见且有焦点。
+    focused: bool,
+    /// 当前在查看收件箱。
+    inbox: bool,
+    /// 上次键盘或指针操作。
+    last: Option<Instant>,
+    /// 前台切换或账号范围改变。
+    focus_event: bool,
+}
+/// 调度器输入只保存待刷新的邮箱键。合并重复请求，禁止从前端指定服务器。
+#[derive(Default)]
+struct Input {
+    /// 仅账户配置变更时重新复制快照。
+    changed: bool,
+    /// 生效的策略。
+    prefs: Preferences,
+    /// 具有当前授权的手动请求。
+    requests: HashSet<String>,
+    /// 最近的窗口状态。
+    activity: Activity,
+}
+/// 桌面命令的非阻塞入口。
+#[derive(Default)]
+pub(crate) struct Control {
+    /// 不跨 await 持有。
+    input: std::sync::Mutex<Input>,
+    /// 合并状态变化和新请求。
+    pub(crate) wake: tokio::sync::Notify,
+}
+impl Control {
+    /// 从旧数据库首次启动时启用智能模式。损坏配置保守停用自动请求。
+    pub(crate) async fn load(db: &store::Store) -> Self {
+        let prefs = match ModulePreferences::new(db, MODULE)
+            .unwrap()
+            .load::<Preferences>()
+            .await
+        {
+            Ok(v) => v.unwrap_or_default(),
+            Err(_) => Preferences {
+                mode: Mode::Manual,
+                ..Default::default()
+            },
+        };
+        Self {
+            input: std::sync::Mutex::new(Input {
+                prefs,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+    /// 只向界面提供已保存的同步偏好。
+    pub(crate) fn prefs(&self) -> Preferences {
+        self.input.lock().unwrap().prefs
+    }
+    /// 写入成功后才通知各邮箱应用偏好。
+    pub(crate) async fn save(&self, db: &store::Store, value: Preferences) -> Result<()> {
+        ModulePreferences::new(db, MODULE)?.save(value).await?;
+        self.input.lock().unwrap().prefs = value;
+        self.wake.notify_one();
+        Ok(())
+    }
+    /// 复用现有心跳，不增加前端定时器。
+    pub(crate) fn activity(&self, focused: bool, inbox: bool, active: bool) {
+        let mut input = self.input.lock().unwrap();
+        let a = &mut input.activity;
+        a.inbox = inbox;
+        if active || (focused && !a.focused) {
+            a.last = Some(Instant::now())
+        }
+        if a.focused != focused {
+            a.focused = focused;
+            a.focus_event |= focused;
+            self.wake.notify_one();
+        }
+    }
+    /// 切换范围时按最新账号快照决定哪些邮箱需要检查。
+    pub(crate) fn changed(&self, switched: bool) {
+        let mut input = self.input.lock().unwrap();
+        input.activity.focus_event |= switched;
+        input.changed = true;
+        self.wake.notify_one();
+    }
+    /// 批量刷新在进入队列前已经核过账号权限。
+    pub(super) fn request(&self, keys: impl Iterator<Item = String>) {
+        self.input.lock().unwrap().requests.extend(keys);
+        self.wake.notify_one();
+    }
+    /// 仅取消等待中的用户请求，执行中的任务沿用共享停止标志。
+    pub(crate) fn cancel(&self) {
+        self.input.lock().unwrap().requests.clear();
+        self.wake.notify_one();
+    }
+}
+
+/// 智能模式按用户意图短时加速；电池及后台降低空转。单位秒。
+fn interval(
+    p: Preferences,
+    a: Activity,
+    visible: bool,
+    boost: Option<u64>,
+    power: bool,
+    quiet: bool,
+) -> u64 {
+    match p.mode {
+        Mode::One => 60,
+        Mode::Three => 180,
+        Mode::Five => 300,
+        Mode::Fifteen => 900,
+        Mode::Thirty => 1800,
+        Mode::Manual => u64::MAX,
+        Mode::Smart => {
+            if p.boost
+                && let Some(seconds) = boost
+                && seconds < 180
+            {
+                return match seconds {
+                    0..30 => 5,
+                    30..90 => 10,
+                    _ => 15,
+                };
+            }
+            let seconds = if quiet {
+                300
+            } else if !a.focused || !visible {
+                120
+            } else if a.inbox {
+                20
+            } else {
+                45
+            };
+            if power && p.conserve {
+                (seconds * 2).min(300)
+            } else {
+                seconds
+            }
+        }
+    }
+}
+/// 服务连接中断后独立退避，明确的授权失败等待重新登录或手动检查。
+fn retry(attempt: usize) -> u64 {
+    [5, 15, 30, 60, 120, 300][attempt.saturating_sub(1).min(5)]
+}
+
+/// 每轮仅返回当前连接及非敏感汇总，不积压邮件正文。
+struct Done {
+    /// 邮件列表是否变化。
+    changed: bool,
+    /// 扫描仅接收原入库路径允许的键。
+    items: Vec<(String, String)>,
+    /// 下载成功后可复用的连接。
+    connection: Connection,
+    /// 部分邮件未能解析或规则运行失败。
+    warning: bool,
+    /// 仅实际新增的收件终止短时等待。
+    arrived: bool,
+}
+/// 正在运行的下载。
+struct Running {
+    /// 单封请求完成或失败均释放手动授权。
+    recovery: bool,
+    /// 仅常驻名额内复用。
+    keep: bool,
+    /// 异步处理句柄。
+    job: JoinHandle<Result<Done>>,
+    /// 是否包含已发送和写回。
+    full: bool,
+    /// 手动检查需要明确完成反馈。
+    manual: bool,
+}
+/// 已进入等待或正握手的 IDLE。中止时主动关闭套接字，不依赖线程超时。
+struct Listener {
+    /// 返回连接、是否有服务器消息。
+    job: JoinHandle<Result<(Connection, bool)>>,
+    /// 仅在服务端确认 IDLE 后展示实时状态。
+    ready: Arc<AtomicBool>,
+    /// 强制结束等待。
+    interrupt: Interrupt,
+    /// 本机主动中断不计入连接失败。
+    stopping: bool,
+}
+impl Listener {
+    /// 只关闭本任务的套接字。
+    fn stop(&mut self) {
+        self.stopping = true;
+        self.interrupt.stop()
+    }
+}
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if !self.job.is_finished() {
+            self.stop()
+        }
+    }
+}
+/// 每个邮箱的独立时钟。仅调度任务持有，收信与监听互斥。
+struct Slot {
+    /// 服务器及账号身份。
+    account: Account,
+    /// 授权引用，不含密码。
+    id: String,
+    /// 当前路由配置。
+    route: Option<Route>,
+    /// 等待复用的只读连接。
+    cached: Option<Connection>,
+    /// 正在监听的连接。
+    idle: Option<Listener>,
+    /// 正在收信的任务。
+    running: Option<Running>,
+    /// 合并手动请求。
+    manual: bool,
+    /// 首次同步及重连需要完整校准。
+    force: bool,
+    /// 上次收件检查。
+    last: Option<Instant>,
+    /// 上次收件箱完整校准。
+    full: Option<Instant>,
+    /// 用户等待收信的起点。
+    boost: Option<Instant>,
+    /// 当前重试次数。
+    failures: usize,
+    /// 暂停至用户重新授权。
+    rejected: bool,
+    /// IDLE 失败或短时高频唤醒后暂时只轮询。
+    fallback: Option<Instant>,
+    /// 短时连续唤醒计数。
+    burst: u8,
+    /// 已收到服务器变更提示。
+    dirty: bool,
+    /// 账号、权限或策略改变，丢弃本次连接。
+    stale: bool,
+}
+impl Slot {
+    /// 新账号不继承同名旧授权的连接。
+    fn new(a: &Account, id: &str, route: Option<Route>) -> Self {
+        Self {
+            account: a.clone(),
+            id: id.into(),
+            route,
+            cached: None,
+            idle: None,
+            running: None,
+            manual: false,
+            force: true,
+            last: None,
+            full: None,
+            boost: None,
+            failures: 0,
+            rejected: false,
+            fallback: None,
+            burst: 0,
+            dirty: false,
+            stale: false,
+        }
+    }
+    /// 退出旧监听；在后台线程结束前仍计入总量。
+    fn disconnect(&mut self) {
+        self.cached = None;
+        if let Some(listener) = self.idle.as_mut() {
+            listener.stop()
+        }
+        if self.running.is_some() {
+            self.stale = true
+        }
+    }
+    /// 仅在当前邮箱无任务、未退避时根据上次完成时间判断。
+    fn due(&self, now: Instant, period: u64, focus: bool) -> bool {
+        if self.running.is_some() || self.idle.is_some() {
+            return false;
+        }
+        if self.manual {
+            return true;
+        }
+        if self.rejected || period == u64::MAX {
+            return false;
+        }
+        let elapsed = age(now, self.last);
+        if self.failures > 0 {
+            return elapsed >= retry(self.failures);
+        }
+        self.force || (self.dirty && elapsed >= 1) || elapsed >= period || (focus && elapsed >= 5)
+    }
+    /// 监听在五分钟校准前退出；任何连接等待都不占用同步锁。
+    fn listen(&mut self, now: Instant, app: AppHandle) -> Result<()> {
+        let mut c = self.cached.take().context("未连接")?;
+        let interrupt = c.interrupt()?;
+        let ready = Arc::new(AtomicBool::new(false));
+        let flag = ready.clone();
+        let timeout = Duration::from_secs(RECONCILE.saturating_sub(age(now, self.full)).max(1));
+        let job = tokio::task::spawn_blocking(move || {
+            let changed = c.wait(timeout, || flag.store(true, Ordering::Release));
+            app.state::<Session>().smart.wake.notify_one();
+            Ok((c, changed?))
+        });
+        self.idle = Some(Listener {
+            job,
+            ready,
+            interrupt,
+            stopping: false,
+        });
+        Ok(())
+    }
+    /// 仅消费已结束的监听。断线后先用短周期轮询，再重新探测。
+    async fn collect_idle(&mut self, now: Instant) {
+        if !self.idle.as_ref().is_some_and(|v| v.job.is_finished()) {
+            return;
+        }
+        let mut listener = self.idle.take().unwrap();
+        let result = (&mut listener.job).await;
+        if listener.stopping {
+            return;
+        }
+        match result {
+            Ok(Ok((connection, changed))) => {
+                self.cached = Some(connection);
+                self.dirty = changed;
+                self.force = !changed;
+                self.burst = if age(now, self.last) < 5 {
+                    self.burst + 1
+                } else {
+                    0
+                };
+                if self.burst >= 4 {
+                    self.burst = 0;
+                    self.fallback = Some(now + Duration::from_secs(300));
+                    self.dirty = false;
+                }
+            }
+            _ => {
+                self.fallback = Some(now + Duration::from_secs(300));
+                self.force = true;
+            }
+        }
+    }
+}
+/// 未执行过的任务立即可用。
+fn age(now: Instant, then: Option<Instant>) -> u64 {
+    then.map_or(u64::MAX, |v| now.saturating_duration_since(v).as_secs())
+}
+
+/// 网络任务按现有收信权限执行；只通知数据库实际新增且允许展示的未读收件。
+async fn fetch(
+    app: AppHandle,
+    index: usize,
+    request: sync::Check,
+    connection: Option<Connection>,
+) -> Result<Done> {
+    let s = app.state::<Session>();
+    let a = request.account.clone();
+    let manual = request.manual;
+    let full = request.full;
+    let selected = request.selected.as_ref().map(|m| m.token.clone());
+    let credential = request.credential.clone();
+    let (db, rt) = {
+        let d = s.data.lock().await;
+        ensure!(
+            d.profiles.enabled().any(|(_, v)| v == &a)
+                && d.profiles.vault.get(&a.key()) == Some(&request.credential),
+            "收信配置已更新"
+        );
+        (d.db.clone(), d.runtime.clone())
+    };
+    let mut warning = false;
+    if full {
+        s.writers.lock().unwrap().remove(&a.key());
+        warning = flush_account(&s, index, &a).await;
+    }
+    let result = sync::check(db.clone(), rt, request, s.stop_sync.clone(), connection).await;
+    let (incoming, mut info, connection) = match result {
+        Ok(v) => v,
+        Err(e) => {
+            if !s.stop_sync.load(Ordering::Acquire) {
+                db.log_event(store::diagnostics::Event::Receive, Some(&e), Some(index));
+            }
+            return Err(e);
+        }
+    };
+    if info.partial() {
+        db.log_event(store::diagnostics::Event::Partial, None, Some(index));
+        warning = true;
+    } else if manual {
+        db.log_event(store::diagnostics::Event::Manual, None, Some(index));
+    }
+    let enabled = {
+        let d = s.data.lock().await;
+        let enabled = d.profiles.enabled().any(|(_, current)| current == &a)
+            && d.profiles.vault.get(&a.key()) == Some(&credential);
+        if enabled {
+            s.deliveries
+                .lock()
+                .unwrap()
+                .entry(a.key())
+                .or_default()
+                .update_skipped(&mut info, selected.as_deref());
+        }
+        enabled
+    };
+    let first = s.imported.lock().unwrap().insert(a.key());
+    let count = incoming_count(
+        &incoming,
+        info.initial && (first || selected.is_some()),
+        enabled,
+    );
+    if count > 0 && matches!(db.desktop_preferences().await,Ok(Ok(p)) if p.mail) {
+        notify(&app, "新邮件", format!("收到 {count} 封新邮件"));
+    }
+    if enabled {
+        let now = chrono::Local::now().format("%H:%M").to_string();
+        let result = if info.obsolete {
+            warning = true;
+            "原信已变化或已同步，请刷新邮箱".to_owned()
+        } else if selected.is_some() && !info.partial() {
+            "已补同步 1 封邮件".to_owned()
+        } else {
+            info.status(incoming.len())
+        };
+        s.receipt(
+            &a,
+            if warning { "warning" } else { "ok" },
+            format!("{now} {result}"),
+        );
+    }
+    let arrived = incoming.iter().any(|m| m.folder == Folder::Inbox);
+    let changed = !incoming.is_empty();
+    let items = incoming
+        .into_iter()
+        .filter(|m| m.can_scan())
+        .map(|m| (m.owner, m.id))
+        .collect();
+    Ok(Done {
+        connection,
+        warning,
+        arrived,
+        changed,
+        items,
+    })
+}
+
+/// 同一邮箱仅一个收信任务；规则串行运行，执行模型期间释放下载名额。
+#[derive(Default)]
+struct Processing {
+    /// 既有工作流使用的邮件复合键。
+    items: Vec<(String, String)>,
+    /// 仅收到新邮件时刷新可见列表。
+    changed: bool,
+    /// 当前工作流任务。
+    task: Option<JoinHandle<Result<()>>>,
+}
+impl Processing {
+    /// 同时返回的增量合并成一批，不因取消或断线丢弃已入库的任务。
+    async fn pump(&mut self, app: &AppHandle, s: &Session) {
+        if self.changed {
+            self.changed = false;
+            if refresh(s).await.is_err() {
+                s.status("列表更新失败，请刷新")
+            }
+        }
+        if self.task.as_ref().is_some_and(|j| j.is_finished())
+            && !matches!(self.task.take().unwrap().await, Ok(Ok(())))
+        {
+            s.status("部分收信规则未完成，请查看活动记录")
+        }
+        if self.task.is_none() && !self.items.is_empty() {
+            let handle = app.clone();
+            let items = std::mem::take(&mut self.items);
+            self.task = Some(tokio::spawn(async move {
+                let session = handle.state::<Session>();
+                workflow(&session, "incoming", &Value::Null, items).await?;
+                Ok(())
+            }));
+        }
+    }
+}
+
+impl Slot {
+    /// 完成处理与下一轮调度分开，防止其他邮箱的超时阻塞成功结果。
+    async fn collect(&mut self, s: &Session, now: Instant, processing: &mut Processing) {
+        self.collect_idle(now).await;
+        if !self.running.as_ref().is_some_and(|v| v.job.is_finished()) {
+            return;
+        }
+        let run = self.running.take().unwrap();
+        if run.recovery
+            && let Some(row) = s.deliveries.lock().unwrap().get_mut(&self.account.key())
+        {
+            row.recovering = None;
+        }
+        self.last = Some(now);
+        let result = run.job.await.map_err(anyhow::Error::from).and_then(|v| v);
+        let cancelled = s.stop_sync.load(Ordering::Acquire);
+        let stale = std::mem::take(&mut self.stale);
+        let mut warning = false;
+        match result {
+            Ok(done) => {
+                processing.changed |= done.changed;
+                processing.items.extend(done.items);
+                warning = done.warning;
+                if !stale && !cancelled {
+                    self.cached = run.keep.then_some(done.connection);
+                    self.failures = 0;
+                    self.rejected = false;
+                    if run.full {
+                        self.full = Some(now)
+                    }
+                    if done.arrived {
+                        self.boost = None
+                    }
+                }
+            }
+            Err(e) if !cancelled && !stale => {
+                self.failures = self.failures.saturating_add(1);
+                self.rejected = e.is::<sync::Rejected>()
+                    || e.to_string().contains("重新授权")
+                    || e.to_string().contains("重新登录");
+                s.receipt(
+                    &self.account,
+                    "error",
+                    if self.rejected {
+                        "请在邮箱管理中重新登录".into()
+                    } else {
+                        format!(
+                            "{} 同步失败 · 请查看活动记录",
+                            chrono::Local::now().format("%H:%M")
+                        )
+                    },
+                );
+                warning = true;
+            }
+            Err(_) => {}
+        }
+        if cancelled {
+            s.receipt(&self.account, "warning", "已取消同步".into());
+        } else if run.manual && !stale {
+            s.status(if warning {
+                "部分任务未完成，请查看活动记录"
+            } else {
+                "同步完成"
+            });
+        }
+    }
+    /// 发布显示状态，倒计时使用秒，不包含凭据、服务器、网络信息。
+    fn status(&self, now: Instant, auto: bool, mode: Mode) -> (&'static str, Option<u64>) {
+        if self.running.is_some() {
+            return ("checking", None);
+        }
+        if self.manual {
+            return ("queued", None);
+        }
+        if self.rejected {
+            return ("login", None);
+        }
+        if mode == Mode::Manual {
+            return ("manual", None);
+        }
+        if !auto {
+            return ("paused", None);
+        }
+        if self.failures > 0 {
+            return (
+                "retry",
+                Some(retry(self.failures).saturating_sub(age(now, self.last))),
+            );
+        }
+        if let Some(idle) = &self.idle {
+            return (
+                if idle.ready.load(Ordering::Acquire) && !idle.stopping {
+                    "live"
+                } else {
+                    "connecting"
+                },
+                None,
+            );
+        }
+        if self.cached.is_some() && age(now, self.boost) < 180 {
+            return ("waiting", None);
+        }
+        if mode == Mode::Smart {
+            ("poll", None)
+        } else {
+            ("fixed", None)
+        }
+    }
+}
+
+/// 常驻名额优先给明确刷新的单邮箱和当前选中的邮箱。其余按原顺序稳定分配，
+/// 失败退避期间让位。切换查看范围不会取消已开始的下载或禁用其他账号。
+fn priority(
+    profiles: &Profiles,
+    targets: &[(usize, &Account)],
+    slots: &HashMap<String, Slot>,
+    now: Instant,
+    requests: &HashSet<String>,
+) -> HashSet<String> {
+    let mut candidates = Vec::with_capacity(targets.len());
+    for (index, a) in targets {
+        let key = a.key();
+        let slot = slots.get(&key);
+        let requested = requests.len() == 1 && requests.contains(&key);
+        let boosted = slot.is_some_and(|v| age(now, v.boost) < 180);
+        let healthy = slot.is_none_or(|v| !v.rejected && v.failures == 0);
+        let selected = if profiles.all_selected() {
+            profiles.active == *index
+        } else {
+            profiles.includes(a)
+        };
+        candidates.push((!requested, !healthy, !boosted, !selected, *index, key));
+    }
+    candidates.sort_unstable();
+    candidates.into_iter().take(RETAIN).map(|v| v.5).collect()
+}
+
+/// 托盘运行时也使用墙钟比较唤醒间隔，定时任务采用单调钟以避免系统校时触发重试风暴。
+pub(super) async fn run(app: AppHandle) {
+    let s = app.state::<Session>();
+    let mut slots: HashMap<String, Slot> = HashMap::new();
+    let mut previous = s.smart.prefs();
+    let mut conditions = owl_platform::Conditions::default();
+    let mut checked = None;
+    let mut wall = SystemTime::now();
+    let mut guard = None;
+    let mut processing = Processing::default();
+    let mut profiles = s.data.lock().await.profiles.clone();
+    let mut unlocked = owl_app::credentials_available();
+    loop {
+        if s.quit.load(Ordering::Acquire) {
+            return;
+        }
+        let now = Instant::now();
+        let resumed = wall.elapsed().is_ok_and(|d| d.as_secs() >= 12);
+        wall = SystemTime::now();
+        let (prefs, activity, mut requests, changed) = {
+            let mut input = s.smart.input.lock().unwrap();
+            let snapshot = (
+                input.prefs,
+                input.activity,
+                std::mem::take(&mut input.requests),
+                std::mem::take(&mut input.changed),
+            );
+            input.activity.focus_event = false;
+            snapshot
+        };
+        if changed {
+            profiles = s.data.lock().await.profiles.clone();
+        }
+        let targets = sync_targets(&profiles, None).unwrap_or_default();
+        let mut recovered = false;
+        if !targets.is_empty() && (age(now, checked) >= 5 || resumed) {
+            let current = owl_platform::conditions();
+            recovered = conditions.online == Some(false) && current.online == Some(true);
+            conditions = current;
+            checked = Some(now);
+        }
+        let available = owl_app::credentials_available();
+        let compensate = prefs.reconnect && (recovered || resumed || (!unlocked && available));
+        unlocked = available;
+        let auto =
+            available && prefs.mode != Mode::Manual && (prefs.background || activity.focused);
+        let smart = auto && prefs.mode == Mode::Smart;
+        let mut running = 0;
+        for slot in slots.values_mut() {
+            slot.collect(&s, now, &mut processing).await;
+            running += usize::from(slot.running.is_some());
+        }
+        processing.pump(&app, &s).await;
+        let cancel = guard.is_some() && s.stop_sync.load(Ordering::Acquire);
+        if running == 0 && guard.is_some() {
+            if cancel {
+                s.status("已取消同步")
+            }
+            guard = None;
+        }
+        let current: HashMap<_, _> = targets.iter().map(|(_, a)| (a.key(), *a)).collect();
+        slots.retain(|key, slot| {
+            let same = current.get(key) == Some(&&slot.account)
+                && profiles.vault.get(key) == Some(&slot.id)
+                && profiles.network.route(&slot.account).ok() == slot.route;
+            if !same {
+                slot.disconnect();
+                slot.manual = false;
+                slot.force = true;
+            }
+            same || slot.running.is_some() || slot.idle.is_some()
+        });
+        // 仅当前授权的请求能进入调度。若普通扫描刚完成，先确认选中的原信仍在列表中。
+        let recovery = {
+            let mut rows = s.deliveries.lock().unwrap();
+            rows.iter_mut().find_map(|(key, row)| {
+                let token = row.recovering.as_ref()?;
+                if cancel
+                    || !available
+                    || !current.contains_key(key)
+                    || !row.skipped.iter().any(|m| &m.token == token)
+                {
+                    row.recovering = None;
+                    return None;
+                }
+                Some(key.clone())
+            })
+        };
+        if let Some(key) = &recovery {
+            requests.insert(key.clone());
+        }
+        let quiet = age(now, activity.last) >= 600;
+        let single = requests.len() == 1;
+        let priority = priority(&profiles, &targets, &slots, now, &requests);
+        let mut queue = Vec::new();
+        for (index, a) in &targets {
+            let key = a.key();
+            let slot = slots.entry(key.clone()).or_insert_with(|| {
+                Slot::new(a, &profiles.vault[&key], profiles.network.route(a).ok())
+            });
+            if slot.account != **a
+                || profiles.vault[&key] != slot.id
+                || profiles.network.route(a).ok() != slot.route
+            {
+                continue;
+            }
+            let visible = profiles.all_selected() || profiles.includes(a);
+            let preferred = priority.contains(&key);
+            if !preferred && (slot.cached.is_some() || slot.idle.is_some()) {
+                slot.disconnect();
+            }
+            let manual = requests.remove(&key) && !cancel && available;
+            if manual {
+                slot.manual = slot.running.is_none();
+                slot.rejected = false;
+                if recovery.as_ref() != Some(&key)
+                    && prefs.boost
+                    && smart
+                    && (single
+                        || (visible && !profiles.all_selected())
+                        || profiles.active == *index)
+                {
+                    slot.boost = Some(now);
+                }
+                if let Some(listener) = slot.idle.as_mut() {
+                    listener.interrupt.resume()
+                }
+            }
+            if prefs.mode != previous.mode
+                || !auto && !slot.manual && !slot.running.as_ref().is_some_and(|r| r.manual)
+                || compensate && auto
+            {
+                slot.disconnect();
+                slot.force = true;
+                if compensate {
+                    slot.failures = 0;
+                }
+            }
+            if !prefs.boost || !smart {
+                slot.boost = None
+            }
+            if cancel {
+                slot.manual = false;
+                slot.force = false;
+                slot.boost = None;
+                slot.dirty = false;
+                slot.last = Some(now);
+                continue;
+            }
+            if let Some(until) = slot.fallback
+                && now >= until
+            {
+                slot.fallback = None;
+                slot.cached = None;
+                slot.force = true;
+            }
+            // 处于短连队列的邮箱没有常驻名额，限制登录开销。
+            let cold = !preferred && slot.cached.is_none() && slot.last.is_some();
+            let period = interval(
+                prefs,
+                activity,
+                visible,
+                slot.boost.map(|v| age(now, Some(v))),
+                conditions.conserve,
+                quiet,
+            );
+            let period = if smart && cold {
+                period.max(120)
+            } else {
+                period
+            };
+            if smart && age(now, slot.full) >= RECONCILE && slot.full.is_some() {
+                slot.force = true
+            }
+            let focus = activity.focus_event && visible && smart;
+            if (auto || slot.manual) && slot.due(now, period, focus) {
+                queue.push((
+                    !slot.manual,
+                    !slot.dirty,
+                    !focus,
+                    !preferred,
+                    slot.last,
+                    *index,
+                    key,
+                ));
+            } else if smart
+                && !slot.dirty
+                && slot.fallback.is_none()
+                && slot.cached.as_ref().is_some_and(Connection::supports_idle)
+                && slot.listen(now, app.clone()).is_err()
+            {
+                slot.fallback = Some(now + Duration::from_secs(300));
+            }
+        }
+        previous = prefs;
+        queue.sort_unstable();
+        let mut retained = slots
+            .values()
+            .filter(|v| {
+                v.cached.is_some() || v.idle.is_some() || v.running.as_ref().is_some_and(|r| r.keep)
+            })
+            .count();
+        for (_, _, _, _, _, index, key) in queue {
+            if running >= PARALLEL {
+                break;
+            }
+            // 被替换的监听必须实际退出后才发放常驻名额，避免短时等待退化成反复登录。
+            if smart
+                && priority.contains(&key)
+                && slots[&key].cached.is_none()
+                && retained >= RETAIN
+            {
+                continue;
+            }
+            if guard.is_none() {
+                let Ok(lock) = Guard::claim(&s.syncing) else {
+                    break;
+                };
+                guard = Some(lock);
+                s.stop_sync.store(false, Ordering::Release);
+            }
+            let slot = slots.get_mut(&key).unwrap();
+            let manual = std::mem::take(&mut slot.manual);
+            let selected = if manual && recovery.as_ref() == Some(&key) {
+                let rows = s.deliveries.lock().unwrap();
+                let Some(item) = rows.get(&key).and_then(|row| {
+                    row.skipped
+                        .iter()
+                        .find(|m| row.recovering.as_ref() == Some(&m.token))
+                }) else {
+                    continue;
+                };
+                Some(item.clone())
+            } else {
+                None
+            };
+            let recovery = selected.is_some();
+            let full = !recovery
+                && (manual
+                    || slot.force
+                    || prefs.mode != Mode::Smart
+                    || age(now, slot.full) >= RECONCILE);
+            slot.force = false;
+            slot.dirty = false;
+            let keep = smart && priority.contains(&key);
+            if slot.cached.is_none() && keep {
+                retained += 1
+            }
+            let request = sync::Check {
+                account: slot.account.clone(),
+                credential: slot.id.clone(),
+                manual,
+                full,
+                listen: keep && slot.fallback.is_none(),
+                selected,
+            };
+            let handle = app.clone();
+            let cached = slot.cached.take();
+            let job = tokio::spawn(async move {
+                let result = fetch(handle.clone(), index, request, cached).await;
+                handle.state::<Session>().smart.wake.notify_one();
+                result
+            });
+            slot.stale = false;
+            slot.running = Some(Running {
+                recovery,
+                job,
+                manual,
+                full,
+                keep,
+            });
+            running += 1;
+        }
+        {
+            let mut deliveries = s.deliveries.lock().unwrap();
+            for (key, slot) in &slots {
+                if !current.contains_key(key)
+                    || profiles.vault.get(key) != Some(&slot.id)
+                    || slot.stale
+                {
+                    continue;
+                }
+                let row = deliveries.entry(key.clone()).or_default();
+                (row.reception, row.retry_seconds) = slot.status(now, auto, prefs.mode);
+            }
+        }
+        let delay = if targets.is_empty() {
+            60
+        } else if running > 0 {
+            1
+        } else {
+            2
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(delay), s.smart.wake.notified()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 无授权、无连接的单邮箱调度状态。
+    fn slot() -> Slot {
+        Slot::new(&Account::default(), "test", Some(Route::Direct))
+    }
+    /// 仅已授权的手动意图可突破纯手动模式；所有固定分钟设置忽略焦点和电量。
+    #[test]
+    fn adaptive_intervals_and_manual_mode() {
+        let mut p = Preferences::default();
+        let a = Activity {
+            focused: true,
+            inbox: true,
+            ..Default::default()
+        };
+        assert_eq!(interval(p, a, true, None, false, false), 20);
+        assert_eq!(interval(p, a, true, None, true, false), 40);
+        assert_eq!(interval(p, a, false, None, false, false), 120);
+        assert_eq!(interval(p, a, true, None, false, true), 300);
+        assert_eq!(
+            interval(p, Activity { inbox: false, ..a }, true, None, false, false),
+            45
+        );
+        for (seconds, expected) in [
+            (0, 5),
+            (29, 5),
+            (30, 10),
+            (89, 10),
+            (90, 15),
+            (179, 15),
+            (180, 20),
+        ] {
+            assert_eq!(interval(p, a, true, Some(seconds), false, false), expected);
+        }
+        p.boost = false;
+        p.conserve = false;
+        assert_eq!(interval(p, a, true, Some(0), true, false), 20);
+        for (mode, seconds) in [
+            (Mode::One, 60),
+            (Mode::Three, 180),
+            (Mode::Five, 300),
+            (Mode::Fifteen, 900),
+            (Mode::Thirty, 1800),
+            (Mode::Manual, u64::MAX),
+        ] {
+            p.mode = mode;
+            assert_eq!(interval(p, a, true, Some(0), true, false), seconds);
+        }
+        let mut v = slot();
+        assert!(!v.due(Instant::now(), u64::MAX, true));
+        v.manual = true;
+        assert!(v.due(Instant::now(), u64::MAX, false));
+    }
+    /// 单个慢邮箱占一个名额，其他邮箱可以在它完成之前收信。失败退避与登录失效互不影响。
+    #[test]
+    fn slow_mailbox_does_not_block_other_accounts() -> Result<()> {
+        let rt = tokio::runtime::Runtime::new()?;
+        let mut blocked = slot();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        blocked.running = Some(Running {
+            recovery: false,
+            keep: true,
+            manual: false,
+            full: true,
+            job: rt.spawn(async move {
+                rx.await?;
+                anyhow::bail!("模拟超时")
+            }),
+        });
+        let now = Instant::now();
+        let mut other = slot();
+        other.force = false;
+        other.last = Some(now);
+        other.dirty = true;
+        let later = now + Duration::from_secs(2);
+        assert!(!blocked.due(later, 5, true));
+        assert!(other.due(later, 120, false));
+        assert_eq!(other.status(later, true, Mode::Smart), ("poll", None));
+        assert!(
+            blocked
+                .running
+                .as_ref()
+                .is_some_and(|r| !r.job.is_finished())
+        );
+        tx.send(()).unwrap();
+        assert!(rt.block_on(blocked.running.take().unwrap().job)?.is_err());
+        blocked.last = Some(now);
+        for (attempt, backoff) in [5, 15, 30, 60, 120, 300, 300].into_iter().enumerate() {
+            blocked.failures = attempt + 1;
+            assert!(!blocked.due(now + Duration::from_secs(backoff - 1), 5, true));
+            assert!(blocked.due(now + Duration::from_secs(backoff), 5, false));
+        }
+        blocked.rejected = true;
+        assert!(!blocked.due(now + Duration::from_secs(3600), 5, true));
+        assert!(other.due(later, 120, false));
+        Ok(())
+    }
+    /// 大量账号不扩大连接池。手动等待、网络退避和选中邮箱改变名额优先级。
+    #[test]
+    fn priority_is_bounded_and_scoped() {
+        let mut profiles = Profiles::from_legacy(Account::default());
+        profiles.accounts = (0..32)
+            .map(|i| Account {
+                email: format!("demo{i}@example.invalid"),
+                ..Default::default()
+            })
+            .collect();
+        let targets: Vec<_> = profiles.enabled().collect();
+        let now = Instant::now();
+        let last = profiles.accounts[31].key();
+        let initial = priority(&profiles, &targets, &HashMap::new(), now, &HashSet::new());
+        assert_eq!(initial.len(), RETAIN);
+        assert!(!initial.contains(&last));
+        let mut retrying = slot();
+        retrying.failures = 3;
+        let failed = profiles.accounts[0].key();
+        let slots = HashMap::from([(failed.clone(), retrying)]);
+        let selected = priority(
+            &profiles,
+            &targets,
+            &slots,
+            now,
+            &HashSet::from([last.clone()]),
+        );
+        assert_eq!(selected.len(), RETAIN);
+        assert!(selected.contains(&last) && !selected.contains(&failed));
+    }
+    /// 空库默认智能，重启后保留各开关，并拒绝私自指定高频间隔。
+    #[test]
+    fn delivery_preferences_and_request_coalescing() -> Result<()> {
+        let rt = tokio::runtime::Runtime::new()?;
+        let (db, _, _) = store::Store::open(std::path::Path::new(":memory:"))?;
+        let control = rt.block_on(Control::load(&db));
+        assert_eq!(control.prefs(), Preferences::default());
+        let prefs = Preferences {
+            mode: Mode::Three,
+            boost: false,
+            background: false,
+            ..Default::default()
+        };
+        rt.block_on(control.save(&db, prefs))?;
+        assert_eq!(rt.block_on(Control::load(&db)).prefs(), prefs);
+        let mut invalid = json!(prefs);
+        invalid["mode"] = json!("0.1");
+        assert!(serde_json::from_value::<Preferences>(invalid).is_err());
+        control.request(["one", "one", "two"].into_iter().map(str::to_owned));
+        assert_eq!(control.input.lock().unwrap().requests.len(), 2);
+        control.cancel();
+        assert!(control.input.lock().unwrap().requests.is_empty());
+        Ok(())
+    }
+}

@@ -10,6 +10,9 @@ import {
   watch,
 } from "vue";
 import {
+  ArrowRight,
+  Rows3,
+  PanelsTopLeft,
   Reply,
   Check,
   RotateCcw,
@@ -42,7 +45,13 @@ import ReadingOptions from "./ReadingOptions.vue";
 import AttachmentCard from "./AttachmentCard.vue";
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 import { type Task } from "../tasks/planner";
-import { pulse, readingSize, translationLanguages } from "../../bridge";
+import {
+  pulse,
+  readingSize,
+  translationFirst,
+  translationLanguages,
+} from "../../bridge";
+import { orderPair, type TextEdit } from "../../render/mailTranslation";
 import MailFrame from "../../render/MailFrame.vue";
 import { vMarkdown } from "../../render/index";
 const props = defineProps<{ row: Row; position: number; total: number }>();
@@ -226,12 +235,67 @@ async function read() {
       await loadImages(domain, true).catch(warn);
   }
 }
+// 只在用户请求时回读原信。回读失败保留现有正文，可原地重试。
+const restoring = ref(false);
+const restoreError = ref("");
+const layoutNotice = computed(() => {
+  if (restoreError.value) return restoreError.value;
+  if (restoring.value)
+    return t("正在从邮箱只读获取原信…", "Retrieving the original message…");
+  if (mail.value?.restoreLayout)
+    return mail.value.html
+      ? t(
+          "可从邮箱补齐原信排版和链接。",
+          "Retrieve the original layout and links from your mailbox.",
+        )
+      : t(
+          "本机仅有文本，可从邮箱只读获取原信。",
+          "Only text is saved. Retrieve the original from your mailbox.",
+        );
+  switch (mail.value?.fallback) {
+    case "missing":
+      return t(
+        "本机未保存原始排版，已显示纯文本。",
+        "No saved layout. Showing plain text.",
+      );
+    case "invalid":
+    case "limited":
+      return t(
+        "原始排版无法安全显示，已切换到纯文本。",
+        "The layout could not be displayed safely. Showing plain text.",
+      );
+    default:
+      return "";
+  }
+});
+/// 只传邮箱及邮件编号。权限变化或组件销毁后不把迟到的结果写回界面。
+async function restoreLayout() {
+  if (restoring.value || blocked.value || !mail.value?.restoreLayout) return;
+  const context = analysisContext;
+  restoring.value = true;
+  restoreError.value = "";
+  try {
+    await call("restoreLayout", key);
+    if (context !== analysisContext) return;
+    plain.value = false;
+    await read();
+  } catch {
+    if (context === analysisContext)
+      restoreError.value = t(
+        "未能补齐排版，请检查邮箱连接和原信是否可用。",
+        "Could not restore the layout. Check the connection and original message.",
+      );
+  } finally {
+    restoring.value = false;
+  }
+}
 onMounted(read);
 // 当前邮件转入限制状态时，先卸下旧正文和资源操作，避免等待重读时仍显示旧内容。
 watch(
   blocked,
   () => {
     analysisContext++;
+    restoreError.value = "";
     mail.value = undefined;
     return read();
   },
@@ -265,6 +329,10 @@ type Version = {
   source?: string;
   pairs?: [string, string][];
   structured?: boolean;
+  /** 已保存版本按需取回原位映射，临时结果随当前请求返回。 */
+  canMap?: boolean;
+  /** 受限于当前邮件的安全文本替换。 */
+  edits?: TextEdit[];
   revise?: boolean;
   summary?: string;
 };
@@ -347,37 +415,130 @@ const paused = ref<Progress[]>([]),
 const analysisReady = ref(false);
 const analysisFailed = ref(false);
 let analysisRequest = 0;
-// 只在展开当前双语版本时读取段落，不在 WebView 常驻每个历史版本的阅读树。
-const mapped = shallowRef<[string, string][]>([]);
-const pairedRows = computed(() =>
-  analysis.value[result.value]?.structured
-    ? mapped.value
-    : analysis.value[result.value]?.pairs,
+// 原位排版和段落对照按版本共用一次本机读取。保留原信隔离，不向邮件开放脚本或宿主调用。
+type Presentation = {
+  /** 与宿主重译索引严格同序。 */
+  pairs: [string, string][];
+  /** 按原文及链接身份校验的替换。 */
+  edits: TextEdit[];
+};
+const mapped = shallowRef<Presentation>();
+const mapping = ref(false);
+const paragraphMode = ref(false);
+// 原位排版失败时已展示段落对照，避免提供点了没有变化的切换按钮。
+const analysisFrame = ref<InstanceType<typeof MailFrame>>();
+const currentVersion = computed(() => analysis.value[result.value]);
+// 逐段重译只对可修改的版本开放，提示与实际菜单共用同一条件。
+const canRevise = computed(() => !!currentVersion.value?.revise);
+const paragraphHint = computed(() =>
+  canRevise.value
+    ? t(
+        "右键点击段落或聚焦后按回车，可复制或重译此段。",
+        "Right-click a paragraph or focus it and press Enter to copy or retranslate it.",
+      )
+    : t(
+        "右键点击段落或聚焦后按回车，可复制原文或译文。",
+        "Right-click a paragraph or focus it and press Enter to copy the original or translation.",
+      ),
 );
+// 只按正在查看的版本标注语言，切到历史译文时不沿用默认目标语。
+const pairLabels = computed(() => {
+  const code = currentVersion.value?.target;
+  const lang =
+    code && Object.hasOwn(translationLanguages, code) ? code : undefined;
+  const name = lang ? translationLanguages[lang] : "";
+  return {
+    original: t("原文", "Original"),
+    translated: [t("译文", "Translation"), name].filter(Boolean).join(" · "),
+    lang,
+    name: name || t("译文", "Translation"),
+  };
+});
+// 只交换每一对的展示位置，保持段落索引和复制、重译操作的含义不变。
+const pairOrder = computed(() =>
+  orderPair<"original" | "translated">(
+    "original",
+    "translated",
+    translationFirst.value,
+  ),
+);
+// 段落和全文对照共用悬停提示与朗读标签，不在正文中插入可复制的标记。
+const pairAttrs = computed(() => ({
+  original: {
+    role: "group",
+    title: pairLabels.value.original,
+    "aria-label": pairLabels.value.original,
+  },
+  translated: {
+    role: "group",
+    title: pairLabels.value.translated,
+    "aria-label": pairLabels.value.translated,
+    "data-owl-translation": "",
+    lang: pairLabels.value.lang,
+  },
+}));
+const pairedRows = computed(() =>
+  currentVersion.value?.structured
+    ? mapped.value?.pairs
+    : currentVersion.value?.pairs,
+);
+const edits = computed(
+  () => currentVersion.value?.edits ?? mapped.value?.edits,
+);
+const translation = computed(() => {
+  const paired = view.value === "paired";
+  if (
+    !html.value ||
+    !edits.value?.length ||
+    view.value === "original" ||
+    (paired ? paragraphMode.value : asText.value)
+  )
+    return;
+  return {
+    edits: edits.value,
+    paired,
+    translationFirst: paired && translationFirst.value,
+    labels: pairLabels.value,
+    tailLabels: {
+      quote: t("历史引用", "Quoted message"),
+      subscription: t("订阅页脚", "Subscription details"),
+    },
+  };
+});
 watch(
-  () =>
-    view.value === "paired" && analysis.value[result.value]?.structured
-      ? analysis.value[result.value]?.id
-      : undefined,
+  () => {
+    const v = currentVersion.value;
+    return !blocked.value &&
+      view.value !== "original" &&
+      (v?.structured || (v?.canMap && mail.value?.html))
+      ? v.id
+      : undefined;
+  },
   async (id, _, onCleanup) => {
     let current = true;
     onCleanup(() => {
       current = false;
     });
-    mapped.value = [];
+    mapped.value = undefined;
+    mapping.value = !!id;
     if (!id) return;
     try {
-      const pairs = await call<[string, string][]>("config", {
+      const data = await call<Presentation>("config", {
         page: "paragraphs",
         version: id,
         ...key,
       });
-      if (current) mapped.value = pairs;
+      if (current) mapped.value = data;
     } catch (e) {
       if (current) warn(e);
+    } finally {
+      if (current) mapping.value = false;
     }
   },
 );
+watch(view, () => {
+  paragraphMode.value = false;
+});
 async function revise(index: number) {
   const prior = analysis.value[result.value];
   if (!prior?.revise || blocked.value || resuming.value || running.value)
@@ -824,8 +985,32 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         :trace="mail.trace"
         @activity="emit('activity', $event)"
       />
+      <div
+        class="bar wrap layout-notice"
+        v-if="!blocked && layoutNotice && view === 'original'"
+      >
+        <span role="status" class="grow">{{ layoutNotice }}</span>
+        <button
+          v-if="mail.restoreLayout"
+          :disabled="restoring"
+          @click="restoreLayout"
+        >
+          <RotateCcw />{{
+            restoreError
+              ? t("重试", "Retry")
+              : mail.html
+                ? t("补齐原信链接", "Restore original links")
+                : t("补齐排版", "Restore layout")
+          }}
+        </button>
+      </div>
       <RemoteImages
-        v-if="!blocked && sources.length && html && view === 'original'"
+        v-if="
+          !blocked &&
+          sources.length &&
+          html &&
+          (view === 'original' || translation)
+        "
         v-model:expanded="expanded"
         :row="row"
         :sources="sources"
@@ -843,7 +1028,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         <button
           v-for="(label, k) in {
             original: t('原文', 'Original'),
-            translated: t('译文与摘要', 'Translations'),
+            translated: t('译文与摘要', 'Translations & summaries'),
             paired: t('双语对照', 'Bilingual'),
           }"
           :aria-pressed="view === k"
@@ -873,16 +1058,31 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
       <div
         v-if="!blocked && analysis[result] && view !== 'original'"
         class="stack report-output"
+        :class="{ formatted: translation }"
       >
         <div class="bar wrap">
-          <small class="grow"
-            >{{ analysis[result].model }}
-            {{
-              analysis[result].temporary
-                ? t("· 仅本次查看，未保存", "· Temporary, not saved")
-                : ""
-            }}</small
-          >
+          <small class="grow result-source">
+            <span v-if="view === 'paired'" class="pair-key">
+              <template v-for="(side, index) in pairOrder" :key="side">
+                <ArrowRight v-if="index" aria-hidden="true" />
+                <span :class="side" :title="pairLabels[side]">
+                  <FileText v-if="side === 'original'" aria-hidden="true" />
+                  <Languages v-else aria-hidden="true" />
+                  {{
+                    side === "original" ? pairLabels.original : pairLabels.name
+                  }}
+                </span>
+              </template>
+            </span>
+            <span
+              >{{ analysis[result].model }}
+              {{
+                analysis[result].temporary
+                  ? t("· 仅本次查看，未保存", "· Temporary, not saved")
+                  : ""
+              }}</span
+            >
+          </small>
           <button
             v-if="!['Trash', 'Drafts'].includes(row.folder)"
             :disabled="running != null || resuming"
@@ -902,26 +1102,83 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           <button
             :disabled="zoom <= 70"
             @click="zoom -= 10"
-            :aria-label="t('缩小', 'Zoom out')"
+            :aria-label="t('缩小字号', 'Zoom out')"
+            :title="t('缩小字号', 'Zoom out')"
           >
             −</button
-          ><button @click="zoom = 100">{{ zoom }}%</button
+          ><button
+            @click="zoom = 100"
+            :title="t('恢复默认字号', 'Reset text size')"
+            :aria-label="
+              t('恢复默认字号', 'Reset text size') + ' · ' + zoom + '%'
+            "
+          >
+            {{ zoom }}%</button
           ><button
             :disabled="zoom >= 180"
             @click="zoom += 10"
-            :aria-label="t('放大', 'Zoom in')"
+            :aria-label="t('放大字号', 'Zoom in')"
+            :title="t('放大字号', 'Zoom in')"
           >
             +
           </button>
           <button
             v-if="view !== 'paired'"
-            :class="{ active: asText }"
+            :title="
+              asText
+                ? t('恢复正文排版', 'Restore formatting')
+                : t('仅显示纯文本', 'Show plain text only')
+            "
             @click="asText = !asText"
           >
-            <FileText />{{ t("纯文本", "Plain text") }}
+            <PanelsTopLeft v-if="asText" /><FileText v-else />{{
+              asText
+                ? html && edits?.length
+                  ? t("原始排版", "Original layout")
+                  : t("格式化显示", "Formatted text")
+                : t("纯文本", "Plain text")
+            }}
+          </button>
+          <button
+            v-else-if="
+              html &&
+              edits?.length &&
+              pairedRows?.length &&
+              !mapping &&
+              (paragraphMode || analysisFrame?.hasLayout)
+            "
+            :title="
+              paragraphMode
+                ? t(
+                    '恢复原邮件的图文排版',
+                    'Restore the original message layout',
+                  )
+                : canRevise
+                  ? t(
+                      '按段落对照原文和译文，可单独复制或重译',
+                      'Compare paragraphs to copy or retranslate them',
+                    )
+                  : t(
+                      '按段落对照原文和译文，可单独复制',
+                      'Compare paragraphs to copy either version',
+                    )
+            "
+            @click="paragraphMode = !paragraphMode"
+          >
+            <PanelsTopLeft v-if="paragraphMode" /><Rows3 v-else />{{
+              paragraphMode
+                ? t("原始排版", "Original layout")
+                : t("段落对照", "Compare paragraphs")
+            }}
           </button>
           <button @click="copyAnalysis(analysis[result].body)">
-            <Copy />{{ t("复制", "Copy") }}
+            <Copy />{{
+              showingTranslation
+                ? t("复制译文", "Copy translation")
+                : showingSummary
+                  ? t("复制摘要", "Copy summary")
+                  : t("复制结果", "Copy result")
+            }}
           </button>
           <button
             :title="t('删除此版本', 'Delete version')"
@@ -930,69 +1187,111 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
             <Trash2 />
           </button>
         </div>
-        <div :style="{ fontSize: zoom + '%' }">
+        <div class="analysis-body" :style="{ fontSize: zoom + '%' }">
           <small v-if="analysis[result].partial">{{
             t("仅翻译了部分正文", "Partial translation")
           }}</small>
-          <p>{{ analysis[result].summary }}</p>
-          <template v-if="view === 'paired' && pairedRows?.length">
-            <ActionMenu
-              v-for="([original, translated], idx) in pairedRows"
-              :key="analysis[result].id + '-' + idx"
-              :label="t('双语段落', 'Bilingual paragraph')"
-            >
-              <template #trigger="{ show, open }"
-                ><div
-                  class="parallel"
-                  tabindex="0"
-                  aria-haspopup="menu"
-                  :aria-expanded="open"
-                  :aria-label="
-                    t(
-                      `第 ${idx + 1} 段，按回车打开菜单`,
-                      `Paragraph ${idx + 1}, press Enter for actions`,
-                    )
-                  "
-                  @contextmenu.prevent.stop="show($event, true)"
-                  @keydown.shift.f10.prevent.stop="show"
-                  @keydown.context-menu.prevent.stop="show"
-                  @keydown.enter.exact.prevent.stop="
-                    !$event.repeat && !$event.isComposing && show($event)
-                  "
+          <p v-if="analysis[result].summary">{{ analysis[result].summary }}</p>
+          <small v-if="mapping" role="status">{{
+            t("正在对齐原文…", "Matching paragraphs…")
+          }}</small>
+          <MailFrame
+            v-else
+            ref="analysisFrame"
+            :html="translation ? html : undefined"
+            :translation="translation"
+            :pictures="images"
+            :scale="zoom"
+            :title="
+              view === 'paired'
+                ? t('双语邮件', 'Bilingual message')
+                : t('邮件译文', 'Translated message')
+            "
+          >
+            <small v-if="translation">{{
+              t(
+                "无法核对原文位置，已显示文本译文。",
+                "Could not match the layout. Showing text.",
+              )
+            }}</small>
+            <template v-if="view === 'paired' && pairedRows?.length">
+              <small>{{ paragraphHint }}</small>
+              <ActionMenu
+                v-for="([original, translated], idx) in pairedRows"
+                :key="analysis[result].id + '-' + idx"
+                :label="t('双语段落', 'Bilingual paragraph')"
+              >
+                <template #trigger="{ show, open }"
+                  ><div
+                    class="parallel"
+                    tabindex="0"
+                    aria-haspopup="menu"
+                    :aria-expanded="open"
+                    :aria-label="
+                      t(
+                        `第 ${idx + 1} 段，按回车打开菜单`,
+                        `Paragraph ${idx + 1}, press Enter for actions`,
+                      )
+                    "
+                    @contextmenu.prevent.stop="show($event, true)"
+                    @keydown.shift.f10.prevent.stop="show"
+                    @keydown.context-menu.prevent.stop="show"
+                    @keydown.enter.exact.prevent.stop="
+                      !$event.repeat && !$event.isComposing && show($event)
+                    "
+                  >
+                    <div
+                      v-for="side in pairOrder"
+                      :key="side"
+                      v-bind="pairAttrs[side]"
+                    >
+                      <p>{{ side === "original" ? original : translated }}</p>
+                    </div>
+                  </div></template
                 >
-                  <p>{{ original }}</p>
-                  <p>{{ translated }}</p>
-                </div></template
-              >
-              <button
-                v-if="analysis[result].revise"
-                role="menuitem"
-                data-retranslate
-                :disabled="!!running || resuming"
-                @click="revise(idx)"
-              >
-                <RotateCcw />{{
-                  t(
-                    "重译此段 · 相同片段同步更新",
-                    "Retranslate this paragraph and identical fragments",
-                  )
-                }}
-              </button>
-              <button role="menuitem" @click="copyAnalysis(original)">
-                <Copy />{{ t("复制原文", "Copy original") }}
-              </button>
-              <button role="menuitem" @click="copyAnalysis(translated)">
-                <Copy />{{ t("复制译文", "Copy translation") }}
-              </button>
-            </ActionMenu>
-          </template>
-          <div v-else :class="{ parallel: view === 'paired' }">
-            <p class="plain" v-if="view === 'paired'">{{ mail.body }}</p>
-            <p v-if="asText && view !== 'paired'" class="plain">
-              {{ analysis[result].body }}
-            </p>
-            <article v-else v-markdown="analysis[result].body"></article>
-          </div>
+                <button
+                  v-if="canRevise"
+                  role="menuitem"
+                  data-retranslate
+                  :disabled="!!running || resuming"
+                  @click="revise(idx)"
+                >
+                  <RotateCcw />{{
+                    t(
+                      "重译此段 · 相同片段同步更新",
+                      "Retranslate this paragraph and identical fragments",
+                    )
+                  }}
+                </button>
+                <button role="menuitem" @click="copyAnalysis(original)">
+                  <Copy />{{ t("复制原文", "Copy original") }}
+                </button>
+                <button role="menuitem" @click="copyAnalysis(translated)">
+                  <Copy />{{ t("复制译文", "Copy translation") }}
+                </button>
+              </ActionMenu>
+            </template>
+            <div v-else-if="view === 'paired'" class="parallel">
+              <template v-for="side in pairOrder" :key="side">
+                <p
+                  v-if="side === 'original'"
+                  class="plain"
+                  v-bind="pairAttrs[side]"
+                >
+                  {{ mail.body }}
+                </p>
+                <div v-else v-bind="pairAttrs[side]">
+                  <article v-markdown="analysis[result].body"></article>
+                </div>
+              </template>
+            </div>
+            <div v-else>
+              <p v-if="asText" class="plain">
+                {{ analysis[result].body }}
+              </p>
+              <article v-else v-markdown="analysis[result].body"></article>
+            </div>
+          </MailFrame>
         </div>
       </div>
       <template v-else>
@@ -1002,6 +1301,12 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           :scale="readingSize"
           :title="mail.title || t('（无主题）', '(No subject)')"
         >
+          <small v-if="html" role="status">{{
+            t(
+              "原始排版无法安全显示，已切换到纯文本。",
+              "The layout could not be displayed safely. Showing plain text.",
+            )
+          }}</small>
           <div
             class="plain"
             :style="{ fontSize: (15 * readingSize) / 100 + 'px' }"
@@ -1213,6 +1518,86 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: var(--radius-control);
+}
+.message .layout-notice {
+  font-size: var(--body-size);
+  color: var(--sub);
+  padding-block: 4px;
+}
+.layout-notice .grow {
+  min-width: 12em;
+}
+.layout-notice button {
+  color: var(--accent);
+  min-height: 32px;
+}
+.message .report-output.formatted,
+.formatted .analysis-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-width: 0;
+}
+.formatted .analysis-body {
+  gap: 8px;
+}
+.result-source,
+.pair-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.result-source {
+  flex-wrap: wrap;
+  flex-basis: min-content;
+  gap: 4px 12px;
+}
+.pair-key {
+  white-space: nowrap;
+  color: var(--text);
+}
+.pair-key > svg {
+  color: var(--sub);
+}
+.pair-key svg {
+  width: 14px;
+  height: 14px;
+}
+.pair-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pair-key .translated,
+.parallel [data-owl-translation] {
+  color: color-mix(in srgb, var(--accent) 35%, var(--text));
+}
+.parallel > * {
+  min-width: 0;
+}
+.parallel > :nth-child(2) {
+  font-size: min(1em, max(13px, 0.95em));
+}
+@media (forced-colors: active), (prefers-contrast: more) {
+  .pair-key .translated {
+    color: var(--text);
+  }
+  .parallel [data-owl-translation] {
+    color: var(--text);
+    border-inline-start: 2px solid currentColor;
+    padding-inline-start: 0.45em;
+  }
+}
+.parallel > .plain {
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+}
+.parallel article :deep(> :first-child) {
+  margin-top: 0;
+}
+.message .report-output .parallel:hover {
+  background: var(--hover);
 }
 .message .report-output .parallel {
   line-height: 1.68;

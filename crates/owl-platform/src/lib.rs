@@ -1,6 +1,8 @@
 //! 桌面平台的窗口尺寸与启动提示，不持有应用业务数据。
 //! @author Andersen
 
+mod conditions;
+pub use conditions::{Conditions, conditions};
 #[cfg(target_os = "macos")]
 mod mac_taps;
 #[cfg(target_os = "macos")]
