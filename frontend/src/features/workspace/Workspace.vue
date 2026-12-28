@@ -51,7 +51,8 @@ type Report = {
   kind: string;
   model: string;
   title: string;
-  body: string;
+  body?: string;
+  bodyMatch?: boolean;
   origin: string | null;
   preview: string;
 };
@@ -90,6 +91,12 @@ const reportScope = computed(() => {
 });
 const address = (r: Report) =>
   accounts.value.find((a) => a.key === r.owner)?.email ?? r.owner.split("|")[0];
+// 当前报告正文不进入列表缓存。退出详情或切换范围即释放。
+const detail = shallowRef<string>();
+const detailFailed = ref(false);
+const pageSize = 50;
+const limit = ref(pageSize);
+const matchedQuery = ref("");
 const current = computed(() =>
   reports.value.find((r) => r.id === selected.value),
 );
@@ -107,7 +114,10 @@ const visible = computed(() => {
       (!kind.value || kind.value === v.kind) &&
       (!range.value || v.time >= since) &&
       (!q ||
-        [v.title, v.body, address(v)].some((s) => s.toLowerCase().includes(q))),
+        (matchedQuery.value === q && v.bodyMatch) ||
+        [v.title, v.body ?? "", address(v)].some((s) =>
+          s.toLowerCase().includes(q),
+        )),
   );
 });
 function metadata(r: Report) {
@@ -149,6 +159,8 @@ function back() {
   request++;
   plan.value = undefined;
   selected.value = "";
+  detail.value = undefined;
+  detailFailed.value = false;
   sources.value = [];
   scroll(listOffset);
   if (previous && returnFocus)
@@ -167,6 +179,7 @@ function cancelPlan() {
   if (!current.value) return back();
   request++;
   plan.value = undefined;
+  if (detail.value === undefined) void readDetail(current.value.id, request);
   if (current.value.sources && !sources.value.length)
     readSources(current.value.id, request).catch(warn);
   scroll(detailOffset);
@@ -216,10 +229,23 @@ async function readSources(id: string, n: number) {
     sourceFailed.value = true;
   }
 }
+// 已保存的正文只按 ID 读取，不会触发报告生成或消耗模型用量。
+async function readDetail(id: string, n: number) {
+  detailFailed.value = false;
+  try {
+    const body =
+      current.value?.body ??
+      (await call<string>("config", { page: "reportDetail", id }));
+    if (n === request && id === selected.value) detail.value = body;
+  } catch {
+    if (n === request && id === selected.value) detailFailed.value = true;
+  }
+}
 async function openRecord(id: string, focus = false) {
   remember();
   const n = ++request;
   selected.value = id;
+  detail.value = undefined;
   sources.value = [];
   plan.value = undefined;
   scroll();
@@ -229,7 +255,10 @@ async function openRecord(id: string, focus = false) {
         ?.querySelector<HTMLElement>(".report-detail h2")
         ?.focus({ preventScroll: true }),
     );
-  await readSources(id, n);
+  await Promise.all([
+    readDetail(id, n),
+    current.value?.sources ? readSources(id, n) : undefined,
+  ]);
 }
 async function remove(result: string) {
   await call("settings", { action: "deleteResult", result, report: true });
@@ -249,14 +278,16 @@ async function copy(body: string) {
 /// 只接收当前邮箱范围内最新一次读取，读取失败时提示重试。
 async function load() {
   const n = ++revision;
+  const query = props.query.trim().toLowerCase();
   sourceRevision++;
   loading.value = true;
   try {
     const [list, tickets] = await Promise.all([
-      call<Report[]>("config", { page: "reports" }),
+      call<Report[]>("config", { page: "reports", query }),
       call<unknown[]>("config", { page: "approvals" }),
     ]);
     if (n !== revision) return;
+    matchedQuery.value = query;
     reports.value = list;
     approvals.value = tickets.length;
     failed.value = false;
@@ -264,7 +295,8 @@ async function load() {
       back();
       reportIssue.value = true;
       notice.value = t("报告已不可用。", "Report unavailable.");
-    } else if (current.value) await readSources(current.value.id, request);
+    } else if (current.value?.sources)
+      await readSources(current.value.id, request);
   } catch (e) {
     if (n === revision) {
       failed.value = true;
@@ -375,7 +407,17 @@ watch(
     }
   },
 );
+// 输入停止后才按正文检索，标题与地址可立即过滤。空检索复用现有元数据。
+watch(
+  () => props.query,
+  (q, _, cleanup) => {
+    if (!q.trim() || props.hidden || running.value) return;
+    const timer = window.setTimeout(() => load().catch(warn), 160);
+    cleanup(() => clearTimeout(timer));
+  },
+);
 watch([kind, range, () => props.query], () => {
+  limit.value = pageSize;
   if (!current.value && !plan.value) scroll();
 });
 onBeforeUnmount(() => {
@@ -595,7 +637,8 @@ onBeforeUnmount(() => {
             >
             <button
               :title="t('复制报告', 'Copy report')"
-              @click="copy(current.body)"
+              :disabled="!detail"
+              @click="detail && copy(detail)"
             >
               <Copy />
             </button>
@@ -606,7 +649,20 @@ onBeforeUnmount(() => {
               <Trash2 />
             </button>
           </div>
-          <article class="report-output" v-markdown="current.body"></article>
+          <article
+            v-if="detail !== undefined"
+            class="report-output"
+            v-markdown="detail"
+          ></article>
+          <button
+            v-else-if="detailFailed"
+            @click="readDetail(current.id, request)"
+          >
+            <RefreshCw />{{ t("重新加载报告", "Reload report") }}
+          </button>
+          <small v-else role="status">{{
+            t("正在加载报告…", "Loading report…")
+          }}</small>
           <h2 class="account-line">{{ t("来源邮件", "Source messages") }}</h2>
           <small v-if="!current.sources">{{
             t("历史报告未记录来源邮件明细。", "No source details recorded.")
@@ -657,7 +713,7 @@ onBeforeUnmount(() => {
           </div>
           <section
             class="panel stack report-card"
-            v-for="r in visible"
+            v-for="r in visible.slice(0, limit)"
             :key="r.id"
           >
             <div class="bar">
@@ -675,6 +731,9 @@ onBeforeUnmount(() => {
             <small>{{ address(r) }} · {{ metadata(r) }}</small>
             <p class="ellipsis" :title="r.preview">{{ r.preview }}</p>
           </section>
+          <button v-if="visible.length > limit" @click="limit += pageSize">
+            {{ t("加载更多报告", "Load more reports") }}
+          </button>
         </template>
       </div>
     </div>

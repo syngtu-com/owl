@@ -89,7 +89,7 @@ impl Default for Preferences {
 }
 /// 开发版只使用已注册离线账号展示示例，不加入调度、不写真实诊断和通知。
 #[cfg(debug_assertions)]
-pub(crate) async fn preview(s: &Session, key: &str) -> Result<Value> {
+pub(crate) async fn preview(s: &Session, key: &str, recovered: bool) -> Result<Value> {
     let data = s.data.lock().await;
     ensure!(
         data.product.identifier == Product::DEVELOPMENT.identifier,
@@ -104,7 +104,7 @@ pub(crate) async fn preview(s: &Session, key: &str) -> Result<Value> {
     let work = a.email == "work@example.com";
     let now = chrono::Local::now().timestamp();
     let (reception, next, probe) = match mode {
-        Mode::Smart if work => ("fallback", Some(now + 60), Some(now + 300)),
+        Mode::Smart if work && !recovered => ("fallback", Some(now + 60), Some(now + 86400)),
         Mode::Smart => ("live", None, None),
         Mode::Manual => ("manual", None, None),
         mode => ("fixed", Some(now + mode.minimum() as i64), None),
@@ -116,7 +116,7 @@ pub(crate) async fn preview(s: &Session, key: &str) -> Result<Value> {
     };
     let detail = event.detail();
     Ok(
-        json!({"reception":reception,"lastSuccess":now,"nextCheck":next,"nextLive":probe,
+        json!({"reception":reception,"lastSuccess":now,"nextCheck":next,"nextLive":probe,"liveState":probe.map(|_|"compatible"),
       "logs":[{"id":1,"at":now,"title":detail.title,"code":detail.code,"detail":format!("离线示例 · {} · {}",detail.code,detail.help)}]}),
     )
 }
@@ -144,6 +144,8 @@ struct Input {
     overrides: Arc<HashMap<String, Mode>>,
     /// 具有当前授权的手动请求。
     requests: HashSet<String>,
+    /// 用户请求重新探测的目标及会话号，切换授权后旧请求失效。
+    probes: HashMap<String, u64>,
     /// 最近的窗口状态。
     activity: Activity,
 }
@@ -244,6 +246,11 @@ impl Control {
         self.wake.notify_one();
         Ok(())
     }
+    /// 复用心跳中的交互时间，仅用于低优先级存储维护，不改变收信节奏。
+    pub(crate) fn maintenance_idle(&self) -> bool {
+        let activity = self.input.lock().unwrap().activity;
+        !activity.focused || age(Instant::now(), activity.last) >= 60
+    }
     /// 复用现有心跳，不增加前端定时器。
     pub(crate) fn activity(&self, focused: bool, inbox: bool, active: bool) {
         let mut input = self.input.lock().unwrap();
@@ -270,9 +277,40 @@ impl Control {
         self.input.lock().unwrap().requests.extend(keys);
         self.wake.notify_one();
     }
+    /// 仅重新检测已启用且处于智能模式的目标，不接收服务器地址。
+    pub(crate) async fn recheck(&self, s: &Session, key: &str) -> Result<()> {
+        let data = s.data.lock().await;
+        sync_targets(&data.profiles, Some(key))?;
+        let session = {
+            let rows = s.deliveries.lock().unwrap();
+            let row = rows.get(key).context("请等待首次收信完成")?;
+            ensure!(
+                !row.probe_cooldown
+                    && row.live_state.is_some()
+                    && matches!(row.reception, "fallback" | "poll" | "waiting"),
+                "当前无法重新检测"
+            );
+            row.session
+        };
+        let mut input = self.input.lock().unwrap();
+        ensure!(
+            input
+                .overrides
+                .get(&ModulePreferences::scope(key))
+                .copied()
+                .unwrap_or(input.prefs.mode)
+                == Mode::Smart,
+            "请先启用智能同步"
+        );
+        input.probes.insert(key.into(), session);
+        self.wake.notify_one();
+        Ok(())
+    }
     /// 仅取消等待中的用户请求，执行中的任务沿用共享停止标志。
     pub(crate) fn cancel(&self) {
-        self.input.lock().unwrap().requests.clear();
+        let mut input = self.input.lock().unwrap();
+        input.probes.clear();
+        input.requests.clear();
         self.wake.notify_one();
     }
 }
@@ -434,7 +472,7 @@ impl Slot {
     /// 只给仍匹配原账号和凭据的邮箱记录脱敏故障，不记录地址、服务器或响应原文。
     async fn report(&mut self, s: &Session, event: Event, cause: &'static str) {
         let phase = match event {
-            Event::SyncProbe => "能力探测",
+            Event::SyncProbe => "能力探测（CAPABILITY）",
             Event::SyncIdle => "实时监听",
             Event::SyncLive => "恢复实时接收",
             _ => "检查收件箱",
@@ -583,6 +621,8 @@ impl Slot {
                 let supported = connection.can_listen();
                 self.cached = Some(connection);
                 if !supported {
+                    self.health.polling(now);
+                    self.awaiting_live = true;
                     return None;
                 }
                 self.dirty = changed;
@@ -1007,7 +1047,7 @@ pub(super) async fn run(app: AppHandle) {
         let now = Instant::now();
         let resumed = wall.elapsed().is_ok_and(|d| d.as_secs() >= 12);
         wall = SystemTime::now();
-        let (global, activity, mut requests, changed, overrides) = {
+        let (global, activity, mut requests, changed, overrides, probes) = {
             let mut input = s.smart.input.lock().unwrap();
             let snapshot = (
                 input.prefs,
@@ -1015,6 +1055,7 @@ pub(super) async fn run(app: AppHandle) {
                 std::mem::take(&mut input.requests),
                 std::mem::take(&mut input.changed),
                 input.overrides.clone(),
+                std::mem::take(&mut input.probes),
             );
             input.activity.focus_event = false;
             snapshot
@@ -1110,6 +1151,10 @@ pub(super) async fn run(app: AppHandle) {
                 slot.health.mode = mode;
             }
             slot.health.auto = allowed && mode != Mode::Manual;
+            let requested = !cancel && probes.get(&key) == Some(&slot.health.session);
+            if slot.retry_probe(now, requested) {
+                requests.insert(key);
+            }
         }
         let priority = priority(&profiles, &targets, &slots, now, &requests);
         let mut queue = Vec::new();
@@ -1149,6 +1194,7 @@ pub(super) async fn run(app: AppHandle) {
             if manual {
                 slot.manual |= slot.running.is_none();
                 if recovery.as_ref() != Some(&key)
+                    && !probes.contains_key(&key)
                     && prefs.boost
                     && smart
                     && slot.fallback.is_none()
@@ -1178,12 +1224,6 @@ pub(super) async fn run(app: AppHandle) {
                 slot.dirty = false;
                 slot.health.queued = false;
                 continue;
-            }
-            if let Some(until) = slot.fallback
-                && now >= until
-            {
-                slot.fallback = None;
-                slot.cached = None;
             }
             // 处于短连队列的邮箱没有常驻名额，限制登录开销。
             let cold = !preferred
@@ -1226,6 +1266,7 @@ pub(super) async fn run(app: AppHandle) {
             } else if smart
                 && !slot.dirty
                 && slot.fallback.is_none()
+                && slot.health.poll_until.is_none()
                 && slot.cached.as_ref().is_some_and(Connection::can_listen)
                 && slot.listen(now, app.clone()).is_err()
             {
@@ -1335,17 +1376,20 @@ pub(super) async fn run(app: AppHandle) {
                 row.trace_version = h.version;
                 row.last_success = h.success;
                 row.next_check = h.next;
-                row.next_live = if h.auto && h.mode == Mode::Smart && !slot.rejected {
-                    slot.fallback.map(|v| {
-                        chrono::Local::now().timestamp()
-                            + v.saturating_duration_since(now).as_secs() as i64
-                    })
-                } else {
-                    None
-                };
+                row.live_state = slot.live_state();
+                row.probe_cooldown = h.probe_cooling(now);
+                row.next_live =
+                    if h.auto && h.mode == Mode::Smart && !slot.rejected && slot.failures == 0 {
+                        slot.fallback.or(h.poll_until).map(|v| {
+                            chrono::Local::now().timestamp()
+                                + v.saturating_duration_since(now).as_secs() as i64
+                        })
+                    } else {
+                        None
+                    };
                 (row.reception, row.retry_seconds) = slot.status(now, h.auto, h.mode);
                 if h.modified {
-                    if h.memory.count > 0 {
+                    if h.memory.until > 0 {
                         memory.insert(h.key.clone(), h.memory.clone());
                     } else {
                         memory.remove(&h.key);
@@ -1357,10 +1401,15 @@ pub(super) async fn run(app: AppHandle) {
         }
         if persist {
             let time = chrono::Local::now().timestamp();
-            memory.retain(|_, v| v.until > time);
-            // 兼容缓存有界，失效或写入失败不改变用户偏好。
+            memory.retain(|_, v| v.recent(time));
+            // 只在写入超限时淘汰最早到期的旧记录，避免一并清空其他邮箱的退避。
             if memory.len() > 256 {
-                memory.clear();
+                let mut deadlines: Vec<_> =
+                    memory.iter().map(|(k, v)| (v.until, k.clone())).collect();
+                deadlines.sort_unstable();
+                for (_, key) in deadlines.into_iter().take(memory.len() - 256) {
+                    memory.remove(&key);
+                }
             }
             let _ = cache.save(memory.clone()).await;
         }
@@ -1665,7 +1714,7 @@ mod tests {
             v.health.fast = true;
             assert_eq!(v.empty_wake(false, false), i == 4);
         }
-        for seconds in [300, 1800, 7200, 21600, 21600] {
+        for seconds in [300, 1800, 86400, 86400, 86400] {
             v.fallback_for(now, Event::SyncProbe, "IMAP 响应格式异常");
             assert_eq!(v.fallback.unwrap() - now, Duration::from_secs(seconds));
             assert!(v.due(now + Duration::from_secs(60), Mode::Smart, 20, false));
@@ -1673,6 +1722,49 @@ mod tests {
         v.health.restored();
         v.fallback_for(now, Event::SyncProbe, "IMAP 响应格式异常");
         assert_eq!(v.fallback.unwrap() - now, Duration::from_secs(300));
+    }
+    /// 复用同一账号的否定答复，普通定时收信和故障保护仍然生效。
+    #[test]
+    fn poll_only_survives_restart_and_recheck_obeys_backoff() {
+        let now = Instant::now();
+        let mut first = slot();
+        first.health.polling(now);
+        let memory = HashMap::from([(first.health.key.clone(), first.health.memory.clone())]);
+        let mut other = Slot::new(&Account::default(), "changed", Some(Route::Direct));
+        other.restore(&memory, now);
+        assert_eq!(other.live_state(), None);
+        let mut v = slot();
+        v.restore(&memory, now);
+        v.health.auto = true;
+        v.last = Some(now);
+        assert_eq!(v.live_state(), Some("unsupported"));
+        assert!(v.due(now + Duration::from_secs(20), Mode::Smart, 20, false));
+        assert!(!v.retry_probe(now, false));
+        v.failures = 1;
+        assert!(!v.retry_probe(now, true));
+        v.failures = 0;
+        assert!(v.retry_probe(now, true));
+        assert!(v.force && v.live_state().is_none());
+        for _ in 0..3 {
+            v.fallback_for(now, Event::SyncProbe, "CAPABILITY · 缺少能力列表");
+        }
+        assert_eq!(v.live_state(), Some("compatible"));
+        let mut elapsed = v.health.memory.clone();
+        elapsed.until = chrono::Local::now().timestamp() - 60;
+        let mut restarted = slot();
+        restarted.restore(&HashMap::from([(v.health.key.clone(), elapsed)]), now);
+        assert!(restarted.fallback.is_none());
+        restarted.fallback_for(now, Event::SyncProbe, "CAPABILITY · 缺少能力列表");
+        assert_eq!(
+            restarted.fallback.unwrap() - now,
+            Duration::from_secs(86400)
+        );
+        assert!(!v.retry_probe(now, true));
+        assert!(v.due(now + Duration::from_secs(60), Mode::Smart, 20, false));
+        v.retry_probe(now + Duration::from_secs(86400), false);
+        assert!(v.fallback.is_none());
+        v.health.restored();
+        assert_eq!(v.health.memory.count, 0);
     }
     /// 单邮箱覆盖跨重启保留，不能修改不存在的邮箱。跟随全局时删除覆盖。
     #[test]

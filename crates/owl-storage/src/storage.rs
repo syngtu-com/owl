@@ -250,7 +250,12 @@ pub struct ChangeResult {
 }
 
 /// 按清理范围更新数据库并重读剩余邮件。
-fn clean(db: &mut Connection, mode: Cleanup, profiles: &Profiles) -> Result<ChangeResult> {
+fn clean(
+    db: &mut Connection,
+    mode: Cleanup,
+    profiles: &Profiles,
+    paged: bool,
+) -> Result<ChangeResult> {
     let tx = db.transaction()?;
 
     // 单邮箱清理只考虑该缓存中的附件，不能顺带删除其他邮箱的孤立附件。
@@ -296,7 +301,7 @@ fn clean(db: &mut Connection, mode: Cleanup, profiles: &Profiles) -> Result<Chan
     } else {
         maintenance::orphans(&tx)?
     };
-    let mails = read(&tx, profiles)?;
+    let mails = if paged { vec![] } else { read(&tx, profiles)? };
     tx.commit()?;
     let mut message = format!("已清理 {removed} 封邮件、{files} 个附件");
     if let Some(key) = scope {
@@ -328,7 +333,8 @@ impl Store {
         mode: Cleanup,
         profiles: Profiles,
     ) -> oneshot::Receiver<Result<ChangeResult>> {
-        self.run(move |db| clean(db, mode, &profiles))
+        let paged = self.paged;
+        self.run(move |db| clean(db, mode, &profiles, paged))
     }
     /// 由数据库工作线程迁移活动文件。
     pub fn relocate(
@@ -336,8 +342,9 @@ impl Store {
         dir: PathBuf,
         profiles: Profiles,
     ) -> oneshot::Receiver<Result<ChangeResult>> {
+        let paged = self.paged;
         self.with_journal(move |db, loc, journal| {
-            let mails = read(db, &profiles)?;
+            let mails = if paged { vec![] } else { read(db, &profiles)? };
             let message = loc
                 .as_mut()
                 .context("未配置存储位置")?

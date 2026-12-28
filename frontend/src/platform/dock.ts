@@ -37,6 +37,8 @@ export type Conversation = {
   target: string;
   toolbox: boolean;
   session?: string;
+  // 已载入会话的第一轮绝对位置，跨窗口保留向前翻页能力。
+  turnStart?: number;
   turns: { ask: string; answer: string; error?: string }[];
   history?: HistoryItem[];
 };

@@ -302,6 +302,10 @@ const historyQuery = ref(""),
   title = ref(""),
   currentTitle = ref(""),
   readOnly = ref(false);
+// 会话列表搜索保留完整标题集合，只挂载当前窗口。
+const historyLimit = ref(50);
+const turnStart = ref(0);
+const paging = ref(false);
 const matching = computed(() =>
   history.value
     ?.filter((h) =>
@@ -367,6 +371,7 @@ function clear(keepPanel = false) {
   currentTitle.value = "";
   waiting.value = false;
   turns.value = [];
+  turnStart.value = 0;
   session.value = undefined;
   prompt.value = "";
 }
@@ -506,6 +511,7 @@ async function previous(
   const saved = await call<{
     mails: [string, string][];
     turns: typeof turns.value;
+    start?: number;
     originals?: Original[];
     pending?: boolean;
     contextEmpty?: boolean;
@@ -527,6 +533,7 @@ async function previous(
   if (!readOnly.value && !restoring) resumeDraft(h.id);
   currentTitle.value = h.title;
   turns.value = saved.turns;
+  turnStart.value = saved.start ?? 0;
   if (saved.contextEmpty) markContextBoundary();
   if (!restoring)
     await nextTick(() => {
@@ -537,6 +544,35 @@ async function previous(
       else focusCurrent();
       if (transcript.value) transcript.value.scrollTop = 0;
     });
+}
+// 向前翻页不触发模型、授权或上下文变更，保留视口中的消息。
+async function earlier() {
+  const id = session.value,
+    before = turnStart.value,
+    current = turns.value;
+  if (!id || !before || paging.value) return;
+  paging.value = true;
+  try {
+    const result = await call<{ start: number; turns: typeof turns.value }>(
+      "config",
+      { page: "turns", id, before },
+    );
+    if (
+      session.value !== id ||
+      current !== turns.value ||
+      before !== turnStart.value
+    )
+      return;
+    const area = transcript.value;
+    const height = area?.scrollHeight ?? 0;
+    current.unshift(...result.turns);
+    turnStart.value = result.start;
+    await nextTick();
+    if (area && current === turns.value)
+      area.scrollTop += area.scrollHeight - height;
+  } finally {
+    paging.value = false;
+  }
 }
 // 区分邮箱、原信和附件顺序，设置助手独立，禁止自动重发。
 watch(
@@ -616,6 +652,7 @@ function snapshot(): Conversation {
     drafts: Array.from(drafts.entries()),
     prompt: prompt.value,
     turns: turns.value,
+    turnStart: turnStart.value,
     session: session.value,
     history: history.value,
     target: target.value,
@@ -632,6 +669,7 @@ function restore(v: Conversation) {
   for (const [id, draft] of v.drafts?.slice(-12) ?? []) drafts.set(id, draft);
   prompt.value = v.prompt;
   turns.value = v.turns;
+  turnStart.value = v.turnStart ?? 0;
   session.value = v.session;
   history.value = v.history;
   target.value = v.target;
@@ -706,6 +744,7 @@ function focusCurrent() {
     historyField.value?.focus({ preventScroll: true });
 }
 watch(historyQuery, () => {
+  historyLimit.value = 50;
   if (history.value && transcript.value) transcript.value.scrollTop = 0;
 });
 function historyKeys(event: KeyboardEvent, item?: HistoryItem) {
@@ -1159,7 +1198,10 @@ defineExpose({
           >
             {{ t("清空全部对话", "Clear all chats") }}
           </button>
-          <template v-for="(h, i) in matching" :key="h.id">
+          <template
+            v-for="(h, i) in matching?.slice(0, historyLimit)"
+            :key="h.id"
+          >
             <small
               class="history-group"
               v-if="!i || matching?.[i - 1]?.pinned !== h.pinned"
@@ -1250,6 +1292,12 @@ defineExpose({
               </template>
             </div>
           </template>
+          <button
+            v-if="matching && matching.length > historyLimit"
+            @click="historyLimit += 50"
+          >
+            {{ t("加载更多会话", "Load more conversations") }}
+          </button>
           <ActionMenu
             ref="historyMenu"
             :label="t('管理会话', 'Manage conversation')"
@@ -1297,9 +1345,12 @@ defineExpose({
               }}
             </button>
           </div>
+          <button v-if="turnStart" :disabled="paging" @click="earlier">
+            {{ t("查看更早的对话", "Show earlier messages") }}
+          </button>
           <ChatTurn
             v-for="(v, index) in turns"
-            :key="index"
+            :key="turnStart + index"
             :v="v"
             :can-edit="!readOnly && !waiting && !prompt && !changing"
             @reuse="startQuestion"

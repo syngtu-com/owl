@@ -11,11 +11,10 @@ const PAGE_SIZE: usize = 50;
 const REVIEW_LIMIT: usize = 100;
 
 /// 预览和提交都从同一可见范围重新取数，不能由客户端扩大邮箱授权。
-fn scoped_rows<'a>(d: &'a Application, p: &Value) -> Vec<&'a Mail> {
+fn scoped_rows<'a>(d: &Application, p: &Value, mails: &'a [Mail]) -> Vec<&'a Mail> {
     let query = text(p, "query").to_lowercase();
     let owner = text(p, "owner");
-    let mut rows = d
-        .mails
+    let mut rows = mails
         .iter()
         .filter(|m| {
             (owner.is_empty() || m.owner == owner)
@@ -42,7 +41,12 @@ fn risk_status(m: &Mail) -> &'static str {
 }
 
 /// 核对本批预览过的邮件；用户可取消其中几封，但新到邮件不能替换原选择。
-fn batch_remaining(rows: &[&Mail], selection: &[&Mail], expected: usize) -> Result<usize> {
+fn batch_remaining(
+    rows: &[(String, String)],
+    selection: &[&Mail],
+    expected: usize,
+    total: usize,
+) -> Result<usize> {
     ensure!(
         (1..=REVIEW_LIMIT).contains(&selection.len()),
         "请选择 1 至 100 封邮件"
@@ -50,10 +54,12 @@ fn batch_remaining(rows: &[&Mail], selection: &[&Mail], expected: usize) -> Resu
     let page = rows
         .iter()
         .take(REVIEW_LIMIT)
-        .map(|m| (&m.owner, &m.id))
+        .map(|m| (&m.0, &m.1))
         .collect::<std::collections::HashSet<_>>();
     ensure!(
-        rows.len() == expected && selection.iter().all(|m| page.contains(&(&m.owner, &m.id))),
+        total == expected
+            && rows.len() == total.min(REVIEW_LIMIT)
+            && selection.iter().all(|m| page.contains(&(&m.owner, &m.id))),
         "复核范围已变化，请刷新后重新选择"
     );
     expected
@@ -63,12 +69,48 @@ fn batch_remaining(rows: &[&Mail], selection: &[&Mail], expected: usize) -> Resu
 
 /// 复核只收起提醒，单独解除拦截必须经原生确认。
 pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
+    // 只读视图不占用写策略锁；批量提交仍在锁内按最新范围重新复核。
+    if text(p, "action") == "list" {
+        let revision = s
+            .security_query
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        let d = s.data.lock().await;
+        let db = d.db.clone();
+        if text(p, "tab") == "trust" {
+            return Ok(
+                json!({"counts":[0,0,0,0,0,0,0,0],"rows":[],"history":[],"total":0,"senders":db.sender_rules().await??}),
+            );
+        }
+        let profiles = d.profiles.clone();
+        drop(d);
+        let batch = p["batch"] == true;
+        ensure!(
+            !batch
+                || (arg::<usize>(p, "offset").unwrap_or_default() == 0
+                    && matches!(text(p, "tab"), "review" | "ack")),
+            "只有风险提醒支持跨页复核"
+        );
+        let result = db
+            .security_page(
+                &profiles,
+                p.clone(),
+                if batch { REVIEW_LIMIT } else { PAGE_SIZE },
+                || s.security_query.load(Ordering::Acquire) == revision,
+            )
+            .await?;
+        ensure!(
+            api::visible_keys(&profiles) == api::visible_keys(&s.data.lock().await.profiles),
+            "邮箱范围已变化，请刷新"
+        );
+        return Ok(result);
+    }
     let _policy = s.policy.write().await;
     let mut d = s.data.lock().await;
     let db = d.db.clone();
     match text(p, "action") {
         "open" => {
-            let (_, mail, _) = find(&d, p)?;
+            let mail = &api::fetch(&d, p).await?;
             return Ok(api::row(mail, &db.planner().await??));
         }
         "senders" => {
@@ -107,10 +149,11 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                 (1..=REVIEW_LIMIT).contains(&keys.len()),
                 "请选择 1 至 100 封邮件"
             );
-            let mails = keys
-                .iter()
-                .map(|v| find(&d, v).map(|(_, m, _)| m))
-                .collect::<Result<Vec<_>>>()?;
+            let mut selected = vec![];
+            for key in keys {
+                selected.push(api::fetch(&d, key).await?);
+            }
+            let mails = selected.iter().collect::<Vec<_>>();
             let unique = mails
                 .iter()
                 .map(|m| (&m.owner, &m.id))
@@ -143,8 +186,9 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                 )
                 .await?;
                 let f = db.review_security(m, action).await??;
-                let i = find(&d, &keys[0])?.0;
-                d.mails[i].security = Some(f);
+                if let Ok((i, _, _)) = find(&d, &keys[0]) {
+                    d.mails[i].security = Some(f);
+                }
             } else {
                 if p["group"] == true || p["batch"] == true || mails.len() > 1 {
                     let (status, verb) = if action == RiskReview::Acknowledge {
@@ -152,22 +196,23 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                     } else {
                         ("ack", "重新提醒")
                     };
-                    let rows = scoped_rows(&d, p)
-                        .into_iter()
-                        .filter(|m| risk_status(m) == status)
-                        .collect::<Vec<_>>();
+                    // 重新计算当前筛选的总数和前一百个双键，选中的原件已单独读取并将在写事务中再核查。
+                    let check =
+                        json!({"owner":p["owner"],"query":p["query"],"tab":status,"keysOnly":true});
+                    let snapshot = db
+                        .security_page(&d.profiles, check, REVIEW_LIMIT, || true)
+                        .await?;
+                    let total: usize = arg(&snapshot, "total")?;
                     let remaining = if p["batch"] == true {
-                        batch_remaining(&rows, &mails, arg(p, "total")?)?
+                        let rows: Vec<(String, String)> = arg(&snapshot, "rows")?;
+                        batch_remaining(&rows, &mails, arg(p, "total")?, total)?
                     } else {
                         ensure!(
-                            mails
-                                .iter()
-                                .all(|m| rows.iter().any(|r| r.owner == m.owner && r.id == m.id)),
+                            scoped_rows(&d, p, &selected).len() == mails.len()
+                                && mails.iter().all(|m| risk_status(m) == status),
                             "复核范围已变化，请刷新后重新选择"
                         );
-                        rows.len()
-                            .checked_sub(mails.len())
-                            .context("复核数量已变化")?
+                        total.checked_sub(mails.len()).context("复核数量已变化")?
                     };
                     let count = mails.len();
                     let accounts =
@@ -179,7 +224,9 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                 }
                 let mut results = db.review_security_batch(&mails, action).await??;
                 for key in keys {
-                    let i = find(&d, key)?.0;
+                    let Ok((i, _, _)) = find(&d, key) else {
+                        continue;
+                    };
                     let m = &mut d.mails[i];
                     m.security = results
                         .remove(&(m.owner.clone(), m.id.clone()))
@@ -189,6 +236,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
             }
         }
         "rule" => {
+            api::load_mail(&mut d, p).await?;
             let (_, m, account) = find(&d, p)?;
             let items = content::inventory(m);
             let kind = if p["resource"].is_null() {
@@ -280,70 +328,6 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
             .await?;
             db.set_content_rule(old, Some(rule)).await??;
         }
-        "list" => {
-            let mut counts = [0usize; 8];
-            let mut recent = vec![];
-            let mut history = vec![];
-            let mut total = 0usize;
-            let start: usize = arg(p, "offset").unwrap_or_default();
-            let tab = text(p, "tab");
-            let batch = p["batch"] == true;
-            ensure!(
-                !batch || (start == 0 && matches!(tab, "review" | "ack")),
-                "只有风险提醒支持跨页复核"
-            );
-            let limit = if batch { REVIEW_LIMIT } else { PAGE_SIZE };
-            for m in scoped_rows(&d, p) {
-                let f = m.security.as_ref();
-                let items = content::inventory(m);
-                let status = risk_status(m);
-                for (i, yes) in [
-                    f.is_some(),
-                    status == "review",
-                    !items.is_empty(),
-                    status == "released",
-                    status == "ack",
-                    f.is_some_and(|v| v.images),
-                    f.is_some_and(|v| v.qr),
-                    f.is_some_and(|v| v.ai_score.is_some()),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    counts[i] += usize::from(yes)
-                }
-                if tab == "history"
-                    && let Some(f) = f
-                {
-                    for e in &f.history {
-                        if e.stopped || f.released {
-                            history.push((e.at, m, e.stage.label(), e.stopped))
-                        }
-                    }
-                }
-                if if tab == "content" {
-                    items.is_empty()
-                } else {
-                    tab != status || status == "normal"
-                } {
-                    continue;
-                }
-                total += 1;
-                if total <= start || recent.len() >= limit {
-                    continue;
-                }
-                recent.push(json!({"owner":m.owner,"id":m.id,"status":status,"title":m.filtered(m.title()),"from":m.filtered(m.sender()),"reason":f.map(|f|f.reason()),"time":m.time,
- "items":items.iter().map(|v|json!({"kind":v.kind.label(),"resource":v.kind,"image":v.kind==Kind::Image,"host":v.host,"count":v.count})).collect::<Vec<_>>() }));
-            }
-            history.sort_by_key(|v| std::cmp::Reverse(v.0));
-            let mut senders = Value::Null;
-            if tab == "trust" {
-                senders = json!(db.sender_rules().await??);
-            }
-            return Ok(
-                json!({"counts":counts,"rows":recent,"total":total,"senders":senders,"history":history.into_iter().take(100).map(|(time,m,stage,blocked)|json!({"time":time,"title":m.filtered(m.title()),"stage":stage,"blocked":blocked})).collect::<Vec<_>>()}),
-            );
-        }
         _ => anyhow::bail!("未知安全操作"),
     }
     s.changed();
@@ -364,17 +348,27 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let all = rows.iter().collect::<Vec<_>>();
-        assert_eq!(batch_remaining(&all, &all[..100], 123).unwrap(), 23);
-        assert_eq!(batch_remaining(&all, &all[..51], 123).unwrap(), 72);
-        assert!(batch_remaining(&all, &all[..101], 123).is_err());
-        assert!(batch_remaining(&all, &all[..100], 122).is_err());
-        assert!(batch_remaining(&all, &all[1..101], 123).is_err());
-        assert!(batch_remaining(&all, &[], 123).is_err());
+        let keys = rows
+            .iter()
+            .map(|m| (m.owner.clone(), m.id.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            batch_remaining(&keys[..100], &all[..100], 123, 123).unwrap(),
+            23
+        );
+        assert_eq!(
+            batch_remaining(&keys[..100], &all[..51], 123, 123).unwrap(),
+            72
+        );
+        assert!(batch_remaining(&keys[..100], &all[..101], 123, 123).is_err());
+        assert!(batch_remaining(&keys[..100], &all[..100], 122, 123).is_err());
+        assert!(batch_remaining(&keys[..100], &all[1..101], 123, 123).is_err());
+        assert!(batch_remaining(&keys[..100], &[], 123, 123).is_err());
         let other = Mail {
             owner: "other".into(),
             id: "1".into(),
             ..Default::default()
         };
-        assert!(batch_remaining(&all, &[&other], 123).is_err());
+        assert!(batch_remaining(&keys[..100], &[&other], 123, 123).is_err());
     }
 }

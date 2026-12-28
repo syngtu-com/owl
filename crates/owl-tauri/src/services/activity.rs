@@ -48,7 +48,17 @@ pub(super) async fn snapshot(d: &Application, group: &str) -> Result<Value> {
         json!({})
     };
     if all || matches!(group, "runs" | "execution") {
-        data["runs"] = Value::Array(db.task_runs().await??.iter().map(task).collect());
+        data["runs"] = Value::Array(
+            db.task_history(false)
+                .await??
+                .iter()
+                .map(|r| {
+                    let mut v = task(r);
+                    v["events"] = Value::Null;
+                    v
+                })
+                .collect(),
+        );
     }
     if all || group == "audit" {
         data["audit"] = json!(db.permission_history().await??);

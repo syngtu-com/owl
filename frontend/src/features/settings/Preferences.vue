@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 // 窗口与设置子页之间只传递导航、变更状态及帮助主题。@author Andersen
-import { computed, ref, watch, nextTick } from "vue";
+import { defineAsyncComponent, computed, ref, watch, nextTick } from "vue";
 import {
   KeyRound,
   Languages,
@@ -30,19 +30,23 @@ import { defaultSection, helpTopic, settingsPages } from "./registry";
 import ReadFailure from "./ReadFailure.vue";
 import SettingsSearch from "./SettingsSearch.vue";
 import SettingsNavigation from "./SettingsNavigation.vue";
-import ApprovalQueue from "./ApprovalQueue.vue";
-import StorageSettings from "./StorageSettings.vue";
-import AppearanceSettings from "./AppearanceSettings.vue";
-import Activity from "../activity/Activity.vue";
-import Controls from "./Controls.vue";
-import Protection from "./Protection.vue";
-import AboutPanel from "./AboutPanel.vue";
+const ApprovalQueue = defineAsyncComponent(() => import("./ApprovalQueue.vue"));
+const StorageSettings = defineAsyncComponent(
+  () => import("./StorageSettings.vue"),
+);
+const AppearanceSettings = defineAsyncComponent(
+  () => import("./AppearanceSettings.vue"),
+);
+const Activity = defineAsyncComponent(() => import("../activity/Activity.vue"));
+const Controls = defineAsyncComponent(() => import("./Controls.vue"));
+const Protection = defineAsyncComponent(() => import("./Protection.vue"));
+const AboutPanel = defineAsyncComponent(() => import("./AboutPanel.vue"));
 
 import KeyPanel, { type KeyConfig } from "./KeyPanel.vue";
 import Accounts from "../accounts/Accounts.vue";
-import NetworkPanel from "./NetworkPanel.vue";
-import NoticePanel from "./NoticePanel.vue";
-import Rules from "../automation/Rules.vue";
+const NetworkPanel = defineAsyncComponent(() => import("./NetworkPanel.vue"));
+const NoticePanel = defineAsyncComponent(() => import("./NoticePanel.vue"));
+const Rules = defineAsyncComponent(() => import("../automation/Rules.vue"));
 const props = defineProps<{ section?: string }>();
 const page = defineModel<string>({ required: true });
 const emit = defineEmits<{
@@ -220,7 +224,7 @@ async function load() {
   activityRevision.value++;
   message.value = "";
   info.value = undefined;
-  if (page.value !== "ai") return;
+  if (page.value !== "ai" || group.value !== "ai") return;
   keyLoadFailed.value = false;
   try {
     const result = await call<KeyConfig>("config", { page: "ai" });
@@ -231,7 +235,7 @@ async function load() {
     throw e;
   }
 }
-watch(page, load, { immediate: true });
+watch([page, group], load, { immediate: true });
 async function change(action: string, extra: object = {}) {
   waiting.value = true;
   try {

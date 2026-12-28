@@ -2,7 +2,15 @@
 import { confirmEnter, plainKey } from "../../shared/composables/keyboard";
 import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 // 受限富文本、Markdown 和旧版草稿共用保存队列。@author Andersen
-import { ref, computed, watch, onBeforeUnmount, nextTick } from "vue";
+import {
+  defineAsyncComponent,
+  shallowRef,
+  ref,
+  computed,
+  watch,
+  onBeforeUnmount,
+  nextTick,
+} from "vue";
 import { EditorContent, useEditor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import {
@@ -50,12 +58,15 @@ import { vMarkdown } from "../../render/index";
 import { extensions, encode, paragraphs, marks, colors } from "./writing";
 import AttachmentCard from "../mail/AttachmentCard.vue";
 import Envelope from "./Envelope.vue";
-import StationeryPanel from "./StationeryPanel.vue";
+const StationeryPanel = defineAsyncComponent(
+  () => import("./StationeryPanel.vue"),
+);
 const props = defineProps<{
   draft: Draft & {
     quote?: {
       text: string;
       images: number;
+      deferred?: boolean;
       html?: string | null;
       pictures?: Record<string, string>;
     } | null;
@@ -89,8 +100,32 @@ const source = ref(form.value.markdown ?? ""),
   phone = ref(false),
   attachSource = ref(!!form.value.attachSource);
 // 预览才解码受限排版，退出预览后释放内联图片文档，不随每次输入重绘。
+const quoteDocument = shallowRef<{
+  html?: string | null;
+  pictures?: Record<string, string>;
+}>();
+// 仅在用户进入预览后请求当前草稿的引文排版。退出时丢弃解码用数据。
+watch([preview, original], async ([show, quoted], _, cleanup) => {
+  quoteDocument.value = undefined;
+  if (!show || !quoted?.deferred) return;
+  let active = true;
+  cleanup(() => {
+    active = false;
+  });
+  try {
+    const result = await call<NonNullable<typeof quoteDocument.value>>(
+      "quotePreview",
+      { id: props.draft.id },
+    );
+    if (active) quoteDocument.value = result;
+  } catch (error) {
+    if (active) warn(error);
+  }
+});
 const quotePreview = computed(() =>
-  preview.value ? original.value?.html : undefined,
+  preview.value
+    ? (quoteDocument.value?.html ?? original.value?.html)
+    : undefined,
 );
 const pictures = [...(props.draft.pictures ?? [])];
 const library = ref<{ name: string; id: number }[]>(),
@@ -277,7 +312,7 @@ async function stationery(action: string, entry?: number) {
       )
         insert(saved);
     } else {
-      library.value = await call(
+      const entries = await call<NonNullable<typeof library.value>>(
         "stationery",
         action === "save"
           ? {
@@ -288,6 +323,9 @@ async function stationery(action: string, entry?: number) {
             }
           : input,
       );
+      if (input.sender !== owner.value || input.signature !== signature.value)
+        return;
+      library.value = entries;
       if (action === "save") name.value = "";
     }
   } finally {
@@ -1392,7 +1430,7 @@ function key(e: KeyboardEvent) {
           <MailFrame
             v-if="original"
             :html="quotePreview"
-            :pictures="original?.pictures"
+            :pictures="quoteDocument?.pictures ?? original?.pictures"
             quote
             :title="t('原邮件预览', 'Quoted message preview')"
           >

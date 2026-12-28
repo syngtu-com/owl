@@ -22,7 +22,11 @@ pub(super) struct Paragraph {
     pub keys: Vec<[u8; 32]>,
 }
 /// 遍历本地可见行，不按行号猜测合并或未对齐的译文。
-pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Vec<Paragraph>> {
+pub(super) fn paragraphs(
+    m: &Mail,
+    item: &store::results::Artifact,
+    privacy: &ai::Privacy,
+) -> Result<Vec<Paragraph>> {
     use owl_app::model::reading::{Node, Run};
     /// 只遍历安全阅读树中已显示的行。
     fn lines<'a>(nodes: &'a [Node], f: &mut impl FnMut(&'a [Run])) {
@@ -37,6 +41,7 @@ pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Ve
     let Some(Body::Html(nodes)) = m.reading.as_deref() else {
         anyhow::bail!("原文排版已变化")
     };
+    ensure!(permitted(m) && item.matches(m), "原信已变化或受限");
     let info = item.translation.as_ref().context("缺少译文")?;
     let layout = if info.blocks.is_empty() {
         // 旧版仅接受已核对且原文唯一的行，不允许普通文字替换链接。
@@ -52,7 +57,10 @@ pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Ve
         }
         ai::TranslatedLayout::new(unique.iter().map(|(src, dst)| (src.as_str(), *dst)))
     } else {
+        // 结构化翻译按授权后正文生成校验值。旧版直传原文的结果优先匹配，
+        // 仅在必要时本机复算脱敏输入，仍逐块核对标识，不向模型追加任何请求。
         info.layout(&m.body, &item.body)
+            .or_else(|| info.layout(&privacy.protect(m).body, &item.body))
             .context("原文或译文已变化")?
     };
     let mut pairs = vec![];
@@ -92,8 +100,12 @@ pub(super) fn paragraphs(m: &Mail, item: &store::results::Artifact) -> Result<Ve
     Ok(pairs)
 }
 /// 原位排版和单段操作共享同一份已验证的顺序。仅为正在查看的版本生成。
-pub(super) fn presentation(m: &Mail, item: &store::results::Artifact) -> Value {
-    let rows = paragraphs(m, item).unwrap_or_default();
+pub(super) fn presentation(
+    m: &Mail,
+    item: &store::results::Artifact,
+    privacy: &ai::Privacy,
+) -> Value {
+    let rows = paragraphs(m, item, privacy).unwrap_or_default();
     json!({
         "pairs":rows.iter().map(|r| (&r.original, &r.translated)).collect::<Vec<_>>(),
         "edits":rows.iter().flat_map(|r| &r.edits).collect::<Vec<_>>()
@@ -110,7 +122,7 @@ async fn guard(d: &Application, m: &Mail, kind: Kind, domain: &str) -> Result<De
         .assistant
         .enterprise_protection()
         .is_some_and(|p| p.blocks_content(kind));
-    let rules = d.db.content_book().await??.rules;
+    let rules = d.db.content_rules().await??;
     let decision = content::decide(&rules, m, &Item::new(kind, domain), org);
     ensure!(
         permitted(m) && matches!(decision, Decision::Allow | Decision::Ask),
@@ -340,7 +352,8 @@ async fn cached_pixels(
 
 /// 每封邮件只有当前显示的内容可以被访问。
 pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<Value> {
-    let d = s.data.lock().await;
+    let mut d = s.data.lock().await;
+    api::load_mail(&mut d, p).await?;
     let (_, m, a) = find(&d, p)?;
     let db = d.db.clone();
     let title = m.filtered(m.title()).to_string();
@@ -393,7 +406,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         };
         let rules =
             if permitted(m) && (!m.files.is_empty() || m.web.is_some() || !targets.is_empty()) {
-                db.content_book().await??.rules
+                db.content_rules().await??
             } else {
                 vec![]
             };
@@ -476,10 +489,16 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         }
         // 处理记录只用已核对的邮件双键读取。辅助数据缺失时仍可正常阅读，受限内容不显示记录。
         let trace = if permitted(m) {
-            db.mail_trace(m.owner.clone(),m.id.clone()).await.ok().and_then(Result::ok).flatten().map(|run| json!({
-                "run":run.id,"label":run.label,"state":run.state,"updated":run.updated,
-                "events":run.events.iter().map(|e|json!([e.at,e.state,e.detail])).collect::<Vec<_>>()
-            }))
+            db.mail_status(m.owner.clone(), m.id.clone(), false)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .map(|run| {
+                    json!({
+                        "run":run.id,"label":run.label,"state":run.state,"updated":run.updated
+                    })
+                })
         } else {
             None
         };
@@ -890,12 +909,55 @@ mod tests {
             ai::TranslationPlan::for_mail(&m, &m.body, ai::Language::Chinese, false),
             "[[1]] 查看\n[[2]] 审查",
         );
-        let value = presentation(&m, &item);
+        let value = presentation(&m, &item, &Default::default());
         assert_eq!(
             value["edits"],
             json!([["Review", "查看", true], ["Review", "审查", false]])
         );
         assert_eq!(value["pairs"][1][1], "审查");
+    }
+
+    /// 脱敏导致源摘要不同的部分译文仍可还原排版，错信、隐私条件不符时不复用。
+    #[test]
+    fn masked_newsletter_keeps_verified_layout() {
+        use owl_app::model::reading::{Node, Run};
+        let mut m = Mail {
+            id: "qa".into(),
+            owner: "offline".into(),
+            body: "Industry news\nContact reader@example.invalid".into(),
+            reading: Some(Arc::new(Body::Html(vec![Node::Line(vec![Run {
+                text: "Industry news".into(),
+                font: Default::default(),
+                anchor: None,
+                href: None,
+            }])]))),
+            ..Default::default()
+        };
+        let privacy = ai::Privacy {
+            mask_email: true,
+            ..Default::default()
+        };
+        let protected = privacy.protect(&m).body;
+        assert_ne!(protected, m.body);
+        let mut item = store::results::Artifact::new(
+            store::results::Kind::Translation,
+            &m,
+            String::new(),
+            ai::Source::Assistant,
+            &ai::Config::preset(0),
+        );
+        item.set_translation(
+            ai::TranslationPlan::for_mail(&m, &protected, ai::Language::Chinese, false),
+            "[[1]] 行业新闻",
+        );
+        item.translation.as_mut().unwrap().partial = true;
+        assert_eq!(
+            presentation(&m, &item, &privacy)["edits"],
+            json!([["Industry news", "行业新闻", false]])
+        );
+        assert!(paragraphs(&m, &item, &Default::default()).is_err());
+        m.body.push('!');
+        assert!(paragraphs(&m, &item, &privacy).is_err());
     }
 
     /// 同名附件换了编号、被删除或进入垃圾箱，旧的另存为回调一律失效。

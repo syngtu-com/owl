@@ -95,6 +95,17 @@ pub fn sync_reason(error: &anyhow::Error) -> Option<&'static str> {
         });
     }
     Some(match error.downcast_ref::<imap::Error>()? {
+        // 仅映射本机固定代号。未知响应、扩展名及服务端原文一律不进入日志。
+        imap::Error::Parse(imap::error::ParseError::Unexpected(kind)) => match kind.as_str() {
+            "cap.tag" => "CAPABILITY · 结束响应编号不匹配",
+            "cap.missing" => "CAPABILITY · 缺少能力列表",
+            "cap.limit" => "CAPABILITY · 响应超过限制",
+            "cap.atom" => "CAPABILITY · 能力名称格式异常",
+            "cap.frame" => "CAPABILITY · 响应行不完整",
+            "cap.status" => "CAPABILITY · 结束状态异常",
+            "cap.extension" => "CAPABILITY · 无法识别的响应或扩展",
+            _ => "IMAP 响应格式异常",
+        },
         imap::Error::Parse(_) => "IMAP 响应格式异常",
         imap::Error::ConnectionLost => "IMAP 连接已关闭",
         imap::Error::Bad(_) => "服务器不接受此命令（BAD）",
@@ -347,7 +358,7 @@ fn probe_idle(
     if let Some(supported) = *idle {
         return Ok(supported);
     }
-    let supported = session.capabilities()?.has_str("IDLE");
+    let supported = session.idle_supported()?;
     *idle = Some(supported);
     Ok(supported)
 }
@@ -427,7 +438,7 @@ mod tests {
         let mail = "From: test@example.invalid\r\nSubject: Code\r\n\r\nTest";
         let n = mail.len();
         let replies = format!(
-            "* OK ready\r\na1 OK login\r\n{empty}a2 OK inbox\r\n* CAPABILITY IMAP4rev1 IDLE\r\na3 OK caps\r\n{empty}a4 OK read\r\n+ idling\r\n* 1 EXISTS\r\na5 OK idle\r\n{one}a6 OK read\r\n* 1 FETCH (UID 9 RFC822.SIZE {n} FLAGS ())\r\na7 OK fetch\r\n* 1 FETCH (UID 9 BODY[] {{{n}}}\r\n{mail})\r\na8 OK body\r\n{one}a9 OK read\r\n{empty}a10 OK changed\r\n"
+            "* OK ready\r\na1 OK login\r\n{empty}a2 OK inbox\r\n* OK [ALERT] hello\r\n*  cApAbIlItY  IMAP4rev1\tidle X-PRIVATE   \r\na3 OK caps\r\n{empty}a4 OK read\r\n+ idling\r\n* 1 EXISTS\r\na5 OK idle\r\n{one}a6 OK read\r\n* 1 FETCH (UID 9 RFC822.SIZE {n} FLAGS ())\r\na7 OK fetch\r\n* 1 FETCH (UID 9 BODY[] {{{n}}}\r\n{mail})\r\na8 OK body\r\n{one}a9 OK read\r\n{empty}a10 OK changed\r\n"
         );
         let wire = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
         let mut client = imap::Client::new(Replay {
@@ -473,7 +484,24 @@ mod tests {
     #[test]
     fn optional_probe_does_not_break_ordinary_mail() -> Result<()> {
         for (reply, reason) in [
-            ("* UNKNOWN private\r\na3 OK caps", Some("IMAP 响应格式异常")),
+            (
+                "* UNKNOWN private\r\na3 OK caps",
+                Some("CAPABILITY · 无法识别的响应或扩展"),
+            ),
+            (
+                "* CAPABILITY IDLE\r\na4 OK caps",
+                Some("CAPABILITY · 结束响应编号不匹配"),
+            ),
+            ("a3 OK caps", Some("CAPABILITY · 缺少能力列表")),
+            (
+                "* CAPABILITY IDLE{3}\r\na3 OK caps",
+                Some("CAPABILITY · 能力名称格式异常"),
+            ),
+            ("* CAPABILITY IMAP4rev1 X-IDLE IDLE2\r\na3 OK caps", None),
+            (
+                "* CAPABILITY IMAP4rev1 IDLE\r\na3 NO private",
+                Some("服务器拒绝此次操作（NO）"),
+            ),
             ("a3 BAD private", Some("服务器不接受此命令（BAD）")),
             ("a3 NO private", Some("服务器拒绝此次操作（NO）")),
             ("* CAPABILITY IMAP4rev1\r\na3 OK caps", None),

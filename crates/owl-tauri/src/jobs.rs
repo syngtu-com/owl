@@ -15,11 +15,11 @@ fn notify(app: &AppHandle, kind: &str, message: String) -> bool {
         .show()
         .is_ok()
 }
-/// 用最新的选择范围读库，防止异步收信覆盖用户的选择。
+/// 收信只使详情失效，由前台按最新可见范围刷新摘要。
 async fn refresh(s: &Session) -> Result<()> {
     let mut d = s.data.lock().await;
     if s.foreground.load(Ordering::Acquire) {
-        d.mails = d.db.visible(d.profiles.clone()).await??;
+        d.mails.clear();
     }
     s.changed();
     Ok(())
@@ -36,35 +36,42 @@ async fn history_batch(app: &AppHandle, s: &Session, p: &Value) -> Result<Value>
     use owl_app::skills::{Trigger, steps};
     let skill: ai::HistorySkill = arg(p, "skill")?;
     let d = s.data.lock().await;
-    let settings = d.db.ai_preferences().await??.0;
+    let settings = d.db.ai_settings().await??;
     let isolated = skill.isolated(&settings);
     let planner = d.db.planner().await??;
     let waiting = d.db.waiting(settings.clone()).await??;
     let mut batch = vec![];
     if isolated.available(skill.kind()) && d.assistant.allows(skill.kind()) {
-        for m in &d.mails {
-            if m.restricted()
-                || m.folder != Folder::Inbox
-                || !d.profiles.owner(m).is_some_and(|a| d.profiles.includes(a))
-                || !d.profiles.can_process(&m.owner)
-                || !isolated.automation.includes(skill.rule(), &m.owner)
-                || waiting
-                    .iter()
-                    .any(|t| t.report.is_none() && t.owner == m.owner && t.source == m.id)
-                || !steps(Trigger::Backfill, isolated.candidates(Some(&m.owner)))
-                    .any(|step| step.kind == skill.kind() && step.ready(m, planner.analysis(m)))
-            {
-                continue;
-            }
-            let job = store::jobs::JobRef {
-                owner: m.owner.clone(),
-                id: m.id.clone(),
-                spam_only: false,
-            };
-            batch.push(wf::Ticket::history(&job, &settings, skill));
-
-            if batch.len() == 50 {
+        let mut pages = d.db.mail_batches(&d.profiles, true).await?;
+        while batch.len() < 50 {
+            let rows = pages.next_batch().await?;
+            if rows.is_empty() {
                 break;
+            }
+            for m in &rows {
+                if m.restricted()
+                    || m.folder != Folder::Inbox
+                    || !d.profiles.owner(m).is_some_and(|a| d.profiles.includes(a))
+                    || !d.profiles.can_process(&m.owner)
+                    || !isolated.automation.includes(skill.rule(), &m.owner)
+                    || waiting
+                        .iter()
+                        .any(|t| t.report.is_none() && t.owner == m.owner && t.source == m.id)
+                    || !steps(Trigger::Backfill, isolated.candidates(Some(&m.owner)))
+                        .any(|step| step.kind == skill.kind() && step.ready(m, planner.analysis(m)))
+                {
+                    continue;
+                }
+                let job = store::jobs::JobRef {
+                    owner: m.owner.clone(),
+                    id: m.id.clone(),
+                    spam_only: false,
+                };
+                batch.push(wf::Ticket::history(&job, &settings, skill));
+
+                if batch.len() == 50 {
+                    break;
+                }
             }
         }
     }
@@ -137,10 +144,20 @@ async fn run_workflow(
         d.assistant.clone(),
         d.profiles.clone(),
     );
-    let settings = db.ai_preferences().await??.0;
+    let settings = db.ai_settings().await??;
     let mut planner = db.planner().await??;
     let items = if op == "automation" {
-        wf::backfill(&db, &settings, &d.mails, &planner).await??
+        let mut pending = vec![];
+        let mut pages = db.mail_batches(&profiles, true).await?;
+        while pending.len() < 50 {
+            let rows = pages.next_batch().await?;
+            if rows.is_empty() {
+                break;
+            }
+            let items = wf::backfill(&db, &settings, &rows, &planner).await??;
+            pending.extend(items.into_iter().take(50 - pending.len()));
+        }
+        pending
     } else {
         items
     };
@@ -351,6 +368,10 @@ pub(super) struct Delivery {
     next_check: Option<i64>,
     /// 实时监听最早恢复时间，Unix 秒。
     next_live: Option<i64>,
+    /// 本机确认的监听兼容状态，和收信结果分开。
+    live_state: Option<&'static str>,
+    /// 仅暂停手动探测，不阻止手动收信。
+    probe_cooldown: bool,
     /// 当前收信方式，独立于上一次同步的结果。
     reception: &'static str,
     /// 本邮箱发生连接错误时距离重试的秒数。
@@ -849,7 +870,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
     }
     if op == "automation" {
         let d = s.data.lock().await;
-        let settings = d.db.ai_preferences().await??.0;
+        let settings = d.db.ai_settings().await??;
         let keys = d
             .profiles
             .enabled()
@@ -914,10 +935,15 @@ pub(super) fn start(app: AppHandle) {
             if job == "update" {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
             }
+            // 启动与持续操作期间让路，空闲再检查维护策略。定时任务和提醒独立调度。
+            if job == "storage" {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
             loop {
                 let seconds = match job {
                     "storage" => {
-                        if !s.preferences.load(Ordering::Acquire)
+                        if s.smart.maintenance_idle()
+                            && !s.preferences.load(Ordering::Acquire)
                             && !s.protected()
                             && !s.syncing.load(Ordering::SeqCst)
                         {
@@ -925,8 +951,10 @@ pub(super) fn start(app: AppHandle) {
                             if matches!(db.maintain_storage(false).await, Ok(Ok(true))) {
                                 s.changed();
                             }
+                            3600
+                        } else {
+                            60
                         }
-                        3600
                     }
                     "tick" => {
                         let _ = tick(&app).await;

@@ -871,6 +871,63 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
         "return !!document.querySelector('.top .search input') && !!document.querySelector('main footer')",
     )?;
     fixed_shell(a)?;
+    // 使用原生窗口和离线库，在首批及后续批次选中邮件，往返设置并核对实际可见区域。
+    if std::env::args().any(|arg| arg == "--list-restore-ui") {
+        for index in [52, 124] {
+            check(
+                a,
+                "scroll-inbox",
+                &format!(
+                    r#"const s=document.querySelector('.list .scroll');s.scrollTop=({index}-2)*s.querySelector('.row').offsetHeight+7;return true"#
+                ),
+            )?;
+            check(
+                a,
+                "select-deep-row",
+                &format!(
+                    r#"const b=document.querySelector('[data-mail-index="{index}"]');if(!b)return false;b.click();return true"#
+                ),
+            )?;
+            check(
+                a,
+                "settings-from-reader",
+                r#"if(!document.querySelector('.reader iframe'))return false;window.savedListTop=document.querySelector('.list .scroll').scrollTop;document.querySelector('[data-settings-button]').click();return true"#,
+            )?;
+            check(
+                a,
+                "close-settings",
+                r#"if(!document.querySelector('.settingsNav'))return false;document.querySelector('.settings-frame .tools button').click();return true"#,
+            )?;
+            check(
+                a,
+                "restore-active-row",
+                &format!(
+                    r#"const s=document.querySelector('.list .scroll'),b=s?.querySelector('.active[data-mail-index="{index}"]');if(!b||s.scrollTop!==window.savedListTop)return false;const p=s.getBoundingClientRect(),r=b.getBoundingClientRect();return r.top>=p.top && r.bottom<=p.bottom"#
+                ),
+            )?;
+            check(
+                a,
+                "show-saved-newsletter",
+                r#"const b=[...document.querySelectorAll('.reader button')].find(el=>el.textContent.includes('查看译文'));if(!b)return false;b.click();return true"#,
+            )?;
+            check(
+                a,
+                "masked-newsletter-markup",
+                r#"const html=document.querySelector('.reader .report-output iframe')?.srcdoc;return html?.includes('行业动态') && html.includes('<table') && html.includes('Footer')"#,
+            )?;
+            check(
+                a,
+                "show-bilingual-newsletter",
+                r#"const b=[...document.querySelectorAll('.reader button')].find(el=>el.textContent.includes('双语对照'));if(!b)return false;b.click();return true"#,
+            )?;
+            check(
+                a,
+                "masked-newsletter-pair",
+                r#"const html=document.querySelector('.reader .report-output iframe')?.srcdoc;return html?.includes('行业动态') && html.includes('Industry news') && html.includes('data-owl-pair')"#,
+            )?;
+        }
+        return Ok(());
+    }
     // 离线账户无凭据，经过真实窗口和命令通道检查默认值、切换以及偏好持久化。
     if std::env::args().any(|arg| arg == "--delivery-ui") {
         check(
@@ -3004,6 +3061,35 @@ fn main() -> Result<()> {
         profiles.all();
         data.mails = db.activate(profiles.clone(), vec![]).blocking_recv()??;
         ensure!(data.mails.len() == 3);
+    } else if std::env::args().any(|arg| arg == "--list-restore-ui") {
+        // 每一行只含合成内容。带脱敏链接的正文与模型输入不同，存储的局部译文仍能匹配。
+        let samples=(0..160).map(|i|Mail{
+            id:format!("row-{i}"),owner:a.key(),time:1760000000-i,
+            folder:owl_app::model::Folder::Inbox,subject:format!("Newsletter {i}"),
+            from:"sample@example.invalid".into(),body:"Industry news\nhttps://example.invalid/verify".into(),
+            reading:Some(Arc::new(Body::Html(vec![Node::Line(vec![Run{text:"Industry news".into(),anchor:None,href:None,font:Default::default()}])]))),
+            web:Some(Arc::new(WebDocument{version:WebDocument::VERSION,markup:"<table><tr><td><strong>Industry news</strong></td></tr></table><p>Footer</p>".into(),images:vec![]})),
+            ..Default::default()
+        }).collect();
+        data.mails = db.activate(profiles.clone(), samples).blocking_recv()??;
+        for i in [52, 124] {
+            let mail = &data.mails[i];
+            let source = ai::Privacy::default().protect(mail).body;
+            ensure!(source != mail.body);
+            let mut result = owl_app::store::results::Artifact::new(
+                owl_app::store::results::Kind::Translation,
+                mail,
+                String::new(),
+                ai::Source::Assistant,
+                &ai::Config::preset(0),
+            );
+            result.set_translation(
+                ai::TranslationPlan::for_mail(mail, &source, ai::Language::Chinese, false),
+                "[[1]] 行业动态",
+            );
+            result.translation.as_mut().unwrap().partial = true;
+            db.save_mail_result(result).blocking_recv()??;
+        }
     } else if std::env::args().any(|arg| arg == "--sort-ui") {
         // 专用排序样本覆盖同象限两封邮件、已读与未读交错、最新邮件未分类。
         use owl_app::todo::{Analysis, Change, Quadrant::*};

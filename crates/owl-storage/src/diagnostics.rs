@@ -467,7 +467,16 @@ impl Store {
             reason.push_str(&format!(" · 已保留新增 {n} 封"));
         }
         if let Some(delay) = t.delay {
-            reason.push_str(&format!(" · 预计 {delay} 秒后再试"));
+            let task = if matches!(
+                event,
+                Event::SyncProbe | Event::SyncIdle | Event::SyncOptional
+            ) {
+                "重新检测实时监听"
+            } else {
+                "重试收信"
+            };
+            let at = Local::now() + chrono::Duration::seconds(delay.min(86400) as i64);
+            reason.push_str(&format!(" · 预计 {} {task}", at.format("%m-%d %H:%M:%S")));
         }
         self.enqueue_event(event, reason, Some(mailbox));
     }
@@ -491,14 +500,14 @@ impl Store {
     /// 仅向串行日志队列传递已脱敏内容，避免持有原始异常。
     fn enqueue_event(&self, event: Event, reason: String, mailbox: Option<usize>) {
         let at = Local::now().timestamp();
-        let _ = self.0.send(Box::new(move |_, _, journal| {
+        let _ = self.jobs.send(Box::new(move |_, _, journal| {
             journal.write(event, reason, mailbox, at)
         }));
     }
     /// 仅为当前账号会话提取最近十条脱敏记录，不支持清理。
     pub fn sync_logs(&self, session: u64) -> oneshot::Receiver<Result<Snapshot>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.0.send(Box::new(move |_, _, journal| {
+        let _ = self.jobs.send(Box::new(move |_, _, journal| {
             let _ = tx.send(journal.query(None, Some(session)));
         }));
         rx
@@ -506,7 +515,7 @@ impl Store {
     /// 只清理用户确认时已经存在的条目，保留新到的错误。
     pub fn runtime_logs(&self, clear_through: Option<i64>) -> oneshot::Receiver<Result<Snapshot>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.0.send(Box::new(move |_, _, journal| {
+        let _ = self.jobs.send(Box::new(move |_, _, journal| {
             let _ = tx.send(journal.read(clear_through));
         }));
         rx
@@ -603,6 +612,7 @@ mod tests {
         db.trace_sync(Event::SyncProbe, 1, t);
         let rows = db.runtime_logs(None).blocking_recv()??.rows;
         assert_eq!(rows.len(), 2);
+        assert!(rows[1].reason.contains("重新检测实时监听"));
         assert_eq!(db.sync_logs(1).blocking_recv()??.rows.len(), 2);
         assert!(db.sync_logs(3).blocking_recv()??.rows.is_empty());
         assert!(rows[1].id > first && rows[1].reason.contains("共 2 次"));

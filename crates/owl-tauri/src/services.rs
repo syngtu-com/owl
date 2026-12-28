@@ -1,7 +1,7 @@
 //! 账户、权限和设置。所有凭据只在显式提交后进入现有保险库。
 //! @author Andersen
 use super::*;
-use api::{arg, find, text};
+use api::{arg, fetch, text};
 use owl_app::{
     accounts::{self, Change},
     model::MailProvider,
@@ -473,6 +473,19 @@ async fn account(
 async fn config(s: &Session, p: &Value) -> Result<Value> {
     let d = s.data.lock().await;
     let db = &d.db;
+    if text(p, "page") == "reports" {
+        let owners = api::visible_keys(&d.profiles);
+        let store = db.clone();
+        drop(d);
+        let list = store
+            .report_headers(owners.clone(), text(p, "query").to_owned())
+            .await?;
+        ensure!(
+            owners == api::visible_keys(&s.data.lock().await.profiles),
+            "邮箱范围已变化，请刷新"
+        );
+        return Ok(Value::Array(list));
+    }
     // 选信只返回当前范围的标题等摘要字段，正文和附件留在宿主。
     if matches!(text(p, "page"), "chatPicker" | "chatSelection") {
         let query = text(p, "query").trim().to_lowercase();
@@ -496,38 +509,79 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
                     "不能重复关联邮件"
                 );
             }
-            let mut result = vec![None; keys.len()];
-            for m in &d.mails {
-                if let Some(i) = positions.remove(&(m.owner.as_str(), m.id.as_str())) {
-                    if allowed(m) {
-                        result[i] = Some(project(m));
-                    }
-                    if positions.is_empty() {
-                        break;
-                    }
+            let mut result = vec![];
+            for (owner, id) in &keys {
+                if owners.contains(owner)
+                    && let Some(m) = db.message(owner.clone(), id.clone()).await??
+                    && allowed(&m)
+                {
+                    result.push(project(&m));
                 }
             }
-            return Ok(Value::Array(result.into_iter().flatten().collect()));
+            return Ok(Value::Array(result));
         }
-        let mut matches = d
-            .mails
-            .iter()
-            .filter(|m| allowed(m) && m.contains(&query))
-            .collect::<Vec<_>>();
-        matches.sort_by_key(|m| std::cmp::Reverse(m.time));
-        let items = matches
-            .iter()
-            .copied()
-            .take(100)
-            .map(project)
-            .collect::<Vec<_>>();
-        return Ok(json!({"total":matches.len(),"rows":items,"limit":ai::MAX_CHAT_MAILS}));
+        let profiles = d.profiles.clone();
+        let store = db.clone();
+        drop(d);
+        let page = store
+            .mail_page(&profiles, json!({"folder":"Chat","query":query}))
+            .await?;
+        ensure!(
+            api::visible_keys(&profiles) == api::visible_keys(&s.data.lock().await.profiles),
+            "邮箱范围已变化，请刷新"
+        );
+        let items=page["rows"].as_array().context("邮件列表不可用")?.iter().map(|m|json!({"owner":m["owner"],"id":m["id"],"title":m["title"],"sender":m["sender"],"time":m["time"],"folder":m["folder"]})).collect::<Vec<_>>();
+        return Ok(json!({"total":page["total"],"rows":items,"limit":ai::MAX_CHAT_MAILS}));
+    }
+    // 展开当前邮件的处理记录时再次核查范围、限制和最新运行，不执行任务。
+    if text(p, "page") == "mailTrace" {
+        let m = fetch(&d, p).await?;
+        ensure!(!m.restricted() && m.folder != Folder::Spam, "受限内容");
+        let run = db
+            .mail_trace(m.owner, m.id)
+            .await??
+            .filter(|r| r.id == text(p, "run"))
+            .context("处理记录已变化，请刷新")?;
+        return Ok(json!(
+            run.events
+                .iter()
+                .map(|e| json!([e.at, e.state, e.detail]))
+                .collect::<Vec<_>>()
+        ));
     }
     // 读取运行日志不应依赖模型配置可用，也不应额外载入无关的调用记录。
     if text(p, "page") == "activity" {
         return activity::snapshot(&d, text(p, "group")).await;
     }
-    let (settings, stats) = db.ai_preferences().await??;
+    if text(p, "page") == "activityMatches" {
+        let task = db.step_matches(arg(p, "query")?);
+        drop(d);
+        return Ok(json!(task.await??));
+    }
+    if text(p, "page") == "activitySteps" {
+        let events = db
+            .task_steps(arg(p, "owner")?, arg(p, "run")?, arg(p, "time")?)
+            .await??;
+        return Ok(json!(
+            events
+                .iter()
+                .map(|e| json!([e.at, e.state, e.detail]))
+                .collect::<Vec<_>>()
+        ));
+    }
+    if text(p, "page") == "storage" && p["policyOnly"] == true {
+        let (policy, last) = db.maintenance_settings().await??;
+        return Ok(json!({"policy":policy,"lastRun":last}));
+    }
+    // 仅统计与调用记录需要解析用量，独立页面无需模型配置。
+    let (settings, stats) = match text(p, "page") {
+        "usage" | "calls" => db.ai_preferences().await??,
+        "vaultStatus" | "safety" | "analysis" | "accounts" | "history" | "turns"
+        | "reportSources" | "reportDetail" | "reports" | "storage" => {
+            (ai::Settings::default(), ai::Stats::default())
+        }
+        _ => (db.ai_settings().await??, ai::Stats::default()),
+    };
     let value=match text(p,"page"){
         "control"|"usage"|"calls"|"audit"=>controls::view(&d,&settings,&stats,p).await?,
         "vaultStatus"=>{let v=owl_app::vault_status();json!({"master":v.master_reads,"legacy":v.legacy_reads,"cleanup":v.cleanup_attempts})}
@@ -545,26 +599,38 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             "events":book.events.iter().take(100).map(|e|json!({"owner":e.owner,"kind":e.kind.label(),"action":e.action,"time":e.at})).collect::<Vec<_>>()})
         }
         "translation"=>json!(settings.translation),
-        "paragraphs"=>{
-            let m=find(&d,p)?.1;
+        "paragraphs"|"readerResult"=>{
+            let m=&fetch(&d,p).await?;
             ensure!(!m.restricted()&&m.folder!=Folder::Spam,"受限内容");
             let id:uuid::Uuid=arg(p,"version")?;
-            let item=db.reader_results(Some(store::chats::mail_ref(m))).await??.into_iter().find(|r|r.id==id&&r.progress.is_none()&&r.matches(m)).context("译文已变化")?;
-            reader::presentation(m,&item)
+            let item=db.reader_item(store::chats::mail_ref(m),id).await??;
+            ensure!(item.matches(m),"结果已变化");
+            let access=settings.access.scoped([m.owner.as_str()],item.origin.unwrap_or(ai::Source::Assistant));
+            if text(p,"page")=="paragraphs" {reader::presentation(m,&item,&access.controls.privacy)}
+            else{
+                let revise=settings.available(ai::Kind::TranslateMail)&&d.assistant.allows(ai::Kind::TranslateMail);
+                let mut version=reader_version(&item,m,revise,None);
+                if version["structured"]==true || version["canMap"]==true {
+                    let mut layout=reader::presentation(m,&item,&access.controls.privacy);
+                    if version["structured"]==true {version["pairs"]=layout["pairs"].take();}
+                    version["edits"]=layout["edits"].take();
+                }
+                version
+            }
         }
         "analysis"=>{
-            let m=find(&d,p)?.1;
+            let owned;
+            let m=if let Ok((_,mail,_))=api::find(&d,p){mail}else{owned=fetch(&d,p).await?;&owned};
             ensure!(!m.restricted()&&m.folder!=Folder::Spam,"受限内容");
-            let result=db.reader_results(Some(store::chats::mail_ref(m))).await??;
+            let result=db.reader_index(store::chats::mail_ref(m)).await??;
             let running=s.conversations.translation(&store::chats::mail_ref(m));
-            let paused=result.iter().filter(|r|r.matches(m)).filter_map(|r|{
+            let stamp=store::results::fingerprint(m);
+            let paused=result.iter().filter(|r|r.matches(m,&stamp)).filter_map(|r|{
                 let progress = r.progress.as_ref()?;
-                let (done,total)=progress.counts();
                 let language=ai::Language::parse(&progress.target)?;
-                Some(json!({"id":r.id,"target":language.label(),"done":done,"total":total,"model":r.model}))
+                Some(json!({"id":r.id,"target":language.label(),"done":progress.done,"total":progress.total,"model":r.model}))
             }).collect::<Vec<_>>();
-            let revise=settings.available(ai::Kind::TranslateMail)&&d.assistant.allows(ai::Kind::TranslateMail);
-            let versions=reader_versions(&result,m,revise);
+            let versions=reader_versions(&result,m,&stamp);
             let source=(p["checkSource"]==true).then(||reader_source(m));
             json!({"running":running,"paused":paused,"versions":versions,"suggested":ai::Language::suggest(&m.body).code(),"source":source})
         }
@@ -578,32 +644,34 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         }
         "turns"=>{
             let id=arg(p,"id")?;
-            let mut session=db.sessions().await??.into_iter().find(|c|c.id==id&&c.mails.iter().all(|(owner,_)|d.profiles.can_process(owner))).context("对话不可用")?;
-            session.turns=Some(db.turns(id).await??);
-            let rows=session.turns().iter().enumerate().map(|(i,t)|json!({
+            let session=db.session(id).await??.filter(|c|c.mails.iter().all(|(owner,_)|d.profiles.can_process(owner))).context("对话不可用")?;
+            let before=p["before"].as_i64().unwrap_or(i64::MAX);
+            let page=db.turn_page(id,before).await??;
+            let start=page.first().map_or(0,|r|r.0);
+            let rows=page.iter().map(|(i,t)|json!({
                 "ask":t.ask,"answer":t.answer,"error":t.error,"keyName":t.key_name,"model":t.model,"time":t.time,
-                "sourceCount":t.sources.len(),"replyable":session.can_reply_to(i)
+                "sourceCount":t.sources.len(),"replyable":session.mails.len()==1 && session.in_context(*i) && t.used_mail
             })).collect::<Vec<_>>();
-            let originals=session.mails.iter().map(|(owner,id)|{
-                let m=find(&d,&json!({"owner":owner,"id":id})).ok()?.1;
-                (!m.restricted() && !matches!(m.folder,Folder::Spam|Folder::Trash|Folder::Drafts))
-                    .then(||json!({"owner":owner,"id":id,"title":m.filtered(m.title())}))
-            }).collect::<Option<Vec<_>>>();
-            json!({"contextEmpty":session.context_turns().is_empty(),"mails":session.mails,"originals":originals,"turns":rows,"pending":s.conversations.contains(id)})
+            if before!=i64::MAX{return Ok(json!({"start":start,"turns":rows}))}
+            let visible=api::visible_keys(&d.profiles);
+            let originals=if session.mails.iter().all(|(owner,_)|visible.contains(owner)){
+                let rows=db.references(session.mails.clone()).await??;
+                rows.iter().all(|m|m["restricted"]==false && !matches!(text(m,"folder"),"Spam"|"Trash"|"Drafts")).then(||rows.iter().map(|m|json!({"owner":m["owner"],"id":m["id"],"title":m["title"]})).collect::<Vec<_>>())
+            }else{None};
+            json!({"start":start,"contextEmpty":!page.iter().any(|(i,_)|session.in_context(*i)),"mails":session.mails,"originals":originals,"turns":rows,"pending":s.conversations.contains(id)})
         }
         "reportPlan"=>{
             use owl_app::automation::ReportType;
             let ty=if p["week"]==true{ReportType::ThisWeek}else{ReportType::Yesterday};
             json!({"model":settings.current().map(|v|&v.model),"modelId":settings.current().map(|v|&v.id),"accounts":d.profiles.accounts.iter().filter(|a|d.profiles.includes(a)).map(|a|json!({"key":a.key(),"email":a.email,"reason":ty.exclusion(&d.profiles,&settings,a)})).collect::<Vec<_>>()})
         }
-        "reportSources"=>{
+        "reportDetail"|"reportSources"=>{
             let id:uuid::Uuid=arg(p,"id")?;
-            let record=db.results(None).await??.into_iter().find(|v|v.id==id&&v.kind.report()&&d.profiles.enabled().any(|(_,a)|a.key()==v.owner&&d.profiles.includes(a))).context("报告已不可用")?;
-            let planner=db.planner().await??;
-            let index=d.mails.iter().filter(|m|m.owner==record.owner).map(|m|(m.id.as_str(),m)).collect::<std::collections::HashMap<_,_>>();
-            json!(record.sources.iter().map(|id|index.get(id.as_str()).map(|m|api::row(m,&planner))).collect::<Vec<_>>())
+            let record=db.report(api::visible_keys(&d.profiles),id).await??;
+            if text(p,"page")=="reportDetail"{json!(record.body)}else{
+                json!(db.references(record.sources.into_iter().map(|id|(record.owner.clone(),id)).collect()).await??)
+            }
         }
-        "reports"=>json!(db.results(None).await??.iter().filter(|r|r.kind.report()&&d.profiles.enabled().any(|(_,a)|a.key()==r.owner&&d.profiles.includes(a))).map(|r|json!({"id":r.id,"time":r.created,"owner":r.owner,"title":r.title,"body":r.body,"origin":r.origin.map(|v|v.label()),"preview":owl_app::model::markup::report_preview(&r.body),"sources":r.sources.len(),"kind":r.kind,"model":r.model})).collect::<Vec<_>>()),
         "approvals"=>json!(db.waiting(settings.clone()).await??.iter().filter(|r|d.profiles.can_process(&r.owner)).map(|r|{
             let account=d.profiles.accounts.iter().find(|a|a.key()==r.owner);
             let origin=r.remote.as_ref().map_or_else(||r.origin().label(),|v|if v.automatic{"自动联动"}else{"手动联动"});
@@ -615,7 +683,10 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             };
             json!({"id":r.id,"label":r.label(),"target":r.target,"requested":details,"account":account.map(Account::address),"origin":origin,"run":r.run,"group":jobs::approval_group(r).to_string()})
         }).collect::<Vec<_>>()),
-        "storage"=>{let u=db.usage().await??;
+        "storage"=>{
+            let snapshot=db.usage();
+            drop(d);
+            let u=snapshot.await??;
             let cache=if cfg!(debug_assertions) {None} else {tauri::async_runtime::spawn_blocking(owl_app::updates::cache_usage).await?.ok()};
             let categories=[
                ("orphans",u.orphans,u.orphan_bytes),("pictures",u.images,u.image_bytes),
@@ -657,7 +728,11 @@ fn reader_source(m: &Mail) -> String {
 }
 
 /// 保留最近 20 份结果，额外补齐缺失的摘要及各支持语言的最新译文，避免历史截断触发付费请求。
-fn reader_versions(items: &[store::results::Artifact], m: &Mail, revise: bool) -> Vec<Value> {
+fn reader_versions(
+    items: &[store::results::ReaderEntry],
+    m: &Mail,
+    stamp: &[u8; 32],
+) -> Vec<Value> {
     use store::results::Kind;
     let mut versions = Vec::new();
     let mut seen = std::collections::HashSet::<&str>::new();
@@ -673,18 +748,24 @@ fn reader_versions(items: &[store::results::Artifact], m: &Mail, revise: bool) -
         };
         if r.progress.is_some()
             || (versions.len() >= 20 && group.is_none_or(|k| seen.contains(k)))
-            || !r.matches(m)
+            || !r.matches(m, stamp)
         {
             continue;
         }
         seen.extend(group);
-        versions.push(reader_version(r, m, revise, false));
+        versions.push(json!({"id":r.id,"model":r.model,"kind":r.kind,"title":r.kind.label(),"time":r.created,"target":r.translation.as_ref().map(|v|&v.target),"lazy":true}));
     }
     versions
 }
 
 /// 已存版本和只读临时结果共用同一传输格式。临时译文不能从数据库再取段落。
-fn reader_version(r: &store::results::Artifact, m: &Mail, revise: bool, temporary: bool) -> Value {
+fn reader_version(
+    r: &store::results::Artifact,
+    m: &Mail,
+    revise: bool,
+    temporary_privacy: Option<&ai::Privacy>,
+) -> Value {
+    let temporary = temporary_privacy.is_some();
     let info = r.translation.as_ref();
     let structured = info.is_some_and(|t| !t.blocks.is_empty());
     let mut version = json!({
@@ -698,8 +779,10 @@ fn reader_version(r: &store::results::Artifact, m: &Mail, revise: bool, temporar
     if temporary {
         version["source"] = json!(reader_source(m));
     }
-    if temporary && info.is_some() {
-        let mut layout = reader::presentation(m, r);
+    if let Some(privacy) = temporary_privacy
+        && info.is_some()
+    {
+        let mut layout = reader::presentation(m, r, privacy);
         if structured {
             version["pairs"] = layout["pairs"].take();
         }
@@ -712,7 +795,7 @@ fn reader_version(r: &store::results::Artifact, m: &Mail, revise: bool, temporar
 async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let d = s.data.lock().await;
     let db = d.db.clone();
-    let base = db.ai_preferences().await??.0;
+    let base = db.ai_settings().await??;
     let kind = match text(p, "kind") {
         "summary" => ai::Kind::Summary,
         "translate" => ai::Kind::TranslateMail,
@@ -731,12 +814,12 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     ensure!(keys.len() <= ai::MAX_CHAT_MAILS, "一次最多附带 20 封邮件");
     let mut mails = Vec::with_capacity(keys.len());
     for key in keys {
-        let m = find(&d, key)?.1;
+        let m = fetch(&d, key).await?;
         ensure!(
             !m.restricted() && m.folder != Folder::Spam,
             "受限内容不能传递给模型"
         );
-        mails.push(m.clone());
+        mails.push(m);
     }
     let mail = if mails.len() == 1 {
         mails.first()
@@ -790,10 +873,9 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     }
     if resuming {
         session = db
-            .sessions()
+            .session(id)
             .await??
-            .into_iter()
-            .find(|v| v.id == id && v.mails == session.mails)
+            .filter(|v| v.id == id && v.mails == session.mails)
             .context("请重新开始对话")?;
         session.turns = Some(db.turns(id).await??);
     }
@@ -873,7 +955,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
             .into_iter()
             .find(|a| a.id == prior && a.progress.is_none() && a.matches(m))
             .context("译文已变化")?;
-        let rows = reader::paragraphs(m, &base)?;
+        let rows = reader::paragraphs(m, &base, &approved.access.controls.privacy)?;
         let info = base.translation.context("缺少译文")?;
         request.translate_to(ai::Language::parse(&info.target).context("未知目标语言")?)?;
         request.focus_paragraph(&rows.get(index).context("段落已变化")?.keys, &info)?;
@@ -903,7 +985,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
         item.revises = Some(prior);
         let id = item.id;
         let d = s.data.lock().await;
-        let live = find(&d, &keys[0])?.1;
+        let live = &fetch(&d, &keys[0]).await?;
         ensure!(
             item.matches(live)
                 && !live.restricted()
@@ -988,7 +1070,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
                 let state = app.state::<Session>();
                 let allowed = async {
                     let d = state.data.lock().await;
-                    let live = d.db.ai_preferences().await??.0;
+                    let live = d.db.ai_settings().await??;
                     let scope =
                         live.scoped(original.iter().map(|v| v.0.as_str()), ai::Source::Assistant);
                     ensure!(
@@ -999,13 +1081,13 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
                         "权限已变化"
                     );
                     ensure!(
-                        d.db.sessions().await??.iter().any(|v| v.id == id
+                        d.db.session(id).await??.is_some_and(|v| v.id == id
                             && v.mails == original
                             && state.conversations.matches(id, ticket)),
                         "会话已变化"
                     );
                     for ((owner, mail_id), fingerprint) in original.iter().zip(fingerprints) {
-                        let m = find(&d, &json!({"id":mail_id,"owner":owner}))?.1;
+                        let m = &fetch(&d, &json!({"id":mail_id,"owner":owner})).await?;
                         ensure!(
                             !m.restricted()
                                 && m.folder != Folder::Spam
@@ -1075,23 +1157,32 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
             && (from_reader || approved.access.allows(ai::Capability::Archive))
         {
             let d = s.data.lock().await;
-            if keys
-                .first()
-                .and_then(|k| find(&d, k).ok())
-                .is_some_and(|(_, live, _)| {
-                    item.matches(live)
+            if let Some(k) = keys.first()
+                && let Ok(live) = fetch(&d, k).await
+                && {
+                    item.matches(&live)
                         && !live.restricted()
                         && !matches!(live.folder, Folder::Trash | Folder::Spam | Folder::Drafts)
-                })
+                }
             {
                 let version = item.id;
                 if from_reader && !approved.access.allows(ai::Capability::Archive) {
-                    temporary = Some(reader_version(&item, m, false, true));
+                    temporary = Some(reader_version(
+                        &item,
+                        m,
+                        false,
+                        Some(&approved.access.controls.privacy),
+                    ));
                 } else if matches!(db.save_mail_result(item.clone()).await, Ok(Ok(()))) {
                     saved_version = Some(version);
                 } else {
                     if from_reader {
-                        temporary = Some(reader_version(&item, m, false, true));
+                        temporary = Some(reader_version(
+                            &item,
+                            m,
+                            false,
+                            Some(&approved.access.controls.privacy),
+                        ));
                     }
                     s.status("已生成结果，未能存入原信");
                 }
@@ -1220,23 +1311,17 @@ async fn settings(
         "deleteResult" => {
             let id = arg(p, "result")?;
             let report = p["report"] == true;
-            let reference = if report {
-                None
+            let record = if report {
+                db.report(api::visible_keys(&d.profiles), id).await??
             } else {
-                Some(store::chats::mail_ref(find(&d, p)?.1))
+                let m = fetch(&d, p).await?;
+                db.reader_item(store::chats::mail_ref(&m), id).await??
             };
-            let record = db
-                .results(reference)
-                .await??
-                .into_iter()
-                .find(|v| {
-                    v.id == id
-                        && v.kind.report() == report
-                        && d.profiles
-                            .enabled()
-                            .any(|(_, a)| a.key() == v.owner && d.profiles.includes(a))
-                })
-                .context("记录已变化")?;
+            ensure!(
+                record.kind.report() == report
+                    && api::visible_keys(&d.profiles).contains(&record.owner),
+                "记录已变化"
+            );
             alerts::confirm(
                 app,
                 if report {
@@ -1290,7 +1375,7 @@ async fn settings(
         }
         "migrateAll" => {
             use owl_app::credentials::{self, Status};
-            let keys = db.ai_preferences().await??.0.keys;
+            let keys = db.ai_settings().await??.keys;
             let items = credentials::items(&d.profiles, &keys);
             let status = credentials::inspect(&items)?;
             let todo = items
@@ -1318,7 +1403,7 @@ async fn settings(
             .await??;
         }
         "migrate" => {
-            let keys = db.ai_preferences().await??.0.keys;
+            let keys = db.ai_settings().await??.keys;
             let items = owl_app::credentials::items(&d.profiles, &keys);
             let i: usize = arg(p, "index")?;
             let item = items.get(i).context("凭据已变化")?.clone();
@@ -1452,7 +1537,7 @@ async fn settings(
                 "请选择最多 20 封不同的邮件"
             );
             for (owner, id) in &keys {
-                let m = find(&d, &json!({"id":id,"owner":owner}))?.1;
+                let m = fetch(&d, &json!({"id":id,"owner":owner})).await?;
                 ensure!(
                     !m.restricted() && m.folder != Folder::Spam,
                     "受限邮件无法关联到助手"
@@ -1462,10 +1547,9 @@ async fn settings(
                 let id = arg(p, "session")?;
                 let previous: Vec<store::chats::MailRef> = arg(p, "previous")?;
                 let mut chat = db
-                    .sessions()
+                    .session(id)
                     .await??
-                    .into_iter()
-                    .find(|v| {
+                    .filter(|v| {
                         v.id == id
                             && v.mails == previous
                             && !s.conversations.contains(id)
@@ -1483,10 +1567,9 @@ async fn settings(
         "deleteSession" | "pinSession" | "renameSession" => {
             let id = arg(p, "id")?;
             let mut session = db
-                .sessions()
+                .session(id)
                 .await??
-                .into_iter()
-                .find(|v| {
+                .filter(|v| {
                     v.id == id
                         && !s.conversations.contains(v.id)
                         && v.mails
@@ -1547,7 +1630,7 @@ async fn settings(
             prefs.save(list).await?;
         }
         _ => {
-            let before = db.ai_preferences().await??.0;
+            let before = db.ai_settings().await??;
             let mut next = before.clone();
             match action {
                 "budget" | "decisions" | "inheritPrivacy" | "privacy" | "limit" | "demand"
@@ -1775,7 +1858,7 @@ async fn settings(
                     "保存自动化和全局权限"
                 };
                 alerts::confirm(app, title, body, "确认保存", danger).await?;
-                let live = db.ai_preferences().await??.0;
+                let live = db.ai_settings().await??;
                 ensure!(
                     live.access == before.access
                         && live.automation == before.automation
@@ -2435,7 +2518,16 @@ mod tests {
         items.push(version(Some(ai::Language::Japanese)));
         items.push(version(None));
         items.push(version(Some(ai::Language::Japanese)));
-        let versions = reader_versions(&items, &mail, false);
+        let index = items
+            .iter()
+            .map(|v| serde_json::from_value(serde_json::to_value(v).unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        let versions = reader_versions(&index, &mail, &store::results::fingerprint(&mail));
+        assert!(
+            versions
+                .iter()
+                .all(|v| v.get("body").is_none() && v["lazy"] == true)
+        );
         assert_eq!(versions.len(), 22);
         assert_eq!(versions[19]["id"], json!(items[19].id));
         assert_eq!(versions[20]["id"], json!(items[23].id));

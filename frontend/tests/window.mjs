@@ -202,12 +202,19 @@ for (const engine of [chromium, webkit])
               return;
             }
             // 仅用会话引用模拟按封补同步，超限项不允许发起请求。
+            if (op === "deliveryPreview" && input.recovered)
+              return {
+                reception: "live",
+                lastSuccess: Date.now() / 1000,
+                logs: [],
+              };
             if (op === "deliveryPreview")
               return {
                 reception: "fallback",
+                liveState: "compatible",
                 lastSuccess: new Date().setHours(14, 31, 0, 0) / 1000,
                 nextCheck: new Date().setHours(14, 32, 0, 0) / 1000,
-                nextLive: new Date().setHours(14, 36, 0, 0) / 1000,
+                nextLive: new Date().setHours(38, 31, 0, 0) / 1000,
                 logs: [
                   {
                     id: 1,
@@ -218,6 +225,7 @@ for (const engine of [chromium, webkit])
                   },
                 ],
               };
+            if (op === "recheckLive") return;
             if (op === "syncLogs")
               return [
                 {
@@ -306,6 +314,11 @@ for (const engine of [chromium, webkit])
                     ][index],
                     reception: ["live", "live", "poll", "retry"][index],
                     simulated: index === 1,
+                    liveState: index === 2 ? "unsupported" : null,
+                    nextLive:
+                      index === 2
+                        ? new Date().setHours(38, 31, 0, 0) / 1000
+                        : null,
                     deliveryMode: index === 2 ? window.demoMode : null,
                     nextCheck:
                       index > 1
@@ -415,6 +428,16 @@ for (const engine of [chromium, webkit])
               return { generated: ["qa-manual"], failed: 0, pending: 0 };
             }
             if (op === "config") {
+              if (
+                input.page === "mailTrace" &&
+                input.owner === "qa" &&
+                input.id === "0" &&
+                input.run === "qa-flow-0002"
+              )
+                return [
+                  [1759999998, "queued", "等待处理"],
+                  [1760000000, "failed", "离线任务处理详情"],
+                ];
               if (input.page === "ai" && window.simulateKeyFailure) {
                 window.simulateKeyFailure = false;
                 throw new Error("offline key metadata");
@@ -441,7 +464,11 @@ for (const engine of [chromium, webkit])
                   window.failOnce = false;
                   throw new Error("QA offline");
                 }
-                return window.reports || [];
+                return (window.reports || []).map(({ body, ...header }) => ({
+                  ...header,
+                  bodyMatch:
+                    !!input.query && body.toLowerCase().includes(input.query),
+                }));
               }
               if (input.page === "ai")
                 return {
@@ -542,6 +569,8 @@ for (const engine of [chromium, webkit])
               if (input.page === "audit") return [];
               if (input.page === "approvals")
                 return window.pendingReports || [];
+              if (input.page === "reportDetail")
+                return window.reports.find((r) => r.id === input.id).body;
               if (input.page === "reportSources")
                 return input.id === "qa-manual" ? [sample, null] : [];
               if (input.page === "analysis")
@@ -570,8 +599,14 @@ for (const engine of [chromium, webkit])
                     title: "本地归档",
                   },
                 ];
+              if (input.page === "turns" && input.before === 1)
+                return {
+                  start: 0,
+                  turns: [{ ask: "上一页问题", answer: "上一页回答" }],
+                };
               if (input.page === "turns")
                 return {
+                  start: 1,
                   originals: [{ owner: "qa", id: "0", title: "测试邮件 0" }],
                   mails: [["qa", "0"]],
                   turns: [{ ask: "归档问题", answer: "归档回答" }],
@@ -621,6 +656,12 @@ for (const engine of [chromium, webkit])
                     },
                   ],
                 };
+              if (input.page === "activitySteps")
+                return [[input.time, "done", "按需读取的任务步骤"]];
+              if (input.page === "activityMatches")
+                return input.query === "按需读取的任务步骤"
+                  ? ["qa-flow-0002"]
+                  : [];
               // 全部活动共用同一时钟，覆盖同秒排序、长文本换行和不同来源的分类色。
               if (
                 input.page === "activity" &&
@@ -638,7 +679,6 @@ for (const engine of [chromium, webkit])
                   ],
                   time: time - i * 120,
                   detail: "离线任务处理详情",
-                  events: [],
                 }));
                 const audit = [
                   { time, action: "读取邮件正文", result: "本次允许" },
@@ -983,6 +1023,22 @@ for (const engine of [chromium, webkit])
               await new Promise((resolve) => (window.releaseList = resolve));
               throw new Error("offline list");
             }
+            if (op === "list" && window.newMail && input.anchor) {
+              const position = Number(input.anchor.id) + 1;
+              const offset = position - 20;
+              return {
+                anchor: position,
+                offset,
+                total: 10001,
+                counts: { Inbox: 10001 },
+                rows: Array.from({ length: 100 }, (_, i) => ({
+                  ...sample,
+                  owner: "qa",
+                  id: String(offset + i - 1),
+                  title: "测试邮件 " + (offset + i - 1),
+                })),
+              };
+            }
             if (op === "list")
               return {
                 rows: Array.from(
@@ -1011,10 +1067,6 @@ for (const engine of [chromium, webkit])
                         label: "会议提醒",
                         state: "failed",
                         updated: 1760000000,
-                        events: [
-                          [1759999998, "queued", "等待处理"],
-                          [1760000000, "failed", "离线任务处理详情"],
-                        ],
                       }
                     : null,
                 title: "示例通知",
@@ -1544,6 +1596,13 @@ for (const engine of [chromium, webkit])
     );
     await page.getByTitle("本地归档").click();
     await page.getByText("归档回答", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByText("上一页回答", { exact: true }).count(),
+      0,
+    );
+    await page.getByText("查看更早的对话", { exact: true }).click();
+    await page.getByText("上一页回答", { exact: true }).waitFor();
+    assert.equal(await page.getByText("归档回答", { exact: true }).count(), 1);
     assert.equal(await page.locator(".assistant form").count(), 0);
     await page.getByText("沿用原邮件继续对话").click();
     assert.equal(await page.locator(".bindings .bar+.bar").count(), 1);
@@ -1576,7 +1635,14 @@ for (const engine of [chromium, webkit])
     assert.equal(resume.session, undefined);
     // 从当前邮件定位单条运行。只展示历史，不触发重试。
     const trace = page.locator(".mail-trace");
+    assert.equal(
+      await page.evaluate(() =>
+        window.operations.some((x) => x.input?.page === "mailTrace"),
+      ),
+      false,
+    );
     await trace.locator("summary").click();
+    await trace.locator(".run-step").nth(1).waitFor();
     assert.equal(await trace.locator(".run-step").count(), 2);
     assert.equal(
       await trace.locator(".run-state").last().getAttribute("data-tone"),
@@ -1588,6 +1654,18 @@ for (const engine of [chromium, webkit])
       .locator('.activity details[open][data-run-id="qa-flow-0002"]')
       .waitFor();
     assert.equal(await page.locator(".activity details").count(), 1);
+    await page
+      .locator(".activity details[open]")
+      .getByText("按需读取的任务步骤", { exact: true })
+      .waitFor();
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.operations
+          .filter((v) => v.input?.page === "activitySteps")
+          .map((v) => v.input.run),
+      ),
+      ["qa-flow-0002"],
+    );
     await capture("mail-trace-linked");
     await page.locator(".settings-frame > .tools button").click();
     await page.locator(".row").nth(1).click();
@@ -1634,6 +1712,70 @@ for (const engine of [chromium, webkit])
       ),
     );
     assert.ok((await page.locator(".list .row").count()) < 32);
+    // 重新挂载列表时只有虚拟行进入实际可视区才算恢复。覆盖首批和远端窗口。
+    for (const i of [6850, 52]) {
+      const list = page.locator(".list .scroll");
+      await list.evaluate((e, n) => {
+        e.scrollTop = n * e.querySelector(".row").offsetHeight + 7;
+      }, i);
+      const row = page.locator('[data-mail-index="' + i + '"]');
+      await row.waitFor();
+      const before = await list.evaluate((e) => e.scrollTop);
+      await page.locator("[data-settings-button]").click();
+      await page.locator(".settingsNav").waitFor();
+      await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+      await row.waitFor();
+      assert.equal(await list.evaluate((e) => e.scrollTop), before);
+      assert.ok(
+        await row.evaluate((e) => {
+          const area = e.closest(".scroll").getBoundingClientRect();
+          const rect = e.getBoundingClientRect();
+          return rect.bottom > area.top && rect.top < area.bottom;
+        }),
+      );
+    }
+    // 通过真实滚动触发相邻页预读，跨界后直接复用，再模拟新信从顶部插入。
+    const mailList = page.locator(".list .scroll");
+    await page.evaluate(() => {
+      window.pageProbe = window.operations.length;
+    });
+    await mailList.evaluate((e) => {
+      e.scrollTop = 62 * e.querySelector(".row").offsetHeight + 7;
+    });
+    await page.waitForFunction(() =>
+      window.operations
+        .slice(window.pageProbe)
+        .some((x) => x.op === "list" && x.input.offset === 70),
+    );
+    await mailList.evaluate((e) => {
+      e.scrollTop = 94 * e.querySelector(".row").offsetHeight + 7;
+    });
+    await page.getByText("测试邮件 94", { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.operations
+            .slice(window.pageProbe)
+            .filter((x) => x.op === "list" && x.input.offset === 70).length,
+      ),
+      1,
+    );
+    await page.evaluate(() => {
+      window.newMail = true;
+      window.revision++;
+    });
+    await page.waitForFunction(() => {
+      const e = document.querySelector(".list .scroll");
+      return (
+        e?.scrollTop === 95 * e.querySelector(".row")?.offsetHeight + 7 &&
+        e
+          .querySelector('[data-mail-index="95"]')
+          ?.textContent.includes("测试邮件 94")
+      );
+    });
+    await page.evaluate(() => {
+      window.newMail = false;
+    });
     await page.locator("[data-folder=Security]").click();
     const sandboxHelp = page.getByRole("button", { name: "沙箱说明" });
     const sandboxInfo = page.getByRole("dialog", { name: "邮件沙箱" });

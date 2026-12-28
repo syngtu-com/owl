@@ -332,7 +332,7 @@ async fn translate(app: &AppHandle, s: &Session, m: &Mail, p: &Value) -> Result<
         "当前账号无法翻译"
     );
     drop(d);
-    let base = db.ai_preferences().await??.0;
+    let base = db.ai_settings().await??;
     let scope = base.scoped([m.owner.as_str()], ai::Source::Assistant);
     let needs = &[
         ai::Capability::MailRead,
@@ -419,7 +419,7 @@ fn markdown_source(m: &Mail) -> Option<String> {
 /// 恢复页面时复用当前草稿，避免分配新邮件编号或向页面传递附件数据。
 fn view(current: &Editing, source: Option<String>, copy: bool) -> Value {
     let m = &current.mail;
-    let quote = current.quote.as_ref().map(Original::view);
+    let quote = current.quote.as_ref().map(Original::summary);
     json!({"quote":quote,"owner":m.owner,"meta":metadata(m),"pictures":current.images.iter().filter_map(|f|preview(f).ok()).collect::<Vec<_>>(),"attachSource":m.markdown.as_ref().is_some_and(|md|md.attachment_id.is_some()),"markdown":source,"id":m.id,"from":m.from,"to":m.to,"cc":m.cc,"subject":m.subject,"body":m.body,"blocks":editable(m),"copy":copy,"files":attachments(m)})
 }
 /// 一批文件全部通过普通文件和合计字节数校验后再写入草稿。限制实际读取量，防止读取期间增长。
@@ -473,22 +473,38 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             .map(|m| view(m, markdown_source(&m.mail), false))
             .unwrap_or(Value::Null));
     }
+    // 预览只读，不抢占自动保存的忙碌标志。草稿锁保证引文和窗口身份一致。
+    if op == "quotePreview" {
+        let mut draft = s.draft.lock().await;
+        let current = draft
+            .as_mut()
+            .filter(|v| v.mail.id == text(p, "id"))
+            .context("草稿已变化")?;
+        let q = current.quote.as_mut().context("引用已移除")?;
+        if q.pixels.is_empty() {
+            let d = s.data.lock().await;
+            q.restore_preview(&d, &current.mail).await;
+        }
+        return Ok(q.view());
+    }
     let _lock = Guard::claim(&s.busy)?;
     let mut draft = s.draft.lock().await;
     if op == "compose" {
         ensure!(draft.is_none(), "已有草稿正在编辑");
-        let d = s.data.lock().await;
+        let mut d = s.data.lock().await;
         let mut copy = false;
         let mut source = None;
         let mut quote = None;
         let mut m = match text(p, "mode") {
             "reply" | "forward" => {
+                api::load_mail(&mut d, p).await?;
                 let (_, m, a) = find(&d, p)?;
                 let mut reply = m.response(a, text(p, "mode") == "forward");
                 quote = Original::from_mail(s, &d, m, &mut reply, p).await;
                 reply
             }
             "edit" => {
+                api::load_mail(&mut d, p).await?;
                 let (_, m, a) = find(&d, p)?;
                 ensure!(m.folder == Folder::Drafts, "非草稿不能编辑");
                 let mut m = m.clone();
@@ -518,11 +534,6 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             ),
             _ => anyhow::bail!("未知写信操作"),
         };
-        if text(p, "mode") == "edit"
-            && let Some(q) = &mut quote
-        {
-            q.restore_preview(&d, &m).await;
-        }
         let mut images = vec![];
         if let Some(md) = m.markdown.as_ref() {
             m.files.retain(|f| Some(&f.id) != md.attachment_id.as_ref());
@@ -895,7 +906,8 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         {
             typeset::collect(nodes, &m.files, &mut current.images);
         }
-        d.mails.push(delivery.message.clone());
+        d.mails
+            .retain(|v| v.owner != delivery.message.owner || v.id != delivery.message.id);
         s.changed();
     }
     if delivery.delivered || (!send && delivery.saved && p["finish"] == true) {

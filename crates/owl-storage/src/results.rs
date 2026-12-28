@@ -300,7 +300,150 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// 阅读器只需判断已保存版本和暂停进度，文本和排版映射留在 SQLite。
+#[derive(Deserialize)]
+pub struct ReaderEntry {
+    /// 版本主键。
+    pub id: Uuid,
+    /// 邮箱和原信编号仍从产物核对，避免损坏的索引跨账号串用。
+    owner: String,
+    /// 原始关联列表，首项必须是当前原信。
+    sources: Vec<String>,
+    /// 旧版可能没有指纹。
+    fingerprint: Option<[u8; 32]>,
+    /// 区分摘要和翻译。
+    pub kind: Kind,
+    /// 保存时间，单位秒。
+    pub created: i64,
+    /// 模型名称。
+    pub model: String,
+    /// 译文语言，旧版本可以缺少。
+    pub translation: Option<ReaderTarget>,
+    /// 暂停进度只取数量，不读取已生成的片段。
+    pub progress: Option<ReaderProgress>,
+}
+/// 已保存译文的语言标识。
+#[derive(Deserialize)]
+pub struct ReaderTarget {
+    /// 语言代码。
+    pub target: String,
+}
+/// 可恢复的翻译进度。
+#[derive(Deserialize)]
+pub struct ReaderProgress {
+    /// 目标语言。
+    pub target: String,
+    /// 已完成段数。
+    pub done: usize,
+    /// 总段数。
+    pub total: usize,
+}
+impl ReaderEntry {
+    /// 同一封信的多份记录共用一次原文校验。
+    pub fn matches(&self, m: &Mail, stamp: &[u8; 32]) -> bool {
+        !self.kind.report()
+            && self.owner == m.owner
+            && self.sources.first() == Some(&m.id)
+            && self.fingerprint.as_ref().is_none_or(|v| v == stamp)
+    }
+}
+
 impl Store {
+    /// 仅投影菜单所需数据，SQLite 不将历史结果正文、对照表和分段内容传回宿主。
+    pub fn reader_index(
+        &self,
+        mail: chats::MailRef,
+    ) -> oneshot::Receiver<Result<Vec<ReaderEntry>>> {
+        self.run(move|db|{
+            let mut q=db.prepare_cached("SELECT json_object(
+                'id',json_extract(payload,'$.id'),'owner',json_extract(payload,'$.owner'),
+                'sources',json_extract(payload,'$.sources'),'fingerprint',json_extract(payload,'$.fingerprint'),
+                'kind',json_extract(payload,'$.kind'),'created',created,'model',json_extract(payload,'$.model'),
+                'translation',CASE WHEN json_extract(payload,'$.translation.target') IS NOT NULL THEN json_object('target',json_extract(payload,'$.translation.target')) END,
+                'progress',CASE WHEN json_extract(payload,'$.progress.target') IS NOT NULL THEN json_object('target',json_extract(payload,'$.progress.target'),'done',json_array_length(payload,'$.progress.values'),'total',json_extract(payload,'$.progress.total')) END)
+                FROM ai_results WHERE account=? AND mail_id=? ORDER BY seq DESC")?;
+            let mut rows=q.query(params![mail.0,mail.1])?;
+            let mut result=vec![];
+            while let Some(r)=rows.next()?{result.push(serde_json::from_str(r.get_ref(0)?.as_str()?)?);}
+            Ok(result)
+        })
+    }
+    /// 打开一个已完成版本，不允许用进度或其他邮件的结果替代。
+    pub fn reader_item(
+        &self,
+        mail: chats::MailRef,
+        id: Uuid,
+    ) -> oneshot::Receiver<Result<Artifact>> {
+        self.run(move|db|{
+            let raw:String=db.query_row("SELECT payload FROM ai_results WHERE account=? AND mail_id=? AND id=? AND kind NOT LIKE 'pending:%'",params![mail.0,mail.1,id.to_string()],|r|r.get(0))?;
+            let item:Artifact=serde_json::from_str(&raw)?;
+            ensure!(item.id==id && item.progress.is_none(),"版本已变化");
+            Ok(item)
+        })
+    }
+    /// 只取授权范围内指定的报告，正文与来源从同一条记录读取。
+    pub fn report(&self, owners: Vec<String>, id: Uuid) -> oneshot::Receiver<Result<Artifact>> {
+        self.run(move|db|{
+            let raw:String=db.query_row("SELECT payload FROM ai_results WHERE account IN (SELECT value FROM json_each(?)) AND id=? AND mail_id IS NULL AND kind IN ('daily','weekly')",params![serde_json::to_string(&owners)?,id.to_string()],|r|r.get(0)).context("报告已不可用")?;
+            let r:Artifact=serde_json::from_str(&raw)?;
+            ensure!(r.id==id && r.kind.report() && owners.contains(&r.owner),"报告已变化");
+            Ok(r)
+        })
+    }
+
+    /// 首次分批生成预览；后续浏览不读取正文。仅搜索时逐条比较正文，避免将历史正文发给界面。
+    pub async fn report_headers(
+        &self,
+        owners: Vec<String>,
+        query: String,
+    ) -> Result<Vec<serde_json::Value>> {
+        use serde_json::{Value, json};
+        let owners = serde_json::to_string(&owners)?;
+        let query = query.trim().to_lowercase();
+        let mut result = vec![];
+        let mut end = i64::MAX;
+        loop {
+            let args = (owners.clone(), query.clone());
+            let (mut rows,next)=self.run(move|db|{
+                let tx=db.transaction()?;
+                let mut out=vec![];
+                let mut next=None;
+                {
+                    let mut stmt=tx.prepare_cached("SELECT r.seq,h.header,CASE WHEN h.seq IS NULL OR ?3<>'' THEN r.payload END FROM ai_results r LEFT JOIN report_cards h ON h.seq=r.seq WHERE r.account IN (SELECT value FROM json_each(?1)) AND r.mail_id IS NULL AND r.kind IN ('daily','weekly') AND r.seq<?2 ORDER BY r.seq DESC LIMIT 100")?;
+                    let mut rows=stmt.query(params![args.0,end,args.1])?;
+                    let mut bytes=0;
+                    while let Some(row)=rows.next()?{
+                        let seq:i64=row.get(0)?;
+                        next=Some(seq);
+                        let raw:Option<String>=row.get(2)?;
+                        bytes+=raw.as_ref().map_or(0,String::len);
+                        let item=raw.as_deref().map(serde_json::from_str::<Artifact>).transpose()?;
+                        let mut header:Value=if let Some(s)=row.get::<_,Option<String>>(1)?{
+                            serde_json::from_str(&s)?
+                        }else{
+                            let r=item.as_ref().context("报告已变化")?;
+                            let v=json!({"id":r.id,"time":r.created,"owner":r.owner,"title":r.title,"origin":r.origin.map(|v|v.label()),"preview":owl_core::model::markup::report_preview(&r.body),"sources":r.sources.len(),"kind":r.kind,"model":r.model});
+                            tx.execute("INSERT INTO report_cards VALUES(?,?)",params![seq,v.to_string()])?;
+                            v
+                        };
+                        if !args.1.is_empty() && item.is_some_and(|r|r.body.to_lowercase().contains(&args.1)){
+                            header["bodyMatch"]=Value::Bool(true);
+                        }
+                        out.push(header);
+                        if bytes>=2*1024*1024{break}
+                    }
+                }
+                tx.commit()?;
+                Ok((out,next))
+            }).await??;
+            result.append(&mut rows);
+            let Some(cursor) = next else { break };
+            end = cursor;
+        }
+        result.sort_by_key(|r| std::cmp::Reverse(r["time"].as_i64()));
+        Ok(result)
+    }
+
     /// 未指定邮件时查询报告库，指定时同时按账号和本地邮件标识限定范围。
     pub fn results(
         &self,
@@ -622,7 +765,21 @@ mod tests {
         db.save_mail_result(first).blocking_recv()??;
         let mut report = create(Kind::Daily);
         report.created = 1;
+        let id = report.id;
         db.run(move |db| report.insert(db)).blocking_recv()??;
+        let rt = tokio::runtime::Builder::new_current_thread().build()?;
+        let list = rt.block_on(db.report_headers(vec![a.key()], String::new()))?;
+        assert_eq!(list.len(), 1);
+        assert!(list[0].get("body").is_none());
+        assert_eq!(
+            rt.block_on(db.report_headers(vec![a.key()], "RESULT".into()))?[0]["bodyMatch"],
+            true
+        );
+        assert!(db.report(vec![], id).blocking_recv()?.is_err());
+        assert_eq!(
+            db.report(vec![a.key()], id).blocking_recv()??.body,
+            "result"
+        );
         let usage = db.usage().blocking_recv()??;
         assert_eq!((usage.analyses, usage.reports), (1, 1));
         assert!(usage.report_bytes > 0 && usage.analysis_bytes > 0);

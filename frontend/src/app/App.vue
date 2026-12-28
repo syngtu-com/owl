@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ListRequest, ListResult } from "../platform/commands";
 import { composingKey, plainKey } from "../shared/composables/keyboard";
 import {
   enabledAccounts as accounts,
@@ -189,14 +190,49 @@ const range = computed(() =>
 );
 // 底部助手收放会独立改变列表高度，及时补齐虚拟视口而不等待下一次滚动。
 const listViewport = ref(0);
-watch(scroller, (element, _, cleanup) => {
-  if (!element) return;
-  const observer = new ResizeObserver(() => {
-    listViewport.value = element.clientHeight;
-  });
-  observer.observe(element);
-  cleanup(() => observer.disconnect());
-});
+// 设置或写信会卸载列表。新容器在布局完成后复用同一行和行内偏移，避免虚拟行悬在视口以外。
+function restoreList(element: HTMLElement) {
+  if (!element.clientHeight || !total.value || element !== scroller.value)
+    return;
+  element.scrollTop = top.value;
+  top.value = element.scrollTop;
+  if (
+    !listBusy.value &&
+    !listFailed.value &&
+    (range.value < offset.value ||
+      range.value >= offset.value + rows.value.length)
+  )
+    load().catch(warn);
+}
+watch(
+  height,
+  (size, previous) => {
+    top.value = (top.value / previous) * size;
+    if (scroller.value) restoreList(scroller.value);
+  },
+  { flush: "post" },
+);
+watch(
+  scroller,
+  (element, _, cleanup) => {
+    if (!element) return;
+    restoreList(element);
+    const observer = new ResizeObserver(() => {
+      listViewport.value = element.clientHeight;
+    });
+    observer.observe(element);
+    cleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
+);
+// 宿主已返回末页时无需因滚动阈值再次读取同一批数据。
+function outsideWindow() {
+  return (
+    range.value < offset.value ||
+    (range.value > offset.value + 45 &&
+      offset.value + rows.value.length < total.value)
+  );
+}
 const windowRows = computed(() =>
   rows.value.slice(
     Math.max(range.value - offset.value, 0),
@@ -386,12 +422,99 @@ function resetPosition() {
   top.value = 0;
   selected.value = undefined;
 }
+// 所有邮箱共用四个窗口，缓存只驻留在当前 WebView，失败和过期请求不写回。
+const pages = new Map<string, Promise<ListResult>>();
+let preloading = false;
+// 以 40 行为步长复用相邻窗口，向前预留十行，单次始终只取 100 封摘要。
+function pageStart(row: number) {
+  return Math.max(0, Math.floor(row / 40) * 40 - 10);
+}
+// 搜索、排序和未读固定行都属于窗口身份。
+function listRequest(start: number): ListRequest {
+  return {
+    folder: query.value && !origin.value && !work.value ? "All" : folder.value,
+    query: work.value ? "" : query.value,
+    countsOnly: work.value,
+    sort: sort.value,
+    holdUnread: sort.value === "unread" && holdUnread,
+    awaiting: reviewDrafts.value,
+    offset: start,
+    locate: false,
+    focus: selected.value && {
+      id: selected.value.id,
+      owner: selected.value.owner,
+    },
+    pin:
+      folder.value === "Unread" && selected.value
+        ? { id: selected.value.id, owner: selected.value.owner }
+        : undefined,
+  };
+}
+function cachedPage(request: ListRequest) {
+  const key = JSON.stringify([
+    active.value.map((a) => a.key),
+    pulse.value.revision,
+    request,
+  ]);
+  const hit = pages.get(key);
+  if (hit) pages.delete(key);
+  const task =
+    hit ??
+    desktop.list(request).catch((error) => {
+      if (pages.get(key) === task) pages.delete(key);
+      throw error;
+    });
+  pages.set(key, task);
+  if (pages.size > 4) pages.delete(pages.keys().next().value!);
+  return task;
+}
+// 在越过当前窗口前仅预读滚动方向的一页，禁止链式加载和后台重试。
+function preload(down: boolean) {
+  if (
+    preloading ||
+    listBusy.value ||
+    listFailed.value ||
+    settings.value ||
+    draft.value ||
+    document.hidden ||
+    total.value <= 100
+  )
+    return;
+  const delta = range.value - offset.value;
+  if (
+    down
+      ? delta < 22 || offset.value + rows.value.length >= total.value
+      : delta > 22 || offset.value === 0
+  )
+    return;
+  const next = pageStart(offset.value + (down ? 53 : -1));
+  preloading = true;
+  cachedPage(listRequest(next))
+    .catch(() => {})
+    .finally(() => {
+      preloading = false;
+    });
+}
 /// 忽略已经切换文件夹、账号或搜索条件时返回的旧请求。
-async function load(reset = false, locate = false) {
+async function load(
+  reset = false,
+  locate = false,
+  reason: "refresh" | "scroll" | "sync" = "refresh",
+) {
   if (!prefs.value) return;
   const pending = ++generation;
   if (reset) resetPosition();
-  const start = Math.max(0, range.value - 20);
+  if (reason !== "scroll") pages.clear();
+  const start = pageStart(range.value);
+  const request = listRequest(start);
+  request.locate = locate;
+  const oldTop = top.value;
+  const first = Math.floor(oldTop / height.value);
+  const anchor =
+    reason === "sync" && first > 0
+      ? rows.value[first - offset.value]
+      : undefined;
+  if (anchor) request.anchor = { owner: anchor.owner, id: anchor.id };
   // 只提示较慢的本地读取。过期请求不得清除新请求的错误或进度。
   clearTimeout(listDelay);
   listDelay = window.setTimeout(() => {
@@ -399,24 +522,10 @@ async function load(reset = false, locate = false) {
   }, 180);
   let result: Awaited<ReturnType<typeof desktop.list>>;
   try {
-    result = await desktop.list({
-      folder:
-        query.value && !origin.value && !work.value ? "All" : folder.value,
-      query: query.value,
-      sort: sort.value,
-      holdUnread: sort.value === "unread" && holdUnread,
-      awaiting: reviewDrafts.value,
-      offset: start,
-      locate,
-      focus: selected.value && {
-        id: selected.value.id,
-        owner: selected.value.owner,
-      },
-      pin:
-        folder.value === "Unread" && selected.value
-          ? { id: selected.value.id, owner: selected.value.owner }
-          : undefined,
-    });
+    result =
+      locate || anchor
+        ? await desktop.list(request)
+        : await cachedPage(request);
   } catch (error) {
     if (pending !== generation) return;
     listFailed.value = true;
@@ -439,6 +548,17 @@ async function load(reset = false, locate = false) {
     (rows.value.findIndex(isCurrent) >= 0
       ? offset.value + rows.value.findIndex(isCurrent)
       : -1);
+  // 新信插入顶部时保持同一封邮件及行内像素。读取期间继续滚动则尊重最新位置。
+  if (
+    anchor &&
+    result.anchor != null &&
+    top.value === oldTop &&
+    result.anchor !== first
+  ) {
+    top.value = oldTop + (result.anchor - first) * height.value;
+    await nextTick();
+    if (scroller.value && generation === pending) restoreList(scroller.value);
+  }
   if (locate && position.value >= 0) {
     top.value = Math.max(0, (position.value - 2) * height.value);
     await nextTick();
@@ -484,8 +604,8 @@ async function focusMail(event: KeyboardEvent, index: number) {
     Math.min(target * size, total.value * size - list.clientHeight),
   );
   top.value = y;
-  const refresh = range.value < offset.value || range.value > offset.value + 45;
-  const request = refresh ? load() : undefined;
+  const refresh = outsideWindow();
+  const request = refresh ? load(false, false, "scroll") : undefined;
   const token = generation;
   if (request) await request;
   await nextTick();
@@ -502,9 +622,10 @@ async function focusMail(event: KeyboardEvent, index: number) {
 function scroll(event: Event) {
   // 旧视图卸载后到达的 scroll 不能重写下一页的位置。
   if (!scroller.value || event.currentTarget !== scroller.value) return;
+  const down = scroller.value.scrollTop >= top.value;
   top.value = scroller.value.scrollTop;
-  if (range.value < offset.value || range.value > offset.value + 45)
-    load().catch(warn);
+  if (outsideWindow()) load(false, false, "scroll").catch(warn);
+  else preload(down);
 }
 watch(
   () => !!settings.value,
@@ -520,11 +641,14 @@ watch(assistant, (open) => {
 });
 watch(
   [folder, query, reviewDrafts],
-  () => {
+  ([next], [previous]) => {
+    // 工作区自行检索，输入关键词不触发隐藏邮件列表的全库搜索。
+    if (work.value && next === previous) return;
     dismissError();
     resetMulti();
     menu.value = undefined;
     generation++;
+    pages.clear();
     listBusy.value = listFailed.value = false;
     clearTimeout(timer);
     // 切换文件夹时先归位，避免零延时回调覆盖用户刚完成的滚动。
@@ -537,6 +661,12 @@ watch(
   },
   { flush: "sync" },
 );
+// 地址检索沿用当前邮箱范围及全局搜索，发件详情展开时不扫描历史。
+function searchAddress(address: string) {
+  navigate("Inbox");
+  query.value = address;
+  nextTick(() => search.value?.focus({ preventScroll: true }));
+}
 // 只有明确选择发件人名单时进入信任管理，普通导航始终回到风险复核。
 const securityStart = ref<"review" | "trust">("review");
 function navigate(key: string, target: "review" | "trust" = "review") {
@@ -885,7 +1015,7 @@ async function heartbeat() {
     });
     if (previous && previous !== pulse.value.revision) {
       if (folder.value === "Security" || plannerOpen.value) version.value++;
-      await Promise.all([load(), validateBindings()]);
+      await Promise.all([load(false, false, "sync"), validateBindings()]);
     }
   } catch (e) {
     warn(e);
@@ -1032,6 +1162,8 @@ onMounted(() => {
   boot().catch(warn);
 });
 onUnmounted(() => {
+  pages.clear();
+  generation++;
   window.removeEventListener("keydown", keys);
   window.removeEventListener("keydown", markInteraction, true);
   window.removeEventListener("pointerdown", markInteraction, true);
@@ -1436,6 +1568,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
             :position="position"
             :total="total"
             @activity="inspectRun"
+            @search="searchAddress"
             @task="toTask(selected!)"
             @edit-task="editing = $event"
             @attach="attach([selected!])"

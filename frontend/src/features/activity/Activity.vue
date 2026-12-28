@@ -235,6 +235,7 @@ const categories = computed(() =>
 const states = computed(() =>
   [...new Set(rows.value.map((v) => v.state))].filter(Boolean),
 );
+const stepMatches = ref(new Set<string>());
 const filtered = computed(() => {
   const start = days.value
     ? Math.floor(Date.now() / 1000) - days.value * 86400
@@ -247,6 +248,7 @@ const filtered = computed(() => {
       (!state.value || r.state === state.value) &&
       r.time >= start &&
       (!q ||
+        (r.origin === "runs" && !!r.run && stepMatches.value.has(r.run)) ||
         [
           r.title,
           r.code,
@@ -278,7 +280,54 @@ watch([query, category, state, days, owner, scope, () => props.group], () => {
   limit.value = pageSize;
   notice.value = "";
 });
-async function copy(r: RecordItem) {
+// 搜索只补充命中的任务编号。切页、刷新或输入变化时丢弃旧请求。
+watch([query, rows], ([value, list], _, cleanup) => {
+  stepMatches.value = new Set();
+  const q = value.trim();
+  if (
+    !q ||
+    q === focusRun ||
+    !list.some((r) => r.origin === "runs" && !r.events)
+  )
+    return;
+  let active = true;
+  const timer = window.setTimeout(async () => {
+    try {
+      const ids = await call<string[]>("config", {
+        page: "activityMatches",
+        query: q,
+      });
+      if (active) stepMatches.value = new Set(ids);
+    } catch (error) {
+      if (active) warn(error);
+    }
+  }, 150);
+  cleanup(() => {
+    active = false;
+    clearTimeout(timer);
+  });
+});
+// 同一项展开和复制合并请求，旧快照的响应只可能写回原对象。
+const pendingSteps = new WeakMap<RecordItem, Promise<void>>();
+async function steps(r: Entry) {
+  if (r.origin !== "runs" || !r.run || r.events) return;
+  const pending = pendingSteps.get(r);
+  if (pending) return pending;
+  const loading = call<NonNullable<Entry["events"]>>("config", {
+    page: "activitySteps",
+    owner: r.owner,
+    run: r.run,
+    time: r.time,
+  })
+    .then((events) => {
+      r.events = events;
+    })
+    .finally(() => pendingSteps.delete(r));
+  pendingSteps.set(r, loading);
+  return loading;
+}
+async function copy(r: Entry) {
+  if (r.origin === "runs" && !r.events) await steps(r);
   await navigator.clipboard.writeText(
     r.id !== undefined
       ? r.detail
@@ -588,6 +637,9 @@ async function save() {
           "
           :data-activity="r.origin"
           :data-run-id="r.run"
+          @toggle="
+            ($event.target as HTMLDetailsElement).open && steps(r).catch(warn)
+          "
           :data-tone="tint(r)"
           :name="
             group === 'logs'

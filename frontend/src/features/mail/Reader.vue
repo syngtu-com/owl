@@ -60,6 +60,7 @@ function copyBody() {
 }
 const emit = defineEmits<{
   activity: [string];
+  search: [string];
   move: [number];
   task: [];
   editTask: [Task];
@@ -68,6 +69,8 @@ const emit = defineEmits<{
   write: [string];
   ask: [string];
 }>();
+// 普通附件仅挂载首批元数据，后续按原索引交由宿主校验并读取文件。
+const attachmentLimit = ref(20);
 const readFailed = ref(false);
 const mail = shallowRef<Reading>(),
   plain = ref(false),
@@ -319,7 +322,9 @@ type Version = {
   time: number;
   id: string;
   model: string;
-  body: string;
+  /** 已保存结果的目录不包含正文，只有主动打开后读取当前版本。 */
+  lazy?: boolean;
+  body?: string;
   title: string;
   kind?: "summary" | "translation";
   target?: string;
@@ -427,7 +432,14 @@ const mapping = ref(false);
 const paragraphMode = ref(false);
 // 原位排版失败时已展示段落对照，避免提供点了没有变化的切换按钮。
 const analysisFrame = ref<InstanceType<typeof MailFrame>>();
-const currentVersion = computed(() => analysis.value[result.value]);
+// 版本菜单与阅读内容分离，只保留正在查看的一份已存结果。
+const detail = shallowRef<Version>();
+const detailFailed = ref(false);
+const retryDetail = ref(0);
+const currentVersion = computed(() => {
+  const entry = analysis.value[result.value];
+  return entry?.lazy && entry.id === detail.value?.id ? detail.value : entry;
+});
 // 逐段重译只对可修改的版本开放，提示与实际菜单共用同一条件。
 const canRevise = computed(() => !!currentVersion.value?.revise);
 const paragraphHint = computed(() =>
@@ -477,10 +489,8 @@ const pairAttrs = computed(() => ({
     lang: pairLabels.value.lang,
   },
 }));
-const pairedRows = computed(() =>
-  currentVersion.value?.structured
-    ? mapped.value?.pairs
-    : currentVersion.value?.pairs,
+const pairedRows = computed(
+  () => currentVersion.value?.pairs ?? mapped.value?.pairs,
 );
 const edits = computed(
   () => currentVersion.value?.edits ?? mapped.value?.edits,
@@ -505,32 +515,54 @@ const translation = computed(() => {
     },
   };
 });
+// 原文视图只读目录。译文与对照共用详情请求，切信、权限变化和离开阅读区时作废迟到的结果。
 watch(
-  () => {
-    const v = currentVersion.value;
-    return !blocked.value &&
-      view.value !== "original" &&
-      (v?.structured || (v?.canMap && mail.value?.html))
-      ? v.id
-      : undefined;
-  },
-  async (id, _, onCleanup) => {
+  [
+    () => {
+      const v = analysis.value[result.value];
+      return !blocked.value &&
+        view.value !== "original" &&
+        (v?.lazy || v?.structured || (v?.canMap && mail.value?.html))
+        ? v.id
+        : undefined;
+    },
+    retryDetail,
+  ],
+  async ([id], _, onCleanup) => {
     let current = true;
     onCleanup(() => {
       current = false;
     });
+    detail.value = undefined;
+    detailFailed.value = false;
     mapped.value = undefined;
     mapping.value = !!id;
     if (!id) return;
+    const lazy = analysis.value[result.value]?.lazy;
     try {
-      const data = await call<Presentation>("config", {
-        page: "paragraphs",
-        version: id,
-        ...key,
-      });
-      if (current) mapped.value = data;
+      if (lazy) {
+        const data = await call<Version>("config", {
+          page: "readerResult",
+          version: id,
+          ...key,
+        });
+        if (!current) return;
+        if (data?.id !== id || typeof data.body !== "string")
+          throw new Error(t("此版本暂时不可用", "Version unavailable"));
+        detail.value = data;
+      } else {
+        const data = await call<Presentation>("config", {
+          page: "paragraphs",
+          version: id,
+          ...key,
+        });
+        if (current) mapped.value = data;
+      }
     } catch (e) {
-      if (current) warn(e);
+      if (current) {
+        detailFailed.value = !!lazy;
+        warn(e);
+      }
     } finally {
       if (current) mapping.value = false;
     }
@@ -540,7 +572,7 @@ watch(view, () => {
   paragraphMode.value = false;
 });
 async function revise(index: number) {
-  const prior = analysis.value[result.value];
+  const prior = currentVersion.value;
   if (!prior?.revise || blocked.value || resuming.value || running.value)
     return;
   resuming.value = true;
@@ -801,7 +833,11 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         </button>
       </div>
       <div class="bar identity-line">
-        <SenderDetails :row="row" :mail="mail" />
+        <SenderDetails
+          :row="row"
+          :mail="mail"
+          @search="emit('search', $event)"
+        />
         <div class="bar priority-select" :data-q="row.quadrant">
           <span v-if="row.quadrant" class="priority"></span
           ><select
@@ -983,6 +1019,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
       <MailTracePanel
         v-if="mail.trace && !blocked"
         :trace="mail.trace"
+        :mail-key="key"
         @activity="emit('activity', $event)"
       />
       <div
@@ -1171,7 +1208,10 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                 : t("段落对照", "Compare paragraphs")
             }}
           </button>
-          <button @click="copyAnalysis(analysis[result].body)">
+          <button
+            :disabled="!currentVersion?.body"
+            @click="copyAnalysis(currentVersion?.body ?? '')"
+          >
             <Copy />{{
               showingTranslation
                 ? t("复制译文", "Copy translation")
@@ -1188,13 +1228,18 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           </button>
         </div>
         <div class="analysis-body" :style="{ fontSize: zoom + '%' }">
-          <small v-if="analysis[result].partial">{{
+          <small v-if="currentVersion?.partial">{{
             t("仅翻译了部分正文", "Partial translation")
           }}</small>
-          <p v-if="analysis[result].summary">{{ analysis[result].summary }}</p>
+          <p v-if="currentVersion?.summary">{{ currentVersion?.summary }}</p>
           <small v-if="mapping" role="status">{{
-            t("正在对齐原文…", "Matching paragraphs…")
+            analysis[result].lazy
+              ? t("正在读取本地结果…", "Loading saved result…")
+              : t("正在对齐原文…", "Matching paragraphs…")
           }}</small>
+          <button v-else-if="detailFailed" @click="retryDetail++">
+            {{ t("重新读取此版本", "Reload saved version") }}
+          </button>
           <MailFrame
             v-else
             ref="analysisFrame"
@@ -1208,12 +1253,23 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                 : t('邮件译文', 'Translated message')
             "
           >
-            <small v-if="translation">{{
-              t(
-                "无法核对原文位置，已显示文本译文。",
-                "Could not match the layout. Showing text.",
-              )
-            }}</small>
+            <small
+              v-if="
+                translation ||
+                (html &&
+                  !asText &&
+                  !paragraphMode &&
+                  currentVersion?.target &&
+                  !edits?.length)
+              "
+              role="status"
+              >{{
+                t(
+                  "无法核对原文位置，已显示文本译文。",
+                  "Could not match the layout. Showing text.",
+                )
+              }}</small
+            >
             <template v-if="view === 'paired' && pairedRows?.length">
               <small>{{ paragraphHint }}</small>
               <ActionMenu
@@ -1281,15 +1337,15 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                   {{ mail.body }}
                 </p>
                 <div v-else v-bind="pairAttrs[side]">
-                  <article v-markdown="analysis[result].body"></article>
+                  <article v-markdown="currentVersion?.body ?? ''"></article>
                 </div>
               </template>
             </div>
             <div v-else>
               <p v-if="asText" class="plain">
-                {{ analysis[result].body }}
+                {{ currentVersion?.body ?? "" }}
               </p>
-              <article v-else v-markdown="analysis[result].body"></article>
+              <article v-else v-markdown="currentVersion?.body ?? ''"></article>
             </div>
           </MailFrame>
         </div>
@@ -1320,13 +1376,19 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           ><Paperclip /> {{ mail.files.length }}
           {{ t("个附件", "attachments") }}</small
         ><AttachmentCard
-          v-for="(file, index) in mail.files"
+          v-for="(file, index) in mail.files.slice(0, attachmentLimit)"
           :key="index"
           :name="file.name"
           :bytes="file.len"
           :blocked="file.blocked"
           @click="call('file', { ...key, index })"
         />
+        <button
+          v-if="mail.files.length > attachmentLimit"
+          @click="attachmentLimit += 20"
+        >
+          {{ t("查看更多附件", "Show more attachments") }}
+        </button>
       </div>
     </div>
   </section>

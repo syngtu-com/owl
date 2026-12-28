@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 阅读区发件摘要和收发件详情。@author Andersen
 import { computed } from "vue";
-import { ChevronDown } from "lucide-vue-next";
+import { ChevronDown, Search } from "lucide-vue-next";
 import { t, date, initial, type Row, type Reading } from "../../bridge";
 import { avatarColor } from "../tasks/planner";
 import MailBadge from "../../shared/icons/MailBadge.vue";
+const emit = defineEmits<{ search: [string] }>();
 const props = defineProps<{
   row: Row;
   mail: Pick<Reading, "from" | "to" | "cc">;
@@ -84,6 +85,17 @@ const senderName = computed(() => {
               </div>
             </div>
             <small>{{ date(row.time, true) }}</small>
+            <button
+              v-if="
+                mail.from &&
+                !row.restricted &&
+                !['Spam', 'Drafts', 'Sent'].includes(row.folder)
+              "
+              class="outline"
+              @click="emit('search', mail.from)"
+            >
+              <Search />{{ t("搜索此地址", "Search this address") }}
+            </button>
           </div>
         </div>
       </section>

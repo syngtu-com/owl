@@ -316,6 +316,7 @@ export async function checkReaderTranslations(page, capture) {
     const host = window.__TAURI_INTERNALS__;
     const invoke = host.invoke;
     let restores = 0;
+    window.savedResultLoads = 0;
     window.restoreMailTest = () => {
       host.invoke = invoke;
       delete window.restoreMailTest;
@@ -349,14 +350,20 @@ export async function checkReaderTranslations(page, capture) {
               model: "Offline",
               target: "zh-Hans",
               time: 1710000000,
-              structured: true,
-              revise: true,
-              body: "查看工作流",
+              lazy: true,
             },
           ],
         };
-      if (request.input.page === "paragraphs")
+      if (request.input.page === "readerResult") {
+        window.savedResultLoads++;
         return {
+          id: "html",
+          kind: "translation",
+          target: "zh-Hans",
+          structured: true,
+          partial: true,
+          revise: true,
+          body: "查看工作流",
           edits: [
             ["View workflow run", "查看工作流", true],
             ["Status", "状态", false],
@@ -369,6 +376,7 @@ export async function checkReaderTranslations(page, capture) {
             ["Status", "状态"],
           ],
         };
+      }
       return value;
     };
   }, workflow);
@@ -378,9 +386,11 @@ export async function checkReaderTranslations(page, capture) {
   await reader.locator(".layout-notice button").getByText("重试").click();
   const frame = reader.locator("iframe").contentFrame();
   await frame.getByText("View workflow run").waitFor();
+  assert.equal(await page.evaluate(() => window.savedResultLoads), 0);
   await button("查看译文").click();
   await frame.locator(".cta").getByText("查看工作流").waitFor();
   await expect(frame.locator("th").first()).toHaveText("状态");
+  await reader.getByText("仅翻译了部分正文").waitFor();
   await button("纯文本").click();
   await reader
     .locator(".report-output .plain")
@@ -395,6 +405,7 @@ export async function checkReaderTranslations(page, capture) {
     "aria-label",
     "译文 · 简体中文",
   );
+  assert.equal(await page.evaluate(() => window.savedResultLoads), 1);
   await capture("reader-rich-pair");
   // 顺序与模型、译文版本独立。检查真实 DOM 顺序及菜单回显，避免只调换视觉位置。
   const order = (name) =>

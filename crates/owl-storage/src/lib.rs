@@ -16,6 +16,7 @@ use diagnostics::{Event as LogEvent, Journal};
 pub mod jobs;
 pub mod layout;
 mod link;
+pub mod listing;
 mod meter;
 pub mod modules;
 mod safety;
@@ -29,17 +30,33 @@ use storage::Location;
 type Job = Box<dyn FnOnce(&mut Connection, &mut Option<Location>, &mut Journal) + Send>;
 /// 可在线程间共享的存储队列入口。
 #[derive(Clone)]
-pub struct Store(mpsc::Sender<Job>);
+pub struct Store {
+    /// 唯一的 SQLite 工作队列入口。
+    jobs: mpsc::Sender<Job>,
+    /// 桌面模式禁止在启动、切换账号或维护后装载完整邮件集合。
+    paged: bool,
+    /// 同一连接的临时查询状态仅由一个分页或历史遍历任务使用。
+    pages: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
 
 impl Store {
     /// 解析目录指针并获取实例锁后打开邮件库。
     pub fn open_managed(root: &Path) -> Result<(Self, Profiles, Vec<Mail>)> {
+        Self::managed(root, false)
+    }
+    /// 桌面端只初始化配置及数据库，按需读取正文，切换邮箱也不预读。
+    pub fn open_paged(root: &Path) -> Result<(Self, Profiles, Vec<Mail>)> {
+        Self::managed(root, true)
+    }
+    /// 两种入口共用迁移、锁和异常恢复路径。
+    fn managed(root: &Path, paged: bool) -> Result<(Self, Profiles, Vec<Mail>)> {
         (|| {
             let location = Location::open(root)?;
             Self::start(
                 &location.home.join("mail.sqlite"),
                 Some(location),
                 Some(root),
+                paged,
             )
         })()
         .inspect_err(|e| diagnostics::emergency(root, LogEvent::Startup, Some(e)))
@@ -47,7 +64,7 @@ impl Store {
 
     /// 从给定数据库路径初始化非托管存储。
     pub fn open(path: &Path) -> Result<(Self, Profiles, Vec<Mail>)> {
-        Self::start(path, None, None)
+        Self::start(path, None, None, false)
     }
 
     /// 执行增量迁移并启动串行工作线程。
@@ -55,6 +72,7 @@ impl Store {
         path: &Path,
         mut location: Option<Location>,
         root: Option<&Path>,
+        paged: bool,
     ) -> Result<(Self, Profiles, Vec<Mail>)> {
         let mut db = Connection::open(path)?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -72,6 +90,8 @@ impl Store {
             include_str!("../../../migrations/011.sql"),
             include_str!("../../../migrations/012.sql"),
             include_str!("../../../migrations/013.sql"),
+            include_str!("../../../migrations/014.sql"),
+            include_str!("../../../migrations/015.sql"),
         ];
         let version =
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? as usize;
@@ -108,7 +128,7 @@ impl Store {
         link::revoke(&tx, &link::policy(&tx)?)?;
         meter::retain(&tx, link::policy(&tx)?.access.controls.days)?;
         persist_profiles(&tx, &profiles)?;
-        let mails = read(&tx, &profiles)?;
+        let mails = if paged { vec![] } else { read(&tx, &profiles)? };
         tx.commit()?;
         let log_home = location
             .as_ref()
@@ -127,7 +147,15 @@ impl Store {
                 drop(journal);
                 drop(location);
             })?;
-        Ok((Self(tx), profiles, mails))
+        Ok((
+            Self {
+                jobs: tx,
+                paged,
+                pages: Default::default(),
+            },
+            profiles,
+            mails,
+        ))
     }
     /// 排队执行需要数据库连接的闭包。
     fn run<T: Send + 'static>(
@@ -151,7 +179,7 @@ impl Store {
         + 'static,
     ) -> oneshot::Receiver<Result<T>> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.0.send(Box::new(move |db, location, journal| {
+        let _ = self.jobs.send(Box::new(move |db, location, journal| {
             let result = f(db, location, journal);
             if let Err(e) = &result
                 && (e.is::<rusqlite::Error>() || e.is::<serde_json::Error>())
@@ -312,6 +340,7 @@ impl Store {
         profiles: Profiles,
         incoming: Vec<Mail>,
     ) -> oneshot::Receiver<Result<Vec<Mail>>> {
+        let paged = self.paged;
         self.run(move |db| {
             let tx = db.transaction()?;
             persist_profiles(&tx, &profiles)?;
@@ -323,7 +352,7 @@ impl Store {
                     true,
                 )?;
             }
-            let mails = read(&tx, &profiles)?;
+            let mails = if paged { vec![] } else { read(&tx, &profiles)? };
             tx.commit()?;
             Ok(mails)
         })
@@ -355,6 +384,10 @@ impl Store {
                 .unwrap_or_default())
         })
     }
+    /// 权限检查只读取当前配置，跳过累计用量和调用日志。
+    pub fn ai_settings(&self) -> oneshot::Receiver<Result<owl_ai::Settings>> {
+        self.run(|db| link::policy(db))
+    }
     /// 恢复模型配置与用量统计。
     pub fn ai_preferences(&self) -> oneshot::Receiver<Result<(owl_ai::Settings, owl_ai::Stats)>> {
         self.run(|db| {
@@ -372,18 +405,7 @@ impl Store {
                     .transpose()?
                     .unwrap_or_default())
             }
-            let raw: Option<String> = db
-                .query_row(
-                    "SELECT value FROM preferences WHERE key='ai_config'",
-                    [],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let settings = raw
-                .as_deref()
-                .map(owl_ai::Settings::decode)
-                .transpose()?
-                .unwrap_or_default();
+            let settings = link::policy(db)?;
             Ok((settings, load(db, "ai_stats")?))
         })
     }
@@ -503,7 +525,7 @@ impl Store {
     /// 等待先前排队的存储操作完成。
     pub fn flush(&self) -> Result<()> {
         let (tx, rx) = mpsc::channel();
-        self.0
+        self.jobs
             .send(Box::new(move |_, _, _| {
                 let _ = tx.send(());
             }))

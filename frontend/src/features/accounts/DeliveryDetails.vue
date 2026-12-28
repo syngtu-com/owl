@@ -22,15 +22,47 @@ const mode = computed(() => props.account.deliveryMode ?? globalMode.value);
 const sample = ref<Partial<Account> & { logs: Trace[] }>();
 const current = computed(() => sample.value ?? props.account);
 const state = computed(() => current.value.reception);
+// 探测按钮只作用于当前邮箱，调度器再次校验模式、授权和限流。
+const canProbe = computed(
+  () =>
+    mode.value === "smart" &&
+    current.value.nextLive &&
+    current.value.liveState &&
+    ["fallback", "poll", "waiting"].includes(state.value ?? ""),
+);
+const probing = ref(false);
+const probeFailed = ref(false);
+async function recheck() {
+  if (
+    !canProbe.value ||
+    props.busy ||
+    probing.value ||
+    current.value.probeCooldown ||
+    props.account.simulated
+  )
+    return;
+  probing.value = true;
+  probeFailed.value = false;
+  try {
+    await call("recheckLive", { key: props.account.key });
+  } catch {
+    probeFailed.value = true;
+  } finally {
+    probing.value = false;
+  }
+}
+watch([state, mode, () => props.account.key], () => {
+  probeFailed.value = false;
+});
 let previewId = 0;
 // 更改示例的收信方式或手动模拟检查时重算时间，无网络操作。
-async function preview() {
+async function preview(recovered = false) {
   const id = ++previewId;
   if (!props.account.simulated) return;
   try {
     const row = await call<Partial<Account> & { logs: Trace[] }>(
       "deliveryPreview",
-      { key: props.account.key },
+      { key: props.account.key, recovered },
     );
     if (id === previewId) {
       sample.value = row;
@@ -56,7 +88,22 @@ const hint = computed(() => {
       "Offline sample. Changing delivery settings does not connect to a server.",
     );
   switch (state.value) {
+    case "poll":
+      return current.value.liveState === "unsupported"
+        ? t(
+            "服务器未声明支持实时监听。Owl 会自动检查新邮件。",
+            "The server did not advertise IDLE. Owl checks for mail automatically.",
+          )
+        : t(
+            "Owl 会根据使用情况调整检查频率。",
+            "Owl adapts checks to your activity.",
+          );
     case "fallback":
+      if (current.value.liveState === "compatible")
+        return t(
+          "定时收信 · 兼容模式。实时监听连续异常，Owl 将每天重新检测一次。",
+          "Scheduled delivery · Compatibility mode. Owl retries live delivery daily.",
+        );
       return current.value.nextLive
         ? t(
             "实时监听暂不可用。Owl 会定时检查新邮件，并自动尝试恢复实时接收。",
@@ -129,8 +176,9 @@ const live = computed(() => {
   if (mode.value !== "smart") return t("未启用", "Off");
   if (state.value === "live") return t("已连接", "Connected");
   if (state.value === "connecting") return t("正在连接", "Connecting");
-  if (current.value.nextLive)
-    return deliveryTime(current.value.nextLive) + t(" 后重试", " or later");
+  if (current.value.liveState === "unsupported")
+    return t("未声明支持", "Not advertised");
+  if (current.value.nextLive) return t("暂不可用", "Unavailable");
   if (["poll", "waiting"].includes(state.value ?? ""))
     return t("使用轮询", "Polling");
   return "—";
@@ -171,7 +219,7 @@ async function load() {
     if (id === sequence) loading.value = false;
   }
 }
-watch([mode, () => props.account.key], preview, { immediate: true });
+watch([mode, () => props.account.key], () => preview(), { immediate: true });
 watch(
   [expanded, () => props.account.traceVersion, () => props.account.key],
   load,
@@ -197,7 +245,22 @@ async function copy(row: Trace) {
         ><strong v-if="sample">{{ t("离线示例", "Offline example") }} · </strong
         >{{ hint }}</span
       >
-      <button v-if="sample" @click="preview">
+      <button
+        v-if="canProbe && !sample"
+        data-recheck-live
+        :disabled="busy || probing || current.probeCooldown"
+        @click="recheck"
+      >
+        {{
+          current.probeCooldown
+            ? t("稍后可检测", "Retry shortly")
+            : t("重新检测", "Retest live delivery")
+        }}
+      </button>
+      <button v-if="sample && canProbe" @click="preview(true)">
+        {{ t("模拟恢复监听", "Simulate recovery") }}
+      </button>
+      <button v-if="sample" @click="preview()">
         <RefreshCw />{{ t("模拟检查", "Simulate check") }}
       </button>
       <button
@@ -215,6 +278,9 @@ async function copy(row: Trace) {
         <RefreshCw />{{ t("立即检查", "Check now") }}
       </button>
     </div>
+    <small v-if="probeFailed" role="status">{{
+      t("当前无法检测，请稍后重试。", "Unable to retest now. Try again later.")
+    }}</small>
     <dl v-if="!account.simulated || sample">
       <div>
         <dt>{{ t("上次成功收信", "Last successful check") }}</dt>
@@ -227,12 +293,16 @@ async function copy(row: Trace) {
         </dd>
       </div>
       <div>
-        <dt>{{ t("预计下次检查", "Next check") }}</dt>
+        <dt>{{ t("下次收信检查", "Next mail check") }}</dt>
         <dd>{{ next }}</dd>
       </div>
       <div>
         <dt>{{ t("实时监听", "Live delivery") }}</dt>
         <dd>{{ live }}</dd>
+      </div>
+      <div v-if="mode === 'smart' && current.nextLive">
+        <dt>{{ t("下次监听检测", "Next live check") }}</dt>
+        <dd>{{ deliveryTime(current.nextLive) }}</dd>
       </div>
     </dl>
     <SettingsRow :title="t('此邮箱收信方式', 'Delivery for this account')">

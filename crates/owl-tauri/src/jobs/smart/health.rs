@@ -8,6 +8,11 @@ fn number() -> u64 {
     uuid::Uuid::new_v4().as_u128() as u64
 }
 
+/// 连续三次协议异常或明确未声明 IDLE 时，隔一天复查。单位为秒。
+const DAY: u64 = 86_400;
+/// 成功返回能力列表但不含 IDLE。可继续复用普通轮询连接。
+const POLL_ONLY: &str = "poll-only";
+
 /// 同类错误的监听重试窗口。传输故障不累加服务器兼容错误。
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Compatibility {
@@ -17,6 +22,18 @@ pub(super) struct Compatibility {
     pub(super) count: u8,
     /// 下次允许探测的时间，Unix 秒。
     pub(super) until: i64,
+}
+
+impl Compatibility {
+    /// 仅能力探测和监听故障进入日检。附加目录等其他命令仍使用原有独立退避。
+    fn daily(&self) -> bool {
+        self.count >= 3
+            && (self.kind.starts_with("SYNC-203 ") || self.kind.starts_with("SYNC-204 "))
+    }
+    /// 离线跨过复查时间后仍可沿用近期连续故障次数，但不会继续推迟到期检查。
+    pub(super) fn recent(&self, time: i64) -> bool {
+        self.until > time || (self.daily() && self.until > time.saturating_sub(DAY as i64))
+    }
 }
 
 /// 单邮箱最近一次故障。一次成功收信不能结束另一个监听故障。
@@ -66,6 +83,10 @@ pub(super) struct Health {
     pub(super) fast: bool,
     /// 连续不兼容记录。
     pub(super) memory: Compatibility,
+    /// 服务端未声明 IDLE 时的重新检测时间，不影响普通轮询或短时加速。
+    pub(super) poll_until: Option<Instant>,
+    /// 保护单个邮箱，防止连续点击检测重复登录。
+    last_probe: Option<Instant>,
     /// 只在实际变化时保存。
     pub(super) modified: bool,
     /// 用户当前选择的检查方式。
@@ -96,6 +117,8 @@ impl Health {
             last_reconnect: None,
             fast: false,
             memory: Compatibility::default(),
+            poll_until: None,
+            last_probe: None,
             modified: false,
             mode: Mode::Smart,
             auto: false,
@@ -175,24 +198,42 @@ impl Health {
     pub(super) fn completed_full(&mut self) {
         self.incidents[2] = None;
     }
+    /// 手动重新检测一分钟内至多一次，普通检查不受此限制。
+    pub(super) fn probe_cooling(&self, now: Instant) -> bool {
+        age(now, self.last_probe) < 60
+    }
+    /// 一次正常的否定答复不计入故障。新连接也沿用该结果，直到自动复查。
+    pub(super) fn polling(&mut self, now: Instant) {
+        self.incidents[1] = None;
+        self.memory = Compatibility {
+            kind: POLL_ONLY.into(),
+            count: 0,
+            until: Local::now().timestamp() + DAY as i64,
+        };
+        self.poll_until = Some(now + Duration::from_secs(DAY));
+        self.modified = true;
+    }
     /// 一次正常监听后重新从最短间隔开始。
     pub(super) fn restored(&mut self) {
         self.incidents[1] = None;
-        if self.memory.count > 0 {
+        if self.memory.until != 0 {
+            self.poll_until = None;
             self.memory = Compatibility::default();
             self.modified = true;
         }
     }
     /// 兼容错误按相同阶段分别计数，服务器临时断线只短暂回退。
     fn delay(&mut self, stage: Event, cause: &'static str) -> u64 {
-        if !matches!(
-            cause,
-            "IMAP 响应格式异常"
-                | "服务器不接受此命令（BAD）"
-                | "服务器拒绝此次操作（NO）"
-                | "服务器连续快速唤醒监听"
-                | "监听任务异常退出"
-        ) {
+        if !cause.starts_with("CAPABILITY · ")
+            && !matches!(
+                cause,
+                "IMAP 响应格式异常"
+                    | "服务器不接受此命令（BAD）"
+                    | "服务器拒绝此次操作（NO）"
+                    | "服务器连续快速唤醒监听"
+                    | "监听任务异常退出"
+            )
+        {
             return RECONCILE;
         }
         let kind = format!("{} {cause}", stage.detail().code);
@@ -206,6 +247,7 @@ impl Health {
         let secs = match c.count {
             1 => 300,
             2 => 1800,
+            _ if c.daily() => DAY as i64,
             3 => 7200,
             _ => 21600,
         };
@@ -256,19 +298,74 @@ impl Health {
     }
 }
 impl Slot {
-    /// 只恢复未过期且有上限的冷却记录，不恢复任何连接。
+    /// 仅恢复未过期的冷却时间和近期兼容故障计数，不恢复任何连接。
     pub(super) fn restore(&mut self, memory: &HashMap<String, Compatibility>, now: Instant) {
         if let Some(v) = memory.get(&self.health.key) {
             let left = v
                 .until
                 .saturating_sub(Local::now().timestamp())
-                .clamp(0, 21600);
-            if left > 0 {
+                .clamp(0, DAY as i64);
+            if v.recent(Local::now().timestamp()) {
                 self.health.memory = v.clone();
-                self.fallback = Some(now + Duration::from_secs(left as u64));
                 self.awaiting_live = true;
             }
+            if left > 0 {
+                let until = Some(now + Duration::from_secs(left as u64));
+                if v.kind == POLL_ONLY {
+                    self.health.poll_until = until;
+                } else {
+                    self.fallback = until;
+                }
+            }
         }
+    }
+    /// 展示固定分类，不发出服务商的回复或账号标识。
+    pub(super) fn live_state(&self) -> Option<&'static str> {
+        if self.health.mode != Mode::Smart {
+            return None;
+        }
+        if self.fallback.is_some() {
+            if self.health.memory.daily() && self.health.memory.until > Local::now().timestamp() {
+                Some("compatible")
+            } else {
+                Some("temporary")
+            }
+        } else if self.health.poll_until.is_some() {
+            Some("unsupported")
+        } else {
+            None
+        }
+    }
+    /// 只重置探测时间，保留连续错误次数。沿用现有队列和并发上限，不覆盖登录或收信退避。
+    pub(super) fn retry_probe(&mut self, now: Instant, requested: bool) -> bool {
+        if !self.health.auto
+            || self.health.mode != Mode::Smart
+            || self.rejected
+            || self.failures > 0
+            || self.health.offline
+            || self.stale
+            || self.running.is_some()
+            || self.idle.is_some()
+        {
+            return false;
+        }
+        let manual = requested && !self.health.probe_cooling(now);
+        let Some(until) = self.fallback.or(self.health.poll_until) else {
+            return false;
+        };
+        if !manual && now < until {
+            return false;
+        }
+        if manual {
+            self.health.last_probe = Some(now);
+        }
+        self.fallback = None;
+        self.health.poll_until = None;
+        // 已缓存连接可能仍保存旧的否定结果，下一轮只建立一个新连接。
+        self.cached = None;
+        self.force = true;
+        self.awaiting_live = true;
+        manual
     }
     /// 按触发类型选择退避时间，普通收信沿用独立间隔。
     pub(super) fn fallback_for(&mut self, now: Instant, event: Event, cause: &'static str) {
@@ -293,6 +390,16 @@ impl Slot {
         phase: &'static str,
         cause: &'static str,
     ) {
+        // 进入稳定兼容模式后同类日检失败不再刷屏，变化或恢复仍单独记录。
+        if matches!(event, Event::SyncProbe | Event::SyncIdle)
+            && self.health.memory.count >= 4
+            && self.health.memory.kind.ends_with(cause)
+            && self.health.incidents[1]
+                .as_ref()
+                .is_some_and(|i| i.event == event && i.trace.cause == cause)
+        {
+            return;
+        }
         let data = s.data.lock().await;
         if data.profiles.vault.get(&self.account.key()) == Some(&self.id)
             && let Some((index, _)) = data.profiles.enabled().find(|(_, a)| *a == &self.account)

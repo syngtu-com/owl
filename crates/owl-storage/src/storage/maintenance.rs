@@ -248,6 +248,10 @@ impl Store {
     pub fn clear_category(&self, category: Category) -> oneshot::Receiver<Result<String>> {
         self.with_journal(move |db, _, journal| clear(db, journal, category))
     }
+    /// 自动维护页只读取策略和上次维护时间（秒），不遍历历史邮件及磁盘占用。
+    pub fn maintenance_settings(&self) -> oneshot::Receiver<Result<(Policy, i64)>> {
+        self.run(|db| Ok((Policy::load(db)?, last_run(db)?)))
+    }
     /// 校验并持久化自动维护偏好。
     pub fn set_maintenance(&self, policy: Policy) -> oneshot::Receiver<Result<()>> {
         self.run(move |db| {
@@ -266,7 +270,12 @@ impl Store {
     /// 请求执行当前存储维护策略。
     pub fn maintain_storage(&self, force: bool) -> oneshot::Receiver<Result<bool>> {
         self.with_journal(move |db, _, journal| {
-            maintain(db, journal, chrono::Utc::now().timestamp(), force)
+            let changed = maintain(db, journal, chrono::Utc::now().timestamp(), force)?;
+            // 仅后台空闲检查时让 SQLite 自行选择需要更新统计信息的索引。
+            if !force {
+                db.execute_batch("PRAGMA optimize")?;
+            }
+            Ok(changed)
         })
     }
 }

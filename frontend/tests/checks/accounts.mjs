@@ -85,6 +85,13 @@ export async function checkAccounts(page, capture) {
   const simulated = page.locator('[data-delivery-details="daily"]');
   await simulated.click();
   await page.locator(".delivery-details").getByText("模拟检查").click();
+  await page
+    .locator(".delivery-details")
+    .getByText(/兼容模式/)
+    .waitFor();
+  await page.getByText("下次收信检查", { exact: true }).waitFor();
+  await page.getByText("下次监听检测", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-recheck-live]").count(), 0);
   await page.locator("[data-sync-logs]").click();
   await page
     .locator(".entries summary")
@@ -101,6 +108,12 @@ export async function checkAccounts(page, capture) {
     0,
   );
   await capture("delivery-preview");
+  await page.getByText("模拟恢复监听", { exact: true }).click();
+  await page.locator(".delivery-details dd").getByText("已连接").waitFor();
+  assert.equal(
+    await page.getByText("下次监听检测", { exact: true }).count(),
+    0,
+  );
   await simulated.click();
   // 仅修改当前邮箱。展开详情不会向服务器触发同步。
   const details = page.locator('[data-delivery-details="team"]');
@@ -125,6 +138,14 @@ export async function checkAccounts(page, capture) {
     .click();
   await page.locator(".entries p").filter({ hasText: "共 2 次" }).waitFor();
   await capture("delivery-details");
+  await page.getByText("未声明支持", { exact: true }).waitFor();
+  await page.locator("[data-recheck-live]").click();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.operations.filter(({ op }) => op === "recheckLive"),
+    ),
+    [{ op: "recheckLive", input: { key: "team" } }],
+  );
   await individual.press("Escape");
   assert.equal(await individual.count(), 0);
   assert.ok(await details.evaluate((el) => el === document.activeElement));

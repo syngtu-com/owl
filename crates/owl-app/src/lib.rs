@@ -96,7 +96,7 @@ pub struct Application {
     pub db: Store,
     /// 启动时恢复的邮箱列表及当前选择范围。
     pub profiles: Profiles,
-    /// 初次绘制前从本机缓存恢复的邮件。
+    /// 桌面端仅缓存最近打开的正文，离线兼容入口可装入完整样本。
     pub mails: Vec<Mail>,
     /// 驱动邮箱同步和模型请求的共享异步运行时。
     pub runtime: Arc<Runtime>,
@@ -133,7 +133,10 @@ impl Application {
             diagnostics::emergency(&root, LogEvent::Panic, None);
             previous(info);
         }));
-        let mut app = Self::open_at(&home, AssistantService::new(backend, policy))?;
+        let mut app = Self::initialize(
+            Store::open_paged(&home)?,
+            AssistantService::new(backend, policy),
+        )?;
         vault::configure(product.identifier, &home)?;
         app.product = product;
         Ok(app)
@@ -141,7 +144,13 @@ impl Application {
 
     /// 从指定初始目录恢复状态并绑定计量与诊断存储。
     pub fn open_at(home: &Path, assistant: AssistantService) -> Result<Self> {
-        let (db, profiles, mails) = Store::open_managed(home)?;
+        Self::initialize(Store::open_managed(home)?, assistant)
+    }
+    /// 共用服务绑定，保留旧版离线样本和升级验收的完整读取入口。
+    fn initialize(
+        (db, profiles, mails): (Store, Profiles, Vec<Mail>),
+        assistant: AssistantService,
+    ) -> Result<Self> {
         let mut assistant = assistant;
         assistant.meter = Some(Arc::new(db.clone()));
         assistant.diagnostics = Some(db.clone());

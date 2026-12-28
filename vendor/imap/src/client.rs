@@ -754,6 +754,102 @@ impl<T: Read + Write> Session<T> {
             .and_then(|lines| parse_capabilities(lines, &mut self.unsolicited_responses_tx))
     }
 
+    /// Owl @author Andersen 仅用于收信后的 IDLE 探测。按完整词识别能力，
+    /// 兼容网关额外空白和大小写。拒绝错号、未完成、无能力行及超限响应，调用者须丢弃失败连接。
+    pub fn idle_supported(&mut self) -> Result<bool> {
+        use imap_proto::{Response, Status};
+        use std::io::BufRead;
+        let invalid = |kind: &str| Error::Parse(ParseError::Unexpected(kind.to_owned()));
+        self.conn.run_command("CAPABILITY")?;
+        let tag = format!("{}{}", TAG_PREFIX, self.conn.tag);
+        let mut idle = false;
+        let mut advertised = false;
+        // 单次至多 64 KiB 和 128 行，不累积远端诊断文字。
+        let mut remaining = 65536u64;
+        let mut line = Vec::new();
+        for _ in 0..128 {
+            line.clear();
+            let n = (&mut self.conn.stream)
+                .take(remaining)
+                .read_until(LF, &mut line)?;
+            if n == 0 {
+                return if remaining == 0 {
+                    Err(invalid("cap.limit"))
+                } else {
+                    Err(Error::ConnectionLost)
+                };
+            }
+            remaining -= n as u64;
+            let body = line
+                .strip_suffix(b"\r\n")
+                .ok_or_else(|| invalid("cap.frame"))?;
+            let mut atoms = body
+                .split(|b| matches!(b, b' ' | b'\t'))
+                .filter(|s| !s.is_empty());
+            if body.starts_with(b"*")
+                && atoms.next() == Some(&b"*"[..])
+                && atoms
+                    .next()
+                    .map_or(false, |a| a.eq_ignore_ascii_case(b"CAPABILITY"))
+            {
+                let mut any = false;
+                for atom in atoms {
+                    if !atom
+                        .iter()
+                        .all(|b| b.is_ascii_graphic() && !b"(){%*\"\\]".contains(b))
+                    {
+                        return Err(invalid("cap.atom"));
+                    }
+                    any = true;
+                    idle |= atom.eq_ignore_ascii_case(b"IDLE");
+                }
+                if !any {
+                    return Err(invalid("cap.missing"));
+                }
+                advertised = true;
+                continue;
+            }
+            match imap_proto::parse_response(&line) {
+                Ok((
+                    [],
+                    Response::Done {
+                        tag: actual,
+                        status,
+                        ..
+                    },
+                )) => {
+                    if actual.as_bytes() != tag.as_bytes() {
+                        return Err(invalid("cap.tag"));
+                    }
+                    return match status {
+                        Status::Ok if advertised => Ok(idle),
+                        Status::Ok => Err(invalid("cap.missing")),
+                        Status::No => Err(Error::No("CAPABILITY".into())),
+                        Status::Bad => Err(Error::Bad("CAPABILITY".into())),
+                        _ => Err(invalid("cap.status")),
+                    };
+                }
+                Ok((
+                    [],
+                    Response::Data {
+                        status: Status::Ok, ..
+                    },
+                )) => {}
+                Ok((
+                    [],
+                    Response::Data {
+                        status: Status::Bye,
+                        ..
+                    },
+                )) => return Err(Error::ConnectionLost),
+                Ok(([], _)) => parse_noop(line.clone(), &mut self.unsolicited_responses_tx)
+                    .map_err(|_| invalid("cap.extension"))?,
+                _ => return Err(invalid("cap.extension")),
+            }
+        }
+        Err(invalid("cap.limit"))
+    }
+
     /// The [`EXPUNGE` command](https://tools.ietf.org/html/rfc3501#section-6.4.3) permanently
     /// removes all messages that have [`Flag::Deleted`] set from the currently selected mailbox.
     /// The message sequence number of each message that is removed is returned.

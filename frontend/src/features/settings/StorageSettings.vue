@@ -86,18 +86,32 @@ watch(
     erase.value = "";
     message.value = "";
     undoMaintenance();
+    if (policyOnly && props.group !== "auto") {
+      info.value = undefined;
+      return load();
+    }
   },
 );
+// 直接进入自动维护时无需扫描文件大小。返回统计页再补齐完整快照。
+let policyOnly = false;
+let revision = 0;
 const failed = ref(false);
 async function load() {
+  const id = ++revision;
+  policyOnly = props.group === "auto";
   failed.value = false;
   // 即便统计刷新失败也销毁上次输入的清空确认词，避免误操作。
   erase.value = "";
   try {
-    const result = await call<Config>("config", { page: "storage" });
+    const result = await call<Config>("config", {
+      page: "storage",
+      policyOnly,
+    });
+    if (id !== revision) return;
     savedPolicy.value = JSON.stringify(result.policy);
     info.value = result;
   } catch (e) {
+    if (id !== revision) return;
     info.value = undefined;
     failed.value = true;
     throw e;

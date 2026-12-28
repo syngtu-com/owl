@@ -47,6 +47,10 @@ struct Session {
     data: Mutex<Application>,
     /// 主窗口可见时才保留阅读列表，后台服务直接使用持久化存储。
     foreground: AtomicBool,
+    /// 最近一次主列表搜索范围的进程内标识，切换时提前停止旧扫描。
+    list_query: AtomicU64,
+    /// 安全中心切换筛选或离开时停止过期扫描。
+    security_query: AtomicU64,
     /// 等待 UI 刷新的本地版本。
     revision: AtomicU64,
     /// 最近一批未查看的到期提醒版本。窗口销毁后只保留编号。
@@ -458,6 +462,8 @@ pub fn launch<T: 'static>(
         foreground: true.into(),
         windows: Default::default(),
         layout_db: db.clone(),
+        list_query: AtomicU64::new(0),
+        security_query: AtomicU64::new(0),
         revision: AtomicU64::new(1),
         due_batch: AtomicU64::new(0),
         editing: false.into(),
@@ -593,6 +599,8 @@ pub fn launch<T: 'static>(
                     webview_env::expire_after_close(a);
                     services::cancel_login(&s);
                     s.foreground.store(false, Ordering::Release);
+                    s.list_query.store(0, Ordering::Release);
+                    s.security_query.fetch_add(1, Ordering::AcqRel);
                     s.smart.activity(false, false, false);
                     *s.pixels.lock().unwrap() = Default::default();
                     // 不阻塞窗口消息循环。再次打开时在同一把锁内按最新邮箱范围还原。
@@ -602,6 +610,9 @@ pub fn launch<T: 'static>(
                         let mut d = state.data.lock().await;
                         if !state.foreground.load(Ordering::Acquire) {
                             d.mails = Vec::new();
+                            let db = d.db.clone();
+                            drop(d);
+                            let _ = db.release_pages().await;
                             #[cfg(debug_assertions)]
                             windows::trace_close("main", "cache-released");
                         }

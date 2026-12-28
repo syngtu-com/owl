@@ -431,15 +431,16 @@ impl Store {
         previous: Option<u64>,
     ) -> oneshot::Receiver<Result<Option<(u64, usize)>>> {
         self.run(move |db| {
-            let version = db.total_changes();
+            let version = db.query_row("SELECT version FROM mail_revision",[],|r|r.get::<_,i64>(0))? as u64;
             if previous == Some(version) {
                 return Ok(None);
             }
             let mut count = 0usize;
             let mut query = db.prepare(
-                "SELECT count(*) FROM messages
-                 WHERE account=?1 AND json_extract(payload,'$.unread')=1
-                   AND json_extract(payload,'$.folder') NOT IN ('Spam','Trash')",
+                "SELECT (SELECT count(*) FROM mail_cards WHERE account=?1 AND unread=1 AND folder NOT IN ('Spam','Trash'))
+                   + (SELECT count(*) FROM mail_delta d CROSS JOIN messages m ON m.account=d.account AND m.id=d.id
+                    WHERE d.account=?1 AND json_extract(m.payload,'$.unread')=1
+                    AND json_extract(m.payload,'$.folder') NOT IN ('Spam','Trash'))",
             )?;
             for key in keys {
                 count += query.query_row([key], |row| row.get::<_, i64>(0))? as usize;

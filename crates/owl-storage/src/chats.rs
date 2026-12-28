@@ -122,6 +122,10 @@ impl Session {
     pub fn context_turns(&self) -> &[Turn] {
         self.turns().get(self.context_start..).unwrap_or_default()
     }
+    /// 用原始位置核查回放轮次，避免分页后重新编号使旧回复跨越上下文边界。
+    pub fn in_context(&self, index: usize) -> bool {
+        index >= self.context_start
+    }
     /// 检查回复是否属于当前会话目标。
     pub fn can_reply_to(&self, index: usize) -> bool {
         self.mails.len() == 1
@@ -169,6 +173,38 @@ impl Store {
         })
     }
 
+    /// 仅获取指定会话的元数据，关联邮件权限由调用方再次核验。
+    pub fn session(&self, id: Uuid) -> oneshot::Receiver<Result<Option<Session>>> {
+        self.run(move |db| {
+            let raw: Option<String> = db
+                .query_row(
+                    "SELECT metadata FROM ai_chats WHERE id=?",
+                    [id.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(raw
+                .map(|v| serde_json::from_str::<Session>(&v))
+                .transpose()?
+                .filter(|v| v.id == id))
+        })
+    }
+
+    /// 仅用于界面回放，按绝对轮次向前翻页。模型请求仍读取完整的有效上下文。
+    pub fn turn_page(
+        &self,
+        id: Uuid,
+        before: i64,
+    ) -> oneshot::Receiver<Result<Vec<(usize, Turn)>>> {
+        self.run(move |db|{
+            let mut stmt=db.prepare_cached("SELECT position,payload FROM ai_turns WHERE chat=? AND position<? ORDER BY position DESC LIMIT 30")?;
+            let mut cursor=stmt.query(params![id.to_string(),before])?;
+            let mut rows=vec![];
+            while let Some(r)=cursor.next()?{rows.push((usize::try_from(r.get::<_,i64>(0)?)?,serde_json::from_str(r.get_ref(1)?.as_str()?)?));}
+            rows.reverse();
+            Ok(rows)
+        })
+    }
     /// 按会话编号加载历史内容。
     pub fn turns(&self, id: Uuid) -> oneshot::Receiver<Result<Vec<Turn>>> {
         self.run(move |db| {
@@ -258,6 +294,28 @@ mod tests {
         }
     }
 
+    /// 跨页保留绝对轮次，窗口回放不得修改会话或丢弃供模型使用的上下文。
+    #[test]
+    fn replay_pages_are_read_only() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (db, _, _) = Store::open_managed(temp.path())?;
+        let mut s = Session::new(None);
+        for n in 0..33 {
+            s.begin(question(&n.to_string()), "qa");
+            db.save_session(&s, true).blocking_recv()??;
+            s.finish(Ok("ok".into()));
+            db.save_session(&s, true).blocking_recv()??;
+        }
+        let latest = db.turn_page(s.id, i64::MAX).blocking_recv()??;
+        assert_eq!(latest.len(), 30);
+        assert_eq!(latest[0].0, 3);
+        let older = db.turn_page(s.id, 3).blocking_recv()??;
+        assert_eq!(older.len(), 3);
+        assert_eq!(older[2].1.ask, "2");
+        assert_eq!(db.turns(s.id).blocking_recv()??.len(), 33);
+        assert!(db.session(Uuid::new_v4()).blocking_recv()??.is_none());
+        Ok(())
+    }
     /// 追加记录须原子提交并保留未发送文字。
     #[test]
     fn append_is_atomic_and_preserves_the_open_draft() -> Result<()> {

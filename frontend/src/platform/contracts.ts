@@ -40,7 +40,8 @@ export type MailTrace = {
   label: string;
   state: string;
   updated: number;
-  events: [number, string, string][];
+  /** 展开时按邮件和运行编号读取，旧宿主可内联时间线。 */
+  events?: [number, string, string][];
 };
 export type Reading = {
   /** 仅宿主确认仍能只读回取的旧邮件可补齐。 */
@@ -106,6 +107,10 @@ export type Account = {
   nextCheck?: number | null;
   /** 最早恢复监听的 Unix 秒。 */
   nextLive?: number | null;
+  /** 监听能力独立于收信结果，协议解析失败不能推断为不支持。 */
+  liveState?: "unsupported" | "compatible" | "temporary" | null;
+  /** 只限制一分钟内重复探测。 */
+  probeCooldown?: boolean;
   /** 同步日志变动版本，仅展开详情时拉取。 */
   traceVersion?: number;
   /** 当前仍可查看的遗漏数量。 */
@@ -261,6 +266,8 @@ export type Pulse = {
       | "lastSuccess"
       | "nextCheck"
       | "nextLive"
+      | "liveState"
+      | "probeCooldown"
       | "traceVersion"
       | "syncStatus"
       | "syncLevel"

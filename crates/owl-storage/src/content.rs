@@ -27,8 +27,8 @@ pub struct Book {
     pub events: Vec<Event>,
 }
 
-/// 兼容读取已有的规则与事件。
-fn read(db: &Connection) -> Result<Book> {
+/// 阅读前必须核对规则，不连带查询访问历史。
+fn rules_for_reading(db: &Connection) -> Result<Vec<Rule>> {
     let mut rules = vec![];
     let mut stmt = db.prepare("SELECT payload FROM content_rules ORDER BY id DESC")?;
     for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
@@ -36,6 +36,11 @@ fn read(db: &Connection) -> Result<Book> {
         anyhow::ensure!(rule.valid(), "内容规则无效");
         rules.push(rule);
     }
+    Ok(rules)
+}
+/// 兼容读取已有的规则与事件。
+fn read(db: &Connection) -> Result<Book> {
+    let rules = rules_for_reading(db)?;
     let mut events = vec![];
     let mut stmt = db.prepare(
         "SELECT account,mail_id,at,kind,action FROM content_events ORDER BY id DESC LIMIT 500",
@@ -78,6 +83,10 @@ fn record(
 }
 
 impl Store {
+    /// 列出当前有效内容规则。损坏的规则仍阻止相关资源操作。
+    pub fn content_rules(&self) -> oneshot::Receiver<Result<Vec<Rule>>> {
+        self.run(|db| rules_for_reading(db))
+    }
     /// 恢复当前内容安全设置和记录。
     pub fn content_book(&self) -> oneshot::Receiver<Result<Book>> {
         self.run(|db| read(db))

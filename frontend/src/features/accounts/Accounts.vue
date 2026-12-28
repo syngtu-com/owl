@@ -142,9 +142,11 @@ function accountStatus(a: Account) {
     : "";
   const labels: Record<string, string> = {
     fallback:
-      a.lastSuccess && a.syncLevel === "ok"
-        ? t("收信正常，已转为定时检查", "Receiving mail on a schedule")
-        : t("暂时定时检查", "Scheduled temporarily"),
+      a.liveState === "compatible"
+        ? t("定时收信 · 兼容模式", "Scheduled · Compatibility mode")
+        : a.lastSuccess && a.syncLevel === "ok"
+          ? t("收信正常，已转为定时检查", "Receiving mail on a schedule")
+          : t("暂时定时检查", "Scheduled temporarily"),
     disabled: t("需要开启 IMAP", "Enable IMAP"),
     offline: t("等待网络恢复", "Waiting for network"),
     limited:

@@ -113,6 +113,15 @@ impl Store {
         owner: String,
         source: String,
     ) -> oneshot::Receiver<Result<Option<TaskRun>>> {
+        self.mail_status(owner, source, true)
+    }
+    /// 默认只读最近处理状态，用户展开后才查询时间线。
+    pub fn mail_status(
+        &self,
+        owner: String,
+        source: String,
+        details: bool,
+    ) -> oneshot::Receiver<Result<Option<TaskRun>>> {
         self.run(move |db| {
             let mut query = db.prepare(
                 "SELECT id,label,state,detail,updated,kind,parent FROM (SELECT rowid AS seq,* FROM task_runs ORDER BY updated DESC,rowid DESC LIMIT 2000)
@@ -121,9 +130,10 @@ impl Store {
             let mut rows = query.query(params![owner, source])?;
             let Some(row) = rows.next()? else {return Ok(None)};
             let id: String = row.get(0)?;
+            let events=if details {
             let mut timeline = db.prepare("SELECT at,state,detail FROM task_events WHERE run=? ORDER BY seq DESC LIMIT 32")?;
             let mut events = timeline.query_map([&id],|r|Ok(Event{at:r.get(0)?,state:r.get(1)?,detail:r.get(2)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            events.reverse();
+            events.reverse();events}else{vec![]};
             Ok(Some(TaskRun{
                 id, account:owner, title:String::new(),label:row.get(1)?,state:row.get(2)?,
                 detail:row.get(3)?,updated:row.get(4)?,remote:row.get::<_,String>(5)?=="provider",parent:row.get(6)?,events
@@ -131,18 +141,66 @@ impl Store {
         })
     }
 
+    /// 仅展开当前快照中的同一账号与运行，拒绝将后续重试事件拼接到旧摘要。
+    pub fn task_steps(
+        &self,
+        owner: String,
+        run: String,
+        time: i64,
+    ) -> oneshot::Receiver<Result<Vec<Event>>> {
+        self.run(move |db| {
+            anyhow::ensure!(
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM task_runs WHERE account=? AND id=? AND updated=?)",
+                    params![owner, run, time],
+                    |r| r.get::<_, bool>(0)
+                )?,
+                "记录已变化，请刷新"
+            );
+            let mut stmt =
+                db.prepare("SELECT at,state,detail FROM task_events WHERE run=? ORDER BY seq")?;
+            Ok(stmt
+                .query_map([run], |r| {
+                    Ok(Event {
+                        at: r.get(0)?,
+                        state: r.get(1)?,
+                        detail: r.get(2)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+    /// 仅搜索最近快照中的步骤文本，返回命中编号，不将全部时间线带到界面。
+    pub fn step_matches(&self, query: String) -> oneshot::Receiver<Result<Vec<String>>> {
+        self.run(move |db|{
+            let needle=query.trim().to_lowercase();
+            if needle.is_empty(){return Ok(vec![])}
+            let mut stmt=db.prepare("SELECT run,group_concat(state || ' ' || detail,' ' ORDER BY seq) FROM task_events WHERE run IN (SELECT id FROM task_runs ORDER BY updated DESC,rowid DESC LIMIT 2000) GROUP BY run")?;
+            let mut cursor=stmt.query([])?;
+            let mut ids=vec![];
+            while let Some(r)=cursor.next()?{
+                if r.get_ref(1)?.as_str()?.to_lowercase().contains(&needle){ids.push(r.get(0)?);}
+            }
+            Ok(ids)
+        })
+    }
     /// 按筛选条件读取任务历史。
     pub fn task_runs(&self) -> oneshot::Receiver<Result<Vec<TaskRun>>> {
+        self.task_history(true)
+    }
+    /// 任务列表不查询各条运行步骤。全文过滤也可选择完整快照。
+    pub fn task_history(&self, details: bool) -> oneshot::Receiver<Result<Vec<TaskRun>>> {
         self.run(move|db|{
-            let mut stmt=db.prepare("SELECT t.id,t.account,coalesce(json_extract(m.payload,'$.subject'),''),t.label,t.state,t.detail,t.updated,t.kind='provider',t.parent
-            FROM task_runs t LEFT JOIN messages m ON t.kind!='report' AND m.account=t.account AND m.id=t.source
+            let mut stmt=db.prepare("SELECT t.id,t.account,coalesce(c.title,json_extract(m.payload,'$.subject'),''),t.label,t.state,t.detail,t.updated,t.kind='provider',t.parent
+            FROM task_runs t LEFT JOIN mail_cards c ON t.kind!='report' AND c.account=t.account AND c.id=t.source LEFT JOIN messages m ON c.uid IS NULL AND t.kind!='report' AND m.account=t.account AND m.id=t.source
             ORDER BY t.updated DESC, t.rowid DESC LIMIT 2000")?;
             let mut events=db.prepare("SELECT at,state,detail FROM task_events WHERE run=? ORDER BY seq")?;
             let items=stmt.query_map([],|r|Ok(TaskRun{id:r.get(0)?,account:r.get(1)?,title:r.get(2)?,label:r.get(3)?,state:r.get(4)?,detail:r.get(5)?,updated:r.get(6)?,remote:r.get(7)?,parent:r.get(8)?,events:vec![]}))?;
             let mut runs=Vec::new();
             for item in items{
                 let mut run=item?;
-                run.events=events.query_map([&run.id],|r|Ok(Event{at:r.get(0)?,state:r.get(1)?,detail:r.get(2)?}))?.collect::<rusqlite::Result<_>>()?;
+                if details {run.events=events.query_map([&run.id],|r|Ok(Event{at:r.get(0)?,state:r.get(1)?,detail:r.get(2)?}))?.collect::<rusqlite::Result<_>>()?;
+                }
                 runs.push(run);
             }
             Ok(runs)
@@ -172,6 +230,31 @@ fn trace_is_bound_to_mail_and_account() -> Result<()> {
         .mail_trace("one".into(), "id".into())
         .blocking_recv()??
         .unwrap();
+    assert!(
+        db.mail_status("one".into(), "id".into(), false)
+            .blocking_recv()??
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    assert!(
+        db.task_history(false)
+            .blocking_recv()??
+            .iter()
+            .all(|r| r.events.is_empty())
+    );
+    assert_eq!(
+        db.task_steps("one".into(), "b".into(), 10)
+            .blocking_recv()??
+            .len(),
+        2
+    );
+    assert!(
+        db.task_steps("two".into(), "b".into(), 10)
+            .blocking_recv()?
+            .is_err()
+    );
+    assert_eq!(db.step_matches("Uncertain".into()).blocking_recv()??, ["b"]);
     assert_eq!(run.id, "b");
     assert!(run.remote);
     assert_eq!(

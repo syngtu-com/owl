@@ -1,7 +1,9 @@
 //! 受信任窗口的业务请求。只投影展示字段，不向前端暴露账户凭据或文件系统路径。
 //! @author Andersen
 use super::*;
+#[cfg(test)]
 use owl_app::store::layout::MailSort;
+use owl_app::store::listing::snippet;
 use owl_app::{model, store::modules::ModulePreferences, todo};
 use serde::de::DeserializeOwned;
 
@@ -59,17 +61,35 @@ pub(super) fn find<'a>(d: &'a Application, p: &Value) -> Result<(usize, &'a Mail
         .context("邮件已变化，请刷新")?;
     Ok((index, m, account))
 }
-/// 列表摘要只借用前 105 个 Unicode 字符，由序列化层直接写出，不构造中间字符串。
-#[optimize(speed)]
-fn snippet(body: &str) -> &str {
-    let text = body.trim();
-    if text.len() <= 105 {
-        return text;
-    }
-    let end = text.char_indices().nth(105).map_or(text.len(), |(i, _)| i);
-    &text[..end]
+/// 对非阅读操作按双键取信，原件只在本次业务调用期间存活。
+pub(super) async fn fetch(d: &Application, p: &Value) -> Result<Mail> {
+    let owner = text(p, "owner");
+    ensure!(
+        d.profiles
+            .enabled()
+            .any(|(_, a)| a.key() == owner && d.profiles.includes(a)),
+        "邮箱不可用"
+    );
+    let id = text(p, "id");
+    d.db.message(owner.to_owned(), id.to_owned())
+        .await??
+        .filter(|m| m.id == id)
+        .context("邮件已变化，请刷新")
 }
 
+/// 阅读区保留最近两封的原始文档身份，供延迟图片等操作复核，跨账号共享上限。
+pub(super) async fn load_mail(d: &mut Application, p: &Value) -> Result<()> {
+    if let Ok((i, _, _)) = find(d, p) {
+        let m = d.mails.remove(i);
+        d.mails.push(m);
+    } else {
+        let m = fetch(d, p).await?;
+        d.mails.push(m);
+    }
+    let remove = d.mails.len().saturating_sub(2);
+    d.mails.drain(..remove);
+    Ok(())
+}
 /// 列表分页，避免向 WebView 复制所有邮件正文。
 pub(super) fn row(m: &Mail, planner: &todo::PlannerData) -> Value {
     json!({"id":m.id,"owner":m.owner,"folder":m.folder,"title":m.filtered(m.title()),"sender":m.filtered(m.contact()),
@@ -88,20 +108,12 @@ fn palettes(custom: Option<store::layout::CustomColors>) -> Value {
 }
 /// 首屏只读取展示所需偏好，登录表单不接触凭据索引。
 async fn initial(app: &AppHandle, s: &Session) -> Result<Value> {
-    let mut d = s.data.lock().await;
+    let d = s.data.lock().await;
     if !s.foreground.swap(true, Ordering::AcqRel) {
         // 已排队的旧窗口请求不能在销毁后重新载入正文。
         if app.get_webview_window("main").is_none() {
             s.foreground.store(false, Ordering::Release);
             anyhow::bail!("主窗口已关闭");
-        }
-        // 在等待数据库之前标为前台。等待期间再次关窗的信号不能被旧请求覆盖。
-        match d.db.visible(d.profiles.clone()).await {
-            Ok(Ok(mails)) => d.mails = mails,
-            _ => {
-                s.foreground.store(false, Ordering::Release);
-                anyhow::bail!("无法恢复邮箱列表，请重新打开窗口");
-            }
         }
     }
     let a = &d.profiles;
@@ -114,7 +126,7 @@ async fn initial(app: &AppHandle, s: &Session) -> Result<Value> {
         "oauth":owl_app::oauth::Provider::from_preset(*p).map(|o|o.configured())})
         })
         .collect::<Vec<_>>();
-    let models = d.db.ai_preferences().await??.0;
+    let models = d.db.ai_settings().await??;
     let appearance = d.db.appearance().await??;
     alerts::sync(app, s, appearance);
     let lang = ModulePreferences::new(&d.db, "owl.language")?
@@ -135,6 +147,7 @@ async fn initial(app: &AppHandle, s: &Session) -> Result<Value> {
 }
 /// 同一次查询固定可见范围。只保留借用的邮件，不缓存正文或跨请求复用邮箱权限。
 /// 发行包全局优化体积，万封邮件每次滚动和筛选都会调用的循环单独优化速度。
+#[cfg(test)]
 #[optimize(speed)]
 fn filter_mail<'a>(
     profiles: &Profiles,
@@ -229,6 +242,7 @@ fn filter_mail<'a>(
     (matches, counts)
 }
 /// 先排序再定位和分页。只调整引用顺序，同时间的邮件保留原有次序。
+#[cfg(test)]
 fn order_mail(matches: &mut [&Mail], planner: &todo::PlannerData, p: &Value) -> Result<()> {
     use std::cmp::Reverse;
     let order = if p.get("sort").is_some() {
@@ -270,53 +284,44 @@ fn order_mail(matches: &mut [&Mail], planner: &todo::PlannerData, p: &Value) -> 
 }
 
 /// 查询限定为当前邮箱集合与已下载内容。
+pub(super) fn visible_keys(v: &Profiles) -> Vec<String> {
+    v.enabled()
+        .filter(|(_, a)| v.includes(a))
+        .map(|(_, a)| a.key())
+        .collect()
+}
+/// 列表在数据库分批处理期间释放应用锁，返回前复核邮箱。
 async fn list(s: &Session, p: &Value) -> Result<Value> {
-    let d = s.data.lock().await;
-    let planner = d.db.planner().await??;
-    let folder = text(p, "folder");
-    let offset = arg::<usize>(p, "offset").unwrap_or(0);
-    let (mut matches, mut counts) = filter_mail(&d.profiles, &d.mails, &planner, p);
-    counts.insert(
-        "Tasks",
-        planner
-            .todos
-            .iter()
-            .filter(|t| {
-                visible_task(t, &d.profiles)
-                    && todo::Filter::Open.includes(t, chrono::Local::now().timestamp())
-            })
-            .count(),
-    );
-    order_mail(&mut matches, &planner, p)?;
-    if p["matrix"] == true {
-        ensure!(matches!(folder, "Inbox" | "Unread"), "该文件夹没有四象限");
-        return Ok(matrix(&matches, &planner, p));
+    if text(p, "folder") != "Security" && p["matrix"] != true {
+        s.security_query.fetch_add(1, Ordering::AcqRel);
     }
-    let position = matches
-        .iter()
-        .position(|m| m.id == text(&p["focus"], "id") && m.owner == text(&p["focus"], "owner"));
-    let offset = if p["locate"] == true {
-        position.map_or(offset, |i| i.saturating_sub(20))
-    } else {
-        offset
-    };
-    let rows = matches
-        .iter()
-        .skip(offset)
-        .take(100)
-        .map(|m| row(m, &planner))
-        .collect::<Vec<_>>();
-    // 留在未读视图中的已读行只占滚动位置。按过滤后的完整集合计数，兼容翻页。
-    let count = if folder == "Unread" {
-        matches.iter().filter(|m| m.unread).count()
-    } else {
-        matches.len()
-    };
-    Ok(
-        json!({"counts":counts,"count":count,"total":matches.len(),"rows":rows,"offset":offset,"position":position}),
-    )
+    let d = s.data.lock().await;
+    let db = d.db.clone();
+    let profiles = d.profiles.clone();
+    drop(d);
+    let keys = visible_keys;
+    use std::hash::{Hash, Hasher};
+    let mut scope = std::hash::DefaultHasher::new();
+    (keys(&profiles), text(p, "query")).hash(&mut scope);
+    let stamp = scope.finish();
+    let matrix = p["matrix"] == true;
+    if !matrix {
+        s.list_query.store(stamp, Ordering::Release);
+    }
+    let result = db
+        .mail_page_while(&profiles, p.clone(), || {
+            matrix || s.list_query.load(Ordering::Acquire) == stamp
+        })
+        .await?;
+    let d = s.data.lock().await;
+    ensure!(
+        keys(&d.profiles) == keys(&profiles),
+        "邮箱范围已变化，请刷新"
+    );
+    Ok(result)
 }
 /// 全量命中先分组再分页，各象限独立滚动，避免按前一百封错误计数。
+#[cfg(test)]
 fn matrix(matches: &[&Mail], planner: &todo::PlannerData, p: &Value) -> Value {
     let mut groups: [Vec<&Mail>; 5] = Default::default();
     for m in matches {
@@ -389,6 +394,7 @@ fn task_board(mut todos: Vec<todo::Todo>, query: &str) -> Value {
 async fn mutate(s: &Session, p: &Value) -> Result<Value> {
     use owl_app::link::Operation;
     let mut d = s.data.lock().await;
+    load_mail(&mut d, p).await?;
     let (i, current, a) = find(&d, p)?;
     let mut m = current.clone();
     let op = match text(p, "action") {
@@ -452,15 +458,14 @@ async fn mutate(s: &Session, p: &Value) -> Result<Value> {
 async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let d = s.data.lock().await;
     if text(p, "action") == "proposal" {
-        let m = find(&d, &p["mail"])?.1;
+        let m = &fetch(&d, &p["mail"]).await?;
         ensure!(
             !m.restricted() && m.folder != Folder::Spam,
             "受限邮件无法建立关联待办"
         );
         let scoped =
-            d.db.ai_preferences()
+            d.db.ai_settings()
                 .await??
-                .0
                 .scoped([m.owner.as_str()], ai::Source::Assistant);
         match scoped.access.decision(ai::Capability::Tasks) {
             ai::Decision::Deny => anyhow::bail!("未授权创建待办"),
@@ -521,7 +526,7 @@ async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let action = text(p, "action");
     // 关联待办限于当前有权查看的同一封邮件，不能仅按主题匹配。
     if action == "linked" {
-        let m = find(&d, &p["mail"])?.1;
+        let m = &fetch(&d, &p["mail"]).await?;
         ensure!(
             !m.restricted() && m.folder != Folder::Spam,
             "受限邮件无法读取关联待办"
@@ -539,14 +544,15 @@ async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     if action == "source" {
         let t = list.task(arg(p, "id")?)?;
         let source = t.source.context("没有关联邮件")?;
-        let (_, m, _) = find(&d, &json!({"owner":source.owner,"id":source.id}))
+        let m = &fetch(&d, &json!({"owner":source.owner,"id":source.id}))
+            .await
             .context("原邮件不在当前邮箱范围或已清除缓存")?;
         return Ok(row(m, &list));
     }
     if !action.is_empty() {
         let mut item = if matches!(action, "new" | "proposal") {
             let source = if p["mail"].is_object() {
-                Some(todo::Source::of(find(&d, &p["mail"])?.1))
+                Some(todo::Source::of(&fetch(&d, &p["mail"]).await?))
             } else {
                 None
             };
@@ -634,8 +640,10 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
         "security" => security::handle(app, s, p).await,
         "mutate" => mutate(s, p).await,
         "tasks" => tasks(app, s, p).await,
-        "resumeDraft" | "compose" | "save" | "send" | "attach" | "detach" | "cancelDraft"
-        | "picture" | "draftTranslation" | "stationery" => compose::handle(app, s, op, p).await,
+        "resumeDraft" | "quotePreview" | "compose" | "save" | "send" | "attach" | "detach"
+        | "cancelDraft" | "picture" | "draftTranslation" | "stationery" => {
+            compose::handle(app, s, op, p).await
+        }
         "preferencesOpen" => {
             s.preferences.store(arg(p, "open")?, Ordering::Release);
             Ok(Value::Null)
@@ -675,7 +683,11 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
             Ok(Value::Null)
         }
         #[cfg(debug_assertions)]
-        "deliveryPreview" => jobs::smart::preview(s, text(p, "key")).await,
+        "deliveryPreview" => jobs::smart::preview(s, text(p, "key"), p["recovered"] == true).await,
+        "recheckLive" => {
+            s.smart.recheck(s, text(p, "key")).await?;
+            Ok(Value::Null)
+        }
         "syncLogs" => jobs::sync_logs(s, text(p, "key")).await,
         "skippedMail" => jobs::skipped(s, text(p, "key"), None).await,
         "recoverMail" => jobs::skipped(s, text(p, "key"), Some(text(p, "token"))).await,
@@ -839,6 +851,107 @@ mod tests {
         );
         profiles.toggle(2).unwrap();
         assert_eq!(mailbox_scope(&profiles, [a.as_str(), &b]), "全部邮箱（2）");
+    }
+
+    /// 直接对照原来的全量算法，覆盖同秒、重复编号、搜索、四象限、已读固定及深页。
+    #[test]
+    fn paged_matches_reference() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (db, mut profiles, _) = store::Store::open_paged(dir.path())?;
+        let rt = tokio::runtime::Runtime::new()?;
+        for i in 0..2 {
+            let a = Account {
+                email: format!("qa{i}@example.invalid"),
+                imap: "demo".into(),
+                ..Default::default()
+            };
+            profiles.accounts.push(a.clone());
+            let mails = (0..182)
+                .map(|j| Mail {
+                    id: format!("mail-{j:03}"),
+                    time: j / 3,
+                    folder: match j % 12 {
+                        0 => Folder::Drafts,
+                        1 => Folder::Spam,
+                        2 => Folder::Trash,
+                        3 => Folder::Sent,
+                        4 => Folder::Archive,
+                        _ => Folder::Inbox,
+                    },
+                    unread: j % 3 == 0,
+                    starred: j % 5 == 0,
+                    awaiting_confirmation: j % 24 == 0,
+                    subject: format!("Sample {j}"),
+                    body: if j % 2 == 0 {
+                        "ABC 📬 Straße".into()
+                    } else {
+                        "second".into()
+                    },
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>();
+            db.ingest(a.clone(), mails).blocking_recv()??;
+            for j in [5, 7, 9, 11] {
+                db.save_todos(todo::Change {
+                    label: Some((
+                        a.key(),
+                        format!("mail-{j:03}"),
+                        todo::Analysis {
+                            quadrant: Some(if j == 5 {
+                                todo::Quadrant::Q1
+                            } else {
+                                todo::Quadrant::Q4
+                            }),
+                            ..Default::default()
+                        },
+                    )),
+                    ..Default::default()
+                })
+                .blocking_recv()??;
+            }
+        }
+        profiles.all();
+        let mails = db.visible(profiles.clone()).blocking_recv()??;
+        let plan = db.planner().blocking_recv()??;
+        let focus = json!({"owner":profiles.accounts[1].key(),"id":"mail-005"});
+        for (folder, query, extra) in [
+            ("Inbox", "", json!({})),
+            ("All", "STRaße", json!({})),
+            ("Unread", "", json!({})),
+            ("Drafts", "", json!({"awaiting":true})),
+            ("Starred", "", json!({})),
+            ("Inbox", "", json!({"quadrant":"Q4"})),
+            ("Inbox", "", json!({"matrix":true,"offsets":{"none":50}})),
+        ] {
+            for sort in ["newest", "oldest", "priority", "unread"] {
+                let mut p = json!({"folder":folder,"query":query,"sort":sort,"focus":focus,"pin":focus,"holdUnread":true,"offset":101});
+                p.as_object_mut()
+                    .unwrap()
+                    .extend(extra.as_object().unwrap().clone());
+                let (mut matches, mut counts) = filter_mail(&profiles, &mails, &plan, &p);
+                order_mail(&mut matches, &plan, &p)?;
+                let got = rt.block_on(db.mail_page(&profiles, p.clone()))?;
+                if p["matrix"] == true {
+                    assert_eq!(got, matrix(&matches, &plan, &p));
+                    continue;
+                }
+                let offset = 101.min(matches.len().saturating_sub(100));
+                counts.insert("Tasks", 0);
+                assert_eq!(got["counts"], json!(counts));
+                assert_eq!(got["total"], matches.len());
+                assert_eq!(got["offset"], offset);
+                let expected = matches
+                    .iter()
+                    .skip(offset)
+                    .take(100)
+                    .map(|m| row(m, &plan))
+                    .collect::<Vec<_>>();
+                for (i, r) in expected.iter().enumerate() {
+                    assert_eq!(got["rows"][i], *r, "{p} row {i}");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// 中文、表情和首尾空白都沿用原先按字符截断的行为。

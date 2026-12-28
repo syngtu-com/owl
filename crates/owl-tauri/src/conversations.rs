@@ -145,7 +145,7 @@ pub(super) async fn translate(
     loop {
         let (assistant, db) = {
             let d = s.data.lock().await;
-            let m = api::find(&d, &origin)?.1;
+            let m = &api::fetch(&d, &origin).await?;
             ensure!(
                 item.matches(m)
                     && !m.restricted()

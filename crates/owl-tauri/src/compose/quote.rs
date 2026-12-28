@@ -163,6 +163,10 @@ impl Original {
             self.pixels.push(data);
         }
     }
+    /// 编辑时只展示引文文本，图片和 HTML 留到预览。
+    pub(super) fn summary(&self) -> Value {
+        json!({"text":markup::plain(std::slice::from_ref(&self.node)).trim(),"images":self.files.len(),"deferred":true})
+    }
     /// 图片只在打开时交付，重复引用也计入预览展开预算，避免重复放大 Base64。
     pub(super) fn view(&self) -> Value {
         let mut pictures = BTreeMap::new();

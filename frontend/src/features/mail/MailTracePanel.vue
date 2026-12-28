@@ -8,18 +8,52 @@ import {
   CircleX,
   Clock,
 } from "lucide-vue-next";
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import type { MailTrace } from "../../bridge";
-import { date, t } from "../../bridge";
+import { call, date, t } from "../../bridge";
 import ExecutionTrace from "../activity/ExecutionTrace.vue";
 import { runTone, statuses } from "../activity/execution";
 import StatusLabel from "../../shared/ui/StatusLabel.vue";
-const props = defineProps<{ trace: MailTrace }>();
+const props = defineProps<{
+  trace: MailTrace;
+  mailKey: { owner: string; id: string };
+}>();
 defineEmits<{ activity: [string] }>();
 const tone = computed(() => runTone(props.trace.state));
+// 只在展开期间保留最近 32 步，旧任务响应不能覆盖新任务。
+const opened = ref(false),
+  retry = ref(0),
+  failed = ref(false);
+const events = ref<MailTrace["events"]>();
+watch(
+  [opened, retry, () => props.trace],
+  async ([open, , trace], _, cleanup) => {
+    let current = true;
+    cleanup(() => {
+      current = false;
+    });
+    events.value = trace.events;
+    failed.value = false;
+    if (!open || events.value) return;
+    try {
+      const rows = await call<NonNullable<MailTrace["events"]>>("config", {
+        page: "mailTrace",
+        ...props.mailKey,
+        run: trace.run,
+      });
+      if (current) events.value = rows;
+    } catch {
+      if (current) failed.value = true;
+    }
+  },
+);
 </script>
 <template>
-  <details class="mail-trace" :key="trace.run">
+  <details
+    class="mail-trace"
+    :key="trace.run"
+    @toggle="opened = ($event.currentTarget as HTMLDetailsElement).open"
+  >
     <summary>
       <StatusLabel :tone="tone" class="bar"
         ><component
@@ -44,7 +78,13 @@ const tone = computed(() => runTone(props.trace.state));
         >{{ t("最近一次处理", "Latest operation") }} ·
         {{ date(trace.updated, true) }}</small
       >
-      <ExecutionTrace :events="trace.events" :run="true" />
+      <ExecutionTrace v-if="events" :events="events" :run="true" />
+      <button v-else-if="failed" @click="retry++">
+        {{ t("重新读取处理记录", "Reload processing history") }}
+      </button>
+      <small v-else role="status">{{
+        t("正在读取处理记录…", "Loading processing history…")
+      }}</small>
       <small v-if="trace.state === 'uncertain'">{{
         t(
           "服务商尚未确认，请先核对远端结果。",

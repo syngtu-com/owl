@@ -8,6 +8,8 @@ export function call<T = void>(op: string, input: unknown = {}): Promise<T> {
 
 // 分页和定位参数必须带复合键，避免不同邮箱的同名邮件混用。
 export type ListRequest = {
+  // 独立工作区只更新文件夹角标。
+  countsOnly?: boolean;
   folder: string;
   query: string;
   sort: MailSort;
@@ -16,6 +18,8 @@ export type ListRequest = {
   awaiting: boolean;
   offset: number;
   locate: boolean;
+  /** 自动刷新时独立定位视口首行，不改变阅读选择。 */
+  anchor?: Key;
   focus?: Key;
   pin?: Key;
 };
@@ -26,6 +30,8 @@ export type ListResult = {
   count?: number;
   total: number;
   offset?: number;
+  /** 锚点在过滤排序后的绝对序号，已移除时为空。 */
+  anchor?: number | null;
   position?: number | null;
 };
 // 固定命令名和响应类型，业务边界负责检查可见性和权限。
