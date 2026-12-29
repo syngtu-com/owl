@@ -8,6 +8,7 @@ import {
 import { checkAssistantSwitch } from "./checks/assistant-switch.mjs";
 import { checkLanguage, checkGuideLanguage } from "./checks/language.mjs";
 import { checkUpdate } from "./checks/update.mjs";
+import { checkJunk } from "./checks/junk.mjs";
 import { checkMailSort } from "./checks/mail-sort.mjs";
 import { checkDisplayScales } from "./checks/display-scales.mjs";
 import { checkViewportShell } from "./checks/viewport-shell.mjs";
@@ -253,6 +254,19 @@ for (const engine of [chromium, webkit])
                 ],
               };
             if (op === "recheckLive") return;
+            if (op === "serverFolders")
+              return {
+                plan: window.folderPlan ?? {
+                  archive: false,
+                  trash: false,
+                  custom: [],
+                },
+                names: [{ id: "local-id", label: "项目 <img>" }],
+              };
+            if (op === "settings" && input.action === "accountFolders") {
+              window.folderPlan = input.value;
+              return;
+            }
             if (op === "syncLogs")
               return [
                 {
@@ -271,6 +285,7 @@ for (const engine of [chromium, webkit])
               return [
                 {
                   token: "demo-one",
+                  folder: "Spam",
                   subject: "冬季刊 · 印刷校样",
                   address: "press@example.invalid",
                   sent: false,
@@ -354,6 +369,15 @@ for (const engine of [chromium, webkit])
                         ? new Date().setHours(38, 31, 0, 0) / 1000
                         : null,
                     deliveryMode: index === 2 ? window.demoMode : null,
+                    folderStatus:
+                      index === 2
+                        ? {
+                            junk: "checked",
+                            downloaded: 2,
+                            skipped: 1,
+                            extraError: false,
+                          }
+                        : null,
                     nextCheck:
                       index > 1
                         ? new Date().setHours(14, 32, 0, 0) / 1000
@@ -1273,6 +1297,7 @@ for (const engine of [chromium, webkit])
       },
     ];
     await page.addInitScript(...hostScript);
+    await checkJunk(browser, server.resolvedUrls.local[0], hostScript);
     await checkUpdate(browser, server.resolvedUrls.local[0], hostScript);
     await checkLanguage(browser, server.resolvedUrls.local[0], hostScript);
     await checkGuideLanguage(browser, server.resolvedUrls.local[0], hostScript);

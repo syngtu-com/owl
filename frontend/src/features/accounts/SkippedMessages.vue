@@ -73,6 +73,14 @@ function sizeText(n: number | null) {
     : Math.ceil((n / mib) * 10) / 10 + " MiB";
 }
 // 优先按稳定原因码显示，同时兼容旧版宿主。
+/** 只使用宿主提供的来源类型，兼容旧的收件箱和已发送信封。 */
+function source(item: SkippedMail) {
+  if (item.custom) return msg("ui.accounts.customFolder");
+  if (item.folder === "Spam") return msg("ui.mail.junk");
+  if (item.folder === "Trash") return msg("ui.mail.trash");
+  if (item.folder === "Archive") return msg("ui.common.archive");
+  return item.sent ? msg("ui.common.sent") : msg("ui.common.inbox");
+}
 function reason(item: SkippedMail) {
   if (item.size !== null && item.size > 32 * mib)
     return msg("ui.accounts.over32MibViewInWebmail");
@@ -170,9 +178,7 @@ async function collapse() {
                 item.subject || msg("ui.accounts.noSubject")
               }}</strong>
               <small
-                >{{
-                  item.sent ? msg("ui.common.sent") : msg("ui.common.inbox")
-                }}
+                >{{ source(item) }}
                 ·
                 <bdi>{{
                   item.address || msg("ui.accounts.unknownAddress")

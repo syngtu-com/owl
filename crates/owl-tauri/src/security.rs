@@ -292,7 +292,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
             if !rule.block {
                 ensure!(
                     !m.restricted()
-                        && m.folder != Folder::Spam
+                        && !m.is_junk()
                         && item.can_allow()
                         && !d
                             .assistant

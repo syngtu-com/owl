@@ -49,6 +49,7 @@ import {
   msg,
 } from "../../bridge";
 import SenderDetails from "./SenderDetails.vue";
+import { isJunk } from "./folders";
 import RemoteImages from "./RemoteImages.vue";
 import MailTracePanel from "./MailTracePanel.vue";
 import ReadingOptions from "./ReadingOptions.vue";
@@ -87,9 +88,21 @@ const mail = shallowRef<Reading>(),
   images = shallowRef<Record<string, string>>({}),
   loading = ref(false);
 const key = { owner: props.row.owner, id: props.row.id };
-const blocked = computed(
-  () => props.row.restricted || props.row.folder === "Spam",
-);
+const blocked = computed(() => props.row.restricted || isJunk(props.row));
+// 只显示宿主已确认的分类来源，保留独立的安全检查结果。
+const spamSource = computed(() => {
+  if (!isJunk(props.row)) return "";
+  switch (mail.value?.spamSource) {
+    case "server":
+      return msg("ui.mail.junkFromServer");
+    case "ai":
+      return msg("ui.mail.junkByAI");
+    case "manual":
+      return msg("ui.mail.junkManual");
+    default:
+      return "";
+  }
+});
 const html = computed(() =>
   !blocked.value && !plain.value ? mail.value?.html : undefined,
 );
@@ -846,13 +859,26 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         </div>
       </div>
       <div
-        v-if="blocked || row.review"
-        class="panel danger bar wrap safety-notice"
+        v-if="blocked || row.review || mail.serverReadOnly"
+        class="panel bar wrap safety-notice"
+        :class="{ danger: blocked || row.review }"
       >
-        <ShieldAlert /><span class="grow">
-          {{ mail.reason || msg("ui.mail.restrictedTextOnly") }} </span
+        <ShieldAlert v-if="blocked || row.review" /><span class="grow">
+          {{ spamSource }}
+          {{
+            blocked || row.review
+              ? mail.reason || msg("ui.mail.restrictedTextOnly")
+              : ""
+          }}
+          {{
+            mail.serverReadOnly ? msg("ui.mail.localChangesOnly") : ""
+          }} </span
         ><button v-if="row.folder === 'Spam'" @click="emit('mutate', 'spam')">
-          <Inbox />{{ msg("ui.mail.moveToInbox") }}
+          <Inbox />{{
+            mail.serverReadOnly
+              ? msg("ui.mail.moveToLocalInbox")
+              : msg("ui.mail.moveToInbox")
+          }}
         </button>
         <button v-if="row.review" @click="emit('mutate', 'review', 'ack')">
           {{ msg("ui.mail.reviewed") }}

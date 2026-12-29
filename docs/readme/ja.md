@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>メールの整理、タスクの抽出、返信の下書きを AI に。読み取れる内容も、実行できる操作も自分で決められます。</strong><br>デスクトップメールアプリ · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>複数のメールアカウントをひとつの受信トレイで。表示は英語と簡体字中国語に切り替えられます。</strong><br>メールを端末に保存するデスクトップアプリ · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -21,7 +21,7 @@
   <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="問題を報告"></a>
 </p>
 
-<p align="center">
+<p align="center">製品紹介の言語<br>
   <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
   <a href="../../docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
   <a href="../../docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
@@ -32,6 +32,10 @@
 「金曜日までに表紙の確認をお願いします」というメールが届いたら。仕事用のアカウントだけで[タスクの自動抽出](../user-guide.md#新邮件处理)を有効にすると、AI が作業内容、担当者、期限を提案します。リマインダーは確認後に有効になります。タスク横の封筒をクリックすると元のメールに戻れます。
 
 [アカウントごとに閲覧範囲を設定](../ai-permissions.md)し、承認が必要な操作を選んで、実行履歴を確認できます。AI と自動化は初期設定ではオフです。メールの送受信に AI モデルは不要です。
+
+**表示言語は英語と簡体字中国語の 2 種類です。** 「设置 → 外观 → 界面语言」（Settings → Appearance → Language）で選ぶと、メイン画面、アシスタントの別ウィンドウ、トレイメニューが切り替わります。設定ガイドはどちらの言語でもオフラインで検索できます。
+
+手動翻訳では画面の言語とは別に翻訳先を選び、[原文と訳文を段落ごとに比較](../ai-results.md)できます。表示言語を切り替えても、元のメール、下書き、保存済みの訳文は変わらず、AI へのリクエストも発生しません。
 
 > 掲載画像は Owl v2.0.0 のダークテーマで、架空のメールを使用しています。配布中のバージョンは[リリースページ](https://github.com/syngtu-com/owl/releases/latest)で確認できます。[v1 ブランチ](https://github.com/syngtu-com/owl/tree/v1) · [構成図](../architecture.md#运行时架构)
 
@@ -80,13 +84,13 @@ Mac 版は Apple Developer ID による署名と公証を受けていないた�
 ## メールからタスクへ
 
 1. 「设置 → 邮箱管理 → 添加邮箱」でサービスを選ぶか、IMAP と SMTP を入力します。公式版では Microsoft アカウントで直接サインインできます。個人用は「Outlook / Hotmail」、職場や学校用は「Microsoft 365」を選びます。Gmail と独自のアプリについては [OAuth の設定](../oauth.md)をご覧ください。
-2. 「添加邮箱」を選びます。標準では IMAP IDLE を優先し、利用できない場合は確認間隔を自動調整します。差分同期では受信箱と認識できた送信済みフォルダーから最新 50 件ずつ取得します。サーバーへの変更の反映はアカウントごとに有効化できます。
+2. 「添加邮箱」を選びます。通常は受信トレイの新着をリアルタイムで確認します。定期的な同期では、認識できた迷惑メールと送信済みのフォルダーも含め、各フォルダーの最新 50 件を確認します。アカウントごとにアーカイブ、ゴミ箱、最大 8 個のカスタムフォルダーの読み取り専用同期を追加できます。サーバーへの変更の反映には別途許可が必要です。
 3. リッチテキストや Markdown で返信し、送信前にプレビューできます。メールからタスクを作成すると、重要度と緊急度で分類したボードから元のメールに戻れます。
 
 ![返信の作成](../screenshots/v2/compose.png)
 ![重要度と緊急度で分類したタスク](../screenshots/v2/tasks.png)
 
-画像のメールは架空のものです。画面は設定の「外観」で簡体字中国語と英語を切り替えられます。詳しい説明書は簡体字中国語です。AI と自動化は初期状態で無効です。外部モデルには許可した内容が送られ、料金が発生する場合があります。認証情報は暗号化されますが、メール、添付ファイル、会話を保存する SQLite データベースは**暗号化されません**。
+画像のメールは架空のものです。詳しい説明書は簡体字中国語です。AI と自動化は初期状態で無効です。外部モデルには許可した内容が送られ、料金が発生する場合があります。認証情報は暗号化されますが、メール、添付ファイル、会話を保存する SQLite データベースは**暗号化されません**。
 
 ## ビルドとライセンス
 

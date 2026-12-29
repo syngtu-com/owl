@@ -107,9 +107,7 @@ impl Preview {
             && match decision {
                 Decision::Block | Decision::Locked => false,
                 Decision::Ask => self.requested(item),
-                Decision::Allow => {
-                    self.requested(item) || (!m.restricted() && m.folder != Folder::Spam)
-                }
+                Decision::Allow => self.requested(item) || (!m.restricted() && !m.is_junk()),
             }
     }
 }
@@ -193,7 +191,7 @@ impl Owl {
                     .filter(|i| self.content_decision(m, i) == Decision::Allow)
                     .collect::<Vec<_>>();
                 self.picture_cache.restore(m, &allowed, &mut p);
-                if !m.restricted() && m.folder != Folder::Spam && !allowed.is_empty() {
+                if !m.restricted() && !m.is_junk() && !allowed.is_empty() {
                     p.sources = self.picture_cache.recent(m);
                 }
             }
@@ -354,7 +352,7 @@ impl Owl {
                 && p.inline.inspected
                 && !waiting
                 && (p.requested(item) || authorized));
-        let auto = authorized && !m.restricted() && m.folder != Folder::Spam && !unavailable;
+        let auto = authorized && !m.restricted() && !m.is_junk() && !unavailable;
         let status = if blocked {
             d.label()
         } else if waiting || (auto && !failed && loaded == 0) {
@@ -459,7 +457,7 @@ impl Owl {
                 p.note.as_str()
             } else if failed {
                 "未能加载图片，请检查来源或网络。"
-            } else if authorized && (m.restricted() || m.folder == Folder::Spam) {
+            } else if authorized && (m.restricted() || m.is_junk()) {
                 "此邮件已被拦截或位于垃圾箱，需手动加载。"
             } else if authorized {
                 "正在加载…"
@@ -611,6 +609,9 @@ mod tests {
         p.inline.attempted.clear();
         m.folder = Folder::Spam;
         assert!(!p.wants_image(&m, &item, Decision::Allow));
+        m.trash_or_restore();
+        assert!(!p.wants_image(&m, &item, Decision::Allow));
+        m.trash_or_restore();
         p.inline.requested = Some(item.host.clone());
         assert!(p.wants_image(&m, &item, Decision::Allow));
         assert!(p.wants_image(&m, &item, Decision::Ask));

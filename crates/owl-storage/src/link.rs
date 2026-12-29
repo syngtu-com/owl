@@ -10,6 +10,17 @@ fn allowed(profiles: &Profiles, key: &str, op: Operation) -> bool {
         && profiles.links.get(key).is_some_and(|s| s.allows(op))
 }
 
+/// 扩展同步目录只读。以库中当前归属和权限为准，不能由旧窗口提交的操作提升权限。
+fn writable(db: &Connection, owner: &str, id: &str) -> Result<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT 1 FROM messages m WHERE account=? AND id=?
+                AND NOT coalesce(json_extract(payload,'$.server_read_only'),0)
+                AND NOT EXISTS(SELECT 1 FROM sync_sources s WHERE s.account=m.account AND s.mail_id=m.id AND s.read_only)",
+        )?
+        .exists(params![owner, id])?)
+}
+
 /// 清理已禁用范围内的联动任务。
 pub(super) fn discard_disabled(tx: &Connection, profiles: &Profiles) -> Result<()> {
     let mut query = tx.prepare("SELECT q.seq,q.account,q.operation,q.automatic,q.requires_review FROM provider_queue q JOIN task_runs t ON t.id=q.run WHERE t.state NOT IN ('submitting','uncertain')")?;
@@ -111,7 +122,7 @@ pub(super) fn revoke(tx: &Connection, s: &Settings) -> Result<()> {
 pub(super) fn valid_review(tx: &Connection, t: &Ticket) -> Result<bool> {
     let Some(r) = &t.remote else { return Ok(false) };
     let p = profiles(tx)?;
-    if !allowed(&p, &t.owner, r.op) {
+    if !allowed(&p, &t.owner, r.op) || !writable(tx, &t.owner, &t.source)? {
         return Ok(false);
     }
     if r.automatic && automatic(&policy(tx)?, &t.owner, r.op) != Decision::Ask {
@@ -135,7 +146,8 @@ pub(super) fn enqueue(
     } else {
         Settings::default()
     };
-    let enabled = Location::original(id).is_some() && allowed(&p, owner, op);
+    let enabled =
+        Location::original(id).is_some() && allowed(&p, owner, op) && writable(tx, owner, id)?;
     let decision = if !enabled {
         Decision::Deny
     } else if auto {
@@ -232,6 +244,7 @@ impl Store {
 
     /// 在实际发出 UID STORE 或 MOVE 前执行最后一次授权检查并持久化提交意图。
     pub fn begin_submission(&self, job: &Pending) -> oneshot::Receiver<Result<bool>> {
+        let mail_id = job.mail_id.clone();
         let (seq, key, op, reference) = (
             job.seq,
             job.account.key(),
@@ -241,8 +254,8 @@ impl Store {
         self.run(move|db|{
             let tx=db.transaction()?;
             let p=profiles(&tx)?;
-            if !allowed(&p,&key,op)||p.vault[&key]!=reference{return Ok(false);}
-            let Some((run,auto,review,revision))=tx.query_row("SELECT run,automatic,requires_review,policy_revision FROM provider_queue WHERE seq=? AND account=? AND operation=? AND (expires IS NULL OR expires>unixepoch())",params![seq,key,serde_json::to_string(&op)?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?,r.get::<_,Option<String>>(3)?))).optional()? else{return Ok(false)};
+            if !allowed(&p,&key,op)||p.vault[&key]!=reference||!writable(&tx,&key,&mail_id)?{return Ok(false);}
+            let Some((run,auto,review,revision))=tx.query_row("SELECT run,automatic,requires_review,policy_revision FROM provider_queue WHERE seq=? AND account=? AND mail_id=? AND operation=? AND (expires IS NULL OR expires>unixepoch())",params![seq,key,mail_id,serde_json::to_string(&op)?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?,r.get::<_,Option<String>>(3)?))).optional()? else{return Ok(false)};
             if auto{
                 let s=policy(&tx)?;if revision!=Some(stamp(&s,&key,op)){return Ok(false);}let d=automatic(&s,&key,op);
                 if d==Decision::Deny||(d==Decision::Ask)!=review{return Ok(false);}
@@ -344,7 +357,9 @@ impl Store {
                 "SELECT q.seq,q.mail_id,q.operation,l.location FROM provider_queue q
                  JOIN task_runs t ON t.id=q.run AND t.state IN ('queued','approved','failed') JOIN messages m ON m.account=q.account AND m.id=q.mail_id
                  LEFT JOIN provider_locations l ON l.account=q.account AND l.mail_id=q.mail_id
-                 WHERE q.account=? AND q.seq>? AND NOT EXISTS (
+                 WHERE q.account=? AND q.seq>? AND NOT coalesce(json_extract(m.payload,'$.server_read_only'),0)
+                 AND NOT EXISTS(SELECT 1 FROM sync_sources s WHERE s.account=m.account AND s.mail_id=m.id AND s.read_only)
+                 AND NOT EXISTS (
                     SELECT 1 FROM provider_queue p WHERE p.account=q.account AND p.mail_id=q.mail_id AND p.seq<q.seq)
                  ORDER BY q.seq LIMIT 1",params![key,after],
                  |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;

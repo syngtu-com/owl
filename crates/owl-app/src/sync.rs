@@ -52,6 +52,7 @@ pub async fn receive(
         rt,
         account.clone(),
         stop.clone(),
+        (id.clone(), route.clone()),
         move |a, known, flag| {
             let secret = if manual {
                 crate::oauth::load(a, &id, &route)?
@@ -65,7 +66,7 @@ pub async fn receive(
 }
 /// 智能收信只公开取消句柄和经过分类的拒绝信息。
 pub use crate::protocol::{
-    SkipReason, Skipped, SyncInfo,
+    FolderResult, FolderSelection, SkipReason, Skipped, SyncInfo, folder_key, folder_label,
     inbox::{Interrupt, Limited, Rejected, interrupted, sync_reason},
 };
 
@@ -109,6 +110,8 @@ pub struct Check {
     pub manual: bool,
     /// 定期补偿或手动刷新包含已发送。
     pub full: bool,
+    /// 仅由宿主加载当前授权范围内的可选目录。
+    pub folders: FolderSelection,
     /// 允许对新连接探测 IDLE。
     pub listen: bool,
     /// 指定补收只能来自用户选中的原信。
@@ -127,6 +130,7 @@ pub async fn check(
         credential,
         manual,
         full,
+        folders,
         listen,
         selected,
     } = request;
@@ -162,13 +166,18 @@ pub async fn check(
                 }
             };
             let (mails, info) = if let Some(item) = selected {
-                connection
-                    .inner
-                    .recover(&item, &flag, store.known(&a).blocking_recv()??)?
+                connection.inner.recover_with_folders(
+                    &item,
+                    &folders,
+                    &flag,
+                    store.known(&a).blocking_recv()??,
+                )?
             } else {
                 connection
                     .inner
-                    .check(full, &flag, || store.known(&a).blocking_recv()?)?
+                    .check_with_folders(full, &folders, &flag, || {
+                        store.known(&a).blocking_recv()?
+                    })?
             };
             Ok((mails, info, connection))
         })
@@ -179,25 +188,28 @@ pub async fn check(
     );
     // 桌面端图片按阅读权限另行获取，释放原信中的图片源信息。
     info.images.clear();
-    let added = if incoming.is_empty() {
-        vec![]
+    let (added, changed) = if incoming.is_empty() && info.snapshots.is_empty() {
+        (vec![], false)
     } else {
-        db.ingest_checked(
+        db.ingest_snapshot(
             account,
             incoming,
             Some((connection.credential.clone(), connection.route.clone())),
+            std::mem::take(&mut info.snapshots),
         )
         .await??
     };
+    info.reconciled = changed;
     Ok((added, info, connection))
 }
 
-/// 拉取单个邮箱的增量数据。
+/// 拉取单个邮箱的增量数据，提交前按发起时的凭据标识和路由复核授权。
 async fn fetch_one(
     db: Store,
     runtime: Arc<Runtime>,
     account: Account,
     stop: Arc<AtomicBool>,
+    binding: (String, crate::network::Route),
     fetch: impl FnOnce(
         &Account,
         HashSet<String>,
@@ -218,7 +230,15 @@ async fn fetch_one(
         .await??;
     anyhow::ensure!(!stop.load(Ordering::Relaxed), "已取消");
     info.initial = initial;
-    let added = db.ingest(account, incoming).await??;
+    let (added, changed) = db
+        .ingest_snapshot(
+            account,
+            incoming,
+            Some(binding),
+            std::mem::take(&mut info.snapshots),
+        )
+        .await??;
+    info.reconciled = changed;
     Ok((added, info))
 }
 
@@ -307,6 +327,7 @@ mod tests {
                 rt.clone(),
                 account.clone(),
                 stop.clone(),
+                ("test".into(), crate::network::Route::Direct),
                 move |_, known, _| {
                     assert!(known.is_empty());
                     signal.send(i)?;
@@ -324,6 +345,10 @@ mod tests {
             gates.push((stop, release));
             tasks.push((account, job));
         }
+        // 合成账号只授予成功分支，未授权的连接不应有任何落库副作用。
+        let mut profiles = crate::model::Profiles::from_legacy(tasks[0].0.clone());
+        profiles.vault.insert(tasks[0].0.key(), "test".into());
+        db.activate(profiles, vec![]).blocking_recv()??;
         // 三个邮箱都开始拉取后才允许任一任务返回。
         for _ in 0..3 {
             ready.recv_timeout(Duration::from_secs(5))?;

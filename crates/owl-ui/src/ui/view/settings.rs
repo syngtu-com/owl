@@ -1325,7 +1325,11 @@ impl Owl {
                     .py_5()
                     .child(img("owl.png").size(px(92.)))
                     .child(text(product.name, 24., palette().text).font_weight(FontWeight::BOLD))
-                    .child(text("中文桌面邮件客户端", 13., palette().sub)),
+                    .child(text(
+                        "桌面邮件客户端 · 简体中文 / English",
+                        13.,
+                        palette().sub,
+                    )),
             )
             .child(self.update_panel(cx))
             .child(details)

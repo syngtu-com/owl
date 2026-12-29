@@ -7,7 +7,7 @@ import {
 } from "../shared/composables/mailboxScope";
 import { provide } from "vue";
 import { selectedRun } from "../features/activity/navigation";
-import { folders } from "../features/mail/folders";
+import { folders, isJunk } from "../features/mail/folders";
 import MailboxPicker from "../features/mail/MailboxPicker.vue";
 import SplitHandle from "../shared/ui/SplitHandle.vue";
 import MailSortMenu from "../features/mail/MailSortMenu.vue";
@@ -306,8 +306,7 @@ function pick(r: Row, e: MouseEvent) {
   if (!multi.value && !e.metaKey && !e.ctrlKey) return select(r);
   multi.value = true;
   if (has(r)) picked.value = picked.value.filter((v) => !same(v, r));
-  else if (r.restricted || r.folder === "Spam")
-    warn(msg("ui.app.restrictedMessage"));
+  else if (r.restricted || isJunk(r)) warn(msg("ui.app.restrictedMessage"));
   else if (picked.value.length >= 20) warn(msg("ui.common.upTo20Messages"));
   else picked.value.push(r);
 }
@@ -566,7 +565,16 @@ async function load(
   if (selected.value) {
     const fresh = rows.value.find(isCurrent);
     if (fresh) selected.value = fresh;
-    else if (!total.value || (locate && position.value < 0))
+    // 阅读行滚出分页窗口后，服务器移入垃圾箱或移出当前视图也必须撤下旧正文。
+    else if (
+      !total.value ||
+      (locate && position.value < 0) ||
+      (reason === "sync" &&
+        request.focus?.id === selected.value.id &&
+        request.focus.owner === selected.value.owner &&
+        result.focusFolder !== undefined &&
+        result.focusFolder !== selected.value.folder)
+    )
       selected.value = undefined;
   }
 }
@@ -700,12 +708,11 @@ async function mutate(r: Row, action: string, value?: unknown) {
 async function select(r: Row, locate = false) {
   if (!isCurrent(r)) holdUnread = sort.value === "unread" && r.unread;
   selected.value = r;
-  if (r.unread)
+  if (r.unread && !isJunk(r))
     await call("mutate", {
       owner: r.owner,
       id: r.id,
-      action: "seen",
-      value: true,
+      action: "opened",
     });
   if (isCurrent(r)) await load(false, locate);
 }
@@ -790,7 +797,7 @@ const currentMail = computed(() =>
   work.value ||
   plannerOpen.value ||
   selected.value?.restricted ||
-  selected.value?.folder === "Spam"
+  (selected.value && isJunk(selected.value))
     ? undefined
     : selected.value,
 );
@@ -1543,7 +1550,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
           <Reader
             ref="readerPanel"
             v-if="selected"
-            :key="JSON.stringify([selected.owner, selected.id])"
+            :key="JSON.stringify([selected.owner, selected.id, selected.folder])"
             :row="selected"
             :position="position"
             :total="total"

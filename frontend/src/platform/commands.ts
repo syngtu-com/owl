@@ -43,6 +43,8 @@ export type ListResult = {
   /** 锚点在过滤排序后的绝对序号，已移除时为空。 */
   anchor?: number | null;
   position?: number | null;
+  /** 当前选中邮件实际所在目录，已移出视图时为空。 */
+  focusFolder?: string | null;
 };
 // 固定命令名和响应类型，业务边界负责检查可见性和权限。
 export const desktop = {

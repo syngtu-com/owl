@@ -3,6 +3,8 @@
 export type Key = { owner: string; id: string };
 export type Row = Key & {
   folder: string;
+  /** 从垃圾箱移入已删除的邮件仍须遵守垃圾邮件限制。 */
+  junk?: boolean;
   title: string;
   sender: string;
   /** 空值标记来自原始信封，仅用于语言切换时重绘占位。 */
@@ -73,6 +75,10 @@ export type Reading = {
     blocked?: boolean;
   }[];
   reason: string | null;
+  /** 由宿主判定的垃圾邮件来源，旧数据缺失时不推断。 */
+  spamSource?: "server" | "ai" | "manual" | null;
+  /** 服务器只读时，用户操作只更改本机副本。 */
+  serverReadOnly?: boolean;
 };
 /** 所有启用邮箱共用的调度偏好。固定频率以分钟表示。 */
 export type DeliveryPreferences = {
@@ -93,6 +99,10 @@ export type SkippedMail = {
   token: string;
   /** 已发送时显示收件地址。 */
   sent: boolean;
+  /** 仅展示来源类别，不提供原始服务器目录。 */
+  folder?: "Inbox" | "Sent" | "Spam" | "Trash" | "Archive";
+  /** 自定义目录在本地归档中显示。 */
+  custom?: boolean;
   /** 收件时间，Unix 秒。 */
   time: number | null;
   /** 原信字节数，未知时仅重新查询。 */
@@ -107,6 +117,17 @@ export type SkippedMail = {
 export type Account = {
   /** null 或缺省时跟随全局。 */
   deliveryMode?: DeliveryPreferences["mode"] | null;
+  /** 最近完整检查的目录结果，轻量收信不清空。 */
+  folderStatus?: {
+    /** 只传固定状态，不展示服务商响应。 */
+    junk: "missing" | "failed" | "ambiguous" | "checked";
+    /** 本次垃圾邮件下载量。 */
+    downloaded: number;
+    /** 本次跳过的垃圾邮件数量。 */
+    skipped: number;
+    /** 任一附加目录失败。 */
+    extraError: boolean;
+  } | null;
   /** 最近成功检查的 Unix 秒，补收单封不更新。 */
   lastSuccess?: number | null;
   /** 下一次自动检查的预计 Unix 秒。 */
@@ -269,6 +290,7 @@ export type Pulse = {
       Account,
       | "skippedCount"
       | "skippedVersion"
+      | "folderStatus"
       | "recovering"
       | "reception"
       | "retrySeconds"

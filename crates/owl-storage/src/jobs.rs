@@ -305,7 +305,7 @@ mod tests {
             .blocking_recv()??;
         assert_eq!(
             check.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
-            15
+            16
         );
         assert_eq!(
             check.query_row("SELECT hex(content) FROM files WHERE id='blob'", [], |r| {

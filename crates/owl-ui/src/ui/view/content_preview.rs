@@ -444,7 +444,8 @@ impl Owl {
                             && let Some(web) = src.web.as_ref()
                             && let Some(m) = this.mails.iter_mut().find(|m| p.matches(m))
                             && !m.restricted()
-                            && !matches!(m.folder, Folder::Spam | Folder::Drafts)
+                            && !m.is_junk()
+                            && m.folder != Folder::Drafts
                             && m.web
                                 .as_ref()
                                 .is_none_or(|cached| cached.version < web.version)

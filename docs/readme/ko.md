@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>AI가 메일을 정리하고 할 일을 찾아 답장 초안을 작성합니다. 읽을 수 있는 내용과 수행할 작업은 직접 정하세요.</strong><br>데스크톱 메일 앱 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>여러 계정의 메일을 한곳에서 관리하고 화면 언어를 영어와 중국어 간체로 전환하세요.</strong><br>메일을 기기에 저장하는 데스크톱 메일 앱 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -21,7 +21,7 @@
   <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="문제 신고"></a>
 </p>
 
-<p align="center">
+<p align="center">제품 소개 언어<br>
   <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
   <a href="../../docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
   <a href="../../docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
@@ -32,6 +32,10 @@
 “금요일까지 표지를 확인해 주세요.” 업무용 계정에서만 [할 일 자동 추출](../user-guide.md#新邮件处理)을 켜면 AI가 할 일과 담당자, 마감일을 제안합니다. 직접 확인한 뒤에만 알림이 활성화됩니다. 할 일 옆의 봉투를 클릭하면 원본 메일로 돌아갑니다.
 
 [계정별로 읽기 권한을 설정](../ai-permissions.md)하고 승인이 필요한 작업을 지정하거나 실행 기록을 확인할 수 있습니다. AI와 자동화는 기본적으로 꺼져 있습니다. 메일을 주고받는 데 AI 모델은 필요하지 않습니다.
+
+**화면 언어는 영어와 중국어 간체를 지원합니다.** ‘设置 → 外观 → 界面语言’(Settings → Appearance → Language)에서 언어를 선택하면 기본 창, 별도 AI 도우미 창, 트레이 메뉴가 함께 바뀝니다. 두 언어 모두 오프라인으로 설정 가이드를 검색할 수 있습니다.
+
+직접 번역할 때는 화면 언어와 별도로 번역 언어를 선택하고 [원문과 번역문을 단락별로 비교](../ai-results.md)할 수 있습니다. 화면 언어를 바꿔도 원본 메일, 임시 저장한 메일, 기존 번역은 그대로 유지되며 AI 모델을 다시 호출하지 않습니다.
 
 > 아래 화면은 Owl v2.0.0의 어두운 테마와 가상 메일을 사용합니다. 다운로드 가능한 버전은 [릴리스](https://github.com/syngtu-com/owl/releases/latest)에서 확인하세요. [v1 브랜치](https://github.com/syngtu-com/owl/tree/v1) · [구조도](../architecture.md#运行时架构)
 
@@ -80,13 +84,13 @@ Mac 버전은 아직 Apple Developer ID 서명과 공증을 받지 않아 실행
 ## 메일에서 할 일까지
 
 1. ‘设置 → 邮箱管理 → 添加邮箱’에서 제공업체를 선택하거나 IMAP과 SMTP를 입력하세요. 공식 버전은 Microsoft 로그인을 기본으로 지원합니다. 개인 계정은 ‘Outlook / Hotmail’, 회사 또는 학교 계정은 ‘Microsoft 365’를 선택하세요. Gmail 및 사용자 지정 앱은 [OAuth 안내](../oauth.md)를 참고하세요.
-2. ‘添加邮箱’를 선택하세요. 기본적으로 IMAP IDLE로 실시간 수신하며, 지원되지 않으면 확인 주기를 자동으로 조절합니다. 증분 동기화 시 받은편지함과 인식한 보낸편지함에서 각각 최근 50통을 확인합니다. 서버에 변경 사항을 반영하려면 계정별로 활성화하세요.
+2. ‘添加邮箱’를 선택하세요. 기본적으로 받은편지함의 새 메일을 실시간으로 확인합니다. 전체 점검 시에는 인식된 스팸함과 보낸편지함을 포함해 폴더마다 최근 50통을 확인합니다. 계정별로 보관함, 휴지통과 최대 8개의 사용자 지정 폴더를 읽기 전용으로 동기화할 수 있습니다. 서버에 변경 사항을 반영하려면 별도로 허용해야 합니다.
 3. 서식 있는 텍스트나 Markdown으로 답장을 쓰고 미리 보세요. 메일로 할 일을 만들면 중요도와 긴급도에 따라 정리한 보드에서 원문으로 돌아갈 수 있습니다.
 
 ![답장 작성](../screenshots/v2/compose.png)
 ![네 영역에 분류한 할 일](../screenshots/v2/tasks.png)
 
-화면에는 가상 메일을 사용했습니다. 설정의 화면 모양에서 영어와 중국어 간체를 전환할 수 있습니다. 상세 설명서는 중국어 간체로 제공됩니다. AI와 자동화는 기본적으로 꺼져 있습니다. 외부 모델을 사용하면 허용한 내용이 제공업체로 전송되며 비용이 발생할 수 있습니다. 인증 정보는 암호화하지만 메일, 첨부 파일과 대화를 저장하는 SQLite 데이터베이스는 **암호화하지 않습니다**.
+화면에는 가상 메일을 사용했습니다. 상세 설명서는 중국어 간체로 제공됩니다. AI와 자동화는 기본적으로 꺼져 있습니다. 외부 모델을 사용하면 허용한 내용이 제공업체로 전송되며 비용이 발생할 수 있습니다. 인증 정보는 암호화하지만 메일, 첨부 파일과 대화를 저장하는 SQLite 데이터베이스는 **암호화하지 않습니다**.
 
 ## 빌드와 라이선스
 

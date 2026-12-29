@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>Let AI sort your mail, suggest tasks and draft replies. You decide what it can read and do.</strong><br>Desktop email in English and Simplified Chinese · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>All your inboxes in one place. Switch between English and Simplified Chinese.</strong><br>Local-first desktop email · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -21,7 +21,7 @@
   <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Issues"></a>
 </p>
 
-<p align="center">
+<p align="center">Read this introduction in<br>
   <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
   <img src="https://img.shields.io/badge/%E2%9C%93%20English-246B60?style=flat" alt="✓ English" height="24">
   <a href="../../docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
@@ -32,6 +32,10 @@
 “Please approve the cover by Friday.” Enable [task extraction](../user-guide.md#新邮件处理) for your work inbox alone. AI suggests a task, an owner and a deadline. Reminders start only after you confirm. Click the envelope beside the task to reopen the message.
 
 Set [permissions for each inbox](../ai-permissions.md), choose which actions need approval and review the activity log. AI and automation are off by default. Sending and receiving mail requires no AI model.
+
+**Use Owl in English or Simplified Chinese.** Choose English under **设置 → 外观 → 界面语言** (Settings → Appearance → Language). The main window, assistant and tray menu switch together. Search the settings guide offline in either language.
+
+Keep the interface in English while [reading a message alongside its translation](../ai-results.md). You can choose a target language for each manual translation. Switching the interface leaves messages, drafts and saved translations untouched and makes no AI requests.
 
 > These examples use Owl v2.0.0 in its dark theme with fictional mail. Check [Releases](https://github.com/syngtu-com/owl/releases/latest) for the available version. [v1 source](https://github.com/syngtu-com/owl/tree/v1) · [Architecture](../architecture.md#运行时架构)
 
@@ -85,14 +89,14 @@ Release builds check for stable updates shortly after launch and every 12 hours.
 
 ## Read, reply and follow up
 
-1. Open **设置 → 邮箱管理 → 添加邮箱**. Choose a provider or enter IMAP and SMTP details. Official builds include Microsoft sign-in. Choose **Outlook / Hotmail** for personal accounts or **Microsoft 365** for work and school accounts. See [OAuth setup](../oauth.md) for Gmail and custom apps.
-2. Select **添加邮箱**. Smart sync uses IMAP IDLE when available and adaptive polling otherwise. Incremental sync checks the latest 50 messages in the inbox and recognized Sent folder. Server-side changes are opt-in per account.
+1. Open **Settings → Accounts → Add account**. Choose a provider or enter IMAP and SMTP details. Official builds include Microsoft sign-in. Choose **Outlook / Hotmail** for personal accounts or **Microsoft 365** for work and school accounts. See [OAuth setup](../oauth.md) for Gmail and custom apps.
+2. Select **Add account**. Smart sync listens for new inbox mail with IMAP IDLE when available. Full checks cover the latest 50 messages in each recognized folder, including Junk and Sent. For each account, you can also enable read-only sync for Archive, Trash and up to 8 custom folders. Server-side changes require separate permission.
 3. Write in rich text or Markdown, preview the result and save reusable signatures. Turn a message into a task and return to the original from the priority board.
 
 ![Composing a reply with an attachment](../screenshots/v2/compose.png)
 ![Tasks grouped by urgency and importance](../screenshots/v2/tasks.png)
 
-The screenshots use fictional mail. Switch to English in **设置 → 外观 → 界面语言**. The full guide is in Simplified Chinese. AI and automation are off by default. A model is optional. External providers receive the content you authorize and may charge for requests. Credentials use an encrypted vault. The SQLite database containing messages, attachments and conversations is **not encrypted**.
+The screenshots use fictional mail. The full guide is in Simplified Chinese. AI and automation are off by default. A model is optional. External providers receive the content you authorize and may charge for requests. Credentials use an encrypted vault. The SQLite database containing messages, attachments and conversations is **not encrypted**.
 
 ## Build and license
 

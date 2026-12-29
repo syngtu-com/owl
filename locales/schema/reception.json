@@ -7,6 +7,8 @@
   "receive.cancelled": {"target": "native"},
   "receive.link": {"target": "native"},
   "receive.sandbox": {"target": "native", "params": {"count": "number"}},
+  "receive.junkRead": {"target": "native"},
+  "receive.extraRead": {"target": "native"},
   "receive.sentRead": {"target": "native"},
   "receive.sentMissing": {"target": "native"},
   "receive.folders": {"target": "native"},

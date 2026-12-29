@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>讓 AI 整理來信、擷取待辦、草擬回覆。由你決定它能讀取哪些內容、執行哪些操作。</strong><br>桌面郵件用戶端 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>中英文介面隨時切換，多個信箱一起管理。</strong><br>簡體中文 / English · 優先在本機處理郵件的桌面應用程式 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -21,7 +21,7 @@
   <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="回報問題"></a>
 </p>
 
-<p align="center">
+<p align="center">產品介紹<br>
   <a href="../../README.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-253447?style=flat" alt="简体中文" height="24"></a>
   <a href="../../docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
   <img src="https://img.shields.io/badge/%E2%9C%93%20%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-246B60?style=flat" alt="✓ 繁體中文" height="24">
@@ -32,6 +32,10 @@
 收到「請在週五前確認封面」的信件？你可以只為工作信箱開啟[自動擷取待辦](../user-guide.md#新邮件处理)。AI 會列出任務、負責人和期限，等你確認後才啟用提醒。點選待辦旁的信封就能回到原信。
 
 你可以[為各信箱設定資料存取權限](../ai-permissions.md)，指定哪些操作需要核准，並查看執行紀錄。AI 與自動化功能預設關閉，日常收發信件無需設定模型。
+
+**介面支援簡體中文和英文。** 在「设置 → 外观 → 界面语言」選擇簡體中文或 English，主視窗、獨立助理和系統匣選單會一起切換。設定指南支援中英文離線搜尋。
+
+手動翻譯時可另選目標語言，[逐段對照原文與譯文](../ai-results.md)。切換介面語言會保留原信、草稿和既有譯文，也不會觸發新的模型請求。
 
 > 以下以 Owl v2.0.0 的夜梟黑主題和虛構郵件示範。可下載的版本請見[發行頁](https://github.com/syngtu-com/owl/releases/latest)。[v1 分支](https://github.com/syngtu-com/owl/tree/v1) · [架構圖](../architecture.md#运行时架构)
 
@@ -80,13 +84,13 @@ Mac 版目前尚未使用 Apple Developer ID 簽署及公證，系統可能阻�
 ## 收信、回覆與待辦事項
 
 1. 在「设置 → 邮箱管理 → 添加邮箱」選擇服務商，或手動填寫 IMAP 和 SMTP 設定。正式版內建 Microsoft 登入。個人信箱選「Outlook / Hotmail」，公司或學校信箱選「Microsoft 365」。Gmail 與自訂應用程式請參閱 [OAuth 指南](../oauth.md)。
-2. 選擇「添加邮箱」。預設優先即時接收，無法即時接收時自動調整檢查頻率。增量同步涵蓋收件匣與可識別的寄件備份，各取最近 50 封。變更伺服器上的信件狀態須另行開啟。
+2. 選擇「添加邮箱」。智慧同步會優先即時接收收件匣的新信。完整檢查也會讀取可辨識的垃圾郵件和寄件備份，每個資料夾各檢查最近 50 封。可依信箱開啟封存、已刪除及最多 8 個自訂資料夾的唯讀同步。要將變更寫回伺服器，須另外授權。
 3. 使用圖文編輯器或 Markdown 寫信並預覽版面。將信件轉成待辦事項，按重要性和急迫性分組，隨時從四象限回到原信。
 
 ![回覆工作信件](../screenshots/v2/compose.png)
 ![以四象限整理待辦](../screenshots/v2/tasks.png)
 
-畫面使用虛構信件，介面可在「設定 → 外觀」切換簡體中文與英文，詳細手冊為簡體中文。AI 與自動化預設關閉。外部模型服務商會收到您授權的內容，可能產生費用。憑證使用加密儲存庫，信件、附件及對話所在的 SQLite 資料庫**未加密**。
+畫面使用虛構信件，詳細手冊為簡體中文。AI 與自動化預設關閉。外部模型服務商會收到您授權的內容，可能產生費用。憑證使用加密儲存庫，信件、附件及對話所在的 SQLite 資料庫**未加密**。
 
 ## 建置與授權
 

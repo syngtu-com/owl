@@ -331,7 +331,23 @@ impl Inbox {
         stop: &AtomicBool,
         known: impl FnOnce() -> Result<HashSet<String>>,
     ) -> Result<(Vec<Mail>, SyncInfo)> {
-        check_selected(&mut self.session, &mut self.stamp, full, stop, known)
+        self.check_with_folders(full, &FolderSelection::default(), stop, known)
+    }
+    /// 使用当前邮箱授权的附加目录，仅完整同步读取；轻量检查仍只访问收件箱。
+    pub fn check_with_folders(
+        &mut self,
+        full: bool,
+        folders: &FolderSelection,
+        stop: &AtomicBool,
+        known: impl FnOnce() -> Result<HashSet<String>>,
+    ) -> Result<(Vec<Mail>, SyncInfo)> {
+        check_selected(
+            &mut self.session,
+            &mut self.stamp,
+            full.then_some(folders),
+            stop,
+            known,
+        )
     }
     /// 单封补收不推进增量游标。清除快照，确保恢复监听前会检查新信。
     pub fn recover(
@@ -340,6 +356,17 @@ impl Inbox {
         stop: &AtomicBool,
         known: HashSet<String>,
     ) -> Result<(Vec<Mail>, SyncInfo)> {
+        self.recover_with_folders(selected, &FolderSelection::default(), stop, known)
+    }
+    /// 补收之前重新核对当前邮箱的目录授权，禁止使用已停用目录的旧选择。
+    pub fn recover_with_folders(
+        &mut self,
+        selected: &Skipped,
+        folders: &FolderSelection,
+        stop: &AtomicBool,
+        known: HashSet<String>,
+    ) -> Result<(Vec<Mail>, SyncInfo)> {
+        ensure!(selected.enabled(folders), "无法补同步");
         self.stamp = None;
         selected.fetch(&mut self.session, known, stop)
     }
@@ -367,7 +394,7 @@ fn probe_idle(
 fn check_selected(
     session: &mut imap::Session<impl Read + Write>,
     previous: &mut Option<Stamp>,
-    full: bool,
+    folders: Option<&FolderSelection>,
     stop: &AtomicBool,
     known: impl FnOnce() -> Result<HashSet<String>>,
 ) -> Result<(Vec<Mail>, SyncInfo)> {
@@ -376,11 +403,11 @@ fn check_selected(
     session.unsolicited_responses.try_iter().for_each(drop);
     let mailbox = session.examine("INBOX")?;
     let stamp = Stamp::from(&mailbox);
-    if !full && stamp.unchanged(*previous) {
+    if folders.is_none() && stamp.unchanged(*previous) {
         return Ok((Vec::new(), SyncInfo::default()));
     }
     let known = known()?;
-    let (incoming, mut info) = receive_selected(session, mailbox, &known, stop, full)?;
+    let (incoming, mut info) = receive_selected(session, mailbox, &known, stop, folders)?;
     info.initial = known.is_empty();
     *previous = Some(stamp);
     Ok((incoming, info))
@@ -405,6 +432,7 @@ fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod folders;
     /// 合成服务器只回应预定脚本，所有 IMAP 命令写到内存。
     struct Replay {
         /// 服务端响应。
@@ -451,7 +479,7 @@ mod tests {
         let mut stamp = None;
         let known = || Ok(HashSet::new());
         assert!(
-            check_selected(&mut session, &mut stamp, false, &stop, known)?
+            check_selected(&mut session, &mut stamp, None, &stop, known)?
                 .0
                 .is_empty()
         );
@@ -460,12 +488,12 @@ mod tests {
         assert!(probe_idle(&mut session, &mut idle)?);
         let mut ready = false;
         assert!(listen(&mut session, stamp, TIMEOUT, || ready = true)? && ready);
-        let (rows, _) = check_selected(&mut session, &mut stamp, false, &stop, known)?;
+        let (rows, _) = check_selected(&mut session, &mut stamp, None, &stop, known)?;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "imap-7-9");
         assert!(rows[0].unread);
         assert!(
-            check_selected(&mut session, &mut stamp, false, &stop, || panic!(
+            check_selected(&mut session, &mut stamp, None, &stop, || panic!(
                 "不应扫描数据库"
             ))?
             .0
@@ -519,7 +547,7 @@ mod tests {
             check_selected(
                 &mut session,
                 &mut stamp,
-                false,
+                None,
                 &AtomicBool::new(false),
                 || Ok(HashSet::new()),
             )?;
@@ -575,7 +603,7 @@ mod tests {
             let (mail, info) = check_selected(
                 &mut session,
                 &mut None,
-                true,
+                Some(&FolderSelection::default()),
                 &AtomicBool::new(false),
                 || Ok(HashSet::new()),
             )?;

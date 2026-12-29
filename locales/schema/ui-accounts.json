@@ -272,5 +272,19 @@
   "ui.accounts.verifySmtpAccess": {"target":"web"},
   "ui.accounts.viewSkippedMessages": {"target":"web"},
   "ui.accounts.waitingForNetwork": {"target":"web"},
-  "ui.accounts.workOrSchoolSignIn": {"target":"web"}
+  "ui.accounts.workOrSchoolSignIn": {"target":"web"},
+  "ui.accounts.serverFolders": {"target":"web"},
+  "ui.accounts.folderHelp": {"target":"web"},
+  "ui.accounts.junkPending": {"target":"web"},
+  "ui.accounts.junkMissing": {"target":"web"},
+  "ui.accounts.junkAmbiguous": {"target":"web"},
+  "ui.accounts.junkFailed": {"target":"web"},
+  "ui.accounts.junkChecked": {"target":"web","params":{"downloaded":"number","skipped":"number"}},
+  "ui.accounts.extraFailed": {"target":"web"},
+  "ui.accounts.folderOptions": {"target":"web"},
+  "ui.accounts.folderOptionalHelp": {"target":"web"},
+  "ui.accounts.customHelp": {"target":"web"},
+  "ui.accounts.customUnavailable": {"target":"web","params":{"index":"number"}},
+  "ui.accounts.customFolder": {"target":"web"},
+  "ui.accounts.folderSaveFailed": {"target":"web"}
 }

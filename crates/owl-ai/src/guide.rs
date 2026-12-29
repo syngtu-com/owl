@@ -270,7 +270,11 @@ fn offline_search_follows_topic_and_specific_question() {
 #[test]
 fn guides_share_ids_and_local_search_never_requires_a_model() {
     for &lang in Output::ALL {
-        assert_eq!(lang.articles().len(), 33);
+        assert_eq!(lang.articles().len(), 34);
+        assert_eq!(
+            lang.lookup("accounts", "服务器文件夹", None)[0].id,
+            "folders"
+        );
         for (a, b) in lang.articles().iter().zip(ARTICLES) {
             assert_eq!((a.section, a.id), (b.section, b.id));
             assert_eq!(lang.lookup(a.section, a.title, None)[0].id, a.id);

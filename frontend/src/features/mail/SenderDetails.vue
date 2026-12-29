@@ -3,6 +3,7 @@
 import { computed } from "vue";
 import { ChevronDown, Search } from "lucide-vue-next";
 import { date, initial, type Row, type Reading, msg } from "../../bridge";
+import { isJunk } from "./folders";
 import { avatarColor } from "../tasks/planner";
 import MailBadge from "../../shared/icons/MailBadge.vue";
 const emit = defineEmits<{ search: [string] }>();
@@ -89,7 +90,8 @@ const senderName = computed(() => {
               v-if="
                 mail.from &&
                 !row.restricted &&
-                !['Spam', 'Drafts', 'Sent'].includes(row.folder)
+                !isJunk(row) &&
+                !['Drafts', 'Sent'].includes(row.folder)
               "
               class="outline"
               @click="emit('search', mail.from)"

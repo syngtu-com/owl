@@ -1013,6 +1013,37 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
         "return !!document.querySelector('.top .search input') && !!document.querySelector('main footer')",
     )?;
     fixed_shell(a)?;
+    if std::env::args().any(|arg| arg == "--junk-ui") {
+        // 真实窗口查看同主题的两封服务器垃圾邮件。打开不触发已读或远程内容。
+        check(
+            a,
+            "junk-unread",
+            r#"const b=document.querySelector('[data-folder="Spam"]');if(b?.querySelector('small')?.textContent.trim()!=='2')return false;b.click();return true"#,
+        )?;
+        check(
+            a,
+            "junk-two",
+            r#"const r=[...document.querySelectorAll('.list .row')];if(r.length!==2||!r.every(el=>el.innerText.includes('QA duplicate subject')))return false;r[0].click();return true"#,
+        )?;
+        check(
+            a,
+            "junk-restricted",
+            r#"const n=document.querySelector('.safety-notice');return !!n && /来自邮箱服务商|From your email provider/.test(n.innerText) && /移到本机收件箱|Move to local inbox/.test(n.innerText) && !document.querySelector('.message iframe,.remote-images,.message .quick') && document.querySelectorAll('.list .row.unread').length===2"#,
+        )?;
+        check(
+            a,
+            "junk-explicit-read",
+            "document.querySelector('.read-state').click();return true",
+        )?;
+        check(
+            a,
+            "junk-count-after",
+            r#"return document.querySelector('[data-folder="Spam"] small')?.textContent.trim()==='1'"#,
+        )?;
+        let all = db.visible(profiles).blocking_recv()??;
+        ensure!(all.iter().filter(|m| m.server_spam && m.unread).count() == 1);
+        return Ok(());
+    }
     if std::env::args().any(|arg| arg == "--language-ui") {
         return verify_language(a, &db, profiles.accounts[0].key());
     }
@@ -3406,6 +3437,30 @@ fn main() -> Result<()> {
                 .blocking_recv()??;
         }
     }
+    // 只在隔离的无凭据库通过正常收取事务生成两封同主题来信。
+    if std::env::args().any(|arg| arg == "--junk-ui") {
+        let incoming = (1..=2)
+            .map(|uid| Mail {
+                id: format!("sent-Junk-7-{uid}"),
+                message_id: format!("item{uid}@example.invalid"),
+                folder: owl_app::model::Folder::Spam,
+                server_spam: true,
+                server_read_only: true,
+                unread: true,
+                spam_checked: true,
+                subject: "QA duplicate subject".into(),
+                from: "test@example.invalid".into(),
+                body: format!("Test message {uid}"),
+                time: chrono::Local::now().timestamp() - uid,
+                ..Mail::default()
+            })
+            .collect();
+        let (added, _) = db
+            .ingest_snapshot(a.clone(), incoming, None, vec![])
+            .blocking_recv()??;
+        ensure!(added.len() == 2 && profiles.vault.is_empty());
+        data.mails = db.visible(profiles.clone()).blocking_recv()??;
+    }
     data.profiles = profiles.clone();
     if std::env::args().any(|arg| arg == "--services-ui") {
         services::seed(&mut data)?;
@@ -3414,7 +3469,10 @@ fn main() -> Result<()> {
     }
     // 仅独立验收程序的合成库允许预置英文，覆盖菜单和首个弹窗的启动语言。
     if std::env::args().any(|v| v == "--english") {
-        ensure!(std::env::args().any(|v| matches!(v.as_str(), "--other-ui" | "--services-ui")));
+        ensure!(
+            std::env::args()
+                .any(|v| matches!(v.as_str(), "--other-ui" | "--services-ui" | "--junk-ui"))
+        );
         let prefs = owl_app::store::modules::ModulePreferences::new(&data.db, "owl.language")?;
         tauri::async_runtime::block_on(prefs.save("en".to_owned()))?;
     }

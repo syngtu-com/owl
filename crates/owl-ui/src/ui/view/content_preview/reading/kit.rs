@@ -13,7 +13,7 @@ impl Message {
                 && m.id == self.1
                 && m.message_id == self.2
                 && !m.restricted()
-                && m.folder != Folder::Spam
+                && !m.is_junk()
         })
     }
     /// 复核链接当前是否允许访问。

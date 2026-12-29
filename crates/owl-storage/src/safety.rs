@@ -28,6 +28,7 @@ impl Store {
         result: &Findings,
         run: &str,
     ) -> oneshot::Receiver<Result<bool>> {
+        let revision = mail.server_revision;
         let (owner, id, run, previous, result) = (
             mail.owner.clone(),
             mail.id.clone(),
@@ -38,7 +39,7 @@ impl Store {
         self.run(move |db| {
             let tx = db.transaction()?;
             // 只在原状态仍然匹配时提交，避免覆盖已恢复的误报或并发检测。
-            let Some(old) = current(&tx, &owner, &id, true)? else {
+            let Some(old) = current(&tx, &owner, &id, true, revision)? else {
                 return Ok(false);
             };
             if old != previous || old.as_ref().is_some_and(Findings::blocked) {
@@ -123,7 +124,7 @@ fn apply_review(
     expected: Option<&Findings>,
     action: RiskReview,
 ) -> Result<Findings> {
-    let mut result = current(tx, owner, id, false)?
+    let mut result = current(tx, owner, id, false, None)?
         .flatten()
         .context("原邮件已移除")?;
     anyhow::ensure!(Some(&result) == expected, "风险状态已变化，请重新核对");
@@ -132,14 +133,15 @@ fn apply_review(
     Ok(result)
 }
 
-/// 重新读取目标邮件的最新安全状态。
+/// 重新读取目标邮件的最新安全状态。收件检测还要求邮件未离开过本轮收件箱。
 fn current(
     db: &Connection,
     owner: &str,
     id: &str,
     inbox: bool,
+    revision: Option<i64>,
 ) -> Result<Option<Option<Findings>>> {
-    let raw:Option<Option<String>> = db.query_row("SELECT json_extract(payload,'$.security') FROM messages WHERE account=?1 AND id=?2 AND (?3=0 OR json_extract(payload,'$.folder')='Inbox')", params![owner,id,inbox], |r|r.get(0)).optional()?;
+    let raw:Option<Option<String>> = db.query_row("SELECT json_extract(payload,'$.security') FROM messages WHERE account=?1 AND id=?2 AND (?3=0 OR (json_extract(payload,'$.folder')='Inbox' AND json_extract(payload,'$.server_revision') IS ?4))", params![owner,id,inbox,revision], |r|r.get(0)).optional()?;
     Ok(raw
         .map(|s| s.map(|s| serde_json::from_str(&s)).transpose())
         .transpose()?)

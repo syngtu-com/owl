@@ -1,6 +1,6 @@
 // 收件箱和工作区稳定标识与本地化名称。@author Andersen
 import { computed } from "vue";
-import { msg } from "../../bridge";
+import { msg, type Row } from "../../bridge";
 import {
   Inbox,
   FilePenLine,
@@ -15,6 +15,10 @@ import {
   ListChecks,
   FileText,
 } from "lucide-vue-next";
+// 判断实际邮件而非当前视图，搜索结果和已删除中的垃圾邮件也须限制操作。
+export function isJunk(row: Row) {
+  return row.folder === "Spam" || row.junk === true;
+}
 export const folders = computed(
   () =>
     [

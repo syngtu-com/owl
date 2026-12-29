@@ -403,6 +403,11 @@ pub(super) struct Delivery {
     /// 不向全局状态、活动记录和通知传递信封内容。
     #[serde(skip)]
     skipped: Vec<owl_app::sync::Skipped>,
+    /// 仅心跳传递本轮完整检查的状态编码和计数。
+    folder_status: Option<Value>,
+    /// 最近一次成功发现的自定义目录，原始名称不发送给窗口。
+    #[serde(skip)]
+    available: Vec<String>,
     /// 写回异常由下一次成功的写回清除，收信成功不能覆盖。
     #[serde(skip)]
     link_error: bool,
@@ -423,8 +428,8 @@ enum Receipt {
         added: u64,
         /// 沙箱不可用时剩余邮件留待下次同步。
         sandbox: bool,
-        /// 已发送目录的固定提示。
-        sent: Option<&'static str>,
+        /// 目录检查的固定提示，不使用服务商返回的任意文本。
+        folder_error: Option<&'static str>,
         /// 跳过的封数。
         skipped: u64,
         /// 本轮遗漏原因和各自的封数。
@@ -453,19 +458,25 @@ impl Receipt {
                 time,
                 added,
                 sandbox,
-                sent,
+                folder_error,
                 skipped,
                 reasons,
             } => {
                 if *sandbox {
                     return format!("{time} {}", lang.receive_sandbox(*added));
                 }
-                let mut result = match sent {
+                let mut result = match folder_error {
                     None => lang.receive_added(*added),
                     Some(reason) => lang.receive_inbox(
                         match *reason {
                             "未找到已发送文件夹" => lang.receive_sent_missing(),
                             "无法获取文件夹列表" => lang.receive_folders(),
+                            "垃圾邮件文件夹不明确" | "垃圾邮件读取失败" => {
+                                lang.receive_junk_read()
+                            }
+                            "附加文件夹读取失败" | "附加文件夹不可用" => {
+                                lang.receive_extra_read()
+                            }
                             _ => lang.receive_sent_read(),
                         },
                         *added,
@@ -527,20 +538,23 @@ impl Delivery {
             if !info.partial() {
                 self.skipped.retain(|m| m.token != token);
             }
-        } else if info.scanned.iter().any(|&v| v) {
+        } else if info.scanned.iter().any(|&v| v) || !info.results.is_empty() {
             for mail in &mut info.pending {
                 if let Some(old) = self.skipped.iter().find(|old| old.matches(mail)) {
                     mail.token.clone_from(&old.token);
                     mail.historical = old.historical;
                 }
             }
-            self.skipped
-                .retain(|mail| !info.scanned[usize::from(mail.sent)]);
-            self.skipped.extend(
-                info.pending
-                    .drain(..)
-                    .filter(|m| info.scanned[usize::from(m.sent)]),
-            );
+            self.skipped.retain(|mail| !info.scanned_item(mail));
+            // 目录返回不完整时保留原遗漏，同时展示这次已确认的新遗漏。上限覆盖 13 个目录各 50 封。
+            for mail in std::mem::take(&mut info.pending) {
+                if !self.skipped.iter().any(|old| old.matches(&mail)) {
+                    self.skipped.push(mail);
+                }
+            }
+            if self.skipped.len() > 13 * 50 {
+                self.skipped.drain(..self.skipped.len() - 13 * 50);
+            }
         } else {
             return;
         }
@@ -1248,6 +1262,7 @@ mod approval_tests {
         let mail = Skipped::sample();
         let mut sent = Skipped::sample();
         sent.sent = true;
+        sent.folder = Folder::Sent;
         let mut info = SyncInfo::default();
         info.scanned = [true, true];
         info.pending = vec![mail.clone(), sent.clone()];
@@ -1257,7 +1272,7 @@ mod approval_tests {
             added: 3,
             skipped: 2,
             sandbox: false,
-            sent: Some("未找到已发送文件夹"),
+            folder_error: Some("未找到已发送文件夹"),
             reasons: vec![(SkipReason::Large, 1), (SkipReason::Parse, 1)],
         });
         row.link_error = true;

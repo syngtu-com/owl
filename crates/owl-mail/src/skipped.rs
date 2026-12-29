@@ -42,6 +42,10 @@ pub struct Skipped {
     pub token: String,
     /// 是否为已发送目录。
     pub sent: bool,
+    /// 导入所用的本地目录，不能由界面提供定位参数。
+    pub folder: Folder,
+    /// 区分用户选择的目录和服务商系统归档。
+    pub custom: bool,
     /// 当前服务器报告的原始字节数。
     pub size: Option<u32>,
     /// 展示原因，来源是固定文案。
@@ -54,7 +58,7 @@ pub struct Skipped {
     time: Option<i64>,
     /// 原目录只留在宿主内存。
     #[serde(skip)]
-    name: String,
+    pub(super) name: String,
     /// 服务器重建目录后旧编号无效。
     #[serde(skip)]
     validity: u32,
@@ -86,6 +90,8 @@ impl Skipped {
         Self {
             token: uuid::Uuid::new_v4().to_string(),
             sent: false,
+            folder: Folder::Inbox,
+            custom: false,
             size: Some(17 * 1024 * 1024),
             reason: SkipReason::Large,
             subject: "Winter issue · Print proof".into(),
@@ -125,13 +131,14 @@ impl Skipped {
     /// 从列表信封组装简要信息，不解码附件、正文或加载图片。
     pub(super) fn new(
         item: &imap::types::Fetch,
-        sent: bool,
+        target: Target<'_>,
         name: &str,
         validity: u32,
         uid: u32,
         reason: SkipReason,
         historical: bool,
     ) -> Self {
+        let sent = target == Target::Sent;
         let envelope = item.envelope();
         let subject = envelope
             .and_then(|v| v.subject)
@@ -158,6 +165,8 @@ impl Skipped {
         Self {
             token: uuid::Uuid::new_v4().to_string(),
             sent,
+            folder: target.folder(),
+            custom: target.custom(),
             size: item.size,
             reason,
             subject,
@@ -188,7 +197,7 @@ impl Skipped {
             if let Some(header) = headers.iter().find(|h| h.uid == Some(item.uid)) {
                 let details = Self::new(
                     header,
-                    item.sent,
+                    item.target(&folder_key(&item.name)),
                     &item.name,
                     item.validity,
                     item.uid,
@@ -203,10 +212,33 @@ impl Skipped {
         Ok(())
     }
 
+    /// 只允许在初次扫描确定的角色下补收，目录已重新归类时必须重新选择。
+    fn target<'a>(&self, custom_key: &'a str) -> Target<'a> {
+        match self.folder {
+            Folder::Sent => Target::Sent,
+            Folder::Spam => Target::Junk,
+            Folder::Archive if self.custom => Target::Custom(custom_key),
+            Folder::Archive => Target::Archive,
+            Folder::Trash => Target::Trash,
+            _ => Target::Inbox,
+        }
+    }
+
+    /// 停用的目录即使仍有旧令牌也不得继续补收。
+    pub fn enabled(&self, folders: &FolderSelection) -> bool {
+        let key = folder_key(&self.name);
+        let target = self.target(&key);
+        target.folder() == self.folder
+            && target.custom() == self.custom
+            && (target == Target::Inbox || folders.targets().any(|t| t == target))
+    }
+
     /// 只认同一目录中大小未变的原信。
     pub fn matches(&self, other: &Self) -> bool {
         self.name == other.name
             && self.sent == other.sent
+            && self.folder == other.folder
+            && self.custom == other.custom
             && self.uid == other.uid
             && self.validity == other.validity
             && self.size == other.size
@@ -241,17 +273,17 @@ impl Skipped {
                 },
             ))
         };
-        let id = if self.sent {
-            format!("sent-{}-{}-{}", self.name, self.validity, self.uid)
-        } else {
-            format!("imap-{}-{}", self.validity, self.uid)
-        };
+        let id = download_id(&self.name, self.validity, self.uid);
         if known.contains(&id) {
             return obsolete();
         }
-        if self.sent && sent_folder(&session.list(Some(""), Some("*"))?) != Some(self.name.as_str())
-        {
-            return obsolete();
+        if self.folder != Folder::Inbox {
+            let names = session.list(Some(""), Some("*"))?;
+            let key = folder_key(&self.name);
+            let target = self.target(&key);
+            if target.resolve(&names) != Ok(Some(self.name.as_str())) {
+                return obsolete();
+            }
         }
         let mailbox = session.examine(&self.name)?;
         if mailbox.uid_validity != Some(self.validity) {
@@ -303,16 +335,7 @@ impl Skipped {
         ensure!(!stop.load(Ordering::Acquire), "同步已取消");
         match wire::selected(&raw) {
             Ok((mut mail, _)) => {
-                assign(
-                    &mut mail,
-                    id,
-                    if self.sent {
-                        Folder::Sent
-                    } else {
-                        Folder::Inbox
-                    },
-                    head,
-                );
+                assign(&mut mail, id, self.folder, head, &raw);
                 Ok((vec![mail], info))
             }
             Err(e) => {

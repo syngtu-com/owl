@@ -7,6 +7,8 @@
   "receive.cancelled": "已取消同步",
   "receive.link": "请在活动记录核对服务商结果",
   "receive.sandbox": "邮件沙箱暂不可用 · 已新增 {count} 封，剩余邮件下次同步时重试",
+  "receive.junkRead": "垃圾邮件检查未完成",
+  "receive.extraRead": "附加文件夹检查未完成",
   "receive.sentRead": "已发送读取失败",
   "receive.sentMissing": "未找到已发送文件夹",
   "receive.folders": "无法获取文件夹列表",

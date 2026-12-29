@@ -93,11 +93,15 @@ pub(super) async fn load_mail(d: &mut Application, p: &Value) -> Result<()> {
 }
 /// 列表分页，避免向 WebView 复制所有邮件正文。
 pub(super) fn row(m: &Mail, planner: &todo::PlannerData) -> Value {
-    json!({"id":m.id,"owner":m.owner,"folder":m.folder,"title":m.filtered(m.title()),"sender":m.filtered(m.contact()),
+    let mut row = json!({"id":m.id,"owner":m.owner,"folder":m.folder,"title":m.filtered(m.title()),"sender":m.filtered(m.contact()),
         "time":m.time,"starred":m.starred,"unread":m.unread,"files":m.files.len(),
         "restricted":m.restricted(),"review":m.needs_security_review(),"awaiting":m.awaiting_confirmation,
         "quadrant":planner.analysis(m).quadrant,
-        "snippet":if m.restricted(){"受限内容"}else{snippet(&m.body)}})
+        "snippet":if m.restricted(){"受限内容"}else{snippet(&m.body)}});
+    if m.folder == Folder::Trash && m.is_junk() {
+        row["junk"] = json!(true);
+    }
+    row
 }
 /// 与原生客户端共用全部语义色，界面不接触 GPUI，也不用自行推导颜色。
 fn palettes(custom: Option<store::layout::CustomColors>) -> Value {
@@ -189,11 +193,14 @@ fn filter_mail<'a>(
         _ => None,
     };
     let mut totals = [0usize; FOLDERS.len()];
-    let (mut review, mut security) = (0, 0);
+    let (mut review, mut security, mut spam_unread) = (0, 0, 0);
     let mut matches = vec![];
     for m in mails {
         if !owners.contains(&m.owner) {
             continue;
+        }
+        if m.folder == Folder::Spam && m.unread {
+            spam_unread += 1;
         }
         let mut include = folder == "All";
         for (i, &(f, name)) in FOLDERS.iter().enumerate() {
@@ -234,7 +241,11 @@ fn filter_mail<'a>(
         .iter()
         .map(|(_, name)| *name)
         .zip(totals)
-        .chain([("ReviewDrafts", review), ("Security", security)])
+        .chain([
+            ("ReviewDrafts", review),
+            ("Security", security),
+            ("SpamUnread", spam_unread),
+        ])
         .filter(|(_, n)| *n > 0)
         .collect();
     (matches, counts)
@@ -419,6 +430,13 @@ async fn mutate(s: &Session, p: &Value) -> Result<Value> {
             m.starred = !m.starred;
             Operation::Star(m.starred)
         }
+        // 列表和点击之间可能发生重新分类，按宿主当前邮件再次判断能否自动标记。
+        "opened" => {
+            if !m.mark_opened() {
+                return Ok(Value::Null);
+            }
+            Operation::Seen(true)
+        }
         "seen" => {
             m.unread = !arg::<bool>(p, "value")?;
             Operation::Seen(!m.unread)
@@ -476,10 +494,7 @@ async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let d = s.data.lock().await;
     if text(p, "action") == "proposal" {
         let m = &fetch(&d, &p["mail"]).await?;
-        ensure!(
-            !m.restricted() && m.folder != Folder::Spam,
-            "受限邮件无法建立关联待办"
-        );
+        ensure!(!m.restricted() && !m.is_junk(), "受限邮件无法建立关联待办");
         let scoped =
             d.db.ai_settings()
                 .await??
@@ -546,10 +561,7 @@ async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     // 关联待办限于当前有权查看的同一封邮件，不能仅按主题匹配。
     if action == "linked" {
         let m = &fetch(&d, &p["mail"]).await?;
-        ensure!(
-            !m.restricted() && m.folder != Folder::Spam,
-            "受限邮件无法读取关联待办"
-        );
+        ensure!(!m.restricted() && !m.is_junk(), "受限邮件无法读取关联待办");
         return Ok(json!(
             list.todos
                 .iter()
@@ -717,6 +729,7 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
             s.smart.recheck(s, text(p, "key")).await?;
             Ok(Value::Null)
         }
+        "serverFolders" => s.smart.folder_options(s, text(p, "key")).await,
         "syncLogs" => jobs::sync_logs(s, text(p, "key")).await,
         "skippedMail" => jobs::skipped(s, text(p, "key"), None).await,
         "recoverMail" => jobs::skipped(s, text(p, "key"), Some(text(p, "token"))).await,
@@ -1191,6 +1204,7 @@ mod tests {
             ("Inbox", "", json!({})),
             ("All", "STRaße", json!({})),
             ("Unread", "", json!({})),
+            ("Spam", "", json!({})),
             ("Drafts", "", json!({"awaiting":true})),
             ("Starred", "", json!({})),
             ("Inbox", "", json!({"quadrant":"Q4"})),
@@ -1290,6 +1304,7 @@ mod tests {
         assert_eq!(counts["Inbox"], 1);
         assert_eq!(counts["Starred"], 2);
         assert_eq!(counts["Spam"], 1);
+        assert_eq!(counts["SpamUnread"], 1);
         assert_eq!(counts["Trash"], 1);
         args["matrix"] = json!(true);
         let (rows, _) = filter_mail(&profiles, &messages, &planner, &args);

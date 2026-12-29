@@ -87,8 +87,26 @@ impl Owl {
             let db = self.db.clone();
             let rt = self.runtime.clone();
             cx.spawn(async move |this, cx| {
-                let result =
-                    owl_app::sync::receive(db, rt, account.clone(), stop.clone(), id, manual).await;
+                let result = owl_app::sync::receive(
+                    db.clone(),
+                    rt,
+                    account.clone(),
+                    stop.clone(),
+                    id,
+                    manual,
+                )
+                .await;
+                // 只在服务器移动或已读变化后重读该邮箱，按稳定标识原位刷新，不替换其他账号或草稿。
+                let mut updates = std::collections::HashMap::new();
+                if result.as_ref().is_ok_and(|(_, info)| info.reconciled)
+                    && let Ok(Ok(mails)) = db.visible(Profiles::from_legacy(account.clone())).await
+                {
+                    for mail in mails {
+                        if mail.folder != Folder::Drafts {
+                            updates.insert(mail.id.clone(), mail);
+                        }
+                    }
+                }
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
@@ -126,6 +144,17 @@ impl Owl {
                             );
                             // 新信追加，不移动当前行索引。显示顺序由 visible 按时间维护。
                             if this.profiles.includes(&account) {
+                                if !updates.is_empty() {
+                                    let key = account.key();
+                                    for old in &mut this.mails {
+                                        if old.owner == key
+                                            && old.folder != Folder::Drafts
+                                            && let Some(mail) = updates.remove(&old.id)
+                                        {
+                                            *old = mail;
+                                        }
+                                    }
+                                }
                                 // 切换视图的查询可能已包含本批次。
                                 for m in incoming {
                                     if !this

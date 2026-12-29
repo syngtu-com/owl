@@ -1,4 +1,5 @@
 //! 每个邮箱独立计时；后台监听不占用下载名额、同步锁或 WebView。@author Andersen
+mod folders;
 mod health;
 use super::*;
 use health::{Compatibility, Health};
@@ -142,6 +143,8 @@ struct Input {
     prefs: Preferences,
     /// 账号级配置只在写入时复制，旧数据默认跟随全局。
     overrides: Arc<HashMap<String, Mode>>,
+    /// 附加目录按邮箱和授权版本隔离。
+    folders: HashMap<String, sync::FolderSelection>,
     /// 具有当前授权的手动请求。
     requests: HashSet<String>,
     /// 用户请求重新探测的目标及会话号，切换授权后旧请求失效。
@@ -183,6 +186,7 @@ impl Control {
             input: std::sync::Mutex::new(Input {
                 prefs,
                 overrides: Arc::new(overrides),
+                folders: folders::load(db).await,
                 ..Default::default()
             }),
             ..Default::default()
@@ -675,16 +679,21 @@ async fn fetch(
     let partial = info.partial();
     warning |= partial;
     let enabled = {
-        let d = s.data.lock().await;
+        let mut d = s.data.lock().await;
+        // 跨夹后立即清除本邮箱旧详情，避免下一次界面刷新之前沿用原分类和远程内容权限。
+        if info.reconciled {
+            let owner = a.key();
+            d.mails.retain(|mail| mail.owner != owner);
+        }
         let enabled = d.profiles.enabled().any(|(_, current)| current == &a)
             && d.profiles.vault.get(&a.key()) == Some(&credential);
         if enabled {
-            s.deliveries
-                .lock()
-                .unwrap()
-                .entry(a.key())
-                .or_default()
-                .update_skipped(&mut info, selected.as_deref());
+            let mut rows = s.deliveries.lock().unwrap();
+            let row = rows.entry(a.key()).or_default();
+            if full {
+                row.record_folders(&mut info);
+            }
+            row.update_skipped(&mut info, selected.as_deref());
         }
         enabled
     };
@@ -710,7 +719,7 @@ async fn fetch(
                 time: now,
                 added: incoming.len() as u64,
                 sandbox: info.sandbox_unavailable(),
-                sent: info.sent_hint(),
+                folder_error: info.junk_hint().or(info.sent_hint()).or(info.extra_hint()),
                 skipped: info.skipped as u64,
                 reasons: info.skip_reasons().collect(),
             }
@@ -719,7 +728,7 @@ async fn fetch(
     }
     let added = incoming.len();
     let arrived = incoming.iter().any(|m| m.folder == Folder::Inbox);
-    let changed = !incoming.is_empty();
+    let changed = info.reconciled || !incoming.is_empty();
     let items = incoming
         .into_iter()
         .filter(|m| m.can_scan())
@@ -742,7 +751,7 @@ async fn fetch(
 struct Processing {
     /// 既有工作流使用的邮件复合键。
     items: Vec<(String, String)>,
-    /// 仅收到新邮件时刷新可见列表。
+    /// 新邮件、目录或已读状态变化时刷新可见列表。
     changed: bool,
     /// 当前工作流任务。
     task: Option<JoinHandle<Result<()>>>,
@@ -1338,6 +1347,7 @@ pub(super) async fn run(app: AppHandle) {
                 credential: slot.id.clone(),
                 manual,
                 full,
+                folders: s.smart.folders(&key, &slot.id),
                 listen: keep,
                 selected,
             };

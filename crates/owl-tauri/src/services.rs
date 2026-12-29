@@ -482,6 +482,7 @@ async fn account(
         // 账号变更已提交，清理失效偏好失败不得回滚凭据状态。
         let _ = s.smart.override_mode(&db, &next, "", None).await;
     }
+    let _ = s.smart.prune_folders(&db, &next).await;
     d.profiles = next;
     s.smart.changed(matches!(change, Change::Switch));
     if s.foreground.load(Ordering::Acquire) {
@@ -517,8 +518,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             .filter(|(_, a)| d.profiles.includes(a))
             .map(|(_, a)| a.key())
             .collect::<std::collections::HashSet<_>>();
-        let allowed =
-            |m: &Mail| owners.contains(&m.owner) && !m.restricted() && m.folder != Folder::Spam;
+        let allowed = |m: &Mail| owners.contains(&m.owner) && !m.restricted() && !m.is_junk();
         let project = |m: &Mail| json!({"owner":m.owner,"id":m.id,"title":lang.subject(m),"sender":lang.contact(m),"time":m.time,"folder":m.folder});
         if text(p, "page") == "chatSelection" {
             // 不依赖选信页的前 100 封。按原关联顺序校验邮箱与邮件，移除已失效或变为受限的条目。
@@ -559,7 +559,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
     // 展开当前邮件的处理记录时再次核查范围、限制和最新运行，不执行任务。
     if text(p, "page") == "mailTrace" {
         let m = fetch(&d, p).await?;
-        ensure!(!m.restricted() && m.folder != Folder::Spam, "受限内容");
+        ensure!(!m.restricted() && !m.is_junk(), "受限内容");
         let run = db
             .mail_trace(m.owner, m.id)
             .await??
@@ -624,7 +624,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         "translation"=>json!(settings.translation),
         "paragraphs"|"readerResult"=>{
             let m=&fetch(&d,p).await?;
-            ensure!(!m.restricted()&&m.folder!=Folder::Spam,"受限内容");
+            ensure!(!m.restricted()&&!m.is_junk(),"受限内容");
             let id:uuid::Uuid=arg(p,"version")?;
             let item=db.reader_item(store::chats::mail_ref(m),id).await??;
             ensure!(item.matches(m),"结果已变化");
@@ -644,7 +644,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         "analysis"=>{
             let owned;
             let m=if let Ok((_,mail,_))=api::find(&d,p){mail}else{owned=fetch(&d,p).await?;&owned};
-            ensure!(!m.restricted()&&m.folder!=Folder::Spam,"受限内容");
+            ensure!(!m.restricted()&&!m.is_junk(),"受限内容");
             let result=db.reader_index(store::chats::mail_ref(m)).await??;
             let running=s.conversations.translation(&store::chats::mail_ref(m));
             let stamp=store::results::fingerprint(m);
@@ -874,10 +874,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let mut mails = Vec::with_capacity(keys.len());
     for key in keys {
         let m = fetch(&d, key).await?;
-        ensure!(
-            !m.restricted() && m.folder != Folder::Spam,
-            "受限内容不能传递给模型"
-        );
+        ensure!(!m.restricted() && !m.is_junk(), "受限内容不能传递给模型");
         mails.push(m);
     }
     let mail = if mails.len() == 1 {
@@ -1046,7 +1043,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
         ensure!(
             item.matches(live)
                 && !live.restricted()
-                && live.folder != Folder::Spam
+                && !live.is_junk()
                 && db
                     .reader_results(Some(source))
                     .await??
@@ -1147,7 +1144,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
                         let m = &fetch(&d, &json!({"id":mail_id,"owner":owner})).await?;
                         ensure!(
                             !m.restricted()
-                                && m.folder != Folder::Spam
+                                && !m.is_junk()
                                 && store::results::fingerprint(m) == fingerprint,
                             "邮件不可用"
                         );
@@ -1295,6 +1292,11 @@ async fn settings(
     let lang = s.language.snapshot().locale;
     let action = text(p, "action");
     match action {
+        "accountFolders" => {
+            s.smart
+                .change_folders(s, &d, text(p, "key"), arg(p, "value")?)
+                .await?;
+        }
         "accountDelivery" => {
             let key = text(p, "key");
             ensure!(!key.is_empty(), "请选择邮箱");
@@ -1617,10 +1619,7 @@ async fn settings(
             );
             for (owner, id) in &keys {
                 let m = fetch(&d, &json!({"id":id,"owner":owner})).await?;
-                ensure!(
-                    !m.restricted() && m.folder != Folder::Spam,
-                    "受限邮件无法关联到助手"
-                );
+                ensure!(!m.restricted() && !m.is_junk(), "受限邮件无法关联到助手");
             }
             if !p["session"].is_null() {
                 let id = arg(p, "session")?;
@@ -2073,6 +2072,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                     | "translationFirst"
                     | "delivery"
                     | "accountDelivery"
+                    | "accountFolders"
                     | "appearance"
                     | "pinSession"
                     | "renameSession"

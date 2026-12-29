@@ -118,6 +118,44 @@ export async function checkAccounts(page, capture) {
   // 仅修改当前邮箱。展开详情不会向服务器触发同步。
   const details = page.locator('[data-delivery-details="team"]');
   await details.click();
+  // 打开详情只读缓存。用键盘选择一个自定义文件夹，校验纯文本和最小保存范围。
+  const section = page.locator(".server-folders");
+  await section.getByText(/下载 2 封，跳过 1 封/).waitFor();
+  const toggle = section.locator("[data-server-folders]");
+  await toggle.press("Enter");
+  const custom = section.getByRole("checkbox", { name: "项目 <img>" });
+  await custom.waitFor();
+  assert.equal(await section.locator("img").count(), 0);
+  assert.equal(await section.locator("input:checked").count(), 0);
+  await custom.press("Space");
+  await page.waitForFunction(() =>
+    document.querySelector(".server-folders input:checked"),
+  );
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.operations
+        .filter(
+          ({ op, input }) =>
+            op === "settings" && input.action === "accountFolders",
+        )
+        .map(({ input }) => input),
+    ),
+    [
+      {
+        key: "team",
+        action: "accountFolders",
+        value: { archive: false, trash: false, custom: ["local-id"] },
+      },
+    ],
+  );
+  await toggle.click();
+  await toggle.click();
+  assert.ok(await custom.isChecked());
+  await custom.click();
+  await page.waitForFunction(
+    () => !document.querySelector(".server-folders input:checked"),
+  );
+  await toggle.click();
   const individual = page.locator("[data-account-delivery]");
   assert.equal(await individual.inputValue(), "");
   for (const value of ["5", "manual", ""]) {

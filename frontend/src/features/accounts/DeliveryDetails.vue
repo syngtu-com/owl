@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import { ChevronDown, ChevronRight, Copy, RefreshCw } from "lucide-vue-next";
 import { call, initial, save, type Account, msg } from "../../bridge";
 import { minutes, modeTitle, deliveryTime } from "./delivery";
+import ServerFolders from "./ServerFolders.vue";
 import SettingsRow from "../../shared/ui/SettingsRow.vue";
 
 /** 由可信宿主生成，详情只有固定分类、时间和本地编号。 */
@@ -280,6 +281,12 @@ async function copy(row: Trace) {
         <option value="manual">{{ modeTitle("manual") }}</option>
       </select>
     </SettingsRow>
+    <ServerFolders
+      v-if="!account.simulated"
+      :key="account.key"
+      :account="account"
+      :busy="busy"
+    />
     <small v-if="failed" role="alert" class="danger">{{
       msg("ui.accounts.couldNotSaveTryAgain")
     }}</small>

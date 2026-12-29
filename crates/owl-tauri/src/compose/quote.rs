@@ -85,7 +85,7 @@ fn reserve(files: &mut Vec<File>, remaining: &mut usize, file: File) -> Option<u
 }
 
 fn safe_nodes(m: &Mail) -> Option<&[Node]> {
-    if m.restricted() || m.folder == Folder::Spam {
+    if m.restricted() || m.is_junk() {
         return None;
     }
     let Body::Html(nodes) = m.reading.as_deref()? else {

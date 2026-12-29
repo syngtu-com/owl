@@ -143,6 +143,23 @@ impl Location {
     }
 }
 
+/// 同一轮收信里服务器明确返回的连续序号窗口，不能用窗口外的缺失推断移动。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// 服务端文件夹原名，不能只用本地归类区分自定义目录。
+    pub folder: String,
+    /// 此文件夹映射到的本地目录。
+    pub kind: crate::model::Folder,
+    /// UIDVALIDITY 变化后不沿用旧标识。
+    pub validity: u32,
+    /// 窗口内最小可验证 UID。包含全夹时为 1。
+    pub first_uid: u32,
+    /// 包括过大邮件等未下载内容的 UID。
+    pub uids: std::collections::HashSet<u32>,
+    /// 明确带有已读标记的 UID。缺少标记不等价于明确要求改为未读。
+    pub seen: std::collections::HashSet<u32>,
+}
+
 /// 等待执行的联动任务。
 pub struct Pending {
     /// 排队次序标识。

@@ -7,6 +7,8 @@
   "receive.cancelled": "Sync cancelled",
   "receive.link": "Check the provider’s response in Activity.",
   "receive.sandbox": "Mail sandbox unavailable · Added: {count}. Remaining messages will be retried on the next sync.",
+  "receive.junkRead": "Junk check incomplete",
+  "receive.extraRead": "Optional folder check incomplete",
   "receive.sentRead": "Couldn’t read Sent",
   "receive.sentMissing": "Sent folder not found",
   "receive.folders": "Couldn’t list folders",

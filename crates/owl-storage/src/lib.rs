@@ -19,6 +19,7 @@ mod link;
 pub mod listing;
 mod meter;
 pub mod modules;
+mod reconcile;
 mod safety;
 pub mod stationery;
 pub mod storage;
@@ -92,6 +93,7 @@ impl Store {
             include_str!("../../../migrations/013.sql"),
             include_str!("../../../migrations/014.sql"),
             include_str!("../../../migrations/015.sql"),
+            include_str!("../../../migrations/016.sql"),
         ];
         let version =
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? as usize;
@@ -214,7 +216,8 @@ impl Store {
                 "UPDATE messages SET payload=json_set(payload,'$.reading',json(?4),'$.web',json(?5),'$.layout_version',?7)
                  WHERE account=?1 AND id=?2 AND json_extract(payload,'$.message_id')=?3
                  AND coalesce(json_extract(payload,'$.web.version'),0) < ?6
-                 AND json_extract(payload,'$.folder') NOT IN ('Drafts','Spam')",
+                 AND json_extract(payload,'$.folder') NOT IN ('Drafts','Spam')
+                 AND NOT (json_extract(payload,'$.folder')='Trash' AND json_extract(payload,'$.previous') IS 'Spam')",
                  params![owner, id, mid, reading, markup, web.version, owl_core::model::reading::LAYOUT_VERSION],
             )? == 1)
         })
@@ -238,7 +241,8 @@ impl Store {
                 WHERE account=?1 AND id=?2 AND json_extract(payload,'$.message_id')=?3
                 AND coalesce(json_extract(payload,'$.layout_version'),0) < ?5
                 AND json_extract(payload,'$.web')=json(?6)
-                AND json_extract(payload,'$.folder') NOT IN ('Drafts','Spam')",
+                AND json_extract(payload,'$.folder') NOT IN ('Drafts','Spam')
+                AND NOT (json_extract(payload,'$.folder')='Trash' AND json_extract(payload,'$.previous') IS 'Spam')",
                 params![account, id, mid, layout, LAYOUT_VERSION, markup])?==1)
         })
     }
@@ -289,33 +293,10 @@ impl Store {
     pub fn ingest_checked(
         &self,
         a: Account,
-        mut incoming: Vec<Mail>,
+        incoming: Vec<Mail>,
         binding: Option<(String, owl_core::network::Route)>,
     ) -> oneshot::Receiver<Result<Vec<Mail>>> {
-        self.run(move |db| {
-            let tx = db.transaction()?;
-            if let Some((id, route)) = binding {
-                let p = link::profiles(&tx)?;
-                anyhow::ensure!(
-                    p.enabled().any(|(_, live)| live == &a)
-                        && p.vault.get(&a.key()) == Some(&id)
-                        && p.network.route(&a)? == route,
-                    "收信授权或网络已变化"
-                );
-            }
-            let mut added = Vec::new();
-            for mut m in incoming.drain(..) {
-                if write(&tx, &a, std::slice::from_ref(&m), true)? > 0 {
-                    m.owner = a.key();
-                    for f in &mut m.files {
-                        f.bytes = None;
-                    }
-                    added.push(m);
-                }
-            }
-            tx.commit()?;
-            Ok(added)
-        })
+        self.run(move |db| Ok(reconcile::ingest(db, a, incoming, binding, &[])?.0))
     }
     /// 切换账号后同步时也用目标邮箱的 UID 去重。
     pub fn known(
@@ -616,6 +597,12 @@ fn write(tx: &Connection, a: &Account, mails: &[Mail], sync: bool) -> Result<usi
             continue;
         }
         added += 1;
+        if sync && (m.wire_digest.is_some() || m.server_read_only) {
+            tx.execute(
+                "INSERT INTO sync_sources(account,mail_id,digest,unread,read_only) VALUES(?,?,?,?,?)",
+                params![a.key(),m.id,m.wire_digest.as_ref().map(|d|d.as_slice()),m.unread,m.server_read_only],
+            )?;
+        }
         for f in &m.files {
             if let Some(bytes) = &f.bytes {
                 tx.execute(

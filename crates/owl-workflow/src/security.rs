@@ -93,6 +93,15 @@ pub(super) async fn check(
         else {
             return Ok(false);
         };
+        // 本机检查和附件解码也可能等待授权；模型步骤在实际派发前统一复核。
+        if rule != RuleId::Threat
+            && !runner
+                .with_settings(&granted)
+                .current_inbox(&mail, emit)
+                .await?
+        {
+            return Ok(false);
+        }
         let mut next = mail.security.clone().unwrap_or_default();
         let stage = match rule {
             RuleId::Security => {

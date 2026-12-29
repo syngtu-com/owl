@@ -14,6 +14,8 @@ const SCAN_BYTES: usize = 4 * 1024 * 1024;
 struct Projection {
     /// 邮件所在文件夹。
     folder: owl_core::model::Folder,
+    /// 移入已删除前的目录，用于延续垃圾邮件保护。
+    previous: Option<owl_core::model::Folder>,
     /// 发件人名称。
     name: String,
     /// 发件地址。
@@ -45,6 +47,7 @@ fn projected(payload: &str) -> Result<Mail> {
     let m: Projection = serde_json::from_str(payload)?;
     Ok(Mail {
         folder: m.folder,
+        previous: m.previous,
         name: m.name,
         from: m.from,
         to: m.to,
@@ -357,6 +360,10 @@ fn fill(db: &Connection) -> Result<bool> {
                 }
             ])?;
             // 沿用已解析的检测结论。此处不构建资源目录，也不再次执行检测。
+            let uid = db.last_insert_rowid();
+            if m.folder == owl_core::model::Folder::Trash && m.is_junk() {
+                db.execute("INSERT INTO trashed_junk(uid) VALUES(?)", [uid])?;
+            }
             let f = m.security.as_ref();
             let history = f
                 .map(|f| {
@@ -369,7 +376,7 @@ fn fill(db: &Connection) -> Result<bool> {
                 .filter(|v| !v.is_empty())
                 .map(|v| json!(v).to_string());
             facts.execute(params![
-                db.last_insert_rowid(),
+                uid,
                 f.is_some(),
                 f.is_some_and(|v| v.released),
                 f.is_some_and(|v| v.images),
@@ -561,10 +568,10 @@ fn counts(db: &Connection) -> Result<Value> {
     }
     let mut v=db.query_row("SELECT sum(folder='Inbox' AND unread),sum(folder='Drafts'),sum(folder='Sent'),sum(folder='Trash'),sum(folder='Archive'),sum(folder='Spam'),
         sum(folder NOT IN ('Trash','Spam') AND unread),sum(folder NOT IN ('Trash','Spam') AND starred),sum(folder NOT IN ('Trash','Spam') AND files>0),
-        sum(folder='Drafts' AND awaiting),sum(review OR restricted)
+        sum(folder='Drafts' AND awaiting),sum(review OR restricted),sum(folder='Spam' AND unread)
         FROM scope s CROSS JOIN mail_cards c ON s.account=c.account",[],|r|{
             let mut v=json!({});
-            for (i,k) in ["Inbox","Drafts","Sent","Trash","Archive","Spam","Unread","Starred","Files","ReviewDrafts","Security"].into_iter().enumerate(){
+            for (i,k) in ["Inbox","Drafts","Sent","Trash","Archive","Spam","Unread","Starred","Files","ReviewDrafts","Security","SpamUnread"].into_iter().enumerate(){
                 if let Some(n)=r.get::<_,Option<i64>>(i)? && n>0{v[k]=json!(n);}
             }
             Ok(v)
@@ -646,16 +653,16 @@ fn order(db: &Connection, p: &Value) -> Result<()> {
     Ok(())
 }
 
-/// 邮箱和邮件双键定位，允许锚点和阅读选择分离。
-fn position(db: &Connection, key: &Value) -> Result<Option<i64>> {
+/// 邮箱和邮件双键定位。同时返回真实目录，便于阅读行在滚动窗口外时识别跨夹变化。
+fn position(db: &Connection, key: &Value) -> Result<Option<(i64, String)>> {
     if !key.is_object() {
         return Ok(None);
     }
     Ok(db
         .query_row(
-            "SELECT n-1 FROM mail_cards c JOIN ordered o ON o.uid=c.uid WHERE account=? AND id=?",
+            "SELECT n-1,c.folder FROM mail_cards c JOIN ordered o ON o.uid=c.uid WHERE account=? AND id=?",
             [field(key, "owner"), field(key, "id")],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
 }
@@ -673,6 +680,9 @@ fn title_fields(m: &Mail, row: &mut Value) {
 /// 仅向宿主标明系统占位与已脱敏片段，不按文字猜测用户输入。
 fn display_fields(m: &Mail, mut row: Value, security: bool) -> Value {
     title_fields(m, &mut row);
+    if !security && m.folder == owl_core::model::Folder::Trash && m.is_junk() {
+        row["junk"] = json!(true);
+    }
     if !security
         && matches!(
             m.folder,
@@ -694,7 +704,13 @@ fn display_fields(m: &Mail, mut row: Value, security: bool) -> Value {
 }
 /// 旧索引已写入中文占位，仅对歧义项按邮箱及邮件编号回查。普通列表不追加读取。
 fn card(db: &Connection, r: &rusqlite::Row<'_>) -> Result<Value> {
-    let row = json!({"id":r.get::<_,String>(0)?,"owner":r.get::<_,String>(1)?,"folder":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"sender":r.get::<_,String>(4)?,"time":r.get::<_,i64>(5)?,"starred":r.get::<_,bool>(6)?,"unread":r.get::<_,bool>(7)?,"files":r.get::<_,i64>(8)?,"restricted":r.get::<_,bool>(9)?,"review":r.get::<_,bool>(10)?,"awaiting":r.get::<_,bool>(11)?,"quadrant":r.get::<_,Option<String>>(12)?,"snippet":r.get::<_,String>(13)?});
+    let mut row = json!({"id":r.get::<_,String>(0)?,"owner":r.get::<_,String>(1)?,"folder":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"sender":r.get::<_,String>(4)?,"time":r.get::<_,i64>(5)?,"starred":r.get::<_,bool>(6)?,"unread":r.get::<_,bool>(7)?,"files":r.get::<_,i64>(8)?,"restricted":r.get::<_,bool>(9)?,"review":r.get::<_,bool>(10)?,"awaiting":r.get::<_,bool>(11)?,"quadrant":r.get::<_,Option<String>>(12)?,"snippet":r.get::<_,String>(13)?});
+    if row["folder"] == "Trash"
+        && db.prepare_cached("SELECT 1 FROM mail_cards c JOIN trashed_junk j ON j.uid=c.uid WHERE account=? AND id=?")?
+            .exists(params![r.get::<_, String>(1)?, r.get::<_, String>(0)?])?
+    {
+        row["junk"] = json!(true);
+    }
     if row["title"] == "(无主题)"
         || row["sender"] == "未填写收件人"
         || (row["restricted"] == true
@@ -758,8 +774,8 @@ fn page(db: &Connection, p: &Value) -> Result<Value> {
         return Ok(v);
     }
     let total: i64 = db.query_row("SELECT coalesce(max(n),0) FROM ordered", [], |r| r.get(0))?;
-    let focus = position(db, &p["focus"])?;
-    let anchor = position(db, &p["anchor"])?;
+    let (focus, focus_folder) = position(db, &p["focus"])?.unzip();
+    let anchor = position(db, &p["anchor"])?.map(|(index, _)| index);
     let target = if p["locate"] == true { focus } else { anchor };
     let offset = target
         .map_or_else(
@@ -776,7 +792,7 @@ fn page(db: &Connection, p: &Value) -> Result<Value> {
             |r| r.get::<_, bool>(0),
         )?;
     Ok(
-        json!({"total":total,"count":total.saturating_sub(i64::from(pinned)),"offset":offset,"rows":rows(db,offset,None)?,"counts":counts(db)?,"position":focus,"anchor":anchor}),
+        json!({"total":total,"count":total.saturating_sub(i64::from(pinned)),"offset":offset,"rows":rows(db,offset,None)?,"counts":counts(db)?,"position":focus,"focusFolder":focus_folder,"anchor":anchor}),
     )
 }
 
@@ -830,6 +846,55 @@ mod tests {
                 .is_empty()
         );
         Ok((dir, db, profiles))
+    }
+
+    /// 垃圾邮件总数与未读单列，切换账号和移入已删除不改变普通未读数。
+    #[test]
+    fn junk_counts_and_trashed_protection_follow_scope() -> Result<()> {
+        let (_dir, db, mut profiles) = sample(0, false)?;
+        let rt = tokio::runtime::Runtime::new()?;
+        for a in profiles.accounts.iter().take(2) {
+            let junk = Mail {
+                id: "sent-Junk-3-1".into(),
+                folder: Folder::Spam,
+                server_spam: true,
+                spam_checked: true,
+                server_read_only: true,
+                unread: true,
+                ..Default::default()
+            };
+            let read = Mail {
+                id: "sent-Junk-3-2".into(),
+                unread: false,
+                ..junk.clone()
+            };
+            db.ingest(a.clone(), vec![junk, read]).blocking_recv()??;
+        }
+        let page =
+            |p: &Profiles, folder: &str| rt.block_on(db.mail_page(p, json!({"folder":folder})));
+        let all = page(&profiles, "Spam")?;
+        assert_eq!(all["counts"]["Spam"], 4);
+        assert_eq!(all["counts"]["SpamUnread"], 2);
+        assert!(all["counts"]["Unread"].is_null());
+        profiles.select(0)?;
+        let a = &profiles.accounts[0];
+        assert_eq!(page(&profiles, "Spam")?["counts"]["SpamUnread"], 1);
+        let mut m = db
+            .message(a.key(), "sent-Junk-3-1".into())
+            .blocking_recv()??
+            .unwrap();
+        m.trash_or_restore();
+        db.put(a, &m).blocking_recv()??;
+        let trash = page(&profiles, "Trash")?;
+        assert_eq!(trash["rows"][0]["junk"], true);
+        assert!(trash["counts"]["SpamUnread"].is_null());
+        assert_eq!(trash["counts"]["Spam"], 1);
+        m.trash_or_restore();
+        db.put(a, &m).blocking_recv()??;
+        let spam = page(&profiles, "Spam")?;
+        assert_eq!(spam["counts"]["SpamUnread"], 1);
+        assert!(spam["rows"][0]["junk"].is_null());
+        Ok(())
     }
 
     /// 风险浏览不建资源清单，内容首次读取后复用，原信改变使旧结论失效。
@@ -918,6 +983,7 @@ mod tests {
         assert_eq!(page["total"], 460);
         assert_eq!(page["counts"]["Inbox"], 232);
         assert_eq!(page["position"], 282);
+        assert_eq!(page["focusFolder"], "Inbox");
         assert_eq!(page["rows"][20]["owner"], owner);
         assert_eq!(
             page["rows"][20]["snippet"]
@@ -954,6 +1020,7 @@ mod tests {
         let page = rt.block_on(db.mail_page(&profiles, p))?;
         assert_eq!(page["total"], 115);
         assert!(page["position"].is_null());
+        assert!(page["focusFolder"].is_null());
         assert!(page["rows"][0].get("body").is_none());
         Ok(())
     }

@@ -8,6 +8,9 @@ use owl_storage::workflows::{Action, Origin, Product};
 use owl_tools as tools;
 use std::time::Duration;
 
+#[cfg(test)]
+mod tests;
+
 /// 一次工作流中各步骤共用的受控环境。
 pub(super) struct Runner<'a, D> {
     /// 本次执行的关联标识。
@@ -59,6 +62,30 @@ impl<D: Dispatcher> Runner<'_, D> {
             cancelled: self.cancelled.clone(),
         }
     }
+    /// 在收件任务的异步边界重新读取已授权的收件箱原信。移出再移回也不能沿用旧任务。
+    pub(super) async fn current_inbox(
+        &self,
+        mail: &Mail,
+        emit: &mut impl FnMut(Event<'_>) -> Result<bool>,
+    ) -> Result<bool> {
+        let current = read(self.settings, self.db, &mail.owner, &mail.id, emit)
+            .await?
+            .is_some_and(|live| {
+                live.server_revision == mail.server_revision
+                    && live.security == mail.security
+                    && live.spam_checked == mail.spam_checked
+                    && live.message_id == mail.message_id
+                    && live.from == mail.from
+                    && live.to == mail.to
+                    && live.cc == mail.cc
+                    && live.subject == mail.subject
+                    && live.body == mail.body
+            });
+        if !current {
+            self.cancelled.set(true);
+        }
+        Ok(current)
+    }
     /// 请求模型前核对来源、授权与有效状态。
     pub(super) async fn model(
         &self,
@@ -67,21 +94,13 @@ impl<D: Dispatcher> Runner<'_, D> {
         skill: Option<Skill>,
         emit: &mut impl FnMut(Event<'_>) -> Result<bool>,
     ) -> Result<Option<String>> {
-        let timed = matches!(kind, Kind::Daily | Kind::Weekly);
+        let incoming = self.source == owl_ai::Source::Incoming;
         for attempt in 0..=2 {
             if self.cancelled.get()
                 || !self.service.allows(kind)
                 || !self.settings.permits(kind)
                 || !self.settings.grants_for(&mail.owner).permits(kind)
                 || !emit(Event::Access(&mail.owner))?
-            {
-                return Ok(None);
-            }
-            if attempt > 0
-                && !timed
-                && read(self.settings, self.db, &mail.owner, &mail.id, emit)
-                    .await?
-                    .is_none()
             {
                 return Ok(None);
             }
@@ -105,6 +124,10 @@ impl<D: Dispatcher> Runner<'_, D> {
             request.trace.source = Some(self.source);
             request.trace.run = self.run.into();
             request.trace.attempt = attempt + 1;
+            // 首次请求与每次重试都在最后一次等待后复核，不对报告的合成来源执行单信检查。
+            if incoming && !self.current_inbox(mail, emit).await? {
+                return Ok(None);
+            }
             let out = self.rt.spawn(self.service.dispatch(request)).await?;
             for log in &out.logs {
                 let tokens =
@@ -136,6 +159,10 @@ impl<D: Dispatcher> Runner<'_, D> {
             if let Some(step) = skill
                 && !emit(Event::Check(mail, step))?
             {
+                return Ok(None);
+            }
+            // 已派发请求照常记录用量，期间移入垃圾箱的邮件丢弃结果且不再重试。
+            if incoming && !self.current_inbox(mail, emit).await? {
                 return Ok(None);
             }
             match out.result {

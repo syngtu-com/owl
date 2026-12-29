@@ -423,6 +423,9 @@ async fn process_mail(
             .model(&mail, skill.kind, Some(skill), &mut emit)
             .await?
         else {
+            if runner.cancelled.get() {
+                return Ok(());
+            }
             continue;
         };
         let effect = skill.decode(&mail, &answer)?;

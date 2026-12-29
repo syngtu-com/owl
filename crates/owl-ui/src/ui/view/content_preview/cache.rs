@@ -110,7 +110,7 @@ impl PictureCache {
         if !p.reader
             || !p.matches(m)
             || m.restricted()
-            || m.folder == Folder::Spam
+            || m.is_junk()
             || p.sources
                 .as_ref()
                 .is_some_and(|s| s.web.as_ref() != Some(doc))
@@ -166,7 +166,7 @@ impl PictureCache {
     pub(super) fn restore(&mut self, m: &Mail, allowed: &[Item], p: &mut Preview) {
         self.0
             .retain(|e| e.created.elapsed() < TTL && e.document.strong_count() > 0);
-        if !p.reader || !p.matches(m) || m.restricted() || m.folder == Folder::Spam {
+        if !p.reader || !p.matches(m) || m.restricted() || m.is_junk() {
             return;
         }
         let Some(entry) = self.0.iter().find(|e| e.matches(m)) else {
@@ -242,6 +242,8 @@ mod tests {
         other.web = Some(Arc::new(WebDocument::default()));
         assert!(restore(&mut cache, &other, items).pictures.is_empty());
         m.folder = Folder::Spam;
+        assert!(restore(&mut cache, &m, items).pictures.is_empty());
+        m.trash_or_restore();
         assert!(restore(&mut cache, &m, items).pictures.is_empty());
         cache.0[0].created -= TTL;
         assert!(restore(&mut cache, &m, items).pictures.is_empty());

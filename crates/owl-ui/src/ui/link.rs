@@ -178,7 +178,7 @@ pub(super) enum LinkAction {
 
 /// 将已打开邮件标记为已读并按需同步。
 pub(super) fn mark_opened(mail: &mut Mail) -> Option<Operation> {
-    std::mem::take(&mut mail.unread).then_some(Operation::Seen(true))
+    mail.mark_opened().then_some(Operation::Seen(true))
 }
 
 /// 本机更新和联动由同一个动作产生，避免把星标或移动误记为已读。
@@ -234,6 +234,12 @@ mod tests {
             mail.folder = folder;
             assert!(!list_matches(Folder::Unread, &mail, true));
         }
+        assert_eq!(mark_opened(&mut mail), None);
+        assert!(mail.unread);
+        assert_eq!(
+            apply_manual(&mut mail, Action::Mark),
+            Some(Operation::Seen(true))
+        );
     }
     /// 工具栏切换仅触发对应的服务商操作。
     #[test]

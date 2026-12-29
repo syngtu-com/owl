@@ -114,7 +114,19 @@ pub(super) fn presentation(
 
 /// 受限内容只允许过滤后的纯文本。
 fn permitted(m: &Mail) -> bool {
-    !m.restricted() && m.folder != Folder::Spam
+    !m.restricted() && !m.is_junk()
+}
+/// 只投影已知的分类来源。旧邮件缺少判定信息时，不推断为手动操作。
+fn spam_source(m: &Mail) -> Option<&'static str> {
+    if !m.is_junk() {
+        None
+    } else if m.server_spam {
+        Some("server")
+    } else if m.ai_spam {
+        Some("ai")
+    } else {
+        m.spam_checked.then_some("manual")
+    }
 }
 /// 组合消息和组织权限。没有显式允许的内容仍需确认。
 async fn guard(d: &Application, m: &Mail, kind: Kind, domain: &str) -> Result<Decision> {
@@ -515,7 +527,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             })
         };
         return Ok(
-            json!({"restoreLayout":restore,"fallback":fallback,"trace":trace,"title":title,"from":lang.filtered(m,&m.from),"to":lang.filtered(m,&m.to),"cc":lang.filtered(m,&m.cc),"body":lang.filtered(m,&m.body),"html":html,"files":files,"links":links,"domains":domains,"approved":approved,"sources":sources,"remote":m.has_remote_images(),"reason":m.security.as_ref().map(|v|lang.risks(v.risks.iter().copied())),"risks":m.security.as_ref().map(|v|&v.risks)}),
+            json!({"restoreLayout":restore,"fallback":fallback,"trace":trace,"title":title,"from":lang.filtered(m,&m.from),"to":lang.filtered(m,&m.to),"cc":lang.filtered(m,&m.cc),"body":lang.filtered(m,&m.body),"html":html,"files":files,"links":links,"domains":domains,"approved":approved,"sources":sources,"remote":m.has_remote_images(),"spamSource":spam_source(m),"serverReadOnly":m.server_read_only,"reason":m.security.as_ref().map(|v|lang.risks(v.risks.iter().copied())),"risks":m.security.as_ref().map(|v|&v.risks)}),
         );
     }
     let m = m.clone();
@@ -1034,5 +1046,19 @@ mod tests {
         assert!(markup(&m).is_some());
         m.folder = Folder::Spam;
         assert!(markup(&m).is_none());
+        assert_eq!(spam_source(&m), None);
+        m.server_spam = true;
+        assert_eq!(spam_source(&m), Some("server"));
+        m.trash_or_restore();
+        assert_eq!(spam_source(&m), Some("server"));
+        assert!(markup(&m).is_none());
+        m.trash_or_restore();
+        m.toggle_spam();
+        assert_eq!(spam_source(&m), None);
+        assert!(markup(&m).is_some());
+        m.toggle_spam();
+        assert_eq!(spam_source(&m), Some("manual"));
+        m.ai_spam = true;
+        assert_eq!(spam_source(&m), Some("ai"));
     }
 }

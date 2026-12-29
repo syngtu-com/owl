@@ -272,5 +272,19 @@
   "ui.accounts.verifySmtpAccess": "Verify SMTP access",
   "ui.accounts.viewSkippedMessages": "View skipped messages",
   "ui.accounts.waitingForNetwork": "Waiting for network",
-  "ui.accounts.workOrSchoolSignIn": "Work or school · Sign in"
+  "ui.accounts.workOrSchoolSignIn": "Work or school · Sign in",
+  "ui.accounts.serverFolders": "Server folders",
+  "ui.accounts.folderHelp": "Full checks read Inbox, Sent and Junk. Live delivery checks only Inbox.",
+  "ui.accounts.junkPending": "Server junk hasn’t been checked yet",
+  "ui.accounts.junkMissing": "No server junk folder found",
+  "ui.accounts.junkAmbiguous": "More than one possible junk folder. Skipped this check.",
+  "ui.accounts.junkFailed": "Couldn’t read server junk. Sync again later.",
+  "ui.accounts.junkChecked": "Server junk · Last full check · Downloaded {downloaded}, skipped {skipped}",
+  "ui.accounts.extraFailed": "Some optional folders are unavailable. Review your choices and sync again.",
+  "ui.accounts.folderOptions": "Optional folders",
+  "ui.accounts.folderOptionalHelp": "Selected folders sync in read-only mode from the next full check. Deselecting a folder keeps downloaded mail.",
+  "ui.accounts.customHelp": "Mail from custom folders appears in Archive. Choose up to 8 custom folders.",
+  "ui.accounts.customUnavailable": "Unavailable selected folder {index}",
+  "ui.accounts.customFolder": "Custom folder",
+  "ui.accounts.folderSaveFailed": "Couldn’t save folder choices. Retry after sync finishes."
 }

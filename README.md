@@ -4,7 +4,7 @@
 
 <h1 align="center">Owl · Email Harness</h1>
 
-<p align="center"><strong>让 AI 整理来信、提取待办、起草回复。你决定它能读什么、做什么。</strong><br>桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
+<p align="center"><strong>中英文界面随时切换，多邮箱来信一起管理。</strong><br>简体中文 / English · 本地优先的桌面邮件客户端 · macOS Apple Silicon / Windows x64</p>
 
 <p align="center">
   <a href="https://github.com/syngtu-com/owl/releases/latest"><img src="https://img.shields.io/github/v/release/syngtu-com/owl?style=flat-square&amp;logo=github&amp;labelColor=253447&amp;color=246B60" alt="Release"></a>
@@ -21,7 +21,7 @@
   <a href="https://github.com/syngtu-com/owl/issues"><img src="https://img.shields.io/badge/Issues-253447?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="反馈问题"></a>
 </p>
 
-<p align="center">
+<p align="center">项目介绍<br>
   <img src="https://img.shields.io/badge/%E2%9C%93%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-246B60?style=flat" alt="✓ 简体中文" height="24">
   <a href="docs/readme/en.md"><img src="https://img.shields.io/badge/English-253447?style=flat" alt="English" height="24"></a>
   <a href="docs/readme/zh-Hant.md"><img src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-253447?style=flat" alt="繁體中文" height="24"></a>
@@ -33,13 +33,19 @@
 
 「请在周五 16:00 前确认封面。」打开这封信，你可以对照原稿核实署名，把交稿时间记成待办，再从工作邮箱回复。到了周末，周报还会列出这次决定依据的邮件。
 
-**Owl 是一款本地优先的桌面邮件客户端。** 收发、搜索、手动分类和管理待办都可以独立使用。需要 AI 时，再接入自己的模型，选择它能读哪些邮件、哪些操作需要你批准。
+**Owl 把工作和个人邮箱放进同一个收件箱。** 邮件和草稿保存在本机，日常收发、搜索和管理待办无需配置模型。需要时，接入自己的 AI 模型来翻译邮件、提取待办或起草回复。你决定它能读哪些邮件、哪些操作需要批准。
 
 ![夜枭黑主题的统一收件箱，右侧展示冬季刊的排版、处理记录和 PDF 附件](docs/screenshots/v2/inbox.png)
 
 > 本页展示 **v2.0.0** 的夜枭黑主题。截图使用本地运行的前端和虚构的邮件、账号、模型回答及处理记录。下载安装请以 [正式发布页](https://github.com/syngtu-com/owl/releases/latest) 标注的版本为准。使用 v1 的读者可查阅 [v1.0.6 手册](https://github.com/syngtu-com/owl/blob/v1.0.6/docs/user-guide.md) 和 [v1 分支](https://github.com/syngtu-com/owl/tree/v1)。
 
-[开始使用](#开始使用) · [多邮箱](#添加邮箱) · [数据与权限](#数据与权限) · [图文手册](docs/user-guide.md) · [架构图](docs/architecture.md#运行时架构) · [从源码运行](#从源码运行)
+[开始使用](#开始使用) · [中英文界面](#用熟悉的界面读不同语言的邮件) · [多邮箱](#添加邮箱) · [数据与权限](#数据与权限) · [图文手册](docs/user-guide.md) · [架构图](docs/architecture.md#运行时架构) · [从源码运行](#从源码运行)
+
+### 用熟悉的界面，读不同语言的邮件
+
+在「设置 → 外观 → 界面语言」选择 **简体中文** 或 **English**。主窗口、独立助手和托盘菜单一起切换。设置指南支持用中文或英文离线搜索。
+
+比如，你可以保留中文界面，把英文来信[按段落对照阅读](docs/ai-results.md)，再用英文起草回复。手动翻译时可单独选择目标语言。切换界面语言不会改写原信、草稿或历史译文，也不会触发新的模型调用。
 
 ### 先看哪封信，再决定要做什么
 
@@ -127,7 +133,8 @@ Owl 用独立受限进程处理收件解析和阅读图片，正文在隔离区�
 
 ## 数据与权限
 
-- **同步范围**　默认[智能同步](docs/user-guide.md#收信与同步)，优先实时监听收件箱，按邮箱自动调整检查频率。增量检查收件箱和可识别的已发送文件夹，各取最近 50 封。当前不支持全量历史同步。草稿保存在本机。
+- **同步范围**　[智能同步](docs/user-guide.md#收信与同步)优先实时监听收件箱。完整检查还会读取能识别的垃圾邮件和已发送文件夹，各目录检查最近 50 封。可按邮箱开启归档、已删除和最多 8 个自定义文件夹的只读同步。草稿保存在本机。
+- **垃圾邮件**　Outlook 等服务商直接拦截的来信会出现在「垃圾箱」。打开后仍保留未读状态。到「邮箱管理 → 同步详情 → 服务器文件夹」可以核对下载和跳过的数量。
 - **服务器写回**　默认只在本机改变已读、星标、归档等状态。需要同步到邮箱服务商时，按账号开启[操作联动](docs/user-guide.md#操作联动)，再选择要写回的操作。
 - **本机存储**　授权码、刷新令牌和模型密钥由[加密凭据库](docs/credentials.md)管理。**邮件正文、附件和会话所在的 SQLite 数据库未加密**，请妥善保管[数据目录与备份](docs/user-guide.md#数据目录与备份)。
 - **模型访问**　使用外部模型时，获准的邮件内容会发送给所选服务商，调用可能产生费用。可先在[权限管理](docs/ai-permissions.md)中检查读取范围和审批条件，再到「AI 助手 → 用量与限额」设置调用上限。模型起草的回复需由你核对并发送。

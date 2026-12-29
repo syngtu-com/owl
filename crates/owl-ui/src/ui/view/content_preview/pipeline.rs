@@ -49,7 +49,7 @@ impl Owl {
                     .into_iter()
                     .filter(|(i, _)| {
                         !mail.restricted()
-                            && mail.folder != Folder::Spam
+                            && !mail.is_junk()
                             && this.content_decision(mail, i) == Decision::Allow
                     })
                     .collect::<Vec<_>>();

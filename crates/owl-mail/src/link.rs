@@ -1,7 +1,7 @@
 //! 手动操作写回。只修改指定 UID 的单个标志，或用原子 MOVE 移动，不使用永久删除。
 //! @author Andersen
 use super::*;
-use imap::types::{Flag, Name, NameAttribute};
+use imap::types::{Flag, Name};
 use owl_core::link::{Location, Operation, Pending};
 use std::{
     cell::RefCell,
@@ -32,99 +32,17 @@ pub fn apply(
 
 /// 确定移动操作对应的目标目录。
 fn destination(names: &[Name], op: Operation) -> Result<String> {
-    let (role, aliases): (&str, &[&str]) = match op {
-        Operation::Archive(true) => (
-            "\\Archive",
-            &[
-                "Archive", "Archives", "归档", "封存", "&X1JoYw-", "&XAFbWA-",
-            ],
-        ),
-        Operation::Trash(true) => (
-            "\\Trash",
-            &[
-                "Trash",
-                "Deleted Items",
-                "Deleted Messages",
-                "Bin",
-                "已删除",
-                "已删除邮件",
-                "废纸篓",
-                "&XfJSIJZk-",
-                "&XfJSIJZkkK5O9g-",
-                "&Xp9+uHvT-",
-                "&XfJSKpZkkPVO9g-",
-            ],
-        ),
-        Operation::Junk(true) => (
-            "\\Junk",
-            &[
-                "Junk",
-                "Junk E-mail",
-                "Spam",
-                "Junk Email",
-                "垃圾邮件",
-                "&V4NXPpCuTvY-",
-                "&V4NXPpD1TvY-",
-            ],
-        ),
+    let target = match op {
+        Operation::Archive(true) => Target::Archive,
+        Operation::Trash(true) => Target::Trash,
+        Operation::Junk(true) => Target::Junk,
         _ => anyhow::bail!("未知的移动目标"),
     };
-    let mut special = vec![];
-    let mut fallback = vec![];
-    for entry in names {
-        let name = entry.name();
-        if name.is_empty()
-            || name.chars().any(char::is_control)
-            || name.eq_ignore_ascii_case("INBOX")
-            || entry
-                .attributes()
-                .iter()
-                .any(|a| matches!(a, NameAttribute::NoSelect))
-        {
-            continue;
-        }
-        let has = |role: &str| {
-            entry
-                .attributes()
-                .iter()
-                .any(|a| matches!(a,NameAttribute::Custom(s) if s.eq_ignore_ascii_case(role)))
-        };
-        if has(role) {
-            special.push(name);
-            continue;
-        }
-        // 不把服务商标为其他用途的目录，或同名私人子目录，当作系统目录。
-        if [
-            "\\Trash",
-            "\\Junk",
-            "\\Archive",
-            "\\Sent",
-            "\\Drafts",
-            "\\All",
-            "\\Noselect",
-        ]
-        .iter()
-        .any(|v| has(v))
-        {
-            continue;
-        }
-        let leaf = entry
-            .delimiter()
-            .and_then(|sep| name.split_once(sep))
-            .filter(|(parent, _)| parent.eq_ignore_ascii_case("INBOX"))
-            .map_or(name, |(_, leaf)| leaf);
-        if aliases.iter().any(|v| v.eq_ignore_ascii_case(leaf)) {
-            fallback.push(name)
-        }
-    }
-    match if special.is_empty() {
-        &fallback[..]
-    } else {
-        &special[..]
-    } {
-        [one] => Ok(one.to_string()),
-        [] => anyhow::bail!("服务商未提供可识别的 {role} 文件夹"),
-        _ => anyhow::bail!("服务商存在多个 {role} 文件夹，已停止移动"),
+    let role = target.role();
+    match target.resolve(names) {
+        Ok(Some(name)) => Ok(name.to_owned()),
+        Ok(None) => anyhow::bail!("服务商未提供可识别的 {role} 文件夹"),
+        Err(()) => anyhow::bail!("服务商存在多个 {role} 文件夹，已停止移动"),
     }
 }
 

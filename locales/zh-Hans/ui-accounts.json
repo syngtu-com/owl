@@ -272,5 +272,19 @@
   "ui.accounts.verifySmtpAccess": "验证 SMTP 权限",
   "ui.accounts.viewSkippedMessages": "查看跳过的邮件",
   "ui.accounts.waitingForNetwork": "等待网络恢复",
-  "ui.accounts.workOrSchoolSignIn": "工作或学校 · 一键登录"
+  "ui.accounts.workOrSchoolSignIn": "工作或学校 · 一键登录",
+  "ui.accounts.serverFolders": "服务器文件夹",
+  "ui.accounts.folderHelp": "完整检查会读取收件箱、已发送和垃圾邮件。实时监听仅检查收件箱。",
+  "ui.accounts.junkPending": "尚未检查服务器垃圾邮件",
+  "ui.accounts.junkMissing": "未找到服务器垃圾邮件文件夹",
+  "ui.accounts.junkAmbiguous": "多个目录可能是垃圾邮件，已跳过",
+  "ui.accounts.junkFailed": "服务器垃圾邮件读取失败，请稍后同步",
+  "ui.accounts.junkChecked": "服务器垃圾邮件 · 上次完整检查下载 {downloaded} 封，跳过 {skipped} 封",
+  "ui.accounts.extraFailed": "部分自选文件夹不可用，请检查选择后重新同步",
+  "ui.accounts.folderOptions": "附加文件夹",
+  "ui.accounts.folderOptionalHelp": "勾选后从下次完整检查开始只读同步。取消勾选会保留已下载的邮件。",
+  "ui.accounts.customHelp": "自定义文件夹的邮件显示在归档中，最多选择 8 个文件夹。",
+  "ui.accounts.customUnavailable": "未找到的已选文件夹 {index}",
+  "ui.accounts.customFolder": "自定义文件夹",
+  "ui.accounts.folderSaveFailed": "未能保存文件夹选择，请在同步结束后重试"
 }

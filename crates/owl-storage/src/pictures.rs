@@ -28,10 +28,7 @@ pub struct Document {
 impl Document {
     /// 从目标邮件建立缓存上下文。
     pub fn new(m: &Mail) -> Option<Self> {
-        if m.restricted()
-            || matches!(m.folder, Folder::Drafts | Folder::Spam)
-            || m.message_id.is_empty()
-        {
+        if m.restricted() || m.folder == Folder::Drafts || m.is_junk() || m.message_id.is_empty() {
             return None;
         }
         Some(Self {
@@ -307,6 +304,8 @@ mod tests {
         let counts=db.run(|db| Ok(db.query_row("SELECT count(*),count(DISTINCT created),(SELECT count(*) FROM image_blobs) FROM image_slots", [],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?)))?)).blocking_recv()??;
         assert_eq!(counts, (2, 1, 1));
         other.folder = Folder::Spam;
+        assert!(Document::new(&other).is_none());
+        other.trash_or_restore();
         assert!(Document::new(&other).is_none());
         db.run(|db| {
             db.execute("UPDATE image_slots SET created=1", [])?;

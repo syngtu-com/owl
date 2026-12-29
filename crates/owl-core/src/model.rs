@@ -514,6 +514,18 @@ pub struct Mail {
     /// 模型给出的垃圾邮件判断。
     #[serde(default)]
     pub ai_spam: bool,
+    /// 来自服务商垃圾邮件目录。用户重新分类或模型作出新判定后撤销此来源。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server_spam: bool,
+    /// 扩展同步目录只供本机阅读，不允许向服务商写回操作。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server_read_only: bool,
+    /// 服务端跨夹移动后递增。即使回到原目录也拒绝旧视图覆盖当前位置和来源。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_revision: Option<i64>,
+    /// 原始 MIME 字节的 SHA-256。仅在收取事务内建立索引，不随邮件传出。
+    #[serde(skip)]
+    pub wire_digest: Option<[u8; 32]>,
     /// 随信附件索引。
     pub files: Vec<File>,
     /// 原始邮件头标识。
@@ -586,12 +598,22 @@ impl Mail {
             && !self.restricted()
             && !self.security.as_ref().is_some_and(|s| s.trusted)
     }
+    /// 删除不解除垃圾邮件的保护，只有明确恢复并重新分类才解除。
+    pub fn is_junk(&self) -> bool {
+        self.folder == Folder::Spam
+            || (self.folder == Folder::Trash && self.previous == Some(Folder::Spam))
+    }
+    /// 仅当打开普通未读邮件时改变已读状态并返回 true，垃圾邮件须手动标记。
+    pub fn mark_opened(&mut self) -> bool {
+        !self.is_junk() && std::mem::take(&mut self.unread)
+    }
     /// 将识别结果应用到本地状态。
     pub fn apply_verdict(&mut self, spam: bool) {
         if !self.can_scan() {
             return;
         }
         self.spam_checked = true;
+        self.server_spam = false;
         if spam {
             self.folder = Folder::Spam;
             self.ai_spam = true;
@@ -606,6 +628,7 @@ impl Mail {
         }
         self.spam_checked = true;
         self.ai_spam = false;
+        self.server_spam = false;
     }
     /// 移入废纸篓或还原原目录。
     pub fn trash_or_restore(&mut self) {
@@ -666,6 +689,27 @@ impl Mail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 垃圾邮件经过删除和还原始终保留未读，显式移回收件箱后才恢复打开即读。
+    #[test]
+    fn opening_junk_preserves_unread_until_reclassified() {
+        let mut mail = Mail {
+            folder: Folder::Spam,
+            server_spam: true,
+            unread: true,
+            ..Mail::default()
+        };
+        for _ in 0..2 {
+            assert!(!mail.mark_opened());
+            assert!(mail.unread);
+            mail.trash_or_restore();
+        }
+        assert!(!mail.mark_opened());
+        mail.toggle_spam();
+        assert!(!mail.server_spam);
+        assert!(mail.mark_opened());
+        assert!(!mail.unread);
+        assert!(!mail.mark_opened());
+    }
     /// 删除后排除聚合视图并保持可恢复。
     #[test]
     fn trash_excluded_from_smart_views_and_restored_to_original() {

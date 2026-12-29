@@ -1,6 +1,10 @@
 //! 在 Tokio 阻塞线程上执行 IMAP 增量拉取、用户选择的联动操作和 SMTP 投递。
 //! @author Andersen
 mod compose;
+mod folders;
+use folders::Target;
+pub use folders::{FolderResult, FolderSelection, folder_key, folder_label};
+use owl_core::link::{Location, Snapshot};
 pub mod discovery;
 pub mod inbox;
 mod proxy;
@@ -228,7 +232,13 @@ fn pull(
     client.read_greeting()?;
     let mut session = login(client, a, password)?;
     let mailbox = session.examine("INBOX")?;
-    let result = receive_selected(&mut session, mailbox, &known, stop, true);
+    let result = receive_selected(
+        &mut session,
+        mailbox,
+        &known,
+        stop,
+        Some(&FolderSelection::default()),
+    );
     if result
         .as_ref()
         .is_ok_and(|(_, info)| info.discard.is_none())
@@ -244,7 +254,7 @@ fn receive_selected(
     mailbox: imap::types::Mailbox,
     known: &HashSet<String>,
     stop: &AtomicBool,
-    sent: bool,
+    folders: Option<&FolderSelection>,
 ) -> Result<(Vec<Mail>, SyncInfo)> {
     let mut batch = Batch {
         mails: Vec::new(),
@@ -258,34 +268,86 @@ fn receive_selected(
         session,
         mailbox,
         "INBOX",
-        Folder::Inbox,
+        Target::Inbox,
         known,
         stop,
         &mut batch,
     )?;
+    batch
+        .info
+        .record(Target::Inbox, batch.mails.len(), batch.info.skipped, None);
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
-    if sent && !batch.info.sandbox_unavailable && batch.info.discard.is_none() {
-        // 已发送失败不能丢弃先前已成功接收的收件箱。
-        batch.info.sent_hint = match session.list(Some(""), Some("*")) {
-            Ok(names) => match sent_folder(&names) {
-                Some(name) => session
-                    .examine(name)
-                    .map_err(anyhow::Error::from)
-                    .and_then(|folder| {
-                        pull_folder(session, folder, name, Folder::Sent, known, stop, &mut batch)
-                    })
-                    .err()
-                    .map(|e| {
-                        batch.info.optional_error("已发送读取", &e);
-                        "已发送读取失败"
-                    }),
-                None => Some("未找到已发送文件夹"),
-            },
+    if let Some(folders) = folders
+        && !batch.info.sandbox_unavailable
+        && batch.info.discard.is_none()
+    {
+        // 每轮只列举一次，不改变服务器标志，也不让附加目录失败丢弃已收邮件。
+        match session.list(Some(""), Some("*")) {
+            Ok(names) => {
+                batch.info.available = Some(
+                    folders::available_names(&names)
+                        .map(str::to_owned)
+                        .collect(),
+                );
+                for target in folders.targets() {
+                    ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
+                    if batch.info.sandbox_unavailable || batch.info.discard.is_some() {
+                        break;
+                    }
+                    let before = (batch.mails.len(), batch.info.skipped);
+                    let error = match target.resolve(&names) {
+                        Ok(Some(name)) => {
+                            let result = session
+                                .examine(name)
+                                .map_err(anyhow::Error::from)
+                                .and_then(|mailbox| {
+                                    pull_folder(
+                                        session, mailbox, name, target, known, stop, &mut batch,
+                                    )
+                                });
+                            let (stage, reason) = match target {
+                                Target::Sent => ("已发送读取", "已发送读取失败"),
+                                Target::Junk => ("垃圾邮件读取", "垃圾邮件读取失败"),
+                                _ => ("附加文件夹读取", "附加文件夹读取失败"),
+                            };
+                            match result {
+                                Ok(true) => None,
+                                Ok(false) => Some(reason),
+                                Err(e) => {
+                                    batch.info.optional_error(stage, &e);
+                                    Some(reason)
+                                }
+                            }
+                        }
+                        // 并非所有服务商都提供垃圾邮件目录，缺失时沿用旧同步状态。
+                        Ok(None) if target == Target::Junk => continue,
+                        _ => Some(match target {
+                            Target::Sent => "未找到已发送文件夹",
+                            Target::Junk => "垃圾邮件文件夹不明确",
+                            _ => "附加文件夹不可用",
+                        }),
+                    };
+                    batch.info.record(
+                        target,
+                        batch.mails.len() - before.0,
+                        batch.info.skipped - before.1,
+                        error,
+                    );
+                }
+            }
             Err(e) => {
                 batch.info.optional_error("文件夹列表", &e.into());
-                Some("无法获取文件夹列表")
+                for target in folders.targets() {
+                    batch.info.record(target, 0, 0, Some("无法获取文件夹列表"));
+                }
             }
-        };
+        }
+    }
+    // 收件箱中断时没有机会列举目录，不能将其误报为服务商未提供垃圾邮件。
+    if folders.is_some() && batch.info.available.is_none() && batch.info.junk_hint().is_none() {
+        batch
+            .info
+            .record(Target::Junk, 0, 0, Some("垃圾邮件读取失败"));
     }
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
     Ok((batch.mails, batch.info))
@@ -306,6 +368,16 @@ pub struct SyncInfo {
     pub pending: Vec<Skipped>,
     /// 只有成功扫描过的目录才能替换此前的跳过列表，按收件箱、已发送排列。
     pub scanned: [bool; 2],
+    /// 完整扫描的额外目录。清单只在同一实际目录成功后替换。
+    scanned_names: Vec<(Folder, bool, String)>,
+    /// 本轮已核实的连续窗口，供存储层判断旧位置是否仍存在。
+    pub snapshots: Vec<Snapshot>,
+    /// 宿主完成跨目录校准后记录更改，协议层不写入本地库。
+    pub reconciled: bool,
+    /// 成功列举时可供选择的原始名称，只供账号设置在内存内使用。
+    pub available: Option<Vec<String>>,
+    /// 分目录汇总，不持有真实名称或服务商原文。
+    pub results: Vec<FolderResult>,
     /// 指定原信已移动、大小变化或已由另一次同步处理。
     pub obsolete: bool,
     /// 仅汇总固定原因，避免在状态栏泄露主题、邮件标识或服务器返回的原文。
@@ -317,6 +389,52 @@ pub struct SyncInfo {
 }
 
 impl SyncInfo {
+    /// 兼容已发送单独提示，同时保留新增目录的独立结果。
+    fn record(
+        &mut self,
+        target: Target<'_>,
+        added: usize,
+        skipped: usize,
+        error: Option<&'static str>,
+    ) {
+        if target == Target::Sent {
+            self.sent_hint = error;
+        }
+        self.results.push(FolderResult {
+            folder: target.folder(),
+            custom: target.custom(),
+            added,
+            skipped,
+            error,
+        });
+    }
+    /// 仅替换同目录的遗漏项，不因收件箱成功而清空未扫描的目录。
+    pub fn scanned_item(&self, item: &Skipped) -> bool {
+        if item.sent {
+            return self.scanned[1];
+        }
+        if item.folder == Folder::Inbox {
+            return self.scanned[0];
+        }
+        self.scanned_names.iter().any(|(folder, custom, name)| {
+            *folder == item.folder && *custom == item.custom && name == &item.name
+        })
+    }
+    /// 垃圾邮件目录的固定失败原因，不暴露真实名称。
+    pub fn junk_hint(&self) -> Option<&'static str> {
+        self.results
+            .iter()
+            .find(|r| r.folder == Folder::Spam)
+            .and_then(|r| r.error)
+    }
+    /// 额外目录的首个失败原因，后续结果仍在独立摘要中保留。
+    pub fn extra_hint(&self) -> Option<&'static str> {
+        self.results
+            .iter()
+            .filter(|r| matches!(r.folder, Folder::Archive | Folder::Trash))
+            .find_map(|r| r.error)
+    }
+
     /// 仅带当前编号的完整拒绝允许继续。其余错误可能残留响应。
     fn optional_error(&mut self, stage: &'static str, e: &anyhow::Error) {
         if !matches!(
@@ -333,7 +451,9 @@ impl SyncInfo {
     }
     /// 判断是否仅完成部分同步。
     pub fn partial(&self) -> bool {
-        self.sandbox_unavailable || self.sent_hint.is_some() || self.skipped > 0
+        self.sandbox_unavailable
+            || self.results.iter().any(|r| r.error.is_some())
+            || self.skipped > 0
     }
     /// 只读同步摘要，不包括账号、信封、原信或服务端响应。
     pub fn sandbox_unavailable(&self) -> bool {
@@ -354,7 +474,7 @@ impl SyncInfo {
         if self.sandbox_unavailable {
             return format!("邮件沙箱暂不可用 · 已新增 {added} 封，剩余邮件下次同步时重试");
         }
-        let mut msg = match self.sent_hint {
+        let mut msg = match self.sent_hint.or(self.junk_hint()).or(self.extra_hint()) {
             Some(reason) => format!("收件箱已同步 · {reason}"),
             None => "已同步".into(),
         };
@@ -390,52 +510,6 @@ struct Batch {
     budget: usize,
 }
 
-/// 识别服务器上的已发送文件夹。
-fn sent_folder(names: &[imap::types::Name]) -> Option<&str> {
-    use imap::types::NameAttribute;
-    let mut fallback = None;
-    for entry in names {
-        if entry.attributes().iter().any(|attr| {
-            matches!(attr, NameAttribute::NoSelect)
-                || matches!(attr, NameAttribute::Custom(v) if v.eq_ignore_ascii_case("\\Noselect"))
-        }) {
-            continue;
-        }
-        let name = entry.name();
-        if name.eq_ignore_ascii_case("INBOX") || name.chars().any(char::is_control) {
-            continue;
-        }
-        if entry.attributes().iter().any(
-            |attr| matches!(attr, NameAttribute::Custom(v) if v.eq_ignore_ascii_case("\\Sent")),
-        ) {
-            return Some(name);
-        }
-        // 兼容未声明 SPECIAL-USE 的英文和中文（含 IMAP 修改版 UTF-7）邮箱。
-        let leaf = entry
-            .delimiter()
-            .and_then(|sep| name.rsplit_once(sep))
-            .map_or(name, |(_, leaf)| leaf);
-        if [
-            "Sent",
-            "Sent Items",
-            "Sent Mail",
-            "Sent Messages",
-            "已发送",
-            "已发送邮件",
-            "寄件備份",
-            "&XfJT0ZAB-",
-            "&XfJT0ZABkK5O9g-",
-            "&W8RO9lCZTv0-",
-        ]
-        .iter()
-        .any(|n| leaf.eq_ignore_ascii_case(n))
-        {
-            fallback.get_or_insert(name);
-        }
-    }
-    fallback
-}
-
 /// SMTP 生成的 Message-ID 嵌入本地草稿 UUID，避免重复下载服务商保存的副本。
 fn is_local_copy(raw: &[u8], known: &HashSet<String>) -> bool {
     std::str::from_utf8(raw)
@@ -445,20 +519,30 @@ fn is_local_copy(raw: &[u8], known: &HashSet<String>) -> bool {
         .is_some_and(|(id, _)| uuid::Uuid::parse_str(id).is_ok() && known.contains(id))
 }
 
-/// 在指定目录按编号增量拉取。
+/// 在指定目录按编号增量拉取。只有完整检查后才返回 true 并替换此目录的遗漏项。
 fn pull_folder(
     session: &mut imap::Session<impl std::io::Read + std::io::Write>,
     mailbox: imap::types::Mailbox,
     name: &str,
-    folder: Folder,
+    target: Target<'_>,
     known: &HashSet<String>,
     stop: &AtomicBool,
     batch: &mut Batch,
-) -> Result<()> {
+) -> Result<bool> {
     ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
+    let folder = target.folder();
     let sent = folder == Folder::Sent;
+    let validity = mailbox.uid_validity.filter(|&v| v != 0);
+    let mut snapshot = validity.map(|validity| Snapshot {
+        folder: name.to_owned(),
+        kind: folder,
+        validity,
+        first_uid: 1,
+        uids: HashSet::new(),
+        seen: HashSet::new(),
+    });
     if mailbox.exists > 0 {
-        let validity = mailbox.uid_validity.context("服务器未返回 UIDVALIDITY")?;
+        let validity = validity.context("服务器未返回 UIDVALIDITY")?;
         let range = format!("{}:*", mailbox.exists.saturating_sub(49).max(1));
         // 常规收件只取轻量索引，已发送依靠信封排除本机副本。
         let fields = if sent {
@@ -467,22 +551,47 @@ fn pull_folder(
             "(UID RFC822.SIZE FLAGS)"
         };
         let heads = session.fetch(range, fields)?;
+        // 缺号、重复、异步响应或顺序异常时，仍接收已知的原信，但禁止推断移动。
+        if let Some(window) = &mut snapshot {
+            let count = mailbox.exists.min(50);
+            let mut last = 0;
+            if heads.len() != count as usize
+                || !heads.iter().enumerate().all(|(idx, item)| {
+                    let Some(uid) = item.uid.filter(|&uid| uid > last) else {
+                        return false;
+                    };
+                    if item.message != mailbox.exists - count + 1 + idx as u32 {
+                        return false;
+                    }
+                    if idx == 0 && mailbox.exists > count {
+                        window.first_uid = uid;
+                    }
+                    if item.flags().contains(&imap::types::Flag::Seen) {
+                        window.seen.insert(uid);
+                    }
+                    last = uid;
+                    window.uids.insert(uid)
+                })
+            {
+                snapshot = None;
+            }
+        }
         let start = batch.info.pending.len();
+        let mut visited = HashSet::new();
         for item in heads.iter().rev() {
             ensure!(!stop.load(Ordering::Relaxed), "同步已取消");
-            let Some(uid) = item.uid else { continue };
-            let id = if sent {
-                if item
+            let Some(uid) = item.uid.filter(|&uid| uid != 0 && visited.insert(uid)) else {
+                continue;
+            };
+            if sent
+                && item
                     .envelope()
                     .and_then(|env| env.message_id)
                     .is_some_and(|raw| is_local_copy(raw, known))
-                {
-                    continue;
-                }
-                format!("sent-{name}-{validity}-{uid}")
-            } else {
-                format!("imap-{validity}-{uid}")
-            };
+            {
+                continue;
+            }
+            let id = download_id(name, validity, uid);
             if known.contains(&id) || item.flags().contains(&imap::types::Flag::Deleted) {
                 continue;
             }
@@ -490,7 +599,7 @@ fn pull_folder(
                 batch.info.skip(reason);
                 batch.info.pending.push(Skipped::new(
                     item,
-                    sent,
+                    target,
                     name,
                     validity,
                     uid,
@@ -534,15 +643,15 @@ fn pull_folder(
                 Ok(pair) => pair,
                 Err(err) if err.is::<owl_sandbox::StartupError>() => {
                     batch.info.sandbox_unavailable = true;
-                    return Ok(());
+                    return Ok(false);
                 }
                 Err(_) => {
                     skip(SkipReason::Parse);
                     continue;
                 }
             };
-            assign(&mut mail, id, folder, item);
-            if !sent
+            assign(&mut mail, id, folder, item, raw);
+            if folder == Folder::Inbox
                 && batch.info.images.len() < 12
                 && mail.web.is_some()
                 && !mail.message_id.is_empty()
@@ -563,12 +672,41 @@ fn pull_folder(
             batch.info.optional_error("补取信封", &e.into());
         }
     }
-    batch.info.scanned[usize::from(sent)] = true;
-    Ok(())
+    if let Some(snapshot) = snapshot {
+        batch.info.snapshots.push(snapshot);
+    } else if mailbox.exists > 0 {
+        return Ok(false);
+    }
+    match target {
+        Target::Inbox | Target::Sent => batch.info.scanned[usize::from(sent)] = true,
+        _ => batch
+            .info
+            .scanned_names
+            .push((folder, target.custom(), name.to_owned())),
+    }
+    Ok(true)
+}
+
+/// 各目录 UID 独立，沿用已发送及历史手动移动的位置编码。
+fn download_id(name: &str, validity: u32, uid: u32) -> String {
+    Location {
+        folder: name.to_owned(),
+        validity,
+        uid,
+        before_trash: None,
+    }
+    .download_id()
 }
 
 /// 普通同步和单封补同步保留同一服务器身份、星标和未读状态。
-fn assign(mail: &mut Mail, id: String, folder: Folder, item: &imap::types::Fetch) {
+fn assign(mail: &mut Mail, id: String, folder: Folder, item: &imap::types::Fetch, raw: &[u8]) {
+    use sha2::{Digest, Sha256};
+    mail.wire_digest = Some(Sha256::digest(raw).into());
+    mail.server_read_only = !matches!(folder, Folder::Inbox | Folder::Sent);
+    mail.server_spam = folder == Folder::Spam;
+    if mail.server_spam {
+        mail.spam_checked = true;
+    }
     let sent = folder == Folder::Sent;
     mail.id = id;
     mail.starred = item.flags().contains(&imap::types::Flag::Flagged);
@@ -955,8 +1093,15 @@ mod tests {
                 &MailAuth::Password("demo".into()),
             )?;
             let heads = session.fetch("1", "(UID RFC822.SIZE FLAGS ENVELOPE)")?;
-            let mut selected =
-                Skipped::new(&heads[0], false, "INBOX", 12, 87, SkipReason::Quota, false);
+            let mut selected = Skipped::new(
+                &heads[0],
+                Target::Inbox,
+                "INBOX",
+                12,
+                87,
+                SkipReason::Quota,
+                false,
+            );
             let detail = serde_json::to_value(&selected)?;
             assert_eq!(detail["reason"], "quota");
             assert_eq!(detail["subject"], "Winter");

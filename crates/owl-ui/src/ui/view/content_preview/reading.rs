@@ -58,7 +58,7 @@ impl Owl {
     /// 检查当前安全策略是否允许展示内嵌图像。
     fn local_images_allowed(&self, m: &Mail) -> bool {
         !m.restricted()
-            && m.folder != Folder::Spam
+            && !m.is_junk()
             && [Kind::Attachment, Kind::Image].into_iter().all(|kind| {
                 !matches!(
                     self.content_decision(m, &Item::new(kind, "")),
@@ -146,7 +146,8 @@ impl Owl {
                     m.owner == key.0
                         && m.id == key.1
                         && !m.restricted()
-                        && !matches!(m.folder, Folder::Drafts | Folder::Spam)
+                        && !m.is_junk()
+                        && m.folder != Folder::Drafts
                 }) else {
                     return;
                 };
@@ -221,7 +222,8 @@ impl Owl {
                 menu
             });
         let upgrade = !self.prefer_plain
-            && !matches!(m.folder, Folder::Drafts | Folder::Spam)
+            && !m.is_junk()
+            && m.folder != Folder::Drafts
             && m.web
                 .as_ref()
                 .is_none_or(|doc| doc.version < model::reading::WebDocument::VERSION)
@@ -258,9 +260,7 @@ impl Owl {
         let Some(m) = self
             .selected
             .and_then(|i| self.mails.get_mut(i))
-            .filter(|m| {
-                eligible && !m.restricted() && !matches!(m.folder, Folder::Spam | Folder::Drafts)
-            })
+            .filter(|m| eligible && !m.restricted() && !m.is_junk() && m.folder != Folder::Drafts)
         else {
             *cache = Default::default();
             return;
@@ -297,7 +297,7 @@ impl Owl {
             })
             .map(|s| s.reading.as_ref())
             .or(m.reading.as_deref());
-        let variant = if !self.prefer_plain && !m.restricted() && m.folder != Folder::Spam {
+        let variant = if !self.prefer_plain && !m.restricted() && !m.is_junk() {
             body.and_then(|b| {
                 self.layout_cache
                     .borrow_mut()
@@ -581,7 +581,8 @@ impl Owl {
             Some(Body::Fallback)
                 if preview.is_some_and(|p| p.sources.is_some())
                     || m.layout_version >= model::reading::LAYOUT_VERSION
-                    || matches!(m.folder, Folder::Spam | Folder::Drafts)
+                    || m.is_junk()
+                    || m.folder == Folder::Drafts
                     || owl_app::link::Location::original(&m.id).is_none() =>
             {
                 area.child(text(
@@ -592,7 +593,8 @@ impl Owl {
                 .child(self.plain_body(m, cx))
             }
             Some(Body::Fallback) | None
-                if !matches!(m.folder, Folder::Spam | Folder::Drafts)
+                if !m.is_junk()
+                    && m.folder != Folder::Drafts
                     && owl_app::link::Location::original(&m.id).is_some() =>
             {
                 let waiting = preview.is_some_and(|p| p.loading.is_some());
@@ -765,7 +767,7 @@ impl Owl {
     }
     /// 从已确认的原始内容构造引文。
     fn quote_original(&self, m: &Mail, draft: &mut Mail, local: &[(usize, Arc<Image>)]) -> bool {
-        if m.restricted() || m.folder == Folder::Spam {
+        if m.restricted() || m.is_junk() {
             return false;
         }
         let p = self

@@ -95,7 +95,8 @@ test("第三语言可独立注册，两端生成相同语言，复数分支必�
   assert.match(typescript(data), /Polski/);
   const generated = aiResources(data);
   assert.match(generated, /"pl"=>Some/);
-  assert.equal(generated.match(/Article \{/g)?.length, 33 * 3);
+  assert.equal(generated.match(/Article \{/g)?.length, 34 * 3);
+  assert.ok(data.catalogs.pl["guide.accounts.folders.body"]);
   const article = "guide.appearance.theme.body";
   update(dir, "pl/guide.json", (d) => delete d[article]);
   assert.throws(() => compileResources(dir));
