@@ -130,6 +130,7 @@ impl Owl {
         history.insert(
             0,
             AuditEntry {
+                code: None,
                 time: Local::now().timestamp(),
                 action: action.into(),
                 result: result.into(),

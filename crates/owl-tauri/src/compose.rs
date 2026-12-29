@@ -29,6 +29,13 @@ struct Original {
     /// 仅保存经过授权和规范化的预览，原附件保持原有字节和标识。
     pixels: Vec<Option<Arc<Vec<u8>>>>,
 }
+/// 从当前来信正文、主题推断引文语言，不请求模型或改变翻译设置。
+fn quote_language(m: &Mail, fallback: i18n::Locale) -> i18n::Locale {
+    ai::Language::correspondence(&m.body)
+        .or_else(|| ai::Language::correspondence(&m.subject))
+        .and_then(|v| i18n::Locale::parse(v.code()))
+        .unwrap_or(fallback)
+}
 impl Original {
     /// 正式版通过固定标题和末尾引用块保存原信，正文中的普通引用不作拆分。
     fn take(m: &mut Mail) -> Option<Self> {
@@ -41,14 +48,16 @@ impl Original {
         let Node::Line(header) = content.first()? else {
             return None;
         };
-        if !header
-            .first()?
-            .text
-            .starts_with("-------- 原邮件 --------\n发件人：")
+        if !m.original_quote
+            && !header
+                .first()?
+                .text
+                .starts_with("-------- 原邮件 --------\n发件人：")
         {
             return None;
         }
         let mut node = nodes.pop()?;
+        m.original_quote = false;
         let mut files = vec![];
         typeset::collect(std::slice::from_mut(&mut node), &m.files, &mut files);
         Some(Self {
@@ -356,26 +365,23 @@ async fn translate(app: &AppHandle, s: &Session, m: &Mail, p: &Value) -> Result<
     let target = ai::Language::suggest(body);
     req.translate_to(target)?;
     let plan = req.translation_plan().context("缺少翻译上下文")?;
+    let lang = i18n::locale(app);
     alerts::require(
         app,
-        "翻译所选正文？",
-        format!(
-            "仅本次允许向 {} 提供所选正文（{} 字）用于{}？可能产生费用。不会发送邮件。",
-            base.current().context("请先配置模型")?.model,
-            body.chars().count(),
-            target.action()
+        lang,
+        lang.compose_translate(),
+        lang.compose_translate_body(
+            &base.current().context("请先配置模型")?.model,
+            body.chars().count() as u64,
+            lang.language(target),
         ),
-        "仅本次允许",
+        lang.access_once(),
     )
     .await?;
     let mut history = db.permission_history().await??;
     history.insert(
         0,
-        ai::AuditEntry {
-            time: chrono::Local::now().timestamp(),
-            action: "草稿翻译".into(),
-            result: "仅本次允许".into(),
-        },
+        ai::AuditEvent::Translate.entry(chrono::Local::now().timestamp()),
     );
     history.truncate(200);
     db.save_preference("permission_history", history).await??;
@@ -426,7 +432,7 @@ fn view(current: &Editing, source: Option<String>, copy: bool) -> Value {
 fn pick_attachments(paths: Vec<std::path::PathBuf>, mut remaining: usize) -> Result<Vec<File>> {
     use std::io::Read;
     let mut files = Vec::new();
-    ensure!(!paths.is_empty(), "已取消");
+    ensure!(!paths.is_empty(), alerts::Cancelled);
     for path in paths {
         let meta = std::fs::symlink_metadata(&path)?;
         ensure!(
@@ -499,8 +505,15 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             "reply" | "forward" => {
                 api::load_mail(&mut d, p).await?;
                 let (_, m, a) = find(&d, p)?;
-                let mut reply = m.response(a, text(p, "mode") == "forward");
-                quote = Original::from_mail(s, &d, m, &mut reply, p).await;
+                let lang = quote_language(m, i18n::locale(app));
+                let header = lang.mail_header(&lang.filtered(m, &m.from), &lang.subject(m));
+                let mut reply = m.response_with(
+                    a,
+                    text(p, "mode") == "forward",
+                    &header,
+                    lang.risk_blocked(),
+                );
+                quote = Original::from_mail(s, &d, m, &mut reply, p, lang, header).await;
                 reply
             }
             "edit" => {
@@ -606,7 +619,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                 .file()
                 .add_filter("图片", &["png", "jpg", "jpeg", "webp", "gif"]);
             tauri::async_runtime::spawn_blocking(move || -> Result<Vec<File>> {
-                let selected = dialog.blocking_pick_files().context("已取消")?;
+                let selected = dialog.blocking_pick_files().context(alerts::Cancelled)?;
                 ensure!(selected.len() <= slots, "正文图片过多，请减少所选图片");
                 let paths = selected
                     .into_iter()
@@ -732,23 +745,13 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                 );
             }
             "remove" => {
-                alerts::confirm(
-                    app,
-                    if signature {
-                        "移除签名"
-                    } else {
-                        "移除模板"
-                    },
-                    if signature {
-                        "移除选中的本机签名？现有草稿不受影响。"
-                    } else {
-                        "移除选中的本机模板？现有草稿不受影响。"
-                    }
-                    .into(),
-                    "移除",
-                    true,
-                )
-                .await?;
+                let lang = i18n::locale(app);
+                let (title, body) = if signature {
+                    (lang.compose_signature(), lang.compose_signature_body())
+                } else {
+                    (lang.compose_template(), lang.compose_template_body())
+                };
+                alerts::destructive(app, lang, title, body.into(), title).await?;
                 db.remove_stationery(arg(p, "entry")?, owner.clone())
                     .await??;
             }
@@ -768,7 +771,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         let dialog = app.dialog().file();
         let remaining = available()?;
         let batch = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<File>> {
-            let selected = dialog.blocking_pick_files().context("已取消")?;
+            let selected = dialog.blocking_pick_files().context(alerts::Cancelled)?;
             let paths = selected
                 .into_iter()
                 .map(|v| v.into_path())
@@ -823,6 +826,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         value
     };
     let keep_quote = p["removeQuote"] != true && quote.is_some();
+    m.original_quote = keep_quote;
     if keep_quote && let Some(q) = quote.as_ref() {
         q.append(&mut rich, &mut body, &mut m.files)?;
     }
@@ -849,6 +853,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         "图片和附件合计超过 16 MiB"
     );
     let send = op == "send";
+    let simulated = send && mail::simulated(&owner);
     if send {
         ensure!(
             !m.to.trim().is_empty()
@@ -857,22 +862,22 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                     .any(|s| s.contains(['\r', '\n'])),
             "请检查收件人、抄送和主题"
         );
-        let (title, action) = if mail::simulated(&owner) {
-            ("模拟发送邮件？", "模拟发送")
+        let lang = i18n::locale(app);
+        let (title, action) = if simulated {
+            (lang.send_test(), lang.send_test_action())
         } else {
-            ("发送邮件？", "发送邮件")
+            (lang.send_title(), lang.send_action())
+        };
+        let subject = if m.subject.trim().is_empty() {
+            lang.send_empty()
+        } else {
+            &m.subject
         };
         alerts::require(
             app,
+            lang,
             title,
-            format!(
-                "发件人：{}\n收件人：{}\n抄送：{}\n主题：{}\n附件：{} 个",
-                m.from,
-                m.to,
-                m.cc,
-                m.title(),
-                m.files.len()
-            ),
+            lang.send_body(&m.from, &m.to, &m.cc, subject, m.files.len() as u64),
             action,
         )
         .await?;
@@ -891,6 +896,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         let current = draft.as_mut().context("草稿已关闭")?;
         let ordinary = std::mem::take(&mut current.mail.files);
         current.mail = m.clone();
+        current.mail.original_quote = false;
         current.mail.owner = delivery.message.owner.clone();
         current.mail.files = ordinary;
         if keep_quote {
@@ -914,9 +920,16 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         *draft = None;
         s.finish_editing();
     }
-    if delivery.delivered && delivery.result.is_err() {
-        s.status("已经投递，本地记录失败，请勿重新发送");
-        return Ok(json!("delivered"));
+    if delivery.delivered {
+        let saved = delivery.result.is_ok();
+        s.status(match (simulated, saved) {
+            (true, _) => Status::Simulated { saved },
+            (false, true) => Status::Sent,
+            (false, false) => Status::Delivered,
+        });
+        if !saved {
+            return Ok(json!("delivered"));
+        }
     }
     delivery.result.context("操作失败，请保留草稿并检查账户")?;
     Ok(json!("ok"))
@@ -934,6 +947,38 @@ pub(super) fn attachments(m: &Mail) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 英文原信和旧中文草稿可独立恢复。普通引用不因英文内容被拆走。
+    #[test]
+    fn reply_language_and_structure() -> Result<()> {
+        let en = i18n::Locale::parse("en").unwrap();
+        let zh = i18n::Locale::DEFAULT;
+        let mut m = Mail {
+            body: "Please confirm the meeting.".into(),
+            ..Mail::default()
+        };
+        assert_eq!(quote_language(&m, zh), en);
+        let header = en.mail_header("qa@example.invalid", &en.subject(&m));
+        assert!(header.contains("Subject: (No subject)"));
+        for forward in [false, true] {
+            let reply = m.response_with(&Account::default(), forward, &header, en.risk_blocked());
+            assert!(reply.body.contains(&header));
+        }
+        m.body = "请确认会议时间".into();
+        assert_eq!(quote_language(&m, en), zh);
+        m.body = "123".into();
+        assert_eq!(quote_language(&m, en), en);
+        m.reading = Some(Arc::new(Body::Html(vec![Node::Group(
+            Block::Quote,
+            Style::default(),
+            vec![typeset::line(header)],
+        )])));
+        assert!(Original::take(&mut m).is_none());
+        m.original_quote = true;
+        let mut restored: Mail = serde_json::from_str(&serde_json::to_string(&m)?)?;
+        assert!(Original::take(&mut restored).is_some());
+        assert!(!restored.original_quote);
+        Ok(())
+    }
     /// 旧版引用不作为可编辑内容，移除普通附件后仍能重排原图槽位。
     #[test]
     fn old_reply_quote_roundtrip() -> Result<()> {

@@ -10,7 +10,7 @@ import {
   Copy,
   Heading,
 } from "lucide-vue-next";
-import { t, type Account } from "../../bridge";
+import { type Account, msg } from "../../bridge";
 import MailBadge from "../../shared/icons/MailBadge.vue";
 
 const props = defineProps<{
@@ -29,14 +29,8 @@ const canPin = computed(
 const pinned = computed(() => !!owner.value && preferred.value === owner.value);
 const pinHint = computed(() =>
   pinned.value
-    ? t(
-        "取消本窗口的新邮件默认发件人",
-        "Clear the new message default for this window",
-      )
-    : t(
-        "在本窗口中将此邮箱设为新邮件默认发件人",
-        "Use this address for new messages in this window",
-      ),
+    ? msg("ui.compose.clearTheNewMessageDefaultForThis")
+    : msg("ui.compose.useThisAddressForNewMessagesIn"),
 );
 const to = defineModel<string>("to", { required: true });
 const cc = defineModel<string>("cc", { required: true });
@@ -57,11 +51,11 @@ function hideCc() {
   <fieldset
     class="envelope"
     :disabled="disabled"
-    :aria-label="t('邮件信息', 'Message details')"
+    :aria-label="msg('ui.compose.messageDetails')"
   >
     <div>
       <label for="from"
-        ><UserRound aria-hidden="true" />{{ t("发件人", "From") }}</label
+        ><UserRound aria-hidden="true" />{{ msg("ui.compose.from") }}</label
       >
       <div class="bar sender">
         <MailBadge :account="sender" />
@@ -81,7 +75,7 @@ function hideCc() {
           :disabled="busy || !senders.length"
         >
           <option v-if="!sender" :value="owner" disabled>
-            {{ t("请选择发件人", "Choose a sender") }}
+            {{ msg("ui.compose.chooseASender") }}
           </option>
           <option
             v-for="a in senders"
@@ -105,13 +99,13 @@ function hideCc() {
         @click="preferred = pinned ? '' : owner"
       >
         <Pin aria-hidden="true" />{{
-          pinned ? t("取消默认", "Clear default") : t("设为默认", "Set default")
+          pinned ? msg("ui.compose.clearDefault") : msg("ui.compose.setDefault")
         }}
       </button>
     </div>
     <div>
       <label for="to"
-        ><AtSign aria-hidden="true" />{{ t("收件人", "To") }}</label
+        ><AtSign aria-hidden="true" />{{ msg("ui.common.to") }}</label
       ><input
         ref="recipient"
         id="to"
@@ -119,9 +113,7 @@ function hideCc() {
         spellcheck="false"
         autocapitalize="off"
         v-model="to"
-        :placeholder="
-          t('多个地址用英文逗号分隔', 'Separate addresses with commas')
-        "
+        :placeholder="msg('ui.compose.separateAddressesWithCommas')"
         autocomplete="off"
       /><button
         v-if="!showCc"
@@ -130,11 +122,12 @@ function hideCc() {
           nextTick(() => ccField?.focus());
         "
       >
-        <Plus />{{ t("抄送", "Cc") }}
+        <Plus />{{ msg("ui.common.cc") }}
       </button>
     </div>
     <div v-if="showCc">
-      <label for="cc"><Copy aria-hidden="true" />{{ t("抄送", "Cc") }}</label
+      <label for="cc"
+        ><Copy aria-hidden="true" />{{ msg("ui.common.cc") }}</label
       ><input
         ref="ccField"
         id="cc"
@@ -143,21 +136,19 @@ function hideCc() {
         autocapitalize="off"
         autocomplete="off"
         v-model="cc"
-        :placeholder="
-          t('多个地址用英文逗号分隔', 'Separate addresses with commas')
-        "
-      /><button v-if="!cc" :title="t('收起抄送', 'Hide Cc')" @click="hideCc()">
+        :placeholder="msg('ui.compose.separateAddressesWithCommas')"
+      /><button v-if="!cc" :title="msg('ui.compose.hideCc')" @click="hideCc()">
         <X />
       </button>
     </div>
     <div>
       <label for="subject"
-        ><Heading aria-hidden="true" />{{ t("主题", "Subject") }}</label
+        ><Heading aria-hidden="true" />{{ msg("ui.compose.subject") }}</label
       ><input
         id="subject"
         dir="auto"
         v-model="subject"
-        :placeholder="t('邮件主题', 'Subject')"
+        :placeholder="msg('ui.compose.subject2')"
       />
     </div>
   </fieldset>

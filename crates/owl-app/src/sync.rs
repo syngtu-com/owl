@@ -65,7 +65,7 @@ pub async fn receive(
 }
 /// 智能收信只公开取消句柄和经过分类的拒绝信息。
 pub use crate::protocol::{
-    Skipped, SyncInfo,
+    SkipReason, Skipped, SyncInfo,
     inbox::{Interrupt, Limited, Rejected, interrupted, sync_reason},
 };
 

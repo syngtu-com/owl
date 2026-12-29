@@ -11,7 +11,7 @@ import {
 } from "lucide-vue-next";
 import SettingsGroup from "../../shared/ui/SettingsGroup.vue";
 import SettingsRow from "../../shared/ui/SettingsRow.vue";
-import { initial, t, call } from "../../bridge";
+import { initial, call, msg } from "../../bridge";
 defineEmits<{ toggle: [key: string, event: Event] }>();
 // 仅表示提醒类型，实际开关状态由宿主提供。
 const noticeIcons: Record<string, typeof Mail> = {
@@ -26,45 +26,30 @@ const groups = computed(() => [
     rows: [
       [
         "mail",
-        t("新到未读邮件", "New unread mail"),
-        t(
-          "按邮箱汇总新邮件数量，首次导入不提醒。",
-          "Grouped by mailbox. No alerts on initial import.",
-        ),
+        msg("ui.settings.newUnreadMail"),
+        msg("ui.settings.groupedByMailboxNoAlertsOnInitial"),
       ],
       [
         "tasks",
-        t("待办到期", "Task reminders"),
-        t(
-          "仅提醒已设置到期提醒的待办，通知中隐藏任务标题。",
-          "Only scheduled reminders are shown. Task titles stay private.",
-        ),
+        msg("ui.settings.taskReminders"),
+        msg("ui.settings.onlyScheduledRemindersAreShownTaskTitles"),
       ],
     ],
   },
   {
-    title: t("角标与后台运行", "Badges and background operation"),
+    title: msg("ui.settings.badgesAndBackgroundOperation"),
     rows: [
       [
         "badge",
-        t("显示未读邮件数", "Show unread count"),
-        t(
-          "统计所有启用的邮箱，不含垃圾邮件和已删除邮件。",
-          "Counts enabled mailboxes excluding junk and deleted messages.",
-        ),
+        msg("ui.settings.showUnreadCount"),
+        msg("ui.settings.countsEnabledMailboxesExcludingJunkAndDeleted"),
       ],
       [
         "close_to_tray",
-        t("关闭主窗口后继续运行", "Keep running after closing the window"),
+        msg("ui.settings.keepRunningAfterClosingTheWindow"),
         initial.value?.platform.startsWith("macos")
-          ? t(
-              "从菜单栏打开或退出，后台继续同步和提醒。",
-              "Use the menu bar to reopen or quit. Sync and alerts continue.",
-            )
-          : t(
-              "从系统托盘打开或退出，后台继续同步和提醒。",
-              "Use the system tray to reopen or quit. Sync and alerts continue.",
-            ),
+          ? msg("ui.settings.useTheMenuBarToReopenOr")
+          : msg("ui.settings.useTheSystemTrayToReopenOr"),
       ],
     ],
   },
@@ -72,16 +57,13 @@ const groups = computed(() => [
 </script>
 <template>
   <small>{{
-    t(
-      "只发送你开启的系统通知。关闭后，Owl 内的提醒仍会保留。",
-      "Turning off system notifications keeps in-app reminders available.",
-    )
+    msg("ui.settings.turningOffSystemNotificationsKeepsInApp")
   }}</small>
   <template v-for="g in groups" :key="g.title"
     ><h3 v-if="g.title">{{ g.title }}</h3>
     <SettingsGroup
       class="notice-group"
-      :label="g.title || t('通知管理', 'Notifications')"
+      :label="g.title || msg('ui.settings.notifications')"
       ><SettingsRow
         v-for="[key, title, hint] in g.rows"
         :key="key"
@@ -105,20 +87,17 @@ const groups = computed(() => [
     ></SettingsGroup>
   </template>
   <section class="panel stack notice-permissions">
-    <h3>{{ t("系统权限", "System permissions") }}</h3>
+    <h3>{{ msg("ui.settings.systemPermissions") }}</h3>
     <small>{{
-      t(
-        "首次收到系统授权提示时，请选择是否允许通知。横幅、锁屏、通知中心和声音由系统管理。",
-        "Allow notifications when prompted. Manage banners, lock screen, notification center and sounds in system settings.",
-      )
+      msg("ui.settings.allowNotificationsWhenPromptedManageBannersLock")
     }}</small>
     <div class="bar wrap">
       <button class="outline" @click="call('testNotification')">
-        <Bell aria-hidden="true" />{{ t("发送测试通知", "Test notification") }}
+        <Bell aria-hidden="true" />{{ msg("ui.settings.testNotification") }}
       </button>
       <button @click="call('destination', { id: 'notifications' })">
         <ExternalLink aria-hidden="true" />{{
-          t("系统通知设置", "System settings")
+          msg("ui.settings.systemSettings")
         }}
       </button>
     </div>

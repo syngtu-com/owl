@@ -3,6 +3,7 @@
 pub(crate) mod smart;
 use super::*;
 use api::{arg, text};
+use owl_app::sync::SkipReason;
 use owl_app::{automation as wf, updates};
 use tauri_plugin_notification::NotificationExt;
 
@@ -34,9 +35,10 @@ async fn workflow(s: &Session, op: &str, p: &Value, items: Vec<(String, String)>
 /// 历史技能的候选集合由宿主生成。对话框等待期间不持有数据库和策略锁。
 async fn history_batch(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     use owl_app::skills::{Trigger, steps};
+    let lang = s.language.snapshot().locale;
     let skill: ai::HistorySkill = arg(p, "skill")?;
     let d = s.data.lock().await;
-    let settings = d.db.ai_settings().await??;
+    let settings = d.db.ai_settings().await??.with_output(lang.output());
     let isolated = skill.isolated(&settings);
     let planner = d.db.planner().await??;
     let waiting = d.db.waiting(settings.clone()).await??;
@@ -76,6 +78,7 @@ async fn history_batch(app: &AppHandle, s: &Session, p: &Value) -> Result<Value>
         }
     }
     let scope = api::mailbox_scope(
+        lang,
         &d.profiles,
         batch.iter().map(|ticket| ticket.owner.as_str()),
     );
@@ -85,7 +88,15 @@ async fn history_batch(app: &AppHandle, s: &Session, p: &Value) -> Result<Value>
         "没有符合条件的收件，请检查模型、收件规则权限和邮箱范围。"
     );
     let model = settings.current().context("未启用模型")?;
-    alerts::confirm(app,skill.label(),format!("本次处理：{scope}，共 {} 封。将按收件规则权限向 {} 提供发件人、主题和正文片段，可能产生费用。安全检查和逐项审批仍生效，不改变自动化开关。",batch.len(),model.model),"确认处理",false).await?;
+    alerts::confirm(
+        app,
+        lang,
+        lang.history(skill),
+        lang.workflow_history(&scope, batch.len() as u64, &model.model),
+        lang.workflow_process(),
+        false,
+    )
+    .await?;
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(run_workflow(
             s,
@@ -105,7 +116,8 @@ pub(super) fn approval_group(t: &wf::Ticket) -> Value {
         t.uses_model,
         t.requested,
         t.origin(),
-        t.history
+        t.history,
+        t.generation
     ])
 }
 
@@ -136,6 +148,7 @@ async fn run_workflow(
     items: Vec<(String, String)>,
     batch: Vec<wf::Ticket>,
 ) -> Result<Value> {
+    let output = s.language.snapshot().locale.output();
     let _policy = s.policy.write().await;
     let d = s.data.lock().await;
     let (db, rt, service, profiles) = (
@@ -144,7 +157,7 @@ async fn run_workflow(
         d.assistant.clone(),
         d.profiles.clone(),
     );
-    let settings = db.ai_settings().await??;
+    let settings = db.ai_settings().await??.with_output(output);
     let mut planner = db.planner().await??;
     let items = if op == "automation" {
         let mut pending = vec![];
@@ -376,8 +389,9 @@ pub(super) struct Delivery {
     reception: &'static str,
     /// 本邮箱发生连接错误时距离重试的秒数。
     retry_seconds: Option<u64>,
-    /// 时间与收信结果。
-    sync_status: String,
+    /// 时间与收信结果。按窗口读取时的语言呈现，避免序列化内部原因。
+    #[serde(skip)]
+    sync_status: Option<Receipt>,
     /// 供界面同时渲染图标、文字和状态色。
     sync_level: &'static str,
     /// 只向心跳提供数量及变更序号，邮件信封按需取回。
@@ -390,10 +404,122 @@ pub(super) struct Delivery {
     #[serde(skip)]
     skipped: Vec<owl_app::sync::Skipped>,
     /// 写回异常由下一次成功的写回清除，收信成功不能覆盖。
-    link_error: Option<&'static str>,
+    #[serde(skip)]
+    link_error: bool,
 }
 
+/// 只在当前会话保留脱敏的计数和既有固定分类，不缓存翻译后的文案。
+#[derive(Clone)]
+enum Receipt {
+    /// 服务器上的原信已变化。
+    Obsolete(String),
+    /// 用户主动补同步成功。
+    Recovered(String),
+    /// 收信结束，不保存信封、路径或连接对象。
+    Synced {
+        /// 按原有时区记录结束时间，精确到分钟。
+        time: String,
+        /// 成功写入的封数。
+        added: u64,
+        /// 沙箱不可用时剩余邮件留待下次同步。
+        sandbox: bool,
+        /// 已发送目录的固定提示。
+        sent: Option<&'static str>,
+        /// 跳过的封数。
+        skipped: u64,
+        /// 本轮遗漏原因和各自的封数。
+        reasons: Vec<(SkipReason, usize)>,
+    },
+    /// 需在服务商处开启 IMAP。
+    Disabled,
+    /// 登录凭据被拒绝。
+    Rejected,
+    /// 其他同步失败，参数为本地时间。
+    Failed(String),
+    /// 同步已取消。
+    Cancelled,
+}
+impl Receipt {
+    /// 只识别邮件模块提供的固定原因。未知原因不向窗口转发。
+    fn render(&self, lang: i18n::Locale) -> String {
+        match self {
+            Self::Obsolete(time) => format!("{time} {}", lang.receive_obsolete()),
+            Self::Recovered(time) => format!("{time} {}", lang.receive_recovered()),
+            Self::Failed(time) => format!("{time} {}", lang.receive_failed()),
+            Self::Rejected => lang.receive_login().into(),
+            Self::Disabled => lang.receive_enable().into(),
+            Self::Cancelled => lang.receive_cancelled().into(),
+            Self::Synced {
+                time,
+                added,
+                sandbox,
+                sent,
+                skipped,
+                reasons,
+            } => {
+                if *sandbox {
+                    return format!("{time} {}", lang.receive_sandbox(*added));
+                }
+                let mut result = match sent {
+                    None => lang.receive_added(*added),
+                    Some(reason) => lang.receive_inbox(
+                        match *reason {
+                            "未找到已发送文件夹" => lang.receive_sent_missing(),
+                            "无法获取文件夹列表" => lang.receive_folders(),
+                            _ => lang.receive_sent_read(),
+                        },
+                        *added,
+                    ),
+                };
+                if *skipped > 0 {
+                    let items = reasons
+                        .iter()
+                        .map(|&(reason, n)| {
+                            let label = match reason {
+                                SkipReason::Size => lang.receive_size(),
+                                SkipReason::Large => lang.receive_large(),
+                                SkipReason::Quota => lang.receive_quota(),
+                                SkipReason::Unavailable => lang.receive_unavailable(),
+                                SkipReason::Incomplete => lang.receive_incomplete(),
+                                SkipReason::Parse => lang.receive_parse(),
+                            };
+                            if reasons.len() == 1 {
+                                label.to_owned()
+                            } else {
+                                lang.receive_reason(label, n as u64)
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let omitted = lang.receive_skipped(*skipped);
+                    result = if items.is_empty() {
+                        format!("{result} · {omitted}")
+                    } else {
+                        lang.receive_details(
+                            &result,
+                            &omitted,
+                            &items.join(lang.access_separator()),
+                        )
+                    };
+                }
+                format!("{time} {result}")
+            }
+        }
+    }
+}
 impl Delivery {
+    /// 沿用原有心跳字段，语言切换不会重新收信、重试写回或展开遗漏信封。
+    pub(super) fn view(&self, lang: i18n::Locale) -> Value {
+        let mut value = json!(self);
+        value["syncStatus"] = json!(
+            self.sync_status
+                .as_ref()
+                .map(|s| s.render(lang))
+                .unwrap_or_default()
+        );
+        value["linkError"] = json!(self.link_error.then(|| lang.receive_link()));
+        value
+    }
+
     /// 空闲检查和只读收件箱检查均保留未扫描目录中的遗漏。
     fn update_skipped(&mut self, info: &mut owl_app::sync::SyncInfo, selected: Option<&str>) {
         let previous = self.skipped.len();
@@ -529,7 +655,7 @@ pub(super) async fn skipped(s: &Session, key: &str, token: Option<&str>) -> Resu
         }
         result?;
         refresh(s).await?;
-        s.status("已补同步 1 封离线邮件");
+        s.status(Status::Recovered);
         return Ok(Value::Null);
     }
     sync_targets(&d.profiles, Some(key))?;
@@ -574,10 +700,10 @@ impl Session {
         self.writeback.notify_one();
     }
     /// 账号摘要随状态轮询更新，避免每轮触发列表和编辑表单重建。
-    fn receipt(&self, a: &Account, level: &'static str, status: String) {
+    fn receipt(&self, a: &Account, level: &'static str, status: Receipt) {
         let mut all = self.deliveries.lock().unwrap();
         let row = all.entry(a.key()).or_default();
-        row.sync_status = status;
+        row.sync_status = Some(status);
         row.sync_level = level;
     }
 }
@@ -619,7 +745,7 @@ async fn flush_account(s: &Session, index: usize, a: &Account) -> bool {
                 .unwrap()
                 .entry(a.key())
                 .or_default()
-                .link_error = failed.then_some("请在活动记录核对服务商结果");
+                .link_error = failed;
             s.changed();
         }
     }
@@ -713,8 +839,20 @@ struct Badge {
     version: Option<u64>,
     /// 已绘制的计数。其他数据库写入不应重建同一个图标。
     shown: Option<usize>,
+    /// 已绘制的语言版本，切换语言时即使数量不变也要刷新。
+    revision: Option<u64>,
 }
 
+impl Badge {
+    /// 语言与计数分开缓存，变更时让下一次查询忽略旧数据库版本。
+    fn language_changed(&mut self, revision: u64) -> bool {
+        let changed = self.revision != Some(revision);
+        if changed {
+            self.version = None;
+        }
+        changed
+    }
+}
 /// 非 WebView 的单一角标刷新任务。即使窗口销毁，菜单栏和 Dock 也能继续更新。
 async fn badge(app: &AppHandle, cache: &mut Badge) -> Result<()> {
     let s = app.state::<Session>();
@@ -723,6 +861,8 @@ async fn badge(app: &AppHandle, cache: &mut Badge) -> Result<()> {
     let keys: Vec<_> = d.profiles.enabled().map(|(_, a)| a.key()).collect();
     drop(d);
     let prefs = db.desktop_preferences().await??;
+    let language = s.language.snapshot();
+    let changed = cache.language_changed(language.revision);
     let count = if prefs.badge {
         if cache.scope != keys {
             cache.version = None;
@@ -741,10 +881,11 @@ async fn badge(app: &AppHandle, cache: &mut Badge) -> Result<()> {
         cache.scope.clear();
         0
     };
-    if cache.shown == Some(count) {
+    if !changed && cache.shown == Some(count) {
         return Ok(());
     }
     cache.shown = Some(count);
+    cache.revision = Some(language.revision);
     if let Some(tray) = app.tray_by_id("owl") {
         #[cfg(target_os = "macos")]
         let _ = tray.set_title((count > 0).then(|| {
@@ -757,7 +898,11 @@ async fn badge(app: &AppHandle, cache: &mut Badge) -> Result<()> {
         let _ = tray.set_tooltip(Some(if count == 0 {
             Product::CURRENT.name.to_owned()
         } else {
-            format!("{} · {count} 封未读", Product::CURRENT.name)
+            format!(
+                "{} · {}",
+                Product::CURRENT.name,
+                language.locale.tray_unread(count as u64)
+            )
         }));
     }
     #[cfg(target_os = "macos")]
@@ -785,8 +930,8 @@ async fn tick(app: &AppHandle) -> Result<()> {
     let due = db.claim_due(chrono::Local::now().timestamp()).await??;
     if !due.is_empty() {
         // 关闭系统提醒时仅保留应用内的到期提示，重新开启后不补发过期通知。
-        if prefs.tasks && !notify(app, "待办到期", format!("有 {} 项待办到期", due.len()))
-        {
+        let lang = i18n::locale(app);
+        if prefs.tasks && !notify(app, lang.notify_tasks(), lang.notify_due(due.len() as u64)) {
             db.retry_due(due).await??;
         }
         s.changed();
@@ -797,35 +942,85 @@ async fn tick(app: &AppHandle) -> Result<()> {
 }
 /// 只展示待安装版本，调用者须先核对发行渠道并在确认后验证安装包。
 pub(super) async fn confirm_upgrade(app: &AppHandle, version: &str) -> Result<()> {
+    let lang = i18n::locale(app);
     alerts::require(
         app,
-        "更新 Owl？",
-        format!("下载并安装 Owl {version}？"),
-        "下载并安装",
+        lang,
+        lang.upgrade_title(),
+        lang.upgrade_body(version),
+        lang.upgrade_action(),
     )
     .await
 }
+/// 仅在更新页展示阻塞原因，状态读取不占用锁，也不启动安装。
+pub(super) fn update_block(s: &Session) -> Option<i18n::Failure> {
+    edit_block(&s.editing, &s.rules_dirty).or_else(|| {
+        if s.syncing.load(Ordering::SeqCst) {
+            Some(i18n::Failure::UpdateSync)
+        } else if s.busy.load(Ordering::SeqCst) {
+            Some(i18n::Failure::Busy)
+        } else {
+            None
+        }
+    })
+}
+
+/// 安装会退出应用，优先提示需用户手动保存的内容。
+fn edit_block(editing: &AtomicBool, rules_dirty: &AtomicBool) -> Option<i18n::Failure> {
+    if editing.load(Ordering::SeqCst) {
+        Some(i18n::Failure::Draft)
+    } else if rules_dirty.load(Ordering::SeqCst) {
+        Some(i18n::Failure::UpdateSettings)
+    } else {
+        None
+    }
+}
+
+/// 版本检查期间状态可能变化。按原有顺序独占写操作和收发同步，失败自动释放已取得的锁。
+fn claim_install<'a>(
+    busy: &'a AtomicBool,
+    syncing: &'a AtomicBool,
+    editing: &AtomicBool,
+    rules_dirty: &AtomicBool,
+) -> Result<(Guard<'a>, Guard<'a>)> {
+    let guard = Guard::claim(busy).map_err(|_| i18n::Failure::Busy)?;
+    if let Some(reason) = edit_block(editing, rules_dirty) {
+        return Err(reason.into());
+    }
+    let sync = Guard::claim(syncing).map_err(|_| i18n::Failure::UpdateSync)?;
+    Ok((guard, sync))
+}
+
 /// 检查不自动安装，下载后仍由原升级器校验来源及摘要。
 async fn upgrade(app: &AppHandle, s: &Session, install: bool) -> Result<Value> {
     ensure!(!cfg!(debug_assertions) || !install, "开发版不安装正式更新");
+    if install && let Some(reason) = update_block(s) {
+        return Err(reason.into());
+    }
     let update = updates::check().await.map_err(|e| {
-        let message = updates::check_message(&e).to_string();
-        *s.update.lock().unwrap() = Some(Err(message.clone()));
-        anyhow::anyhow!("{message}")
+        use updates::CheckFailure::*;
+        let code = match updates::check_failure(&e) {
+            Timeout => i18n::Failure::UpdateTimeout,
+            Connect => i18n::Failure::UpdateConnect,
+            Request => i18n::Failure::UpdateRequest,
+            Unavailable => i18n::Failure::UpdateUnavailable,
+            Invalid => i18n::Failure::UpdateInvalid,
+        };
+        *s.update.lock().unwrap() = Some(Err(code));
+        anyhow::Error::new(code)
     })?;
     let version = update.as_ref().map(|u| u.version()).unwrap_or_default();
     *s.update.lock().unwrap() = Some(Ok(version.clone()));
     if let Some(u) = update.filter(|_| install) {
-        let _guard = Guard::claim(&s.busy)?;
-        ensure!(
-            !s.editing.load(Ordering::SeqCst) && !s.syncing.load(Ordering::SeqCst),
-            "请先完成编辑和同步"
-        );
-        let _sync = Guard::claim(&s.syncing)?;
+        let (_guard, _sync) = claim_install(&s.busy, &s.syncing, &s.editing, &s.rules_dirty)?;
         confirm_upgrade(app, &version).await?;
         let package = u.download(|_| {}).await?;
         let prepared = tauri::async_runtime::spawn_blocking(move || package.prepare()).await??;
         let _policy = s.policy.write().await;
+        // 下载期间仍可浏览设置。若产生未保存的修改，保留编辑现场，不退出应用。
+        if let Some(reason) = edit_block(&s.editing, &s.rules_dirty) {
+            return Err(reason.into());
+        }
         match prepared.install()? {
             updates::Finish::Quit => {
                 s.quit.store(true, Ordering::SeqCst);
@@ -847,8 +1042,9 @@ async fn upgrade(app: &AppHandle, s: &Session, install: bool) -> Result<Value> {
 /// 所有手动任务保持原有规则和单次授权。
 pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<Value> {
     if op == "testNotification" {
+        let lang = i18n::locale(app);
         ensure!(
-            notify(app, "测试通知", "系统提醒已送达".into()),
+            notify(app, lang.notify_test(), lang.notify_received().into()),
             "请检查系统通知权限"
         );
         return Ok(Value::Null);
@@ -878,7 +1074,8 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             .map(|(_, a)| a.key())
             .collect::<Vec<_>>();
         ensure!(!keys.is_empty(), "请先选择已启用的邮箱");
-        let scope = api::mailbox_scope(&d.profiles, keys.iter().map(String::as_str));
+        let lang = i18n::locale(app);
+        let scope = api::mailbox_scope(lang, &d.profiles, keys.iter().map(String::as_str));
         ensure!(
             settings.automation.enabled.iter().any(|id| !matches!(
                 id,
@@ -887,7 +1084,15 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             "请先启用收件规则"
         );
         drop(d);
-        alerts::confirm(app,"处理已有收件",format!("处理范围：{scope}。按各邮箱的规则，依次执行已启用的风险检测、垃圾邮件过滤和邮件整理，每次最多 50 封。已拦截或移入垃圾箱的邮件将停止后续处理。模型调用可能产生费用。"),"开始处理",false).await?;
+        alerts::confirm(
+            app,
+            lang,
+            lang.workflow_backfill(),
+            lang.workflow_backfill_body(&scope),
+            lang.workflow_start(),
+            false,
+        )
+        .await?;
     }
     workflow(s, op, p, vec![]).await
 }
@@ -983,6 +1188,57 @@ pub(super) fn start(app: AppHandle) {
 #[cfg(test)]
 mod approval_tests {
     use super::*;
+    /// 不访问系统托盘。验证语言变化使计数缓存失效，角标开关与上次计数不变。
+    #[test]
+    fn language_invalidates_badge_without_new_mail() {
+        let mut cache = Badge {
+            revision: Some(1),
+            version: Some(9),
+            shown: Some(7),
+            ..Default::default()
+        };
+        assert!(!cache.language_changed(1));
+        assert_eq!(cache.version, Some(9));
+        assert!(cache.language_changed(2));
+        assert_eq!(cache.version, None);
+        assert_eq!(cache.shown, Some(7));
+        assert_eq!(i18n::Locale::DEFAULT.tray_unread(7), "7 封未读");
+        assert_eq!(
+            i18n::Locale::parse("en").unwrap().tray_unread(7),
+            "7 unread"
+        );
+    }
+    /// 不启动安装器。检查草稿、设置和并发同步分别阻止安装，失败或取消不遗留锁。
+    #[test]
+    fn install_guards_release_without_dismissing_feedback() -> Result<()> {
+        let busy = AtomicBool::new(false);
+        let syncing = AtomicBool::new(false);
+        let draft = AtomicBool::new(false);
+        let dirty = AtomicBool::new(false);
+        let claim = || claim_install(&busy, &syncing, &draft, &dirty);
+        for (flag, expected) in [
+            (&draft, "error.draft"),
+            (&dirty, "error.updateSettings"),
+            (&syncing, "error.updateSync"),
+            (&busy, "error.busy"),
+        ] {
+            let in_progress = Guard::claim(flag)?;
+            let reason = claim().err().expect("应拒绝并发安装");
+            assert_eq!(
+                json!(reason.downcast_ref::<i18n::Failure>().unwrap()),
+                expected
+            );
+            assert!(flag.load(Ordering::SeqCst));
+            drop(in_progress);
+            let held = claim()?;
+            assert!(Guard::claim(&syncing).is_err());
+            assert!(claim().is_err());
+            drop(held);
+            assert!(!busy.load(Ordering::SeqCst) && !syncing.load(Ordering::SeqCst));
+        }
+        Ok(())
+    }
+
     /// 心跳不发送信封。空闲、失败或其他目录刷新不能使用户选中的遗漏消失。
     #[cfg(debug_assertions)]
     #[test]
@@ -996,7 +1252,26 @@ mod approval_tests {
         info.scanned = [true, true];
         info.pending = vec![mail.clone(), sent.clone()];
         row.update_skipped(&mut info, None);
-        let pulse = json!(row);
+        row.sync_status = Some(Receipt::Synced {
+            time: "11:12".into(),
+            added: 3,
+            skipped: 2,
+            sandbox: false,
+            sent: Some("未找到已发送文件夹"),
+            reasons: vec![(SkipReason::Large, 1), (SkipReason::Parse, 1)],
+        });
+        row.link_error = true;
+        let pulse = row.view(i18n::Locale::parse("en").unwrap());
+        let zh = row.view(i18n::Locale::DEFAULT);
+        assert!(zh["syncStatus"].as_str().unwrap().contains("跳过 2 封"));
+        assert!(
+            pulse["syncStatus"]
+                .as_str()
+                .unwrap()
+                .contains("Sent folder not found")
+        );
+        assert!(pulse["linkError"].as_str().unwrap().contains("Activity"));
+        assert!(!pulse.to_string().contains("private-address"));
         assert_eq!(pulse["skippedCount"], 2);
         assert!(pulse.get("skipped").is_none() && !pulse.to_string().contains("example.invalid"));
         row.update_skipped(&mut SyncInfo::default(), None);
@@ -1083,6 +1358,10 @@ mod approval_tests {
             )
             .is_err()
         );
+        // 禁止单次批准跨越不同语言版本的请求。
+        second.generation = Some(ai::Output::parse("en").unwrap().generation());
+        assert!(pick(second.clone()).is_err());
+        second.generation = ticket.generation;
         second.owner = "other".into();
         assert!(pick(second.clone()).is_err());
         second.owner = ticket.owner.clone();

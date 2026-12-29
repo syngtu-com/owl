@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { languages } from "../../shared/i18n";
 import { confirmEnter } from "../../shared/composables/keyboard";
 import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 // 主题与自定义色板草稿独立于设置导航。预览不写入用户偏好。@author Andersen
@@ -18,7 +19,8 @@ import {
 } from "lucide-vue-next";
 import {
   initial,
-  t,
+  msg,
+  warn,
   save,
   call,
   palette,
@@ -48,13 +50,23 @@ function miniature(p: Roles) {
   };
 }
 const prefs = computed(() => initial.value!);
+// 写入失败时原地恢复已保存选项，允许重试，不重置主题草稿。
+async function changeLanguage(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  try {
+    await save("lang", select.value);
+  } catch {
+    select.value = prefs.value.lang;
+    warn(msg("error.languageSave"));
+  }
+}
 const appearance = computed(() => prefs.value.appearance);
 const showColors = ref(false);
 const labels = computed(() => ({
-  accent: t("强调色", "Accent"),
-  side: t("侧边栏", "Sidebar"),
-  list: t("列表", "List"),
-  page: t("阅读区", "Reader"),
+  accent: msg("ui.settings.accent"),
+  side: msg("ui.settings.sidebar"),
+  list: msg("ui.settings.list"),
+  page: msg("ui.settings.reader"),
 }));
 const custom = reactive<Palette>(editableColors());
 const preview = ref<Roles>();
@@ -235,7 +247,7 @@ async function toggleAvatar(e: Event) {
       </g>
     </defs>
   </svg>
-  <div class="skins" role="group" :aria-label="t('选择主题', 'Choose theme')">
+  <div class="skins" role="group" :aria-label="msg('ui.settings.chooseTheme')">
     <button
       v-for="(label, k) in skins"
       v-show="k !== 'custom' || appearance.custom"
@@ -281,10 +293,7 @@ async function toggleAvatar(e: Event) {
   </div>
   <div class="bar">
     <small class="grow">{{
-      t(
-        "跟随系统会在晨雾白和夜枭黑之间切换。原始邮件和写信内容保留各自的颜色。",
-        "System switches between Snow and Night. Message colors remain intact.",
-      )
+      msg("ui.settings.systemSwitchesBetweenSnowAndNightMessage")
     }}</small><button
       class="palette-toggle"
       :class="showColors ? 'active' : 'outline'"
@@ -293,10 +302,10 @@ async function toggleAvatar(e: Event) {
     >
       <Swatches />{{
         showColors
-          ? t("取消编辑", "Cancel editing")
+          ? msg("ui.settings.cancelEditing")
           : appearance.custom
-            ? t("编辑配色", "Edit colors")
-            : t("创建配色", "New colors")
+            ? msg("ui.settings.editColors")
+            : msg("ui.settings.newColors")
       }}
     </button>
   </div>
@@ -312,9 +321,9 @@ async function toggleAvatar(e: Event) {
       <use href="#owl-appearance-sample" />
     </svg>
     <div class="bar wrap palette-title">
-      <h3 class="grow">{{ t("自定义配色", "Custom colors") }}</h3>
+      <h3 class="grow">{{ msg("ui.settings.customColors") }}</h3>
       <select
-        :aria-label="t('从主题取色', 'Use preset colors')"
+        :aria-label="msg('ui.settings.usePresetColors')"
         @change="
           Object.assign(
             custom,
@@ -325,7 +334,7 @@ async function toggleAvatar(e: Event) {
         "
       >
         <option value="" disabled selected>
-          {{ t("从主题取色", "Use preset colors") }}
+          {{ msg("ui.settings.usePresetColors") }}
         </option>
         <option
           v-for="k in ['night', 'snow', 'ocean', 'amber', 'violet'] as const"
@@ -374,26 +383,26 @@ async function toggleAvatar(e: Event) {
       v-model:alpha="alpha[editingColor]"
     />
     <small v-if="!validColors" class="danger">{{
-      t("颜色应为 # 加六位十六进制数", "Enter a six-digit hex color with #")
+      msg("ui.settings.enterASixDigitHexColorWith")
     }}</small>
     <div class="bar palette-actions">
       <button @click="showColors = false">
-        <X />{{ t("取消", "Cancel") }}
+        <X />{{ msg("ui.common.cancel") }}
       </button>
       <button class="primary" :disabled="!validColors" @click="apply">
-        <Check />{{ t("应用配色", "Apply colors") }}
+        <Check />{{ msg("ui.settings.applyColors") }}
       </button>
     </div>
   </div>
-  <h3 class="bar"><List />{{ t("邮件列表", "Message list") }}</h3>
-  <SettingsGroup :label="t('邮件列表', 'Message list')">
-    <SettingsRow multiple :title="t('列表密度', 'Density')" class="wrap">
+  <h3 class="bar"><List />{{ msg("ui.settings.messageList") }}</h3>
+  <SettingsGroup :label="msg('ui.settings.messageList')">
+    <SettingsRow multiple :title="msg('ui.settings.density')" class="wrap">
       <SegmentGroup class="bar wrap density-options">
         <button
           v-for="(label, k) in {
-            compact: t('紧凑', 'Compact'),
-            standard: t('标准', 'Standard'),
-            comfortable: t('舒适', 'Comfortable'),
+            compact: msg('ui.settings.compact'),
+            standard: msg('ui.settings.standard'),
+            comfortable: msg('ui.settings.comfortable'),
           }"
           :aria-pressed="appearance.density === k"
           :class="{
@@ -406,7 +415,7 @@ async function toggleAvatar(e: Event) {
         </button>
       </SegmentGroup></SettingsRow
     >
-    <SettingsRow :title="t('显示发件人头像', 'Show avatars')">
+    <SettingsRow :title="msg('ui.settings.showAvatars')">
       <input
         role="switch"
         type="checkbox"
@@ -415,15 +424,23 @@ async function toggleAvatar(e: Event) {
       />
     </SettingsRow>
   </SettingsGroup>
-  <h3 class="bar"><Languages />{{ t("语言", "Language") }}</h3>
-  <SettingsGroup :label="t('语言', 'Language')">
-    <SettingsRow :title="t('界面语言', 'Language')">
+  <h3 class="bar"><Languages />{{ msg("settings.language") }}</h3>
+  <SettingsGroup :label="msg('settings.language')">
+    <SettingsRow :title="msg('settings.interfaceLanguage')">
       <select
         :value="prefs.lang"
-        @change="save('lang', ($event.target as HTMLSelectElement).value)"
+        :aria-label="msg('settings.interfaceLanguage')"
+        data-interface-language
+        @change="changeLanguage"
       >
-        <option value="zh">简体中文</option>
-        <option value="en">English</option>
+        <option
+          v-for="item in languages"
+          :key="item.id"
+          :lang="item.id"
+          :value="item.value"
+        >
+          {{ item.name }}
+        </option>
       </select>
     </SettingsRow>
   </SettingsGroup>

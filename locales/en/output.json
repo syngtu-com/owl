@@ -1,0 +1,10 @@
+{
+  "output.report": "Output in {language} · Messages · {count} · Save to Reports",
+  "output.label": "Output in {language}",
+  "output.outside": "Outside this view",
+  "output.unavailable": "Account not ready",
+  "output.scope": "Outside report scope",
+  "output.model": "No active model",
+  "output.privacy": "Blocked by data protection",
+  "output.permissions": "Missing permissions"
+}

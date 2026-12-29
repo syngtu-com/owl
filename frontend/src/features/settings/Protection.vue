@@ -5,7 +5,7 @@ import SettingsGroup from "../../shared/ui/SettingsGroup.vue";
 import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 // 只展示无密钥的检查结果，撤销与迁移操作需经原生确认。@author Andersen
 import { ref, computed, onMounted, watch } from "vue";
-import { call, t, initial } from "../../bridge";
+import { currentLanguage,  call, initial, msg } from "../../bridge";
 import {
   KeyRound,
   Languages,
@@ -32,35 +32,23 @@ const busy = ref(false);
 const notes = [
   [
     LockKeyhole,
-    t("系统授权", "System permission"),
-    t(
-      "首次使用或升级后，系统可能请求访问主密钥。阅读本地邮件无需登录凭据。",
-      "Your OS may request vault access after an upgrade. Local mail does not need a sign-in.",
-    ),
+    msg("ui.settings.systemPermission"),
+    msg("ui.settings.yourOsMayRequestVaultAccessAfter"),
   ],
   [
     ShieldCheck,
-    t("凭据保留", "Retention"),
-    t(
-      "停用邮箱、切换密钥、迁移邮件目录或清空本地邮件时，凭据仍会保留。换机后需重新授权。",
-      "Disabling accounts, switching keys or moving mail keeps credentials. Sign in again on a new device.",
-    ),
+    msg("ui.settings.retention"),
+    msg("ui.settings.disablingAccountsSwitchingKeysOrMovingMail"),
   ],
   [
     ArrowRightLeft,
-    t("替换与清除", "Replacement"),
-    t(
-      "保存新凭据会替换旧凭据。移除邮箱、清除登录信息或删除 API Key 会清除对应的本机凭据。",
-      "Saving replaces the previous credential. Removing an account, sign-in or API key clears its local credential.",
-    ),
+    msg("ui.settings.replacement"),
+    msg("ui.settings.savingReplacesThePreviousCredentialRemovingAn"),
   ],
   [
     Unplug,
-    t("撤销授权", "Revocation"),
-    t(
-      "如需彻底撤销授权，请前往服务商的安全设置。请勿手动删除主密钥，以免凭据无法恢复。",
-      "Revoke access in your provider's security settings. Do not manually delete the master key.",
-    ),
+    msg("ui.settings.revocation"),
+    msg("ui.settings.revokeAccessInYourProvidersSecuritySettings"),
   ],
 ] as const;
 const props = defineProps<{ page: string; section?: string }>();
@@ -104,7 +92,7 @@ const access = ref<{ master: number; legacy: number; cleanup: number }>();
 const scopeName = (key?: string) =>
   key
     ? (initial.value?.accounts.find((a) => a.key === key)?.email ??
-      t("已移除邮箱", "Removed account"))
+      msg("ui.common.removedAccount"))
     : globalAccountsLabel();
 
 const checked = ref(false);
@@ -114,15 +102,15 @@ const pending = computed(
       .length,
 );
 const kinds: Record<string, string> = {
-  Password: t("邮箱密码或授权码", "Password or app code"),
+  Password: msg("ui.settings.passwordOrAppCode"),
   OAuth: "OAuth",
   ApiKey: "API Key",
 };
 const statuses: Record<string, string> = {
-  Encrypted: t("已加密", "Encrypted"),
-  Pending: t("待核查", "Pending"),
-  Cleanup: t("待清理旧记录", "Cleanup pending"),
-  Invalid: t("引用无效", "Invalid reference"),
+  Encrypted: msg("ui.settings.encrypted"),
+  Pending: msg("ui.settings.pending"),
+  Cleanup: msg("ui.settings.cleanupPending"),
+  Invalid: msg("ui.settings.invalidReference"),
 };
 const categories = computed(() =>
   ["Password", "OAuth", "ApiKey"]
@@ -141,10 +129,10 @@ const encrypted = computed(
 );
 const system = computed(() =>
   initial.value?.platform.startsWith("macos")
-    ? t("macOS 钥匙串", "macOS Keychain")
+    ? msg("ui.settings.macosKeychain")
     : initial.value?.platform.startsWith("windows")
-      ? t("Windows 凭据管理器", "Windows Credential Manager")
-      : t("系统凭据库", "System credential store"),
+      ? msg("ui.settings.windowsCredentialManager")
+      : msg("ui.settings.systemCredentialStore"),
 );
 async function load() {
   const p = { page: props.page };
@@ -166,7 +154,7 @@ async function save(action: string, value?: object, extra: object = {}) {
   try {
     await call("settings", { action, value, ...extra });
     await load();
-    notice.value = t("设置已更新", "Saved");
+    notice.value = msg("ui.settings.saved3");
   } finally {
     busy.value = false;
   }
@@ -179,22 +167,19 @@ onMounted(load);
       <div class="bar wrap">
         <span class="vault-icon"><KeyRound /></span>
         <div class="grow">
-          <b>{{ t("本机加密凭据库", "Local encrypted vault") }}</b>
+          <b>{{ msg("ui.settings.localEncryptedVault") }}</b>
           <small
-            >{{ t("主密钥由 ", "Master key held by ") }}{{ system
-            }}{{
-              t(" 保管，刷新不会读取密钥。", ". Refresh does not read the key.")
-            }}</small
+            >{{ msg("ui.settings.masterKeyHeldBy") }}{{ system
+            }}{{ msg("ui.settings.refreshDoesNotReadTheKey") }}</small
           >
           <small v-if="access"
-            >{{ t("本次运行 · 主密钥读取", "Session · Master reads") }}
-            {{ access.master }} · {{ t("旧凭据读取", "Legacy reads") }}
-            {{ access.legacy }} · {{ t("旧项清理", "Cleanups") }}
-            {{ access.cleanup }}</small
+            >{{ msg("ui.settings.sessionMasterReads") }} {{ access.master }} ·
+            {{ msg("ui.settings.legacyReads") }} {{ access.legacy }} ·
+            {{ msg("ui.settings.cleanups") }} {{ access.cleanup }}</small
           >
         </div>
         <small v-if="!credentials.length" class="no-credentials">{{
-          t("暂无凭据", "No credentials")
+          msg("ui.settings.noCredentials")
         }}</small>
         <small
           v-else
@@ -204,26 +189,26 @@ onMounted(load);
           "
           ><CircleCheck v-if="encrypted === credentials.length" /><ShieldAlert
             v-else
-          />{{ t("已加密", "Encrypted") }} {{ encrypted }} /
+          />{{ msg("ui.settings.encrypted") }} {{ encrypted }} /
           {{ credentials.length }}</small
         >
       </div>
       <div v-for="v in categories" class="bar" :key="v.kind">
         <component :is="v.icon" /><b class="grow">{{ kinds[v.kind] }}</b
-        ><small>{{ v.count }} {{ t("项", "items") }}</small>
+        ><small>{{ v.count }} {{ msg("ui.settings.items") }}</small>
         <button
           @click="$emit('navigate', v.kind === 'ApiKey' ? 'ai' : 'accounts')"
         >
           {{
             v.kind === "ApiKey"
-              ? t("密钥管理", "API keys")
-              : t("邮箱管理", "Accounts")
+              ? msg("ui.settings.apiKeys")
+              : msg("ui.common.accounts")
           }}<ChevronRight />
         </button>
       </div>
     </div>
     <div class="bar wrap" v-if="checked && pending">
-      <RefreshCw /><b>{{ t("旧版凭据迁移", "Legacy credentials") }}</b>
+      <RefreshCw /><b>{{ msg("ui.settings.legacyCredentials") }}</b>
       <small v-for="(v, k) in statuses"
         >{{ v }} · {{ credentials.filter((c) => c.status === k).length }}</small
       ><button
@@ -232,7 +217,7 @@ onMounted(load);
         :disabled="busy"
         @click="save('migrateAll')"
       >
-        {{ t("批量迁移", "Migrate all") }} ({{ pending }})
+        {{ msg("ui.settings.migrateAll") }} ({{ pending }})
       </button>
     </div>
     <div
@@ -258,13 +243,13 @@ onMounted(load);
         :disabled="busy"
         @click="save('migrate', undefined, { name: v.name, index: v.index })"
       >
-        {{ t("迁移历史凭据", "Migrate") }}
+        {{ msg("ui.settings.migrate") }}
       </button>
     </div>
-    <h3>{{ t("凭据使用说明", "About credentials") }}</h3>
+    <h3>{{ msg("ui.settings.aboutCredentials") }}</h3>
     <SettingsGroup
       class="vault-notes"
-      :label="t('凭据使用说明', 'About credentials')"
+      :label="msg('ui.settings.aboutCredentials')"
     >
       <div class="bar" v-for="[icon, name, text] in notes" :key="name">
         <component :is="icon" aria-hidden="true" /><b>{{ name }}</b
@@ -274,13 +259,10 @@ onMounted(load);
   </template>
   <template v-if="book">
     <small>{{
-      t(
-        "邮件正文始终隔离。打开外部链接或加载未授权的图片需要确认。",
-        "Mail runs in isolation. Links and unapproved remote images require confirmation.",
-      )
+      msg("ui.settings.mailRunsInIsolationLinksAndUnapproved")
     }}</small>
     <template v-if="section !== 'events'"
-      ><h3>{{ t("来源规则", "Content rules") }} · {{ book.rules.length }}</h3>
+      ><h3>{{ msg("ui.settings.contentRules") }} · {{ book.rules.length }}</h3>
       <div class="panel bar wrap source-policy" v-for="v in book.rules">
         <ShieldAlert v-if="v.block" data-status="warning" /><ShieldCheck
           v-else
@@ -292,51 +274,53 @@ onMounted(load);
             >{{ scopeName(v.rule.owner) }} ·
             {{
               typeof v.rule.scope === "string"
-                ? t("精确域名", "Exact domain")
-                : v.rule.scope.sender || t("单封邮件", "One message")
+                ? msg("ui.common.exactDomain")
+                : v.rule.scope.sender || msg("ui.settings.oneMessage")
             }}</small
           ></b
         ><span :data-status="v.paused ? 'sub' : v.block ? 'warning' : 'success'"
-          >{{ v.block ? t("拒绝", "Block") : t("允许", "Allow")
-          }}{{ v.paused ? t(" · 已暂停", " · Paused") : "" }}</span
+          >{{ v.block ? msg("ui.settings.block") : msg("ui.common.allow")
+          }}{{ v.paused ? msg("ui.settings.paused") : "" }}</span
         >
         <button :disabled="busy" @click="save('content', v.rule)">
           <Play v-if="v.paused" /><Pause v-else />
-          {{ v.paused ? t("恢复", "Resume") : t("暂停", "Pause") }}
+          {{ v.paused ? msg("ui.common.resume") : msg("ui.common.pause") }}
         </button>
         <button
           :disabled="busy"
           @click="save('content', v.rule, { remove: true })"
         >
-          <Trash2 />{{ t("移除", "Remove") }}
+          <Trash2 />{{ msg("ui.common.remove") }}
         </button>
       </div> </template
     ><template v-if="section !== 'rules'"
-      ><h3>{{ t("访问记录", "Access history") }}</h3>
+      ><h3>{{ msg("ui.settings.accessHistory") }}</h3>
       <div v-if="book.events.length" class="panel rows">
         <div v-for="v in book.events" class="bar wrap content-event">
           <History />
           <div class="grow">
             {{ v.kind }} · {{ v.action }}<small>{{ scopeName(v.owner) }}</small>
           </div>
-          <small>{{ new Date(v.time * 1000).toLocaleString() }}</small>
+          <small>{{ new Date(v.time * 1000).toLocaleString(currentLanguage.format) }}</small>
         </div>
       </div>
-      <small v-else>{{ t("暂无访问记录", "No access history") }}</small>
+      <small v-else>{{ msg("ui.settings.noAccessHistory") }}</small>
     </template> </template
   ><template v-if="translation">
     <section class="panel stack translation-panel">
-      <h3 class="bar"><Languages />{{ t("翻译风格", "Translation style") }}</h3>
+      <h3 class="bar">
+        <Languages />{{ msg("ui.settings.translationStyle") }}
+      </h3>
       <SegmentGroup
         class="bar wrap"
-        :aria-label="t('翻译风格', 'Translation style')"
+        :aria-label="msg('ui.settings.translationStyle')"
       >
         <button
           v-for="(label, k) in {
-            Auto: t('自动识别', 'Auto'),
-            Business: t('商务', 'Business'),
-            Technical: t('技术', 'Technical'),
-            Natural: t('自然', 'Natural'),
+            Auto: msg('ui.settings.auto'),
+            Business: msg('ui.settings.business'),
+            Technical: msg('ui.settings.technical'),
+            Natural: msg('ui.settings.natural'),
           }"
           :key="k"
           :class="{ active: translation.style === k }"
@@ -350,7 +334,7 @@ onMounted(load);
       </SegmentGroup>
       <h3 class="bar ruled-title">
         <BookOpen /><label class="grow" for="glossary">{{
-          t("中英文固定译法", "Chinese–English glossary")
+          msg("ui.settings.chineseEnglishGlossary")
         }}</label>
         <small
           class="term-count"
@@ -366,9 +350,7 @@ onMounted(load);
         spellcheck="false"
         v-model="translation.terms"
         :disabled="busy"
-        :placeholder="
-          t('例如 工单中心=Support Center', 'e.g. 工单中心=Support Center')
-        "
+        :placeholder="msg('ui.settings.eGSupportCenter')"
         autocomplete="off"
         @keydown.enter="
           confirmEnter($event) &&
@@ -381,25 +363,10 @@ onMounted(load);
         class="danger"
         id="glossary-limit"
         role="status"
-        >{{
-          t(
-            "词条超过 32 对，请删减后保存。",
-            "Reduce the glossary to 32 entries before saving.",
-          )
-        }}</small
+        >{{ msg("ui.settings.reduceTheGlossaryTo32EntriesBefore") }}</small
       >
-      <small>{{
-        t(
-          "每对写作 中文=English，用分号分隔，最多 32 对。仅在本机双向匹配完整标题或短句，单段重译不套用。",
-          "Enter up to 32 Chinese=English pairs separated by semicolons. Local matching applies to full titles and short phrases in either direction, excluding single-paragraph retries.",
-        )
-      }}</small>
-      <small>{{
-        t(
-          "设置对所有邮箱生效。词表以普通设置保存在本机，请勿填写敏感信息。",
-          "Applies to all mailboxes. The glossary is a local preference. Do not include sensitive data.",
-        )
-      }}</small>
+      <small>{{ msg("ui.settings.enterUpTo32ChineseEnglishPairs") }}</small>
+      <small>{{ msg("ui.settings.appliesToAllMailboxesTheGlossaryIs") }}</small>
     </section>
     <div class="bar">
       <button
@@ -407,10 +374,10 @@ onMounted(load);
         :disabled="busy || termCount > 32"
         @click="save('translation', translation)"
       >
-        <Save />{{ t("保存设置", "Save settings") }}
+        <Save />{{ msg("ui.common.saveSettings") }}
       </button>
       <button v-if="changed" :disabled="busy" @click="undoTranslation">
-        <RotateCcw />{{ t("撤销更改", "Discard changes") }}
+        <RotateCcw />{{ msg("ui.common.discardChanges") }}
       </button>
     </div>
   </template>

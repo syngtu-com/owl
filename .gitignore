@@ -48,3 +48,4 @@ __pycache__/
 /frontend/node_modules/
 /frontend/dist/
 /crates/owl-tauri/gen/
+/frontend/src/shared/i18n/generated.ts

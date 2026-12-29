@@ -49,7 +49,7 @@ import SettingsGuide from "./SettingsGuide.vue";
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 import ChatPicker from "./ChatPicker.vue";
 import type { ChatMail } from "../../platform/dock";
-import { call, t, initial, save, date, warn } from "../../bridge";
+import { call, initial, save, date, warn, msg } from "../../bridge";
 import type { Conversation, HistoryItem, Original } from "../../platform/dock";
 
 const props = defineProps<{
@@ -70,20 +70,6 @@ const emit = defineEmits<{
   settings: [];
   tool: [string];
 }>();
-const topics: Record<string, string> = {
-  credentials: "凭据安全",
-  safety: "安全防护",
-  accounts: "邮箱管理",
-  appearance: "外观",
-  ai: "AI 助手",
-  storage: "本地存储",
-  permissions: "权限管理",
-  rules: "邮件自动化",
-  notifications: "通知管理",
-  proxy: "网络与代理",
-  activity: "活动记录",
-  about: "关于 Owl",
-};
 const toolbox = ref(false),
   minimized = ref(false);
 const inSettings = computed(() => !!props.page);
@@ -97,9 +83,7 @@ const currentModel = computed(() =>
   initial.value?.models?.find((m) => m.id === initial.value?.activeModel),
 );
 const guideView = ref<InstanceType<typeof SettingsGuide>>();
-const topic = computed(
-  () => props.guideTopic || topics[props.page] || "邮箱管理",
-);
+const topic = computed(() => props.guideTopic || props.page || "accounts");
 import { focusRow } from "../workspace/rowFocus";
 import ChatTurn from "./ChatTurn.vue";
 import MailBindings from "./MailBindings.vue";
@@ -221,11 +205,8 @@ async function appendMails(items: ChatMail[]) {
 }
 async function updateMails(next: ChatMail[]) {
   if (changing.value || waiting.value || readOnly.value || guideActive.value)
-    throw t(
-      "请先结束当前操作或返回可编辑会话",
-      "Finish the current action or resume an editable chat",
-    );
-  if (next.length > 20) throw t("最多关联 20 封邮件", "Up to 20 messages");
+    throw msg("ui.assistant.finishTheCurrentActionOrResumeAn");
+  if (next.length > 20) throw msg("ui.common.upTo20Messages");
   const previous = refsOf(bound.value);
   // 绑定已交给宿主，旧会话不得在保存中途替换本次绑定对象。
   turnRequest++;
@@ -281,10 +262,10 @@ async function activate(event: Event) {
 }
 
 const choices = computed<Record<string, string>>(() => ({
-  summary: t("总结", "Summary"),
-  translate: t("翻译", "Translate"),
-  tasks: t("提取待办", "Tasks"),
-  reply: t("起草回复", "Draft reply"),
+  summary: msg("ui.assistant.summary"),
+  translate: msg("ui.common.translate"),
+  tasks: msg("ui.assistant.tasks"),
+  reply: msg("ui.common.draftReply"),
 }));
 // 仅预填一个个人写作问题。不给已有草稿追加内容，不发起模型请求。
 function startQuestion(text: string) {
@@ -292,10 +273,10 @@ function startQuestion(text: string) {
   questionField.value?.focus();
 }
 const tips = computed<Record<string, string>>(() => ({
-  summary: t("提炼关键结论", "Find key points"),
-  translate: t("按所选语言翻译", "Use selected language"),
-  tasks: t("找出行动项", "Identify next steps"),
-  reply: t("准备回复草稿", "Prepare a response"),
+  summary: msg("ui.assistant.findKeyPoints"),
+  translate: msg("ui.assistant.useSelectedLanguage"),
+  tasks: msg("ui.assistant.identifyNextSteps"),
+  reply: msg("ui.assistant.prepareAResponse"),
 }));
 const historyQuery = ref(""),
   renaming = ref(""),
@@ -700,12 +681,12 @@ async function processHistory(skill: "Quadrant" | "Extract") {
       stopped: boolean;
     }>("historyBatch", { skill });
     batchStatus.value =
-      (result.stopped ? t("已停止 · ", "Stopped · ") : "") +
-      t("已处理 ", "Processed ") +
+      (result.stopped ? msg("ui.assistant.stopped") : "") +
+      msg("ui.assistant.processed") +
       result.applied +
-      t(" · 待审批 ", " · Pending ") +
+      msg("ui.assistant.pending") +
       result.pending +
-      t(" · 失败 ", " · Failed ") +
+      msg("ui.assistant.failed") +
       result.failed;
   } finally {
     batch.value = false;
@@ -718,11 +699,11 @@ async function stopHistory() {
 }
 // 同一套标题栏和导航供停靠与独立窗口复用。指南的草稿始终与邮件问题隔离。
 const tabs = computed(() => [
-  { id: "chat", icon: MessageSquare, label: t("对话", "Chat") },
-  { id: "history", icon: Clock, label: t("历史", "History") },
-  { id: "tools", icon: Grid2x2, label: t("工具箱", "Tools") },
+  { id: "chat", icon: MessageSquare, label: msg("ui.assistant.chat") },
+  { id: "history", icon: Clock, label: msg("ui.assistant.history") },
+  { id: "tools", icon: Grid2x2, label: msg("ui.assistant.tools") },
   ...(props.page || guideActive.value
-    ? [{ id: "guide", icon: Info, label: t("设置指南", "Guide") }]
+    ? [{ id: "guide", icon: Info, label: msg("ui.assistant.guide") }]
     : []),
 ]);
 const tab = computed(() =>
@@ -832,7 +813,7 @@ defineExpose({
     <div class="assistant-head">
       <div class="bar tools">
         <span class="bar assistant-title"
-          ><Sparkles /><b>{{ t("AI 助手", "AI assistant") }}</b></span
+          ><Sparkles /><b>{{ msg("assistant.title") }}</b></span
         >
         <div class="assistant-model">
           <ProviderMark
@@ -844,15 +825,15 @@ defineExpose({
             :title="
               currentModel
                 ? currentModel.name + ' · ' + currentModel.model
-                : t('选择 API Key', 'Select API Key')
+                : msg('ui.assistant.selectApiKey')
             "
-            :aria-label="t('当前模型', 'Active model')"
+            :aria-label="msg('ui.assistant.activeModel')"
             :disabled="waiting || switching || guideBusy || page === 'ai'"
             :value="initial?.activeModel || ''"
             @change="activate"
           >
             <option disabled hidden value="">
-              {{ t("选择 API Key", "Select API Key") }}
+              {{ msg("ui.assistant.selectApiKey") }}
             </option>
             <option
               v-for="m in initial?.models"
@@ -863,25 +844,25 @@ defineExpose({
               {{ m.name }} · {{ m.model }}
             </option>
             <option value="__manage__">
-              {{ t("管理 API Key…", "Manage API keys…") }}
+              {{ msg("ui.assistant.manageApiKeys") }}
             </option>
           </select>
         </div>
         <IconButton
-          :label="t('新会话', 'New chat')"
+          :label="msg('ui.assistant.newChat')"
           :disabled="changing || switching"
           @click="newChat"
         >
           <Plus />
         </IconButton>
-        <IconButton :label="t('模型设置', 'Models')" @click="$emit('settings')">
+        <IconButton :label="msg('ui.common.models')" @click="$emit('settings')">
           <Settings />
         </IconButton>
         <IconButton
           :label="
             detached
-              ? t('停靠到邮件工作区', 'Dock assistant')
-              : t('在独立窗口打开', 'Open in separate window')
+              ? msg('ui.assistant.dockAssistant')
+              : msg('ui.assistant.openInSeparateWindow')
           "
           :disabled="waiting || changing || guideBusy || switching"
           @click="$emit('detach')"
@@ -892,8 +873,8 @@ defineExpose({
           v-if="!detached"
           :label="
             minimized
-              ? t('展开助手', 'Expand assistant')
-              : t('收起助手', 'Collapse assistant')
+              ? msg('ui.assistant.expandAssistant')
+              : msg('ui.assistant.collapseAssistant')
           "
           :aria-expanded="!minimized"
           @click="minimized = !minimized"
@@ -901,7 +882,7 @@ defineExpose({
           <ChevronUp v-if="minimized" /><ChevronDown v-else /></IconButton
         ><IconButton
           v-if="!detached || !initial?.platform?.startsWith('windows')"
-          :label="t('关闭助手', 'Close assistant')"
+          :label="msg('ui.assistant.closeAssistant')"
           @click="$emit('close')"
         >
           <X />
@@ -911,7 +892,7 @@ defineExpose({
         as="nav"
         v-if="!minimized"
         class="bar ai-tabs"
-        :aria-label="t('助手功能', 'Assistant panels')"
+        :aria-label="msg('ui.assistant.assistantPanels')"
       >
         <button
           v-for="item in tabs"
@@ -952,33 +933,33 @@ defineExpose({
         <div class="bar wrap" v-if="permit">
           <small class="grow"
             ><ShieldCheck /> {{ permit.kind }} ·
-            {{ t("本会话临时允许", "Session access") }}</small
+            {{ msg("ui.assistant.sessionAccess") }}</small
           >
           <button @click="revokePermit">
-            {{ t("撤销授权", "Revoke access") }}
+            {{ msg("ui.assistant.revokeAccess") }}
           </button>
         </div>
         <b
           class="session-label ellipsis"
           :title="currentTitle || turns[0]?.ask"
-          >{{ currentTitle || turns[0]?.ask || t("新会话", "New chat") }}</b
+          >{{ currentTitle || turns[0]?.ask || msg("ui.assistant.newChat") }}</b
         >
         <div class="bar binding-controls">
           <small class="grow" v-if="bound.length"
             >{{
               initial?.onDemand
-                ? t("按需读取", "On demand")
-                : t("关联邮件", "Linked mail")
+                ? msg("ui.assistant.onDemand")
+                : msg("ui.assistant.linkedMail")
             }}
             ·
             {{ bound.length }}
-            {{ t("封", "messages") }}</small
+            {{ msg("ui.assistant.messages") }}</small
           >
           <small v-if="!bound.length" class="grow">{{
-            t("未附带邮件", "No messages attached")
+            msg("ui.assistant.noMessagesAttached")
           }}</small><button
             v-if="available"
-            :title="t('附带当前邮件', 'Attach current message')"
+            :title="msg('ui.assistant.attachCurrentMessage')"
             :disabled="waiting || changing || bound.length >= 20"
             @click="toggleMail(current!)"
           >
@@ -990,7 +971,7 @@ defineExpose({
             :disabled="waiting || changing"
             @click="picking = true"
           >
-            <Paperclip />{{ t("添加邮件", "Add mail") }}
+            <Paperclip />{{ msg("ui.assistant.addMail") }}
           </button>
         </div>
         <MailBindings
@@ -1001,10 +982,10 @@ defineExpose({
       </div>
       <div v-if="history && !toolbox" class="history-header">
         <h3 class="bar section-caption">
-          <History />{{ t("会话历史", "Conversations")
+          <History />{{ msg("ui.assistant.conversations")
           }}<small>{{ matching?.length ?? 0 }}</small
           ><span class="grow local-history">{{
-            t("仅保存到本机", "On this device")
+            msg("ui.assistant.onThisDevice")
           }}</span>
         </h3>
         <div class="bar search-history">
@@ -1012,23 +993,19 @@ defineExpose({
           <input
             ref="historyField"
             @keydown="historyKeys"
-            :aria-label="t('搜索会话标题', 'Search conversations')"
+            :aria-label="msg('ui.assistant.searchConversations')"
             v-model="historyQuery"
             type="search"
-            :placeholder="t('搜索会话标题', 'Search conversations')"
+            :placeholder="msg('ui.assistant.searchConversations')"
           />
         </div>
       </div>
       <div v-if="toolbox" class="stack scroll toolbox">
         <h3 class="bar section-caption">
-          <CalendarDays />{{ t("报告与日程", "Reports and schedules") }}
+          <CalendarDays />{{ msg("ui.assistant.reportsAndSchedules") }}
         </h3>
         <small>{{
-          viewLabel +
-          t(
-            " · 选择报告后可调整生成范围",
-            " · Choose a report to adjust its scope",
-          )
+          viewLabel + msg("ui.assistant.chooseAReportToAdjustItsScope")
         }}</small>
         <button
           v-for="weekly in [true, false]"
@@ -1042,13 +1019,13 @@ defineExpose({
           <span class="grow"
             ><b>{{
               weekly
-                ? t("本周工作报告", "Weekly report")
-                : t("昨日重要邮件汇总", "Yesterday’s important mail")
+                ? msg("ui.common.weeklyReport")
+                : msg("ui.common.yesterdaysImportantMail")
             }}</b>
             <small>{{
               weekly
-                ? t("进展、风险和下一步", "Progress, risks and next steps")
-                : t("昨天仍未处理的重要来信", "Important mail awaiting a reply")
+                ? msg("ui.assistant.progressRisksAndNextSteps")
+                : msg("ui.assistant.importantMailAwaitingAReply")
             }}</small></span
           ><ChevronRight />
         </button>
@@ -1058,26 +1035,23 @@ defineExpose({
             :disabled="inSettings"
             @click="$emit('tool', 'library')"
           >
-            <FileText />{{ t("查看智能报告", "Reports") }}
+            <FileText />{{ msg("ui.assistant.reports") }}
           </button>
           <button
             data-tool="scheduled"
             :disabled="inSettings"
             @click="$emit('tool', 'scheduled')"
           >
-            <Settings />{{ t("定时设置", "Schedule") }}
+            <Settings />{{ msg("ui.common.schedule") }}
           </button>
         </div>
         <div class="stack panel">
           <b class="bar section-caption"
-            ><Inbox />{{ t("处理历史收件", "Process past mail") }}</b
+            ><Inbox />{{ msg("ui.assistant.processPastMail") }}</b
           >
           <small>{{
             viewLabel +
-            t(
-              " · 每次最多 50 封，跳过已处理和受限邮件。不改变自动化开关。",
-              " · Up to 50 eligible messages. Automation settings stay unchanged.",
-            )
+            msg("ui.assistant.upTo50EligibleMessagesAutomationSettings")
           }}</small>
           <div class="bar wrap">
             <button
@@ -1085,22 +1059,22 @@ defineExpose({
               :disabled="batch || waiting"
               @click="processHistory('Quadrant')"
             >
-              <Grid2x2 />{{ t("四象限分类", "Prioritize") }}
+              <Grid2x2 />{{ msg("ui.assistant.prioritize") }}
             </button>
             <button
               data-tool="extract"
               :disabled="batch || waiting"
               @click="processHistory('Extract')"
             >
-              <ListPlus />{{ t("提取待办", "Extract tasks") }}
+              <ListPlus />{{ msg("ui.assistant.extractTasks") }}
             </button>
           </div>
           <small role="status" v-if="batchStatus">{{ batchStatus }}</small>
           <button v-if="batch" :disabled="stopping" @click="stopHistory">
             {{
               stopping
-                ? t("正在停止…", "Stopping…")
-                : t("停止后续处理", "Stop after current item")
+                ? msg("ui.assistant.stopping")
+                : msg("ui.assistant.stopAfterCurrentItem")
             }}
           </button>
           <button
@@ -1108,11 +1082,11 @@ defineExpose({
             :disabled="inSettings"
             @click="$emit('tool', 'approvals')"
           >
-            <ShieldCheck />{{ t("审批记录", "Approvals") }}
+            <ShieldCheck />{{ msg("ui.common.approvals") }}
           </button>
         </div>
         <b class="bar section-caption"
-          ><Mail />{{ t("当前邮件", "Current mail") }}</b
+          ><Mail />{{ msg("ui.assistant.currentMail") }}</b
         >
         <button
           v-for="(label, kind) in choices"
@@ -1139,10 +1113,7 @@ defineExpose({
           />{{ label }}
         </button>
         <small>{{
-          t(
-            "多封邮件可综合总结或直接提问。翻译、提取待办和回复需选择单封邮件。",
-            "Select one message for translation, tasks or replies.",
-          )
+          msg("ui.assistant.selectOneMessageForTranslationTasksOr")
         }}</small>
       </div>
       <div
@@ -1160,25 +1131,19 @@ defineExpose({
         >
           <div class="bar welcome-brand">
             <img src="../../../../assets/owl.png" alt="" width="44" />
-            <h3>{{ t("需要我帮你处理什么？", "How can I help?") }}</h3>
+            <h3>{{ msg("ui.assistant.howCanIHelp") }}</h3>
           </div>
           <small>{{
-            t(
-              "总结邮件、整理待办，或告诉我怎样回复。",
-              "Summarize mail, extract tasks or draft a reply.",
-            )
+            msg("ui.assistant.summarizeMailExtractTasksOrDraftA")
           }}</small>
           <div v-if="!row && !attached?.length && !prompt" class="starters">
             <button
               v-for="item in [
-                t('帮我写一封礼貌的跟进邮件', 'Draft a polite follow-up'),
-                t(
-                  '帮我拟一个简短的会议邀请',
-                  'Draft a short meeting invitation',
-                ),
+                msg('ui.assistant.draftAPoliteFollowUp'),
+                msg('ui.assistant.draftAShortMeetingInvitation'),
               ]"
               :key="item"
-              :title="t('填入问题，确认后提问', 'Fill in question for review')"
+              :title="msg('ui.assistant.fillInQuestionForReview')"
               @click="startQuestion(item)"
             >
               <WandSparkles /><span class="grow">{{ item }}</span
@@ -1188,7 +1153,7 @@ defineExpose({
         </div>
         <template v-if="history">
           <small class="no-history" v-if="!matching?.length">{{
-            t("没有符合条件的会话", "No matching conversations")
+            msg("ui.assistant.noMatchingConversations")
           }}</small>
           <button
             class="danger"
@@ -1196,7 +1161,7 @@ defineExpose({
             :disabled="waiting"
             @click="clearHistory"
           >
-            {{ t("清空全部对话", "Clear all chats") }}
+            {{ msg("ui.assistant.clearAllChats") }}
           </button>
           <template
             v-for="(h, i) in matching?.slice(0, historyLimit)"
@@ -1208,8 +1173,8 @@ defineExpose({
             >
               {{
                 h.pinned
-                  ? t("置顶", "Pinned")
-                  : t("最近会话", "Recent conversations")
+                  ? msg("ui.assistant.pinned")
+                  : msg("ui.assistant.recentConversations")
               }}
             </small>
             <div
@@ -1222,16 +1187,16 @@ defineExpose({
                   v-model="title"
                   @keydown="titleKey($event, h.id)"
                   maxlength="80"
-                  :aria-label="t('会话标题', 'Title')"
+                  :aria-label="msg('ui.assistant.title')"
                 />
                 <button
                   :disabled="!title.trim()"
-                  :title="t('保存标题', 'Save title')"
+                  :title="msg('ui.assistant.saveTitle')"
                   @click="changeHistory('renameSession', h.id, title.trim())"
                 >
                   <Check />
                 </button>
-                <button :title="t('取消', 'Cancel')" @click="cancelTitle">
+                <button :title="msg('ui.common.cancel')" @click="cancelTitle">
                   <X />
                 </button>
               </template>
@@ -1250,14 +1215,15 @@ defineExpose({
                     <small class="ellipsis"
                       >{{
                         h.pending
-                          ? t("处理中", "Running")
+                          ? msg("ui.assistant.running")
                           : h.hasDraft
-                            ? t("草稿", "Draft")
+                            ? msg("ui.assistant.draft")
                             : h.time
                               ? date(h.time / 1000)
-                              : t("尚未提问", "No questions yet")
+                              : msg("ui.assistant.noQuestionsYet")
                       }}<template v-if="h.mailCount">
-                        · {{ h.mailCount }} {{ t("封", "messages") }}</template
+                        · {{ h.mailCount }}
+                        {{ msg("ui.assistant.messages") }}</template
                       ></small
                     >
                   </span>
@@ -1266,24 +1232,28 @@ defineExpose({
                   :disabled="h.pending"
                   @click="changeHistory('pinSession', h.id, !h.pinned)"
                   :class="{ active: h.pinned }"
-                  :title="h.pinned ? t('取消置顶', 'Unpin') : t('置顶', 'Pin')"
+                  :title="
+                    h.pinned
+                      ? msg('ui.assistant.unpin')
+                      : msg('ui.assistant.pin')
+                  "
                 >
                   <PinOff v-if="h.pinned" /><Pin v-else />
                 </button>
                 <button
                   :disabled="h.pending"
                   @click="editTitle(h)"
-                  :title="t('重命名', 'Rename')"
+                  :title="msg('ui.assistant.rename')"
                 >
                   <Pencil />
                 </button>
                 <button
                   :disabled="h.pending"
                   class="history-more"
-                  :aria-label="t('管理会话 ', 'Manage conversation ') + h.title"
+                  :aria-label="msg('ui.assistant.manageConversation') + h.title"
                   aria-haspopup="menu"
                   :aria-expanded="managed?.id === h.id"
-                  :title="t('管理会话', 'Manage conversation')"
+                  :title="msg('ui.assistant.manageConversation2')"
                   @click="manage($event, h)"
                   @keydown.down.prevent="manage($event, h)"
                 >
@@ -1296,11 +1266,11 @@ defineExpose({
             v-if="matching && matching.length > historyLimit"
             @click="historyLimit += 50"
           >
-            {{ t("加载更多会话", "Load more conversations") }}
+            {{ msg("ui.assistant.loadMoreConversations") }}
           </button>
           <ActionMenu
             ref="historyMenu"
-            :label="t('管理会话', 'Manage conversation')"
+            :label="msg('ui.assistant.manageConversation2')"
             @closed="managed = undefined"
           >
             <template v-if="managed">
@@ -1311,42 +1281,41 @@ defineExpose({
                 "
               >
                 <PinOff v-if="managed.pinned" /><Pin v-else />{{
-                  managed.pinned ? t("取消置顶", "Unpin") : t("置顶", "Pin")
+                  managed.pinned
+                    ? msg("ui.assistant.unpin")
+                    : msg("ui.assistant.pin")
                 }}
               </button>
               <button role="menuitem" @click="editTitle(managed)">
-                <Pencil />{{ t("重命名", "Rename") }}
+                <Pencil />{{ msg("ui.assistant.rename") }}
               </button>
               <button
                 role="menuitem"
                 class="danger"
-                :title="t('删除对话', 'Delete conversation')"
+                :title="msg('ui.assistant.deleteConversation')"
                 @click="changeHistory('deleteSession', managed.id)"
               >
-                <Trash2 />{{ t("删除对话", "Delete conversation") }}
+                <Trash2 />{{ msg("ui.assistant.deleteConversation") }}
               </button>
             </template>
           </ActionMenu>
         </template>
         <template v-else>
           <small v-if="readOnly" tabindex="-1" class="history-readonly">{{
-            t(
-              "当前仅查看历史，不会引入正在阅读的邮件。",
-              "Read-only history. Your current selection is excluded.",
-            )
+            msg("ui.assistant.readOnlyHistoryYourCurrentSelectionIs")
           }}</small>
           <div v-if="readOnly && originals" class="panel stack">
             <small v-for="m in originals" class="ellipsis">{{ m.title }}</small>
             <button class="outline" @click="continueOriginals">
               {{
                 originals.length
-                  ? t("沿用原邮件继续对话", "Continue with original messages")
-                  : t("不关联邮件继续对话", "Continue without mail")
+                  ? msg("ui.assistant.continueWithOriginalMessages")
+                  : msg("ui.assistant.continueWithoutMail")
               }}
             </button>
           </div>
           <button v-if="turnStart" :disabled="paging" @click="earlier">
-            {{ t("查看更早的对话", "Show earlier messages") }}
+            {{ msg("ui.assistant.showEarlierMessages") }}
           </button>
           <ChatTurn
             v-for="(v, index) in turns"
@@ -1363,14 +1332,11 @@ defineExpose({
             v-if="turns.at(-1)?.contextEnded && !readOnly"
             class="bar context-note"
             ><Info />{{
-              t(
-                "上下文已变更。上方历史仅供查看，不会随下次提问发送。",
-                "Context changed. Earlier turns are for reference and will not be sent with your next question.",
-              )
+              msg("ui.assistant.contextChangedEarlierTurnsAreForReference")
             }}</small
           > </template
         ><small v-if="waiting" role="status" class="bar working"
-          ><Sparkles />{{ t("正在处理…", "Working…") }}</small
+          ><Sparkles />{{ msg("ui.assistant.working") }}</small
         >
       </div>
       <template v-if="!toolbox && !history && !readOnly"
@@ -1379,7 +1345,7 @@ defineExpose({
           @click="submit('summary')"
           :disabled="waiting"
         >
-          <Sparkles />{{ t("综合总结", "Summarize selection") }}
+          <Sparkles />{{ msg("ui.assistant.summarizeSelection") }}
         </button>
         <div
           class="bar wrap suggestions"
@@ -1410,11 +1376,11 @@ defineExpose({
         <select
           v-if="row && !originalMode"
           class="target-language"
-          :aria-label="t('译文语言', 'Translation language')"
+          :aria-label="msg('ui.common.translationLanguage')"
           v-model="target"
         >
           <option value="">
-            {{ t("自动选择译文语言", "Automatic translation language") }}
+            {{ msg("ui.assistant.automaticTranslationLanguage") }}
           </option>
           <option v-for="(v, k) in translationLanguages" :value="k">
             {{ v }}
@@ -1426,11 +1392,11 @@ defineExpose({
             class="grow"
             ref="questionField"
             v-model="prompt"
-            :aria-label="t('输入问题', 'Ask a question')"
-            :placeholder="t('输入问题…', 'Ask a question…')"
+            :aria-label="msg('ui.assistant.askAQuestion')"
+            :placeholder="msg('ui.assistant.askAQuestion2')"
             required
           /><button class="primary" :disabled="waiting">
-            <Send />{{ t("提问", "Ask") }}
+            <Send />{{ msg("ui.assistant.ask") }}
           </button>
         </form></template
       >

@@ -15,6 +15,7 @@ import {
 } from "./records";
 import { statuses, runTime, display } from "./execution";
 import ExecutionTrace from "./ExecutionTrace.vue";
+import { modelName } from "../../app/providers";
 import ProviderMark from "../../shared/icons/ProviderMark.vue";
 import {
   RotateCcw,
@@ -31,16 +32,16 @@ import {
   Sparkles,
   X,
 } from "lucide-vue-next";
-import { call, date, t, initial, warn } from "../../bridge";
+import { call, date, initial, warn, msg } from "../../bridge";
 const props = defineProps<{ group: string; ai?: boolean; refresh?: number }>();
 const emit = defineEmits<{ storage: []; navigate: [string, string] }>();
 // 来源与业务分类分开，日志模块、任务名称和模型密钥可同名。
-const origins = {
-  runs: { title: t("任务", "Task"), icon: Workflow },
-  audit: { title: t("权限", "Access"), icon: ShieldCheck },
-  calls: { title: t("模型", "Model"), icon: Sparkles },
-  logs: { title: t("系统", "System"), icon: ScrollText },
-};
+const origins = computed(() => ({
+  runs: { title: msg("ui.common.task"), icon: Workflow },
+  audit: { title: msg("ui.common.access"), icon: ShieldCheck },
+  calls: { title: msg("ui.common.model"), icon: Sparkles },
+  logs: { title: msg("ui.common.system"), icon: ScrollText },
+}));
 function action(r: Entry) {
   if (r.origin === "runs")
     return [r.category, statuses[r.state] ?? r.state]
@@ -59,16 +60,16 @@ function summary(r: Entry) {
 const results = ref<HTMLElement>();
 const owner = ref(""),
   scope = ref("all");
-const stages = {
-  all: t("全部", "All"),
-  local: t("收件与报告", "Mail and reports"),
-  remote: t("服务商联动", "Provider actions"),
-  waiting: t("待审批", "Pending approval"),
-  attention: t("需处理", "Needs attention"),
-};
+const stages = computed(() => ({
+  all: msg("ui.common.all"),
+  local: msg("ui.activity.mailAndReports"),
+  remote: msg("ui.activity.providerActions"),
+  waiting: msg("ui.activity.pendingApproval"),
+  attention: msg("ui.activity.needsAttention"),
+}));
 const account = (key?: string) =>
   initial.value?.accounts.find((a) => a.key === key)?.email ??
-  t("已移除邮箱", "Removed account");
+  msg("ui.common.removedAccount");
 function matchesRun(r: RecordItem) {
   if (props.group !== "execution") return true;
   if (owner.value && owner.value !== r.owner) return false;
@@ -106,19 +107,19 @@ async function resolve(r: RecordItem, retry: boolean) {
     });
     await load();
     notice.value = retry
-      ? t("已排队，下一次同步时核验并写回", "Queued for the next sync")
-      : t("已结束写回", "Write-back stopped");
+      ? msg("ui.activity.queuedForTheNextSync")
+      : msg("ui.activity.writeBackStopped");
   } finally {
     busy.value = false;
   }
 }
 // 运行日志等级使用宿主的固定原始值，避免筛选随界面语言变化。
-const levels = [
-  ["", t("全部", "All")],
-  ["错误", t("错误", "Errors")],
-  ["警告", t("警告", "Warnings")],
-  ["信息", t("信息", "Info")],
-];
+const levels = computed(() => [
+  ["", msg("ui.common.all")],
+  ["error", msg("ui.activity.errors")],
+  ["warning", msg("ui.activity.warnings")],
+  ["info", msg("ui.activity.info")],
+]);
 const journalWarning = ref("");
 const modules = ref<string[]>([]);
 const pageSize = props.group === "execution" ? 40 : 30;
@@ -169,16 +170,8 @@ async function load() {
     if (id !== request) return;
     modules.value = s.modules ?? [];
     journalWarning.value = [
-      s.failed &&
-        t(
-          "部分运行日志写入失败，请检查本地存储。",
-          "Some runtime logs could not be written. Check local storage.",
-        ),
-      s.temporary &&
-        t(
-          "日志库不可用，新记录仅保留到本次退出。",
-          "Log storage unavailable. New events are kept for this session only.",
-        ),
+      s.failed && msg("ui.activity.someRuntimeLogsCouldNotBeWritten"),
+      s.temporary && msg("ui.activity.logStorageUnavailableNewEventsAreKept"),
     ]
       .filter(Boolean)
       .join(" ");
@@ -205,9 +198,8 @@ async function load() {
     }
   } catch (e) {
     if (id !== request) return;
-    journalWarning.value = t(
-      "读取记录失败，请刷新重试。",
-      "Could not load activity. Refresh to retry.",
+    journalWarning.value = msg(
+      "ui.activity.couldNotLoadActivityRefreshToRetry",
     );
     throw e;
   } finally {
@@ -232,9 +224,26 @@ const categories = computed(() =>
     ]),
   ].filter(Boolean),
 );
-const states = computed(() =>
-  [...new Set(rows.value.map((v) => v.state))].filter(Boolean),
-);
+// 调用结果和日志使用稳定值。授权历史没有状态枚举，按原始审计结果检索。
+function filterState(row: Entry) {
+  if (row.origin === "logs") return row.severity;
+  if (row.origin === "calls") return row.failed ? "failed" : "success";
+  return row.state;
+}
+const states = computed(() => {
+  const labels = new Map<string, string>();
+  for (const row of rows.value) {
+    const key = filterState(row);
+    if (key)
+      labels.set(
+        key,
+        row.origin === "runs" && props.group !== "all"
+          ? (statuses[key] ?? key)
+          : row.state,
+      );
+  }
+  return [...labels];
+});
 const stepMatches = ref(new Set<string>());
 const filtered = computed(() => {
   const start = days.value
@@ -245,7 +254,7 @@ const filtered = computed(() => {
     (r) =>
       matchesRun(r) &&
       (!category.value || r.category === category.value) &&
-      (!state.value || r.state === state.value) &&
+      (!state.value || filterState(r) === state.value) &&
       r.time >= start &&
       (!q ||
         (r.origin === "runs" && !!r.run && stepMatches.value.has(r.run)) ||
@@ -255,7 +264,7 @@ const filtered = computed(() => {
           r.localTime,
           r.context,
           r.help,
-          origins[r.origin].title,
+          origins.value[r.origin].title,
           action(r),
           r.run,
           r.parent,
@@ -265,7 +274,9 @@ const filtered = computed(() => {
           r.category,
           r.state,
           r.detail,
+          r.original,
           r.provider,
+          modelName(r.provider ?? ""),
           r.model,
           ...(r.events ?? []).map((v) => v.slice(1).join(" ")),
         ]
@@ -330,21 +341,21 @@ async function copy(r: Entry) {
   if (r.origin === "runs" && !r.events) await steps(r);
   await navigator.clipboard.writeText(
     r.id !== undefined
-      ? r.detail
+      ? (r.original ?? r.detail)
       : [
           display(r.time),
           ...[r.run, r.parent].filter(Boolean),
           r.category,
-          r.title,
-          r.state,
+          r.originalAction ?? r.title,
+          r.originalResult ?? r.state,
           ...[r.provider, r.model].filter(Boolean),
-          r.detail,
+          r.originalResult ?? r.detail,
           ...(r.events ?? []).map(([at, a, b]) =>
             [display(at), a, b].join(" "),
           ),
         ].join("\n"),
   );
-  notice.value = t("已复制", "Copied");
+  notice.value = msg("ui.common.copied");
 }
 async function save() {
   busy.value = true;
@@ -353,7 +364,7 @@ async function save() {
       action: "exportLogs",
       ids: filtered.value.map((r) => r.id),
     });
-    notice.value = t("已导出运行日志", "Logs exported");
+    notice.value = msg("ui.activity.logsExported");
   } finally {
     busy.value = false;
   }
@@ -373,21 +384,18 @@ async function save() {
         >
           <i v-if="id" class="level-dot" :data-level="id" />{{ name }}
         </button>
-        <small class="grow"
-          >{{ t("共 ", "") }}{{ filtered.length
-          }}{{ t(" 条运行日志", " runtime logs") }}</small
-        >
+        <small class="grow">{{
+          msg("ui.activity.runtimeCount", { count: filtered.length })
+        }}</small>
       </SegmentGroup>
       <div
         class="bar wrap activity-filters"
         :class="{ 'execution-filters': group === 'execution' }"
       >
         <template v-if="group === 'execution'">
-          <select v-model="owner" :aria-label="t('邮箱', 'Account')">
+          <select v-model="owner" :aria-label="msg('ui.activity.account')">
             <option value="">
-              {{
-                t("全部邮箱（含历史）", "All accounts, including past records")
-              }}
+              {{ msg("ui.activity.allAccountsIncludingPastRecords") }}
             </option>
             <option
               v-for="a in initial?.accounts"
@@ -400,14 +408,14 @@ async function save() {
           </select>
           <select
             v-model.number="days"
-            :aria-label="t('时间范围', 'Date range')"
+            :aria-label="msg('ui.common.dateRange')"
           >
-            <option :value="0">{{ t("全部时间", "Any time") }}</option>
+            <option :value="0">{{ msg("ui.common.anyTime") }}</option>
             <option v-for="n in [1, 7, 30, 90]" :value="n">
               {{
                 n === 1
-                  ? t("近 24 小时", "Last 24 hours")
-                  : t("近 " + n + " 天", "Last " + n + " days")
+                  ? msg("ui.activity.last24Hours")
+                  : msg("ui.common.lastDays", { count: Number(n) })
               }}
             </option>
           </select>
@@ -416,10 +424,8 @@ async function save() {
             type="search"
             v-model="query"
             @keydown.esc="clearQuery"
-            :placeholder="
-              t('搜索任务、邮箱或运行编号', 'Search tasks, accounts or run IDs')
-            "
-            :aria-label="t('搜索记录', 'Search activity')"
+            :placeholder="msg('ui.activity.searchTasksAccountsOrRunIds')"
+            :aria-label="msg('ui.activity.searchActivity')"
           />
         </template>
         <template v-else>
@@ -428,36 +434,31 @@ async function save() {
             class="grow"
             v-model="query"
             @keydown.esc="clearQuery"
-            :placeholder="
-              t(
-                '搜索操作、模型、运行编号或错误码',
-                'Search actions, models, run IDs or error codes',
-              )
-            "
-            :aria-label="t('搜索记录', 'Search activity')"
+            :placeholder="msg('ui.activity.searchActionsModelsRunIdsOrError')"
+            :aria-label="msg('ui.activity.searchActivity')"
           />
           <select
             v-model.number="days"
-            :aria-label="t('时间范围', 'Date range')"
+            :aria-label="msg('ui.common.dateRange')"
           >
-            <option :value="0">{{ t("全部时间", "Any time") }}</option>
+            <option :value="0">{{ msg("ui.common.anyTime") }}</option>
             <option v-for="n in [1, 7, 30]" :value="n">
               {{
                 n === 1
-                  ? t("近 24 小时", "Last 24 hours")
-                  : t("近 " + n + " 天", "Last " + n + " days")
+                  ? msg("ui.activity.last24Hours")
+                  : msg("ui.common.lastDays", { count: Number(n) })
               }}
             </option>
           </select>
         </template>
-        <select v-model="category" :aria-label="t('类别', 'Category')">
+        <select v-model="category" :aria-label="msg('ui.activity.category')">
           <option value="">
             {{
               group === "calls"
-                ? t("全部密钥", "All keys")
+                ? msg("ui.activity.allKeys")
                 : group === "logs"
-                  ? t("全部模块", "All modules")
-                  : t("全部类别", "All categories")
+                  ? msg("ui.activity.allModules")
+                  : msg("ui.activity.allCategories")
             }}
           </option>
           <option v-for="v in categories">{{ v }}</option>
@@ -465,13 +466,11 @@ async function save() {
         <select
           v-if="group !== 'logs'"
           v-model="state"
-          :aria-label="t('状态', 'Status')"
+          :aria-label="msg('ui.activity.status')"
         >
-          <option value="">{{ t("全部状态", "All states") }}</option>
-          <option v-for="v in states" :value="v">
-            {{
-              group === "runs" || group === "execution" ? (statuses[v] ?? v) : v
-            }}
+          <option value="">{{ msg("ui.activity.allStates") }}</option>
+          <option v-for="[id, label] in states" :key="id" :value="id">
+            {{ label }}
           </option>
         </select>
       </div>
@@ -490,30 +489,19 @@ async function save() {
         </button>
         <span class="grow"></span>
         <button :disabled="loading || busy" @click="load">
-          <RefreshCw />{{ t("刷新", "Refresh") }}
+          <RefreshCw />{{ msg("ui.common.refresh") }}
         </button>
       </SegmentGroup>
       <div class="bar wrap">
         <small class="grow" role="status">{{
           group === "execution"
-            ? [
-                t(
-                  "共 " +
-                    filtered.length +
-                    " 项 · 展开查看执行过程。本机与服务商分别记录，重试只提交未完成的写回。",
-                  filtered.length +
-                    " runs · Expand for steps. Retry only resubmits unfinished provider changes.",
-                ),
-                notice,
-              ]
+            ? [msg("ui.activity.runCount", { count: filtered.length }), notice]
                 .filter(Boolean)
                 .join(" · ")
             : group === "logs"
               ? notice
               : [
-                  t("本机最近记录 · ", "Recent local activity · ") +
-                    filtered.length +
-                    t(" 条", ""),
+                  msg("ui.activity.recentCount", { count: filtered.length }),
                   notice,
                 ]
                   .filter(Boolean)
@@ -523,19 +511,19 @@ async function save() {
           v-if="group === 'runs'"
           @click="emit('navigate', 'permissions', 'execution')"
         >
-          <Workflow />{{ t("执行详情", "Execution details") }}
+          <Workflow />{{ msg("ui.activity.executionDetails") }}
         </button>
         <button
           v-if="group === 'audit'"
           @click="emit('navigate', 'permissions', 'approvals')"
         >
-          <ShieldCheck />{{ t("审批记录", "Approvals") }}
+          <ShieldCheck />{{ msg("ui.common.approvals") }}
         </button>
         <button
           v-if="group === 'calls' && !ai"
           @click="emit('navigate', 'ai', 'calls')"
         >
-          <Sparkles />{{ t("调用明细", "Call details") }}
+          <Sparkles />{{ msg("ui.activity.callDetails") }}
         </button>
         <button
           data-reset-filters
@@ -556,7 +544,7 @@ async function save() {
             scope = 'all';
           "
         >
-          <RotateCcw />{{ t("重置筛选", "Reset filters") }}
+          <RotateCcw />{{ msg("ui.activity.resetFilters") }}
         </button>
         <button
           class="outline"
@@ -564,7 +552,7 @@ async function save() {
           :disabled="busy || loading || !filtered.length"
           @click="save"
         >
-          <Download />{{ t("导出筛选结果", "Export filtered logs") }}
+          <Download />{{ msg("ui.activity.exportFilteredLogs") }}
         </button>
       </div>
     </div>
@@ -577,26 +565,23 @@ async function save() {
       role="region"
       tabindex="0"
       :aria-label="
-        ai ? t('调用明细', 'Call details') : t('记录列表', 'Activity results')
+        ai ? msg('ui.activity.callDetails') : msg('ui.activity.activityResults')
       "
     >
       <section v-if="ai" class="panel stack call-history">
         <div class="bar">
-          <h3 class="grow">{{ t("最近 100 次调用", "Last 100 calls") }}</h3>
+          <h3 class="grow">{{ msg("ui.activity.last100Calls") }}</h3>
           <button @click="emit('storage')">
-            <HardDrive />{{ t("存储管理", "Storage") }}
+            <HardDrive />{{ msg("ui.common.storage") }}
           </button>
         </div>
         <small>{{
-          t(
-            "仅保留本地调用信息，不记录邮件、对话、模型输出或密钥。",
-            "Only call metadata is kept locally. Email, chats, model responses and API keys are excluded.",
-          )
+          msg("ui.activity.onlyCallMetadataIsKeptLocallyEmail")
         }}</small>
         <small v-if="!filtered.length">{{
           rows.length
-            ? t("没有符合条件的记录", "No matches")
-            : t("暂无调用记录", "No calls yet")
+            ? msg("ui.activity.noMatches")
+            : msg("ui.common.noCallsYet")
         }}</small>
         <div v-for="r in filtered" class="stack ruled-title call-row">
           <div class="bar wrap">
@@ -607,14 +592,14 @@ async function save() {
             ><StatusLabel
               as="small"
               class="call-state"
-              :tone="r.state === t('失败', 'Failed') ? 'error' : 'success'"
+              :tone="r.failed ? 'error' : 'success'"
               >{{ r.state }}</StatusLabel
             ><small>{{ display(r.time) }}</small>
           </div>
           <div class="bar wrap call-detail">
             <small class="trace grow">{{ r.detail }}</small>
             <button @click="copy(r)">
-              <Copy />{{ t("复制详情", "Copy details") }}
+              <Copy />{{ msg("ui.activity.copyDetails") }}
             </button>
           </div>
         </div>
@@ -651,8 +636,8 @@ async function save() {
         >
           <summary v-if="group === 'logs'" class="log-row">
             <StatusLabel as="small" :tone="tint(r)" class="activity-kind"
-              ><i class="level-dot" :data-level="r.state" />{{
-                levels.find(([id]) => id === r.state)?.[1] ?? r.state
+              ><i class="level-dot" :data-level="r.severity" />{{
+                levels.find(([id]) => id === r.severity)?.[1] ?? r.state
               }}</StatusLabel
             >
             <span class="stack grow">
@@ -721,7 +706,9 @@ async function save() {
                   .join(" · ")
               }}</small>
             </template>
-            <small v-if="r.model">{{ r.provider }} · {{ r.model }}</small>
+            <small v-if="r.model"
+              >{{ modelName(r.provider ?? "") }} · {{ r.model }}</small
+            >
             <ExecutionTrace
               v-if="r.events?.length"
               :events="r.events"
@@ -729,9 +716,10 @@ async function save() {
             />
             <template v-if="r.run">
               <small
-                >{{ account(r.owner) }} · {{ t("运行编号", "Run") }} {{ r.run }}
+                >{{ account(r.owner) }} · {{ msg("ui.activity.run") }}
+                {{ r.run }}
                 <template v-if="r.parent">
-                  · {{ t("本机任务", "Local task") }}
+                  · {{ msg("ui.activity.localTask") }}
                   {{ r.parent.slice(0, 8) }}</template
                 ></small
               >
@@ -739,7 +727,7 @@ async function save() {
                 v-if="r.state === 'waiting'"
                 @click="emit('navigate', 'permissions', 'approvals')"
               >
-                <ShieldCheck />{{ t("查看审批", "Review approval") }}
+                <ShieldCheck />{{ msg("ui.activity.reviewApproval") }}
               </button>
               <template
                 v-if="
@@ -750,10 +738,7 @@ async function save() {
               >
                 <div v-if="r.state === 'uncertain'" class="banner run-notice">
                   <Info /><span>{{
-                    t(
-                      "提交结果不确定，已暂停这封邮件后续写回。请先在服务商核对，再结束任务。不会自动重复移动。",
-                      "Check the outcome with your provider before closing this task. This message will not be moved again automatically.",
-                    )
+                    msg("ui.activity.checkTheOutcomeWithYourProviderBefore")
                   }}</span>
                 </div>
                 <div class="bar run-actions">
@@ -764,8 +749,8 @@ async function save() {
                   >
                     <X />{{
                       r.state === "failed"
-                        ? t("停止重试", "Stop retrying")
-                        : t("已核对，结束写回", "Reviewed, stop write-back")
+                        ? msg("ui.activity.stopRetrying")
+                        : msg("ui.activity.reviewedStopWriteBack")
                     }}
                   </button>
                   <button
@@ -775,13 +760,13 @@ async function save() {
                     :disabled="busy"
                     @click="resolve(r, true)"
                   >
-                    <RefreshCw />{{ t("重试写回", "Retry write-back") }}
+                    <RefreshCw />{{ msg("ui.activity.retryWriteBack") }}
                   </button>
                 </div>
               </template>
             </template>
             <button class="copy-entry" @click="copy(r)">
-              <Copy />{{ t("复制详情", "Copy details") }}
+              <Copy />{{ msg("ui.activity.copyDetails") }}
             </button>
           </div>
         </details>
@@ -789,30 +774,27 @@ async function save() {
       <div v-else-if="group === 'logs'" class="panel stack empty-logs">
         <ScrollText />{{
           rows.length
-            ? t("没有符合条件的日志", "No matching logs")
-            : t("暂无运行日志", "No runtime logs yet")
+            ? msg("ui.activity.noMatchingLogs")
+            : msg("ui.activity.noRuntimeLogsYet")
         }}
       </div>
       <div v-else class="panel stack empty-logs">
         <Search v-if="rows.length" /><ScrollText v-else />
         <small>{{
           rows.length
-            ? t("没有符合条件的记录", "No matches")
-            : t("暂无记录", "No activity")
+            ? msg("ui.activity.noMatches")
+            : msg("ui.activity.noActivity")
         }}</small>
       </div>
       <small v-if="group === 'logs'">{{
-        t(
-          "本机最多保留 30 天、1,000 条，可在本地存储设置更短期限。邮箱编号按当时的管理列表顺序显示。日志不保存邮箱地址、邮件内容或密钥。",
-          "Up to 1,000 entries are kept locally for up to 30 days. Shorter retention is available in Storage. Account numbers reflect the order at the time. Addresses, email content and credentials are excluded.",
-        )
+        msg("ui.activity.upTo1000EntriesAreKept")
       }}</small>
       <button
         v-if="!ai && filtered.length > limit"
         class="outline"
         @click="limit += pageSize"
       >
-        <ChevronDown />{{ t("加载更多", "Load more") }}
+        <ChevronDown />{{ msg("ui.common.loadMore") }}
       </button>
     </div>
   </section>
@@ -832,10 +814,10 @@ async function save() {
   border-radius: 50%;
   background: var(--info, var(--accent));
 }
-.level-dot[data-level="错误"] {
+.level-dot[data-level="error"] {
   background: var(--error);
 }
-.level-dot[data-level="警告"] {
+.level-dot[data-level="warning"] {
   background: var(--star);
 }
 .activity summary.log-row {

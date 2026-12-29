@@ -1,0 +1,16 @@
+{
+  "ui.layouts.closeWindow": "Close window",
+  "ui.layouts.dismiss": "Dismiss",
+  "ui.layouts.folders": "Folders",
+  "ui.layouts.mailNavigation": "Mail navigation",
+  "ui.layouts.mailboxLinkErrorsCheckAccounts": "mailbox link errors · Check Accounts",
+  "ui.layouts.mainView": "Main view · ",
+  "ui.layouts.maximize": "Maximize",
+  "ui.layouts.minimize": "Minimize",
+  "ui.layouts.reports": "Reports · ",
+  "ui.layouts.restore": "Restore",
+  "ui.layouts.smartFolders": "Smart folders",
+  "ui.layouts.unread": "unread",
+  "ui.layouts.windowControls": "Window controls",
+  "ui.layouts.workspace": "Workspace"
+}

@@ -29,11 +29,11 @@ import {
   call,
   date,
   pulse,
-  t,
   quadrants,
   warn,
   type MailSort,
   type Row,
+  msg,
 } from "../../bridge";
 import { order, createTask, hints, type Task, type Priority } from "./planner";
 const props = defineProps<{
@@ -61,12 +61,12 @@ const taskMode = computed(() => props.folder === "Tasks"),
   single = ref(taskMode.value),
   filter = ref("Open");
 const filters = computed(() => ({
-  Open: t("未完成", "Open"),
-  Today: t("今天", "Today"),
-  Soon: t("未来 7 天", "Upcoming"),
-  Late: t("已逾期", "Overdue"),
-  Done: t("已完成", "Done"),
-  Review: t("待确认", "Review"),
+  Open: msg("ui.tasks.open"),
+  Today: msg("ui.tasks.today"),
+  Soon: msg("ui.tasks.upcoming"),
+  Late: msg("ui.tasks.overdue"),
+  Done: msg("ui.tasks.done"),
+  Review: msg("ui.tasks.review"),
 }));
 // 新建时保留仍匹配的当前筛选，避免在已完成、待确认等视图保存后看不到刚新建的任务。
 function revealNew(due: number | null) {
@@ -85,24 +85,15 @@ defineExpose({ revealNew });
 const emptyHint = computed(() => {
   if (filter.value === "Open" && !props.query.trim())
     return [
-      t("还没有待办事项", "No tasks yet"),
-      t(
-        "新建一项待办，或在邮件中通过 AI 助手提取待办。",
-        "Create a task or ask the assistant to extract tasks from a message.",
-      ),
+      msg("ui.tasks.noTasksYet"),
+      msg("ui.tasks.createATaskOrAskTheAssistant"),
     ];
   if (filter.value === "Review")
     return [
-      t("暂无待确认事项", "Nothing to review"),
-      t(
-        "在设置中启用自动提取待办，新邮件中的建议会出现在这里。",
-        "Enable automatic task extraction to review suggestions from incoming mail here.",
-      ),
+      msg("ui.tasks.nothingToReview"),
+      msg("ui.tasks.enableAutomaticTaskExtractionToReviewSuggestions"),
     ];
-  return [
-    t("没有符合条件的待办", "No matching tasks"),
-    t("试试其他筛选条件。", "Try another filter."),
-  ];
+  return [msg("ui.tasks.noMatchingTasks"), msg("ui.tasks.tryAnotherFilter")];
 });
 const visible = computed(() =>
   tasks.value.rows
@@ -122,7 +113,7 @@ const groups = computed(() =>
         ? quadrants.value[q]
         : taskMode.value
           ? filters.value[filter.value as keyof typeof filters.value]
-          : t("未分类", "Unassigned"),
+          : msg("ui.common.unassigned"),
       total: taskMode.value ? items.length : (page?.total ?? 0),
       offset: page?.offset ?? 0,
       rows: page?.rows ?? [],
@@ -223,9 +214,9 @@ async function toggle(v: Task) {
     <div class="tools bar wrap">
       <template v-if="taskMode">
         <h2 class="grow bar">
-          {{ t("待办事项", "Tasks")
+          {{ msg("ui.common.tasks")
           }}<small class="ellipsis" :title="viewLabel"
-            >{{ t("邮件来源 · ", "Mail from · ") }}{{ viewLabel }}</small
+            >{{ msg("ui.tasks.mailFrom") }}{{ viewLabel }}</small
           >
         </h2>
         <SegmentGroup class="seg bar">
@@ -234,41 +225,41 @@ async function toggle(v: Task) {
             :aria-pressed="single"
             @click="single = true"
           >
-            <ListChecks />{{ t("清单", "List") }}</button
+            <ListChecks />{{ msg("ui.tasks.list") }}</button
           ><button
             :class="{ active: !single }"
             :aria-pressed="!single"
             @click="single = false"
           >
-            <Grid2x2 />{{ t("待办四象限", "Task matrix") }}
+            <Grid2x2 />{{ msg("ui.tasks.taskMatrix") }}
           </button>
         </SegmentGroup>
         <div class="grow" />
       </template>
       <template v-else>
         <button @click="emit('back')">
-          <ArrowLeft />{{ t("返回邮件列表", "Back to messages") }}
+          <ArrowLeft />{{ msg("ui.tasks.backToMessages") }}
         </button>
         <h2 class="grow">
           {{
-            folder === "Unread" ? t("未读邮件", "Unread") : t("收件箱", "Inbox")
+            folder === "Unread"
+              ? msg("ui.common.unread")
+              : msg("ui.common.inbox")
           }}
-          · {{ t("四象限", "Matrix") }}
+          · {{ msg("ui.common.matrix") }}
           <small class="ellipsis" :title="viewLabel">{{ viewLabel }}</small>
         </h2>
         <button class="outline" @click="single = !single">
           {{
             single
-              ? t("返回四象限", "Back to matrix")
-              : t("查看未分类", "View unassigned") +
-                " " +
-                (matrix.none?.total ?? 0)
+              ? msg("ui.common.backToMatrix")
+              : msg("ui.tasks.viewUnassigned") + " " + (matrix.none?.total ?? 0)
           }}
         </button>
       </template>
-      <button :title="t('邮件自动化', 'Automation')" @click="emit('rules')">
+      <button :title="msg('ui.common.automation')" @click="emit('rules')">
         <Workflow /><span v-if="!taskMode">{{
-          t("邮件自动化", "Automation")
+          msg("ui.common.automation")
         }}</span>
       </button>
       <button
@@ -276,7 +267,7 @@ async function toggle(v: Task) {
         class="primary"
         @click="emit('edit', createTask())"
       >
-        <Plus />{{ t("新建待办", "New task") }}
+        <Plus />{{ msg("ui.common.newTask") }}
       </button>
     </div>
     <SegmentGroup class="bar wrap filters" v-if="taskMode">
@@ -292,18 +283,10 @@ async function toggle(v: Task) {
       </button>
     </SegmentGroup>
     <small class="guide" v-else
-      >{{
-        t(
-          "右键邮件可调整象限，点击 + 转为待办。",
-          "Right-click to change priority. Use + to add a task.",
-        )
-      }}
+      >{{ msg("ui.tasks.rightClickToChangePriorityUseTo") }}
       {{
         folder === "Unread"
-          ? t(
-              "已读邮件仍保留分类，可从收件箱查看。",
-              "Read messages retain priority in Inbox.",
-            )
+          ? msg("ui.tasks.readMessagesRetainPriorityInInbox")
           : ""
       }}</small
     >
@@ -318,7 +301,7 @@ async function toggle(v: Task) {
           <small v-if="g.q" class="hint">{{ hints[g.q] }}</small>
           <button
             v-if="taskMode"
-            :title="t('新建待办', 'New task')"
+            :title="msg('ui.common.newTask')"
             @click="emit('edit', createTask(g.q ?? undefined))"
           >
             <Plus />
@@ -327,14 +310,14 @@ async function toggle(v: Task) {
             ><button
               :disabled="!g.offset"
               @click="turn(g.key, g.offset - 50)"
-              :title="t('上一页', 'Previous')"
+              :title="msg('ui.tasks.previous')"
             >
               <ChevronLeft /></button
             ><small>{{ g.offset / 50 + 1 }}/{{ Math.ceil(g.total / 50) }}</small
             ><button
               :disabled="g.offset + 50 >= g.total"
               @click="turn(g.key, g.offset + 50)"
-              :title="t('下一页', 'Next')"
+              :title="msg('ui.tasks.next')"
             >
               <ChevronRight /></button
           ></template>
@@ -346,9 +329,7 @@ async function toggle(v: Task) {
             <small>{{ emptyHint[1] }}</small>
           </div>
           <div v-else-if="!g.total" class="empty">
-            {{
-              taskMode ? t("暂无待办", "No tasks") : t("暂无邮件", "No mail")
-            }}
+            {{ taskMode ? msg("ui.tasks.noTasks") : msg("ui.tasks.noMail") }}
           </div>
           <template v-if="taskMode">
             <div
@@ -361,7 +342,7 @@ async function toggle(v: Task) {
                 v-if="!v.suggested"
                 :disabled="pending.has(v.id!)"
                 :title="
-                  v.done ? t('恢复待办', 'Reopen') : t('标记完成', 'Complete')
+                  v.done ? msg('ui.tasks.reopen') : msg('ui.tasks.complete')
                 "
                 @click="toggle(v)"
               >
@@ -382,13 +363,13 @@ async function toggle(v: Task) {
                     tone="error"
                     v-if="!v.done && v.due != null && v.due * 1000 < Date.now()"
                     class="danger"
-                    >{{ t("已逾期", "Overdue") }} ·
+                    >{{ msg("ui.tasks.overdue") }} ·
                   </StatusLabel>
                   {{ v.person ? v.person + " · " : ""
                   }}{{
                     v.due != null
                       ? date(v.due, true)
-                      : t("无截止时间", "No deadline")
+                      : msg("ui.tasks.noDeadline")
                   }}{{
                     v.source?.subject && v.source.subject !== v.title
                       ? " · " + v.source.subject
@@ -403,19 +384,19 @@ async function toggle(v: Task) {
                 v-if="v.suggested"
                 :class="{ outline: single }"
                 :disabled="pending.has(v.id!)"
-                :title="t('确认待办', 'Accept task')"
+                :title="msg('ui.tasks.acceptTask')"
                 @click="toggle(v)"
               >
-                <Check /><span v-if="single">{{ t("确认", "Accept") }}</span>
+                <Check /><span v-if="single">{{ msg("ui.tasks.accept") }}</span>
               </button>
               <button
                 v-if="v.source"
-                :title="t('查看原邮件', 'View source')"
+                :title="msg('ui.tasks.viewSource')"
                 @click="openSource(v)"
               >
                 <Mail />
               </button>
-              <button :title="t('编辑待办', 'Edit')" @click="emit('edit', v)">
+              <button :title="msg('ui.tasks.edit')" @click="emit('edit', v)">
                 <Pencil />
               </button>
             </div>
@@ -443,17 +424,17 @@ async function toggle(v: Task) {
                   r.title
                 }}</b><small class="ellipsis"
                   >{{ r.sender }} · {{ date(r.time) }}
-                  {{ r.restricted ? t("受限内容", "Restricted") : "" }}</small
+                  {{ r.restricted ? msg("ui.common.restricted") : "" }}</small
                 >
               </button>
               <button
-                :title="t('转为待办', 'Create task')"
+                :title="msg('ui.common.createTask')"
                 @click="emit('edit', createTask(g.q ?? undefined, r))"
               >
                 <Plus />
               </button>
               <button
-                :title="t('更多邮件操作', 'More message actions')"
+                :title="msg('ui.tasks.moreMessageActions')"
                 aria-haspopup="menu"
                 @keydown.down.prevent.stop="emit('menu', $event, r)"
                 @keydown.enter.prevent.stop="emit('menu', $event, r)"

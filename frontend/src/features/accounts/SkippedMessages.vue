@@ -3,12 +3,13 @@
 import { computed, ref, watch, nextTick, useId } from "vue";
 import { ChevronDown, ChevronRight, Download } from "lucide-vue-next";
 import {
+  errorText,
   call,
   date,
-  t,
   pulse,
   type Account,
   type SkippedMail,
+  msg,
 } from "../../bridge";
 
 // 是否允许收信由父层与原生端分别校验。
@@ -65,27 +66,33 @@ watch(
 // 以原始字节限制判断，避免显示舍入后误导用户。
 const mib = 1024 * 1024;
 function sizeText(n: number | null) {
-  if (n === null) return t("大小未知", "Size unknown");
+  if (n === null) return msg("ui.accounts.sizeUnknown");
   if (n < 1024) return n + " B";
   return n < mib
     ? Math.ceil(n / 1024) + " KiB"
     : Math.ceil((n / mib) * 10) / 10 + " MiB";
 }
-// 旧宿主只返回中文原因，英文界面逐项映射。
+// 优先按稳定原因码显示，同时兼容旧版宿主。
 function reason(item: SkippedMail) {
   if (item.size !== null && item.size > 32 * mib)
-    return t(
-      "超过 32 MiB，请在邮箱网页版查看",
-      "Over 32 MiB. View in webmail.",
-    );
+    return msg("ui.accounts.over32MibViewInWebmail");
   const reasons: Record<string, string> = {
-    "单封超过 16 MiB": "Above the 16 MiB automatic limit",
-    "本轮 64 MiB 额度不足": "Batch download limit reached",
-    服务器未返回邮件大小: "Size unavailable",
-    服务器未返回原信: "Message unavailable",
-    邮件解析失败: "Could not parse this message",
+    large: msg("receive.large"),
+    quota: msg("receive.quota"),
+    size: msg("receive.size"),
+    unavailable: msg("receive.unavailable"),
+    incomplete: msg("receive.incomplete"),
+    parse: msg("receive.parse"),
+    服务器未返回完整原信: msg("receive.incomplete"),
+    "单封超过 16 MiB": msg("receive.large"),
+    "本轮 64 MiB 额度不足": msg("receive.quota"),
+    服务器未返回邮件大小: msg("receive.size"),
+    服务器未返回原信: msg("receive.unavailable"),
+    邮件解析失败: msg("receive.parse"),
   };
-  return t(item.reason, reasons[item.reason] ?? "Skipped");
+  return Object.hasOwn(reasons, item.reason)
+    ? reasons[item.reason]
+    : msg("receive.other");
 }
 // 每次点击只授权当前邮件，折叠和关闭设置不触发下载。
 async function recover(item: SkippedMail) {
@@ -96,7 +103,7 @@ async function recover(item: SkippedMail) {
     await call("recoverMail", { key: props.account.key, token: item.token });
     if (expanded.value) disclosure.value?.focus({ preventScroll: true });
   } catch (error) {
-    message.value = String(error);
+    message.value = errorText(error);
     await load();
   } finally {
     submitting.value = "";
@@ -130,52 +137,45 @@ async function collapse() {
       />
       {{
         expanded
-          ? t("收起跳过的邮件", "Hide skipped messages")
-          : t("查看跳过的邮件", "View skipped messages")
+          ? msg("ui.accounts.hideSkippedMessages")
+          : msg("ui.accounts.viewSkippedMessages")
       }}
       ({{ account.skippedCount }})
     </button>
     <section
       :id="sectionId"
       v-show="expanded"
-      :aria-label="t('跳过的邮件', 'Skipped messages') + ' · ' + account.email"
+      :aria-label="msg('ui.accounts.skippedMessages') + ' · ' + account.email"
       :aria-busy="loading"
     >
       <p v-if="failed" role="alert">
-        {{ t("无法读取列表", "Could not load messages") }}
-        <button @click="load">{{ t("重新加载", "Reload") }}</button>
+        {{ msg("ui.accounts.couldNotLoadMessages") }}
+        <button @click="load">{{ msg("ui.accounts.reload") }}</button>
       </p>
       <p v-else-if="loading && !items.length" role="status">
-        {{ t("正在读取…", "Loading…") }}
+        {{ msg("ui.accounts.loading") }}
       </p>
       <template v-else>
         <p v-if="account.simulated">
-          {{
-            t(
-              "离线体验 · 仅在本机生成一封 17 MiB 的测试邮件，不会连接邮箱服务器。",
-              "Offline demo · Create a 17 MiB sample locally without connecting to a mail server.",
-            )
-          }}
+          {{ msg("ui.accounts.offlineDemoCreateA17MibSample") }}
         </p>
         <p v-else>
-          {{
-            t(
-              "仅同步你选择的邮件，单封最多 32 MiB。自动同步上限仍为 16 MiB。",
-              "Sync only the messages you choose, up to 32 MiB each. The automatic limit stays at 16 MiB.",
-            )
-          }}
+          {{ msg("ui.accounts.syncOnlyTheMessagesYouChooseUp") }}
         </p>
         <p v-if="message" role="alert">{{ message }}</p>
         <ul>
           <li v-for="item in items" :key="item.token">
             <div class="description">
               <strong dir="auto">{{
-                item.subject || t("无主题", "No subject")
+                item.subject || msg("ui.accounts.noSubject")
               }}</strong>
               <small
-                >{{ item.sent ? t("已发送", "Sent") : t("收件箱", "Inbox") }} ·
+                >{{
+                  item.sent ? msg("ui.common.sent") : msg("ui.common.inbox")
+                }}
+                ·
                 <bdi>{{
-                  item.address || t("地址未知", "Unknown address")
+                  item.address || msg("ui.accounts.unknownAddress")
                 }}</bdi><template v-if="item.time">
                   · {{ date(item.time, true) }}</template
                 ></small
@@ -187,7 +187,7 @@ async function collapse() {
               type="button"
               data-recover-mail
               :aria-label="
-                t('同步此邮件', 'Sync this message') +
+                msg('ui.accounts.syncThisMessage') +
                 ' · ' +
                 (item.subject || item.address) +
                 ' · ' +
@@ -199,8 +199,8 @@ async function collapse() {
               <Download aria-hidden="true" />
               {{
                 account.recovering === item.token || submitting === item.token
-                  ? t("正在同步…", "Syncing…")
-                  : t("同步此邮件", "Sync this message")
+                  ? msg("ui.accounts.syncing")
+                  : msg("ui.accounts.syncThisMessage")
               }}
             </button>
           </li>

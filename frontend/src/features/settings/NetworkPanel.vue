@@ -4,11 +4,12 @@ import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 // 共享连接草稿仅保存时写入，测试使用当前选项，不读取凭据。@author Andersen
 import { computed, ref, watch } from "vue";
 import {
+  errorText,
   initial,
   call,
-  t,
   connectionTestLabel,
   type Account,
+  msg,
 } from "../../bridge";
 import MailBadge from "../../shared/icons/MailBadge.vue";
 import {
@@ -31,10 +32,10 @@ const modeIcons = {
   Vpn: ShieldCheck,
 };
 const modes = {
-  System: t("系统代理", "System proxy"),
+  System: msg("ui.common.systemProxy"),
   Http: "HTTP CONNECT",
   Socks5: "SOCKS5",
-  Vpn: t("系统 VPN", "System VPN"),
+  Vpn: msg("ui.common.systemVpn"),
 };
 const message = ref(""),
   busy = ref(false);
@@ -57,7 +58,7 @@ const sharedScope = computed(() => {
     (a) => v.selected.includes(a.key) && !v.keep.includes(a.key),
   );
   return v.mode === "Vpn"
-    ? t("系统路由", "System routing")
+    ? msg("ui.settings.systemRouting")
     : mailboxLabel(accounts);
 });
 const manual = computed(() => ["Http", "Socks5"].includes(draft.value.mode));
@@ -102,19 +103,19 @@ function select(key: string, e: Event) {
 function status(key: string) {
   const v = draft.value;
   return v.keep.includes(key)
-    ? t("独立代理", "Individual proxy")
+    ? msg("ui.settings.individualProxy")
     : v.mode === "Vpn"
-      ? t("系统路由", "System routing")
+      ? msg("ui.settings.systemRouting")
       : v.selected.includes(key)
-        ? t("使用代理", "Proxied")
-        : t("直连", "Direct");
+        ? msg("ui.settings.proxied")
+        : msg("ui.settings.direct");
 }
 async function submit(a?: Account) {
   if (busy.value || (!a && !dirty.value)) return;
   busy.value = true;
   message.value = a
-    ? t("正在连接 ", "Connecting to ") + a.imap + "…"
-    : t("正在保存…", "Saving…");
+    ? msg("ui.settings.connectingTo") + a.imap + "…"
+    : msg("ui.settings.saving");
   try {
     const result = await call<string>("account", {
       ...draft.value,
@@ -125,14 +126,14 @@ async function submit(a?: Account) {
     });
     if (a)
       message.value =
-        a.imap + " · " + result + t("，未尝试登录", " (without signing in)");
+        a.imap + " · " + result + msg("ui.settings.withoutSigningIn");
     else {
-      message.value = t("已保存", "Saved");
+      message.value = msg("ui.settings.saved2");
       baseline.value = identity();
       emit("changed");
     }
   } catch (err) {
-    message.value = String(err);
+    message.value = errorText(err);
   } finally {
     busy.value = false;
   }
@@ -141,10 +142,10 @@ async function submit(a?: Account) {
 <template>
   <fieldset class="stack proxy-form" :disabled="busy">
     <div class="panel stack">
-      <h3>{{ t("连接方式", "Connection") }}</h3>
+      <h3>{{ msg("ui.settings.connection") }}</h3>
       <SegmentGroup
         class="bar wrap route-modes"
-        :aria-label="t('连接方式', 'Connection')"
+        :aria-label="msg('ui.settings.connection')"
       >
         <button
           v-for="(name, id) in modes"
@@ -161,7 +162,7 @@ async function submit(a?: Account) {
         </button>
       </SegmentGroup>
       <label v-if="manual"
-        >{{ t("代理地址", "Proxy address")
+        >{{ msg("ui.settings.proxyAddress")
         }}<input
           class="grow"
           v-model.trim="draft.endpoint"
@@ -172,43 +173,25 @@ async function submit(a?: Account) {
       /></label>
       <small>{{
         manual
-          ? t(
-              "填入主机和端口，例如 127.0.0.1:7890。仅支持免认证代理，连接失败时不会回退到直连。",
-              "Use host and port without credentials. Connection failures never fall back to direct access.",
-            )
+          ? msg("ui.settings.useHostAndPortWithoutCredentialsConnection")
           : draft.mode === "Vpn"
-            ? t(
-                "请先在系统中连接 VPN。未设置独立代理的邮箱遵循系统路由。",
-                "Connect your VPN first. Accounts without an individual proxy follow system routes.",
-              )
-            : t(
-                "使用系统静态 HTTPS 代理和环境变量。未匹配代理时直连，不解析 PAC 脚本。",
-                "Uses static system HTTPS and environment proxies, with direct fallback. PAC scripts are unsupported.",
-              )
+            ? msg("ui.settings.connectYourVpnFirstAccountsWithoutAn")
+            : msg("ui.settings.usesStaticSystemHttpsAndEnvironmentProxies")
       }}</small>
     </div>
-    <h3>{{ t("适用邮箱", "Accounts") }}</h3>
+    <h3>{{ msg("ui.settings.accounts") }}</h3>
     <small v-if="draft.mode === 'Vpn'">{{
-      t(
-        "共享勾选在 VPN 模式下不生效。取消勾选独立代理可改用系统路由。",
-        "Shared selections are inactive in VPN mode. Uncheck an individual proxy to use system routing.",
-      )
+      msg("ui.settings.sharedSelectionsAreInactiveInVpnMode")
     }}</small>
     <small v-else>{{
-      t(
-        "共享设置适用于勾选的邮箱。独立代理请在邮箱管理中编辑，取消勾选可改为直连。",
-        "Choose accounts for the shared proxy. Edit individual routes in Accounts or uncheck to remove them.",
-      )
+      msg("ui.settings.chooseAccountsForTheSharedProxyEdit")
     }}</small>
     <small v-if="prefs.accounts.length" class="ellipsis" :title="sharedScope"
-      >{{ t("共享设置 · ", "Shared proxy · ") }}{{ sharedScope }}</small
+      >{{ msg("ui.settings.sharedProxy") }}{{ sharedScope }}</small
     >
-    <SettingsGroup :label="t('适用邮箱', 'Accounts')">
+    <SettingsGroup :label="msg('ui.settings.accounts')">
       <small v-if="!prefs.accounts.length">{{
-        t(
-          "可以先保存代理，添加邮箱时选择「共享设置」。",
-          "Save the proxy now and select it when adding an account.",
-        )
+        msg("ui.settings.saveTheProxyNowAndSelectIt")
       }}</small>
       <div class="bar route-row" v-for="a in prefs.accounts" :key="a.key">
         <label class="grow"
@@ -234,10 +217,10 @@ async function submit(a?: Account) {
     </SettingsGroup>
     <div class="bar wrap">
       <small role="status" class="grow">{{
-        message || (dirty ? t("尚未保存修改", "Unsaved changes") : "")
+        message || (dirty ? msg("ui.settings.unsavedChanges2") : "")
       }}</small>
       <button v-if="dirty" data-proxy-reset @click="reset">
-        <RotateCcw aria-hidden="true" />{{ t("撤销更改", "Revert changes") }}
+        <RotateCcw aria-hidden="true" />{{ msg("ui.settings.revertChanges") }}
       </button>
       <button
         class="primary"
@@ -245,7 +228,7 @@ async function submit(a?: Account) {
         :disabled="!dirty"
         @click="submit()"
       >
-        <Save aria-hidden="true" />{{ t("保存设置", "Save settings") }}
+        <Save aria-hidden="true" />{{ msg("ui.common.saveSettings") }}
       </button>
     </div>
   </fieldset>

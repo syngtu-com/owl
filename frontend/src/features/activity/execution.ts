@@ -1,53 +1,53 @@
 // 执行记录与邮件详情共用同一状态字典。在读取时取当前语言，避免初始化前固化为中文。@author Andersen
-import { t } from "../../app/state";
+import { msg } from "../../app/state";
 import type { StatusTone } from "../../shared/ui/status";
 
 // 仅翻译执行状态，不改写宿主比较用的原始状态值。
 export const statuses: Record<string, string> = {
   get queued() {
-    return t("排队中", "Queued");
+    return msg("ui.activity.queued");
   },
   get running() {
-    return t("执行中", "Running");
+    return msg("ui.activity.running");
   },
   get retrying() {
-    return t("等待重试", "Waiting to retry");
+    return msg("ui.activity.waitingToRetry");
   },
   get approved() {
-    return t("已批准", "Approved");
+    return msg("ui.activity.approved");
   },
   get waiting() {
-    return t("待审批", "Pending approval");
+    return msg("ui.activity.pendingApproval");
   },
   get submitting() {
-    return t("提交中", "Submitting");
+    return msg("ui.activity.submitting");
   },
   get done() {
-    return t("已完成", "Completed");
+    return msg("ui.activity.completed");
   },
   get rejected() {
-    return t("已拒绝", "Rejected");
+    return msg("ui.activity.rejected");
   },
   get partial() {
-    return t("部分失败", "Partial failure");
+    return msg("ui.activity.partialFailure");
   },
   get failed() {
-    return t("失败", "Failed");
+    return msg("ui.common.failed");
   },
   get expired() {
-    return t("已过期", "Expired");
+    return msg("ui.activity.expired");
   },
   get uncertain() {
-    return t("需核对", "Needs review");
+    return msg("ui.activity.needsReview");
   },
   get interrupted() {
-    return t("已中断", "Interrupted");
+    return msg("ui.activity.interrupted");
   },
   get cancelled() {
-    return t("已取消", "Cancelled");
+    return msg("ui.activity.cancelled");
   },
   get skipped() {
-    return t("已跳过", "Skipped");
+    return msg("ui.activity.skipped");
   },
 };
 export function runTime(at: number) {

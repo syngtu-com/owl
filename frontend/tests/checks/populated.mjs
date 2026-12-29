@@ -165,10 +165,10 @@ export async function checkPopulated(page, capture) {
   await page.locator("[data-reset-filters]").click();
   await tab("logs").click();
   const logs = page.locator(".activity details");
-  await page.locator("[data-log-level=警告]").click();
+  await page.locator("[data-log-level=warning]").click();
   assert.equal(await logs.count(), 1);
   assert.match(await logs.innerText(), /历史日志/);
-  await page.locator("[data-log-level=错误]").click();
+  await page.locator("[data-log-level=error]").click();
   assert.equal(await logs.count(), 0);
   assert.ok(await page.locator(".activity button.outline").isDisabled());
   await page.locator("[data-reset-filters]").click();

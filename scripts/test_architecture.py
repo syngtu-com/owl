@@ -50,7 +50,12 @@ class ArchitectureTests(unittest.TestCase):
     def test_build_cannot_publish_or_expose_desktop_config(self):
         """编译任务只读，普通验证和手动验收均不得加载桌面应用配置。"""
         workflow = (release.ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
-        for forbidden in ('contents: write', 'gh release', 'refs/tags/', 'github.token', 'tags:'):
+        # 仅 Linux 基线选择步骤使用临时只读令牌，不能传到测试驱动或编译任务。
+        self.assertEqual(workflow.count('github.token'), 1)
+        lookup = workflow.split('      - name: 锁定已发布稳定版与升级验收范围')[1].split('      - name:')[0]
+        self.assertIn('GITHUB_TOKEN: ${{ github.token }}', lookup)
+        self.assertIn('python3 scripts/upgrade_plan.py', lookup)
+        for forbidden in ('contents: write', 'actions: write', 'gh release', 'refs/tags/', 'tags:'):
             self.assertNotIn(forbidden, workflow)
         self.assertEqual(workflow.count('secrets.'), 3)
         sign = workflow.split('      - name: 固定自签名打包 Owl')[1].split('      - name: 打包 Owl')[0]

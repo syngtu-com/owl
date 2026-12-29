@@ -398,9 +398,82 @@ impl Access {
     }
 }
 
+/// 桌面权限记录的固定语义。仅用于展示，不参与权限决定。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditEvent {
+    /// 草稿翻译 · 仅本次允许。
+    Translate,
+    /// 更新设置 · 安全防护与全局权限。
+    Security,
+    /// 更新设置 · 邮件自动化与全局权限。
+    Automation,
+    /// 更新设置 · 用量限额。
+    Budget,
+    /// 更新设置 · 数据保护。
+    Privacy,
+    /// 更新设置 · 日志保留。
+    Retention,
+    /// 更新设置 · 按需读取。
+    Demand,
+    /// 更新设置 · 操作权限。
+    Permissions,
+}
+impl AuditEvent {
+    /// 稳定动作与结果码，保留旧客户端能直接阅读的原文。
+    fn fields(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Translate => ("draft.allow_once", "草稿翻译", "仅本次允许"),
+            Self::Security => ("settings.security", "更新设置", "安全防护与全局权限"),
+            Self::Automation => ("settings.automation", "更新设置", "邮件自动化与全局权限"),
+            Self::Budget => ("settings.budget", "更新设置", "用量限额"),
+            Self::Privacy => ("settings.privacy", "更新设置", "数据保护"),
+            Self::Retention => ("settings.retention", "更新设置", "日志保留"),
+            Self::Demand => ("settings.demand", "更新设置", "按需读取"),
+            Self::Permissions => ("settings.permissions", "更新设置", "操作权限"),
+        }
+    }
+    /// 只在产生记录时写入标识，不回填历史记录。
+    pub fn entry(self, time: i64) -> AuditEntry {
+        let (code, action, result) = self.fields();
+        AuditEntry {
+            time,
+            code: Some(code.into()),
+            action: action.into(),
+            result: result.into(),
+        }
+    }
+}
+impl AuditEntry {
+    /// 旧记录须精确匹配动作与结果。未知代码不按旧文案降级。
+    pub fn event(&self) -> Option<AuditEvent> {
+        use AuditEvent::*;
+        [
+            Translate,
+            Security,
+            Automation,
+            Budget,
+            Privacy,
+            Retention,
+            Demand,
+            Permissions,
+        ]
+        .into_iter()
+        .find(|v| {
+            let (code, action, result) = v.fields();
+            self.code
+                .as_deref()
+                .map_or(self.action == action && self.result == result, |value| {
+                    value == code
+                })
+        })
+    }
+}
 /// 供用户复核的权限变更记录。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AuditEntry {
+    /// 可扩展的动作与结果码。未知值随原件保留。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// 发生时间戳。
     pub time: i64,
     /// 本次授权操作的摘要。

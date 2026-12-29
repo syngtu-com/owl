@@ -24,7 +24,7 @@ import {
   ChevronRight,
   Settings,
 } from "lucide-vue-next";
-import { call, t, date, type Key, type Row } from "../../bridge";
+import { call, date, type Key, type Row, msg } from "../../bridge";
 import SandboxHelp from "./SandboxHelp.vue";
 import Protection from "../settings/Protection.vue";
 import ImageRules from "../mail/ImageRules.vue";
@@ -68,23 +68,23 @@ const data = shallowRef<Results>();
 const tabs = computed(
   () =>
     [
-      ["review", t("风险邮件", "Risky mail"), ShieldAlert],
-      ["content", t("受限内容", "Restricted content"), ShieldOff],
-      ["history", t("拦截记录", "History"), History],
-      ["trust", t("信任管理", "Trust"), ShieldCheck],
-      ["stats", t("安全统计", "Statistics"), ChartNoAxesColumn],
+      ["review", msg("ui.security.riskyMail"), ShieldAlert],
+      ["content", msg("ui.security.restrictedContent"), ShieldOff],
+      ["history", msg("ui.security.history"), History],
+      ["trust", msg("ui.security.trust"), ShieldCheck],
+      ["stats", msg("ui.security.statistics"), ChartNoAxesColumn],
     ] as const,
 );
 const risk = computed(() => ["review", "ack", "released"].includes(tab.value));
 const labels = computed(() => [
-  t("已检查", "Checked"),
-  t("待复核", "Pending"),
-  t("受限内容", "Restricted"),
-  t("已恢复", "Released"),
-  t("已知晓", "Acknowledged"),
-  t("含图片", "With images"),
-  t("含二维码", "With QR codes"),
-  t("AI 检查", "AI checks"),
+  msg("ui.security.checked"),
+  msg("ui.security.pending"),
+  msg("ui.common.restricted"),
+  msg("ui.security.released"),
+  msg("ui.security.acknowledged"),
+  msg("ui.security.withImages"),
+  msg("ui.security.withQrCodes"),
+  msg("ui.security.aiChecks"),
 ]);
 let generation = 0;
 async function load(batch = false) {
@@ -113,7 +113,7 @@ async function load(batch = false) {
     loadError.value =
       typeof e === "string" && e
         ? e
-        : t("暂时无法读取安全记录。", "Security records unavailable.");
+        : msg("ui.security.securityRecordsUnavailable");
     data.value = undefined;
   } finally {
     if (seq === generation) loading.value = false;
@@ -206,12 +206,12 @@ async function open({ id, owner }: Key) {
     <section class="stack settings security-filters">
       <div class="bar wrap">
         <h2 class="bar grow">
-          <ShieldCheck aria-hidden="true" />{{ t("安全中心", "Security") }}
+          <ShieldCheck aria-hidden="true" />{{ msg("ui.common.security") }}
         </h2>
         <select
           v-if="tab !== 'trust' && boxes.length > 1"
           v-model="owner"
-          :aria-label="t('邮箱范围', 'Scope')"
+          :aria-label="msg('ui.security.scope')"
         >
           <option value="">{{ viewLabel }}</option>
           <option
@@ -234,7 +234,7 @@ async function open({ id, owner }: Key) {
           <span class="ellipsis">{{ viewLabel }}</span>
         </small>
         <button
-          :title="t('刷新', 'Refresh')"
+          :title="msg('ui.common.refresh')"
           :disabled="busy || loading"
           @click="load()"
         >
@@ -242,12 +242,12 @@ async function open({ id, owner }: Key) {
         </button>
         <SandboxHelp />
         <button @click="emit('settings')">
-          <Settings />{{ t("安全防护", "Content security") }}
+          <Settings />{{ msg("ui.common.contentSecurity") }}
         </button>
       </div>
       <SegmentGroup
         class="bar subnav wrap"
-        :aria-label="t('安全中心', 'Security')"
+        :aria-label="msg('ui.common.security')"
       >
         <button
           v-for="[key, label, icon] in tabs"
@@ -262,7 +262,7 @@ async function open({ id, owner }: Key) {
       </SegmentGroup>
       <SegmentGroup
         class="bar wrap review-tabs"
-        :aria-label="t('复核状态', 'Review status')"
+        :aria-label="msg('ui.security.reviewStatus')"
         v-if="data && risk"
       >
         <button
@@ -299,8 +299,8 @@ async function open({ id, owner }: Key) {
             "
           />{{
             batchPreview
-              ? t("本批全选", "Select batch")
-              : t("本页全选", "Select page")
+              ? msg("ui.security.selectBatch")
+              : msg("ui.security.selectPage")
           }}</label
         >
         <button
@@ -312,8 +312,8 @@ async function open({ id, owner }: Key) {
         >
           {{
             data.total > 100
-              ? t("选择前 100 封", "Select first 100")
-              : t("全选筛选结果", "Select all results")
+              ? msg("ui.security.selectFirst100")
+              : msg("ui.security.selectAllResults")
           }}
           · {{ data.total }}
         </button>
@@ -324,8 +324,8 @@ async function open({ id, owner }: Key) {
         >
           {{
             tab === "review"
-              ? t("标记已知晓", "Acknowledge")
-              : t("重新复核", "Reopen")
+              ? msg("ui.security.acknowledge")
+              : msg("ui.security.reopen")
           }}
           · {{ selected.length }}
         </button>
@@ -334,10 +334,10 @@ async function open({ id, owner }: Key) {
           :disabled="busy"
           @click="clearSelection"
         >
-          {{ t("取消选择", "Clear selection") }}
+          {{ msg("ui.security.clearSelection") }}
         </button>
         <small>{{
-          t("知晓后仍保留拦截。", "Acknowledging keeps protection active.")
+          msg("ui.security.acknowledgingKeepsProtectionActive")
         }}</small>
       </div>
     </section>
@@ -348,19 +348,18 @@ async function open({ id, owner }: Key) {
       <section class="stack settings">
         <div v-if="loadError" role="alert" class="bar banner wrap">
           <ShieldAlert /><span class="grow">{{ loadError }}</span>
-          <button @click="load()"><RefreshCw />{{ t("重试", "Retry") }}</button>
+          <button @click="load()">
+            <RefreshCw />{{ msg("ui.common.retry") }}
+          </button>
         </div>
         <small v-else-if="loading && !data" role="status">{{
-          t("正在读取安全记录…", "Loading security records…")
+          msg("ui.security.loadingSecurityRecords")
         }}</small>
         <template v-if="data"
           ><div v-if="tab === 'content'" class="bar content-ready">
-            <b>{{ t("受限来源", "Restricted sources") }} · {{ data.total }}</b
+            <b>{{ msg("ui.security.restrictedSources") }} · {{ data.total }}</b
             ><small>{{
-              t(
-                "普通图片可按邮件或发件人授权。",
-                "Manage regular images by message or sender.",
-              )
+              msg("ui.security.manageRegularImagesByMessageOrSender")
             }}</small>
           </div>
           <div class="metrics" v-if="tab === 'stats'">
@@ -381,33 +380,26 @@ async function open({ id, owner }: Key) {
             </div>
           </div>
           <template v-else-if="tab === 'trust'">
-            <h3>{{ t("发件人规则", "Sender rules") }}</h3>
+            <h3>{{ msg("ui.security.senderRules") }}</h3>
             <small>{{
-              t(
-                "名单适用于本机所有邮箱，由「邮件安全检测」检查。白名单仅跳过垃圾邮件分类，风险检测仍会执行。黑名单优先。",
-                "Mail safety checks these rules for all accounts. Trusted senders skip only junk classification. Blocked senders take priority.",
-              )
+              msg("ui.security.mailSafetyChecksTheseRulesForAll")
             }}</small>
             <div class="bar wrap">
               <input
                 v-model="sender"
-                :aria-label="
-                  t('完整邮箱地址或精确域名', 'Email address or exact domain')
-                "
+                :aria-label="msg('ui.security.emailAddressOrExactDomain')"
                 class="grow"
-                :placeholder="
-                  t('完整邮箱地址或精确域名', 'Email address or exact domain')
-                "
+                :placeholder="msg('ui.security.emailAddressOrExactDomain')"
               /><button
                 :disabled="busy || !sender.trim()"
                 @click="changeSender('Trust')"
               >
-                {{ t("加入白名单", "Trust") }}</button
+                {{ msg("ui.security.trust2") }}</button
               ><button
                 :disabled="busy || !sender.trim()"
                 @click="changeSender('Block')"
               >
-                {{ t("加入黑名单", "Block") }}
+                {{ msg("ui.security.block") }}
               </button>
             </div>
             <div class="bar panel" v-for="(rule, key) in data.senders ?? {}">
@@ -417,20 +409,20 @@ async function open({ id, owner }: Key) {
                 :tone="rule === 'Trust' ? 'success' : 'warning'"
                 >{{
                   rule === "Trust"
-                    ? t("白名单", "Trusted")
-                    : t("黑名单", "Blocked")
+                    ? msg("ui.security.trusted")
+                    : msg("ui.security.blocked")
                 }}</StatusLabel
               ><button
                 :disabled="busy"
                 @click="changeSender('remove', String(key))"
               >
-                {{ t("移除", "Remove") }}
+                {{ msg("ui.common.remove") }}
               </button>
             </div>
             <Protection page="safety" section="rules" />
           </template>
           <template v-else-if="tab === 'history'">
-            <h3>{{ t("近期拦截与恢复", "Recent checks and releases") }}</h3>
+            <h3>{{ msg("ui.security.recentChecksAndReleases") }}</h3>
             <div class="panel bar" v-for="event in data.history">
               <ShieldAlert
                 v-if="event.blocked"
@@ -445,7 +437,7 @@ async function open({ id, owner }: Key) {
               ><small>{{ date(event.time) }}</small>
             </div>
             <small v-if="!data.history.length">{{
-              t("暂无拦截记录", "No blocked items")
+              msg("ui.security.noBlockedItems")
             }}</small>
             <Protection page="safety" section="events" />
           </template>
@@ -456,15 +448,14 @@ async function open({ id, owner }: Key) {
               class="panel stack batch-summary"
             >
               <b
-                >{{ t("本批已选", "Selected") }} {{ selected.length }} /
+                >{{ msg("ui.security.selected") }} {{ selected.length }} /
                 {{ data.total }} ·
-                {{ t("操作后剩余", "Remaining after review") }}
+                {{ msg("ui.security.remainingAfterReview") }}
                 {{ data.total - selected.length }}</b
               >
               <small>{{
-                t(
-                  "按时间从新到旧列出本批邮件，可逐封取消。每次最多处理 100 封，其余邮件需另行选择并确认。",
-                  "Newest messages first. Deselect individual messages as needed. Each batch of up to 100 requires separate selection and confirmation.",
+                msg(
+                  "ui.security.newestMessagesFirstDeselectIndividualMessagesAs",
                 )
               }}</small>
             </div>
@@ -494,10 +485,10 @@ async function open({ id, owner }: Key) {
                   "
                   >{{
                     m.status === "review"
-                      ? t("待复核", "Review")
+                      ? msg("ui.security.review")
                       : m.status === "released"
-                        ? t("已恢复", "Released")
-                        : t("已知晓 · 仍拦截", "Acknowledged · Blocked")
+                        ? msg("ui.security.released")
+                        : msg("ui.security.acknowledgedBlocked")
                   }}</StatusLabel
                 ><small>{{ date(m.time) }}</small>
               </div>
@@ -527,7 +518,7 @@ async function open({ id, owner }: Key) {
               </div>
               <div class="bar wrap">
                 <button class="outline" @click="open(m)">
-                  <Eye />{{ t("查看邮件", "View message") }}
+                  <Eye />{{ msg("ui.security.viewMessage") }}
                 </button>
                 <button
                   v-if="risk && (m.status === 'review' || m.status === 'ack')"
@@ -535,22 +526,16 @@ async function open({ id, owner }: Key) {
                   :disabled="busy"
                   :title="
                     m.status === 'review'
-                      ? t(
-                          '仅收起本封提醒，继续拦截风险，不更改已读状态或名单',
-                          'Dismiss only this alert. Keep blocking and preserve read status and sender rules.',
-                        )
-                      : t(
-                          '将本封邮件移回待复核列表',
-                          'Move this message back to review',
-                        )
+                      ? msg('ui.security.dismissOnlyThisAlertKeepBlockingAnd')
+                      : msg('ui.security.moveThisMessageBackToReview')
                   "
                   @click="review(m.status === 'review' ? 'ack' : 'reopen', [i])"
                 >
                   <Check v-if="m.status === 'review'" /><RotateCcw v-else />
                   {{
                     m.status === "review"
-                      ? t("我知道了", "Acknowledge")
-                      : t("重新提醒", "Reopen")
+                      ? msg("ui.security.acknowledge2")
+                      : msg("ui.security.reopen2")
                   }}
                 </button>
                 <button
@@ -565,25 +550,25 @@ async function open({ id, owner }: Key) {
                   />
                   {{
                     tab === "released"
-                      ? t("重新拦截", "Reinstate")
-                      : t("解除限制", "Release")
+                      ? msg("ui.security.reinstate")
+                      : msg("ui.security.release")
                   }}
                 </button>
               </div>
             </article>
             <small v-if="!data.total">{{
-              t("没有符合条件的邮件", "No matching messages")
+              msg("ui.security.noMatchingMessages")
             }}</small>
             <div class="bar" v-if="!batchPreview && data.total > 50">
               <button
-                :title="t('上一页', 'Previous page')"
+                :title="msg('ui.security.previousPage')"
                 :disabled="!offset"
                 @click="offset -= 50"
               >
                 <ChevronLeft /></button
               >{{ offset + 1 }}–{{ offset + data.rows.length }} / {{ data.total
               }}<button
-                :title="t('下一页', 'Next page')"
+                :title="msg('ui.security.nextPage')"
                 :disabled="offset + 50 >= data.total"
                 @click="offset += 50"
               >

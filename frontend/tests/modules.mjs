@@ -59,3 +59,17 @@ test("原始标记只在分离模板解析，邮件只在统一沙箱显示", as
       assert.doesNotMatch(source, /<iframe\b|\bsrcdoc\s*=/i, file);
   }
 });
+
+// 组件脚本、模板和工具函数共用类型化资源，禁止回退到旧双字符串函数。
+test("界面不再使用内联双语调用或按中文等级筛选日志", async () => {
+  for (const file of await readdir("src", { recursive: true })) {
+    if (!/\.(ts|vue)$/.test(file)) continue;
+    const source = await readFile("src/" + file, "utf8");
+    assert.doesNotMatch(source, /\bt\s*\(/, file);
+    assert.doesNotMatch(
+      source,
+      /(?:level|severity|origin)\s*={1,3}\s*["'](?:错误|警告|信息|手动报告|定时报告)["']/,
+      file,
+    );
+  }
+});

@@ -1,0 +1,10 @@
+{
+  "output.report": {"target":"native","params":{"language":"string","count":"number"}},
+  "output.label": {"target":"native","params":{"language":"string"}},
+  "output.outside": {"target": "native"},
+  "output.unavailable": {"target": "native"},
+  "output.scope": {"target": "native"},
+  "output.model": {"target": "native"},
+  "output.privacy": {"target": "native"},
+  "output.permissions": {"target": "native"}
+}

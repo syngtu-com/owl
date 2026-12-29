@@ -152,7 +152,7 @@ impl DesktopBuilder {
     pub fn run(self) {
         let product = self.product;
         if let Err(e) = self.build().and_then(super::launch) {
-            owl_platform::startup_notice(&format!("无法启动 {}：{e:#}", product.name), true);
+            owl_platform::startup_notice(&owl_tauri::startup_message(product.name, &e), true);
         }
     }
 }

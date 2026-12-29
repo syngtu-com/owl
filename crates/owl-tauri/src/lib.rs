@@ -5,7 +5,9 @@ mod api;
 mod compose;
 mod controls;
 mod conversations;
+mod i18n;
 mod jobs;
+use i18n::{Status, SyncStatus};
 #[cfg(target_os = "macos")]
 mod menubar;
 mod reader;
@@ -33,10 +35,22 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 
-/// 只在关闭请求被草稿保护拦下时显示，结束编辑后不再保留。
-const DRAFT_GUARD: &str = "请先保存或关闭草稿";
-/// 原生关窗时不丢弃尚未提交的计划和规则。
-const RULES_GUARD: &str = "请先保存或撤销设置更改";
+/// 偏好尚不可用时使用内置双语提示，不将异常中的路径、凭据或服务响应交给系统。
+pub fn startup_message(name: &str, error: &anyhow::Error) -> String {
+    let render = |lang: i18n::Locale| {
+        if error.is::<store::storage::InstanceBusy>() {
+            lang.status_instance().to_owned()
+        } else {
+            lang.status_startup(name)
+        }
+    };
+    let zh = render(i18n::Locale::DEFAULT);
+    match i18n::Locale::parse("en") {
+        Some(en) => format!("{zh}\n{}", render(en)),
+        None => zh,
+    }
+}
+
 /// 数据只保存在 Rust 侧。窗口销毁时保留后台任务，不持有任何 DOM 引用。
 struct Session {
     /// WebView2 初始化会分派嵌套窗口消息，同一时刻只允许一次主窗创建或激活。
@@ -95,10 +109,12 @@ struct Session {
     syncing: AtomicBool,
     /// 仅取消本次同步，下一轮恢复使用新令牌。
     stop_sync: Arc<AtomicBool>,
+    /// 主窗口、助手和原生菜单共享同一份已保存语言。
+    language: i18n::Language,
     /// 无邮件正文的同步状态。
-    status: std::sync::Mutex<String>,
+    status: std::sync::Mutex<Status>,
     /// 待升级版本号。
-    update: std::sync::Mutex<Option<Result<String, String>>>,
+    update: std::sync::Mutex<Option<Result<String, i18n::Failure>>>,
     /// 正文图片的短期摘要，不缓存第二份图片。
     pixels: std::sync::Mutex<reader::Displayed>,
     /// 当前已保存的草稿会话，只有 Rust 能指定附件及所有者。
@@ -120,25 +136,25 @@ impl Session {
         self.revision.fetch_add(1, Ordering::SeqCst);
     }
     /// 状态栏只提供用户可读的总结。
-    fn status(&self, text: impl Into<String>) {
-        *self.status.lock().unwrap() = text.into();
+    fn status(&self, text: Status) {
+        *self.status.lock().unwrap() = text;
         self.changed();
     }
     /// 仅回收本次关闭提示，保留期间产生的同步或发送错误。
     fn finish_editing(&self) {
         self.editing.store(false, Ordering::SeqCst);
         let mut status = self.status.lock().unwrap();
-        if *status == DRAFT_GUARD {
-            status.clear();
+        if *status == Status::Draft {
+            *status = Status::Empty;
             self.changed();
         }
     }
     /// 显示与阻止退出原因对应的提示。
-    fn close_warning(&self) -> &'static str {
+    fn close_warning(&self) -> Status {
         if self.rules_dirty.load(Ordering::SeqCst) {
-            RULES_GUARD
+            Status::Rules
         } else {
-            DRAFT_GUARD
+            Status::Draft
         }
     }
     /// 检查是否正在编辑或提交邮件和规则。
@@ -353,9 +369,10 @@ fn request(app: &AppHandle, action: &str) {
 /// 原生托盘即使所有 WebView 释放后也能打开主窗口。
 fn tray(app: &AppHandle) -> Result<()> {
     let name = Product::CURRENT.name;
-    let open = MenuItem::with_id(app, "open", format!("打开 {name}"), true, None::<&str>)?;
-    let sync = MenuItem::with_id(app, "sync", "同步邮件", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", format!("退出 {name}"), true, None::<&str>)?;
+    let locale = app.state::<Session>().language.snapshot().locale;
+    let open = MenuItem::with_id(app, "open", locale.tray_open(name), true, None::<&str>)?;
+    let sync = MenuItem::with_id(app, "sync", locale.sync_action(), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", locale.menu_quit(name), true, None::<&str>)?;
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &sync, &separator, &quit])?;
     #[cfg(target_os = "macos")]
@@ -391,6 +408,7 @@ fn tray(app: &AppHandle) -> Result<()> {
             }
         })
         .build(app)?;
+    app.manage(i18n::TrayLabels { open, sync, quit });
     Ok(())
 }
 /// 单实例插件优先申请进程身份。宿主持有模块句柄至应用退出。
@@ -437,15 +455,11 @@ pub fn launch<T: 'static>(
     };
     let opened = open();
     #[cfg(windows)]
-    if opened
-        .as_ref()
-        .is_err_and(|e| e.is::<store::storage::InstanceBusy>())
+    if let Err(e) = &opened
+        && e.is::<store::storage::InstanceBusy>()
     {
         // 目录别名或迁移目标也可能命中同一把锁。不得删除锁、猜测其他窗口或打开空库。
-        owl_platform::startup_notice(
-            "该数据目录正由其他 Owl 实例使用，请从托盘打开，或等其正常退出后再试。",
-            false,
-        );
+        owl_platform::startup_notice(&startup_message(product.name, e), false);
         return Ok(());
     }
     let (data, modules) = opened?;
@@ -490,6 +504,7 @@ pub fn launch<T: 'static>(
         smart: tauri::async_runtime::block_on(jobs::smart::Control::load(&db)),
         syncing: false.into(),
         stop_sync: Default::default(),
+        language: tauri::async_runtime::block_on(i18n::Language::load(&db)),
         status: Default::default(),
         update: Default::default(),
         draft: Default::default(),
@@ -526,7 +541,7 @@ pub fn launch<T: 'static>(
                 }
                 if tray(a).is_err() {
                     s.tray.store(false, Ordering::SeqCst);
-                    s.status("无法建立系统托盘")
+                    s.status(Status::Tray)
                 }
                 if let Err(e) = show(a) {
                     eprintln!("无法打开主窗口 {e}");

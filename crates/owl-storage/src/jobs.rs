@@ -1,6 +1,7 @@
 //! 队列只存邮件引用和授权范围，不保存邮件快照、正文、密钥或凭据索引。
 //! @author Andersen
 use super::*;
+use anyhow::Context;
 use owl_ai::Settings;
 
 /// 后台队列中的邮件引用。
@@ -16,7 +17,7 @@ pub struct JobRef {
 
 /// 绑定入队时授权和模型的范围标记。
 #[derive(Clone, PartialEq, Eq)]
-pub struct Scope(String);
+pub struct Scope(String, owl_ai::Output);
 
 impl Scope {
     /// 根据当前设置计算任务适用范围。
@@ -53,13 +54,30 @@ impl Scope {
             p,
         );
         // 仅恢复有效权限和适用范围未改变的任务。
-        Some(Self(owl_ai::revision(
-            if settings.automation.scopes.is_empty() {
+        Some(Self(
+            owl_ai::revision(if settings.automation.scopes.is_empty() {
                 serde_json::to_string(&base).ok()?
             } else {
                 serde_json::to_string(&(base, &settings.automation.scopes)).ok()?
-            },
-        )))
+            }),
+            settings.output,
+        ))
+    }
+    /// 入队时持久化非敏感的语言与模板代号，保留原权限摘要作为不可缺省的前缀。
+    fn stored(&self, language: owl_ai::Output) -> Result<String> {
+        Ok(format!(
+            "{}|{}",
+            self.0,
+            serde_json::to_string(&language.generation())?
+        ))
+    }
+    /// 只匹配完整授权摘要及受支持的版本。旧队列无后缀，保持旧中文语义。
+    fn accepted(&self) -> Result<Vec<String>> {
+        let mut values = vec![self.0.clone()];
+        for &lang in owl_ai::Output::ALL {
+            values.push(self.stored(lang)?);
+        }
+        Ok(values)
     }
 }
 
@@ -74,8 +92,9 @@ impl Store {
                      SELECT ?1,?2,?3,?4 WHERE EXISTS
                      (SELECT 1 FROM messages WHERE account=?1 AND id=?2) AND NOT EXISTS (SELECT 1 FROM approvals WHERE account=?1 AND source=?2 AND kind='mail')",
                 )?;
+                let saved=scope.stored(scope.1)?;
                 for job in jobs {
-                    insert.execute(params![job.owner, job.id, job.spam_only, scope.0])?;
+                    insert.execute(params![job.owner, job.id, job.spam_only, saved])?;
                 }
             }
             tx.commit()?;
@@ -111,7 +130,7 @@ impl Store {
         &self,
         job: JobRef,
         scope: Scope,
-    ) -> oneshot::Receiver<Result<Option<String>>> {
+    ) -> oneshot::Receiver<Result<Option<(String, owl_ai::Output)>>> {
         self.run(move |db| claim(db, job, scope))
     }
     /// 作废指定范围内的排队项。
@@ -123,27 +142,51 @@ impl Store {
     }
 }
 /// 在事务中检查任务是否仍可执行。
-fn claim(db: &mut Connection, job: JobRef, scope: Scope) -> Result<Option<String>> {
+fn claim(
+    db: &mut Connection,
+    job: JobRef,
+    scope: Scope,
+) -> Result<Option<(String, owl_ai::Output)>> {
     let tx = db.transaction()?;
-    let run: Option<String> = tx
+    let accepted = scope.accepted()?;
+    let run: Option<(String, String)> = tx
         .query_row(
-            "SELECT run FROM skill_queue WHERE account=? AND mail_id=? AND spam_only=? AND scope=?",
-            params![job.owner, job.id, job.spam_only, scope.0],
-            |r| r.get(0),
+            "SELECT run,scope FROM skill_queue WHERE account=? AND mail_id=? AND spam_only=? AND scope IN (SELECT value FROM json_each(?))",
+            params![job.owner, job.id, job.spam_only, serde_json::to_string(&accepted)?],
+            |r| Ok((r.get(0)?,r.get(1)?)),
         )
         .optional()?;
-    if let Some(id) = &run {
+    let Some((id, saved)) = run else {
+        return Ok(None);
+    };
+    let language = if saved == scope.0 {
+        owl_ai::Output::LEGACY
+    } else {
+        serde_json::from_str::<owl_ai::Generation>(
+            saved
+                .strip_prefix(&format!("{}|", scope.0))
+                .context("无法识别任务语言")?,
+        )?
+        .language
+    };
+    {
+        let id = &id;
         tracking::mark(&tx, id, "running", "核对邮箱与规则")?;
         tx.execute("DELETE FROM skill_queue WHERE run=?", [id])?;
     }
     tx.commit()?;
-    Ok(run)
+    Ok(Some((id, language)))
 }
 /// 移除上下文已经变化的任务。
 pub(super) fn discard_stale(tx: &Connection, scope: Option<Scope>) -> Result<()> {
-    tx.execute("DELETE FROM skill_queue WHERE scope IS NOT ?1 OR NOT EXISTS
+    let accepted = scope
+        .as_ref()
+        .map(Scope::accepted)
+        .transpose()?
+        .unwrap_or_default();
+    tx.execute("DELETE FROM skill_queue WHERE scope NOT IN (SELECT value FROM json_each(?1)) OR NOT EXISTS
                 (SELECT 1 FROM messages WHERE account=skill_queue.account AND id=skill_queue.mail_id)",
-                [scope.map(|s|s.0)])?;
+                [serde_json::to_string(&accepted)?])?;
     Ok(())
 }
 
@@ -157,6 +200,7 @@ mod tests {
         let mut c = Config::preset(0);
         c.secret = Some("vault-test-index".into());
         Settings {
+            output: Default::default(),
             translation: Default::default(),
             customers: String::new(),
             active: Some(c.id.clone()),
@@ -190,7 +234,7 @@ mod tests {
     fn v3_upgrade_preserves_data_and_never_reclaims_started_jobs() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mail.sqlite");
-        let s = settings();
+        let s = settings().with_output(owl_ai::Output::parse("en").unwrap());
         let scope = Scope::of(&s).unwrap();
         assert!(!scope.0.contains("vault-test-index"));
         let legacy = Connection::open(&path)?;
@@ -238,6 +282,27 @@ mod tests {
         );
         assert!(!db.claim_job(first, scope).blocking_recv()??);
         let check = Connection::open(&path)?;
+        // 跨语言领取保留入队时快照，旧格式按原有中文语义执行。
+        let current = Scope::of(&s.clone().with_output(owl_ai::Output::LEGACY)).unwrap();
+        assert_eq!(
+            db.claim_tracked(second.clone(), current.clone())
+                .blocking_recv()??
+                .unwrap()
+                .1,
+            s.output
+        );
+        db.queue_jobs(vec![second.clone()], current.clone())
+            .blocking_recv()??;
+        check.execute("UPDATE skill_queue SET scope=?", [&current.0])?;
+        assert_eq!(
+            db.claim_tracked(second.clone(), Scope::of(&s).unwrap())
+                .blocking_recv()??
+                .unwrap()
+                .1,
+            owl_ai::Output::LEGACY
+        );
+        db.queue_jobs(vec![second.clone()], current)
+            .blocking_recv()??;
         assert_eq!(
             check.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
             15

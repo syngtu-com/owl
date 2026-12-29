@@ -4,6 +4,37 @@ use super::*;
 /// 明确选择单封邮件时的原始字节上限，仍受沙箱进出及内存上限约束。
 pub const MAX_SELECTED: usize = 32 * 1024 * 1024;
 
+/// 只发送固定原因码，避免把服务器原文传入窗口或按中文说明决定操作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    /// 单封超过 16 MiB。
+    Large,
+    /// 本轮 64 MiB 额度不足。
+    Quota,
+    /// 服务器未返回完整原信。
+    Incomplete,
+    /// 服务器未返回原信。
+    Unavailable,
+    /// 服务器未返回邮件大小。
+    Size,
+    /// 邮件解析失败。
+    Parse,
+}
+impl std::fmt::Display for SkipReason {
+    /// 保留旧版同步摘要的日志格式。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Large => "单封超过 16 MiB",
+            Self::Quota => "本轮 64 MiB 额度不足",
+            Self::Incomplete => "服务器未返回完整原信",
+            Self::Unavailable => "服务器未返回原信",
+            Self::Size => "服务器未返回邮件大小",
+            Self::Parse => "邮件解析失败",
+        })
+    }
+}
+
 /// 单次扫描的遗漏项。界面只收到显示信息和随机引用，不能提供服务器定位参数。
 #[derive(Clone, serde::Serialize)]
 pub struct Skipped {
@@ -14,7 +45,7 @@ pub struct Skipped {
     /// 当前服务器报告的原始字节数。
     pub size: Option<u32>,
     /// 展示原因，来源是固定文案。
-    reason: &'static str,
+    reason: SkipReason,
     /// 仅用于用户在列表辨别邮件，截断并排除控制符。
     subject: String,
     /// 取信封中的首个发件地址，已发送取首个收件地址。
@@ -56,7 +87,7 @@ impl Skipped {
             token: uuid::Uuid::new_v4().to_string(),
             sent: false,
             size: Some(17 * 1024 * 1024),
-            reason: "单封超过 16 MiB",
+            reason: SkipReason::Large,
             subject: "Winter issue · Print proof".into(),
             address: "studio@example.invalid".into(),
             time: None,
@@ -98,7 +129,7 @@ impl Skipped {
         name: &str,
         validity: u32,
         uid: u32,
-        reason: &'static str,
+        reason: SkipReason,
         historical: bool,
     ) -> Self {
         let envelope = item.envelope();
@@ -241,7 +272,7 @@ impl Skipped {
             return obsolete();
         }
         let Some(size) = head.size else {
-            info.skip("服务器未返回邮件大小");
+            info.skip(SkipReason::Size);
             return Ok((vec![], info));
         };
         if self.size.is_some_and(|n| n != size)
@@ -264,7 +295,7 @@ impl Skipped {
                 .and_then(|v| v.body())
                 .filter(|v| v.len() == length)
             else {
-                info.skip("服务器未返回完整原信");
+                info.skip(SkipReason::Incomplete);
                 return Ok((vec![], info));
             };
             raw.extend_from_slice(part);
@@ -288,7 +319,7 @@ impl Skipped {
                 if e.is::<owl_sandbox::StartupError>() {
                     info.sandbox_unavailable = true;
                 } else {
-                    info.skip("邮件解析失败");
+                    info.skip(SkipReason::Parse);
                 }
                 Ok((vec![], info))
             }

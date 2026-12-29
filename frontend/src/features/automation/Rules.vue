@@ -38,7 +38,7 @@ import {
   Save,
   RefreshCw,
 } from "lucide-vue-next";
-import { initial, t, call } from "../../bridge";
+import { initial, call, msg } from "../../bridge";
 type Schedule = { minutes: number; days: boolean[] };
 // 仅展示宿主按规则计算的全局和分邮箱结果，所有权限变更保留在本页草稿。
 type Mode = "allow" | "ask" | "deny";
@@ -68,9 +68,9 @@ type Rules = {
 const data = ref<Rules>();
 const expanded = ref("");
 const decisions = {
-  deny: t("禁止", "Deny"),
-  ask: t("每次询问", "Ask every time"),
-  allow: t("允许", "Allow"),
+  deny: msg("ui.common.deny"),
+  ask: msg("ui.common.askEveryTime"),
+  allow: msg("ui.common.allow"),
 };
 let revision = 0;
 // 仅发送本地标识和候选级别，预演不得写入或调用模型。
@@ -94,50 +94,37 @@ function choose(cap: string, mode: Mode) {
 function scopeLabel(id: string) {
   const keys = data.value?.scopes[id];
   if (!keys) return allAccountsLabel(mailboxes.value.length);
-  if (!keys.length) return t("请选择邮箱", "Select accounts");
+  if (!keys.length) return msg("ui.automation.selectAccounts");
   const active = mailboxes.value.filter((a) => keys.includes(a.key));
   if (active.length === keys.length) return mailboxLabel(active);
   return (
     active.length +
-    t(" 生效 · ", " active · ") +
+    msg("ui.automation.active") +
     (keys.length - active.length) +
-    t(" 暂停", " paused")
+    msg("ui.automation.paused")
   );
 }
 function warning(id: string) {
   const f = data.value?.feedback?.[id];
   if (!f || !data.value?.enabled.includes(id)) return "";
   if (f.missing.length)
-    return t("已暂停 · 需", "Paused · Requires ") + f.missing.join("、");
-  if (f.model)
-    return t("已暂停 · 请启用 API Key", "Paused · Enable an API key");
+    return msg("ui.automation.pausedRequires") + f.missing.join("、");
+  if (f.model) return msg("ui.automation.pausedEnableAnApiKey");
   if (f.denied || f.ask)
     return [
-      f.denied ? f.denied + t(" 个邮箱受权限限制", " accounts restricted") : "",
-      f.ask ? f.ask + t(" 个邮箱执行前需审批", " accounts need approval") : "",
+      f.denied ? f.denied + msg("ui.automation.accountsRestricted") : "",
+      f.ask ? f.ask + msg("ui.automation.accountsNeedApproval") : "",
     ]
       .filter(Boolean)
       .join(" · ");
   if (f.meeting === "local")
-    return t(
-      "仅本机解析 ICS，正文分析未启用",
-      "Local ICS only. Text analysis is unavailable.",
-    );
+    return msg("ui.automation.localIcsOnlyTextAnalysisIsUnavailable");
   if (f.meeting === "body")
-    return t(
-      "仅分析无 ICS 的正文，附件读取未授权",
-      "Text only. Attachment access is blocked.",
-    );
+    return msg("ui.automation.textOnlyAttachmentAccessIsBlocked");
   if (f.meeting === "paused")
-    return t(
-      "已暂停 · 请授权读取附件或启用模型",
-      "Paused · Allow attachments or enable a model",
-    );
+    return msg("ui.automation.pausedAllowAttachmentsOrEnableAModel");
   return f.confirm
-    ? t(
-        "执行前需确认 · 在「权限管理」中审批",
-        "Review under Permissions before execution",
-      )
+    ? msg("ui.automation.reviewUnderPermissionsBeforeExecution")
     : "";
 }
 const props = defineProps<{
@@ -173,75 +160,36 @@ const icons = {
   retry: RefreshCw,
 };
 const descriptions = computed(() => ({
-  security: t(
-    "检查发件人名单、钓鱼链接、危险下载和远程图片。",
-    "Check sender rules, phishing links, unsafe downloads and remote images locally.",
-  ),
-  image_safety: t(
-    "本机识别图片附件中的文字和二维码。最多 4 张，每张 5 MB，不上传图片或识别内容。",
-    "Read text and QR codes locally in up to four attachments, 5 MB each. Images and results stay on this device.",
-  ),
-  confirm: t(
-    "在草稿箱标记重要客户的新回复，发送前仍需手动核对。",
-    "Flag new customer replies for review. Sending always requires confirmation.",
-  ),
-  threat: t(
-    "分析钓鱼、身份冒充和异常付款。模型置信度达到 85% 时暂停后续规则，保留原信。",
-    "Check phishing, impersonation and unusual payments. At 85% confidence, pause later rules and retain the original.",
-  ),
-  spam: t(
-    "AI 判定为垃圾邮件且置信度达到 90% 时移入本机垃圾箱，跳过后续整理。同步到服务商需另行授权。",
-    "At 90% confidence or above, move junk to the local Junk folder and skip organizing. Server changes require separate permission.",
-  ),
-  quadrant: t(
-    "按重要性和紧急性分类，保留手动设置的象限。",
-    "Preserve manual priorities when classifying.",
-  ),
-  extract: t(
-    "提取行动、负责人和截止时间，放入待办的「待确认」。",
-    "Review actions, owners and due dates before accepting.",
-  ),
-  invoice: t(
-    "识别 PDF、OFD、XML 发票附件，在归档中保存副本并保留原信。",
-    "Archive a local copy of PDF, OFD and XML invoices and keep the original message.",
-  ),
-  meeting: t(
-    "本机解析 ICS 邀请。没有日历附件时由 AI 提取时间，创建到期提醒。",
-    "Read ICS invitations locally. Without a calendar attachment, use AI to find the meeting time and set a reminder.",
-  ),
-  client: t(
-    "匹配客户邮箱后添加星标，回复保存在草稿箱，由你核对发送。",
-    "Star mail from matching customers and save replies in Drafts for your review.",
-  ),
-  translate: t(
-    "为英文邮件生成中文译文和摘要。",
-    "Generate Chinese translations and summaries.",
-  ),
-  daily: t(
-    "汇总昨天仍在收件箱、未关联本机回复的星标、重要象限或重要客户来信。",
-    "Schedule daily reports.",
-  ),
-  weekly: t(
-    "整理本周一至生成时的收件和已发送邮件，汇总进展、风险和后续计划。",
-    "Summarize this week.",
-  ),
-  retry: t("在临时故障后自动重试。", "Retry transient failures."),
+  security: msg("ui.automation.checkSenderRulesPhishingLinksUnsafeDownloads"),
+  image_safety: msg("ui.automation.readTextAndQrCodesLocallyIn"),
+  confirm: msg("ui.automation.flagNewCustomerRepliesForReviewSending"),
+  threat: msg("ui.automation.checkPhishingImpersonationAndUnusualPaymentsAt"),
+  spam: msg("ui.automation.at90ConfidenceOrAboveMoveJunk"),
+  quadrant: msg("ui.automation.preserveManualPrioritiesWhenClassifying"),
+  extract: msg("ui.automation.reviewActionsOwnersAndDueDatesBefore"),
+  invoice: msg("ui.automation.archiveALocalCopyOfPdfOfd"),
+  meeting: msg("ui.automation.readIcsInvitationsLocallyWithoutACalendar"),
+  client: msg("ui.automation.starMailFromMatchingCustomersAndSave"),
+  translate: msg("ui.automation.generateChineseTranslationsAndSummaries"),
+  daily: msg("ui.automation.scheduleDailyReports"),
+  weekly: msg("ui.automation.summarizeThisWeek"),
+  retry: msg("ui.automation.retryTransientFailures"),
 }));
 const names = computed(() => ({
-  security: t("邮件安全检测", "Mail safety"),
-  image_safety: t("图片与二维码检测", "Images and QR codes"),
-  confirm: t("集中核对待发送草稿", "Review pending drafts"),
-  threat: t("AI 增强防护", "AI protection"),
-  spam: t("垃圾邮件过滤", "Junk filter"),
-  quadrant: t("四象限分类", "Priority"),
-  extract: t("自动提取待办", "Extract tasks"),
-  invoice: t("发票附件归档", "File invoices"),
-  meeting: t("会议提醒", "Meetings"),
-  client: t("重要客户回复草稿", "Customer drafts"),
-  translate: t("翻译与总结", "Translate and summarize"),
-  daily: t("昨日重要邮件汇总", "Daily report"),
-  weekly: t("本周工作报告", "Weekly report"),
-  retry: t("失败重试", "Retry failures"),
+  security: msg("ui.automation.mailSafety"),
+  image_safety: msg("ui.automation.imagesAndQrCodes"),
+  confirm: msg("ui.automation.reviewPendingDrafts"),
+  threat: msg("ui.automation.aiProtection"),
+  spam: msg("ui.automation.junkFilter"),
+  quadrant: msg("ui.automation.priority"),
+  extract: msg("ui.automation.extractTasks"),
+  invoice: msg("ui.automation.fileInvoices"),
+  meeting: msg("ui.automation.meetings"),
+  client: msg("ui.automation.customerDrafts"),
+  translate: msg("ui.automation.translateAndSummarize"),
+  daily: msg("ui.automation.dailyReport"),
+  weekly: msg("ui.common.weeklyReport"),
+  retry: msg("ui.automation.retryFailures"),
 }));
 const message = ref(""),
   customers = ref(""),
@@ -254,9 +202,9 @@ const checks = ["security", "image_safety", "threat"] as const;
 const protection: readonly string[] = [...checks, "spam"],
   policy = ["confirm", "retry"];
 const presets = computed(() => [
-  t("每天", "Every day"),
-  t("工作日", "Weekdays"),
-  t("周末", "Weekends"),
+  msg("ui.automation.everyDay"),
+  msg("ui.automation.weekdays"),
+  msg("ui.automation.weekends"),
 ]);
 const patterns = ["1111111", "1111100", "0000011"];
 const pattern = (days: boolean[]) =>
@@ -265,10 +213,14 @@ const pattern = (days: boolean[]) =>
 const groups = computed(() => {
   if (props.security)
     return [
-      { id: "risk", title: t("风险检测", "Threat detection"), items: checks },
+      {
+        id: "risk",
+        title: msg("ui.automation.threatDetection"),
+        items: checks,
+      },
       {
         id: "junk",
-        title: t("垃圾邮件", "Junk mail"),
+        title: msg("ui.automation.junkMail"),
         items: ["spam"] as const,
       },
     ];
@@ -302,11 +254,7 @@ watch(
     if (!props.security)
       emit("help", {
         topic:
-          v === "scheduled"
-            ? "定时报告"
-            : v === "policy"
-              ? "执行策略"
-              : "邮件自动化",
+          v === "scheduled" ? "scheduled" : v === "policy" ? "policy" : "rules",
       });
   },
   { immediate: true },
@@ -499,14 +447,8 @@ async function run() {
   try {
     await call("automation");
     message.value = stopping.value
-      ? t(
-          "已停止后续处理，详情见活动记录。",
-          "Stopped processing further mail. See Activity for details.",
-        )
-      : t(
-          "已处理，详情见活动记录和待审批。",
-          "See activity and approvals for details.",
-        );
+      ? msg("ui.automation.stoppedProcessingFurtherMailSeeActivityFor")
+      : msg("ui.automation.seeActivityAndApprovalsForDetails");
   } finally {
     running.value = false;
     stopping.value = false;
@@ -519,9 +461,9 @@ onMounted(load);
     <SegmentGroup class="bar subnav" v-if="!props.security">
       <button
         v-for="(name, k) in {
-          incoming: t('新邮件处理', 'Incoming'),
-          scheduled: t('定时报告', 'Scheduled reports'),
-          policy: t('执行策略', 'Policy'),
+          incoming: msg('ui.common.incoming'),
+          scheduled: msg('ui.common.scheduledReports'),
+          policy: msg('ui.common.policy'),
         }"
         :class="{ active: tab === k }"
         :aria-pressed="tab === k"
@@ -534,13 +476,9 @@ onMounted(load);
       <ShieldCheck v-if="security" /><Workflow v-else />
       <span class="grow">{{
         security
-          ? t(
-              "先检测风险，再过滤垃圾邮件",
-              "Check for threats before filtering junk",
-            )
-          : t(
-              "仅整理通过防护的收件，可逐条选择邮箱",
-              "Organize mail after protection checks · Choose mailboxes per rule",
+          ? msg("ui.automation.checkForThreatsBeforeFilteringJunk")
+          : msg(
+              "ui.automation.organizeMailAfterProtectionChecksChooseMailboxes",
             )
       }}</span>
       <span class="rule-progress" aria-hidden="true"
@@ -550,20 +488,15 @@ onMounted(load);
           :class="{ on: data.enabled.includes(key) }"
       /></span>
       <small
-        >{{ t("已选择 ", "Selected ") }}{{ enabledCount }} /
+        >{{ msg("ui.automation.selected") }}{{ enabledCount }} /
         {{ displayedRules.length }}</small
       >
     </div>
     <div class="bar wrap" v-if="!props.security && tab === 'scheduled'">
       <CalendarClock /><b class="grow">{{
-        t(
-          "按邮箱分别生成并保存到智能报告",
-          "Save separate reports for each mailbox",
-        )
+        msg("ui.automation.saveSeparateReportsForEachMailbox")
       }}</b
-      ><small>{{
-        t("本地时间 · 24 小时制", "Local time · 24-hour clock")
-      }}</small>
+      ><small>{{ msg("ui.automation.localTime24HourClock") }}</small>
     </div>
     <div
       class="panel rows rules-group"
@@ -577,11 +510,8 @@ onMounted(load);
         <strong>{{ group.title }}</strong>
         <small class="grow">{{
           group.id === "risk"
-            ? t(
-                "拦截时保留原信，限制外部内容并停止后续处理",
-                "Keep flagged messages, restrict external content and stop processing",
-              )
-            : t("仅对未拦截的收件执行", "Only for mail that was not blocked")
+            ? msg("ui.automation.keepFlaggedMessagesRestrictExternalContentAnd")
+            : msg("ui.automation.onlyForMailThatWasNotBlocked")
         }}</small>
       </header>
       <template v-for="id in group.items" :key="id">
@@ -602,9 +532,9 @@ onMounted(load);
               <b>{{ names[id] }}</b>
               <span class="mode-badge" v-if="!policy.includes(id)">{{
                 ["security", "image_safety", "invoice"].includes(id)
-                  ? t("本机", "Local")
+                  ? msg("ui.automation.local")
                   : id === "meeting"
-                    ? t("本机 + AI", "Local + AI")
+                    ? msg("ui.automation.localAi")
                     : "AI"
               }}</span><small :id="'rule-description-' + id">{{
                 descriptions[id]
@@ -673,27 +603,18 @@ onMounted(load);
                 />
                 <span class="ellipsis"
                   >{{ a.email
-                  }}{{ a.enabled ? "" : t(" · 暂停", " · Paused") }}</span
+                  }}{{ a.enabled ? "" : msg("ui.automation.paused2") }}</span
                 >
               </button>
             </div>
             <small>{{
               data.scopes[id]?.length === 0
-                ? t(
-                    "请选择邮箱，或恢复为「全部邮箱」。",
-                    "Select a mailbox or restore all enabled accounts.",
-                  )
-                : t(
-                    "仅对启用的邮箱生效。可单选或多选，只有「全部邮箱」会自动包含新增邮箱。",
-                    "Only enabled accounts are processed. Choose All accounts to include future additions.",
-                  )
+                ? msg("ui.automation.selectAMailboxOrRestoreAllEnabled")
+                : msg("ui.automation.onlyEnabledAccountsAreProcessedChooseAll")
             }}</small>
           </section>
           <small v-if="id === 'image_safety' && !data.vision">{{
-            t(
-              "此设备暂不支持本机图片识别",
-              "Local image scanning is unavailable on this device",
-            )
+            msg("ui.automation.localImageScanningIsUnavailableOnThis")
           }}</small>
           <div v-if="warning(id)" class="bar wrap grant-warning">
             <StatusLabel as="small" tone="star" class="rule-alert"
@@ -708,7 +629,7 @@ onMounted(load);
               "
               :disabled="pending"
             >
-              <ShieldCheck />{{ t("调整权限", "Adjust permissions") }}
+              <ShieldCheck />{{ msg("ui.automation.adjustPermissions") }}
             </button>
           </div>
           <section
@@ -717,16 +638,13 @@ onMounted(load);
           >
             <div class="bar">
               <b class="grow">{{
-                t("全局权限", "Global permissions")
+                msg("ui.automation.globalPermissions")
               }}</b><button @click="expanded = ''">
-                <ChevronUp />{{ t("收起", "Collapse") }}
+                <ChevronUp />{{ msg("ui.common.collapse") }}
               </button>
             </div>
             <small>{{
-              t(
-                "与其他规则和助手共用，保存后一起生效。邮箱和来源的限制仍然有效。",
-                "Shared with other rules and the assistant. Changes apply on save. Account and source restrictions still apply.",
-              )
+              msg("ui.automation.sharedWithOtherRulesAndTheAssistant")
             }}</small>
             <div
               v-for="[cap, label] in data.feedback[id].caps"
@@ -756,7 +674,7 @@ onMounted(load);
             class="customers"
           >
             <summary>
-              {{ t("重要客户名单", "Important customers") }} ·
+              {{ msg("ui.automation.importantCustomers") }} ·
               {{
                 (customers || "").split(/[,，;；\s]+/).filter(Boolean).length
               }}
@@ -767,11 +685,10 @@ onMounted(load);
                 maxlength="4096"
                 class="grow"
                 v-model="customers"
-                :aria-label="t('重要客户名单', 'Important customers')"
+                :aria-label="msg('ui.automation.importantCustomers')"
                 :placeholder="
-                  t(
-                    '填写完整邮箱地址，用逗号或换行分隔',
-                    'Separate email addresses with commas or newlines',
+                  msg(
+                    'ui.automation.separateEmailAddressesWithCommasOrNewlines',
                   )
                 "
               />
@@ -779,9 +696,9 @@ onMounted(load);
           </details>
           <div class="bar wrap timing" v-if="id === 'daily' || id === 'weekly'">
             <label
-              >{{ t("重复", "Repeat") }}
+              >{{ msg("ui.automation.repeat") }}
               <select
-                :aria-label="names[id] + t('重复周期', ' repeat')"
+                :aria-label="names[id] + msg('ui.automation.repeat2')"
                 :value="pattern(data[id].days)"
                 @change="setDays(id, $event)"
               >
@@ -791,21 +708,23 @@ onMounted(load);
                     pattern(data[id].days) < 0
                       ? data[id].days
                           .map((on, i) =>
-                            on ? t("一二三四五六日", "MTWTFSS")[i] : "",
+                            on ? msg("ui.automation.mtwtfss")[i] : "",
                           )
                           .filter(Boolean)
                           .join(" ")
-                      : t("自定义星期", "Custom days")
+                      : msg("ui.automation.customDays")
                   }}
                 </option>
-                <option value="-2">{{ t("自定义星期", "Custom days") }}</option>
+                <option value="-2">
+                  {{ msg("ui.automation.customDays") }}
+                </option>
               </select></label
             >
             <label
-              >{{ t("执行时间", "Time")
+              >{{ msg("ui.automation.time")
               }}<input
                 required
-                :aria-label="names[id] + t('执行时间', ' time')"
+                :aria-label="names[id] + msg('ui.automation.time2')"
                 :disabled="pending"
                 data-time
                 type="text"
@@ -828,14 +747,14 @@ onMounted(load);
                 :disabled="day && custom.days.filter(Boolean).length === 1"
                 @click="custom.days[n] = !day"
               >
-                {{ t("一二三四五六日", "MTWTFSS")[n] }}
+                {{ msg("ui.automation.mtwtfss")[n] }}
               </button>
               <button @click="custom = undefined">
-                {{ t("取消", "Cancel") }}</button><button
+                {{ msg("ui.common.cancel") }}</button><button
                 class="primary"
                 @click="finishDays"
               >
-                {{ t("完成", "Done") }}
+                {{ msg("ui.common.done") }}
               </button>
             </div>
           </div>
@@ -843,42 +762,23 @@ onMounted(load);
       >
     </div>
     <div v-if="!security && tab === 'scheduled'" class="banner">
-      {{
-        t(
-          "重复周期只影响执行日期。Owl 运行时可补做当天任务。每份向模型提供最近 50 封以内的时间、联系人、主题及正文片段，合计不超过 3,000 字。无匹配项时不生成。",
-          "Runs on the selected days while Owl is open. Each report uses up to 50 matching messages and 3,000 characters. Empty periods are skipped.",
-        )
-      }}
+      {{ msg("ui.automation.runsOnTheSelectedDaysWhileOwl") }}
     </div>
     <div v-else-if="tab === 'incoming'" class="banner protection-info">
       <Info /><span
-        >{{
-          t(
-            "AI 规则会向当前模型发送发件地址、主题和前 3,000 字正文，部分规则附带时间，可能产生费用。附件仅在本机处理。",
-            "AI rules may send the sender, subject, first 3,000 body characters and sometimes the date to the active model. Charges may apply. Attachments stay local.",
-          )
+        >{{ msg("ui.automation.aiRulesMaySendTheSenderSubject")
         }}<template
           v-if="
             security &&
             data.enabled.includes('spam') &&
             data.enabled.includes('threat')
           "
-          >{{
-            t(
-              " 同一封邮件可能分别调用两次模型。",
-              " The two AI checks may make separate requests for the same message.",
-            )
-          }}</template
+          >{{ msg("ui.automation.theTwoAiChecksMayMakeSeparate") }}</template
         ></span
       >
     </div>
     <div v-else class="banner">
-      {{
-        t(
-          "本机安全检查优先执行。启用模型规则可能产生费用，仍需通过权限检查。",
-          "Local safety checks run first. Model rules require permission and may incur charges.",
-        )
-      }}
+      {{ msg("ui.automation.localSafetyChecksRunFirstModelRules") }}
     </div>
     <div v-if="security" class="bar wrap stage-actions">
       <button
@@ -887,7 +787,7 @@ onMounted(load);
         @click="emit('review', 'review')"
       >
         <ShieldCheck />{{
-          t("查看风险与受限内容", "Review risks and restricted content")
+          msg("ui.automation.reviewRisksAndRestrictedContent")
         }}
       </button>
       <button
@@ -895,21 +795,14 @@ onMounted(load);
         :disabled="pending || dirty"
         @click="emit('review', 'trust')"
       >
-        <Users />{{ t("发件人名单", "Sender rules") }}
+        <Users />{{ msg("ui.automation.senderRules") }}
       </button>
     </div>
     <div class="bar wrap stage-link" v-if="tab === 'incoming'">
       <small class="grow">{{
         security
-          ? t(
-              "处理已有收件时也会应用已启用的防护和整理规则。",
-              "Processing existing mail also runs enabled protection and organization rules.",
-            )
-          : viewLabel +
-            t(
-              " · 每次最多处理 50 封收件。先执行安全防护，仍遵守各条规则的邮箱范围。",
-              " · Up to 50 messages per run. Security checks run first and each rule’s scope still applies.",
-            )
+          ? msg("ui.automation.processingExistingMailAlsoRunsEnabledProtection")
+          : viewLabel + msg("ui.automation.upTo50MessagesPerRunSecurity")
       }}</small>
       <button
         :data-rule-link="security ? 'rules' : 'safety'"
@@ -918,8 +811,8 @@ onMounted(load);
       >
         {{
           security
-            ? t("前往邮件自动化", "Open automation")
-            : t("配置安全防护", "Configure protection")
+            ? msg("ui.automation.openAutomation")
+            : msg("ui.automation.configureProtection")
         }}
         <ArrowRight />
       </button>
@@ -933,20 +826,20 @@ onMounted(load);
       <Square v-if="running" /><Play v-else />
       {{
         stopping
-          ? t("正在停止", "Stopping")
+          ? msg("ui.automation.stopping")
           : running
-            ? t("停止处理", "Stop processing")
-            : t("处理已有邮件", "Process existing mail")
+            ? msg("ui.automation.stopProcessing")
+            : msg("ui.automation.processExistingMail")
       }}</button
     ><small v-if="message" role="status">{{ message }}</small>
     <div v-if="dirty || !security" class="bar wrap rule-save">
       <StatusLabel as="small" class="grow" :tone="dirty ? 'star' : 'sub'">{{
         dirty
-          ? t("有未保存的更改", "Unsaved changes")
-          : t("设置已保存", "Settings saved")
+          ? msg("ui.common.unsavedChanges")
+          : msg("ui.automation.settingsSaved")
       }}</StatusLabel>
       <button v-if="dirty" :disabled="pending" @click="load">
-        <RotateCcw />{{ t("撤销更改", "Discard changes") }}
+        <RotateCcw />{{ msg("ui.common.discardChanges") }}
       </button>
       <button
         data-save-rules
@@ -956,8 +849,8 @@ onMounted(load);
       >
         <Save />{{
           permissionsChanged
-            ? t("保存规则与全局权限", "Save rules and global permissions")
-            : t("保存设置", "Save settings")
+            ? msg("ui.automation.saveRulesAndGlobalPermissions")
+            : msg("ui.common.saveSettings")
         }}
       </button>
     </div>

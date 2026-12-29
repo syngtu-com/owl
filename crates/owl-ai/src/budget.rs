@@ -57,6 +57,22 @@ pub struct Status {
     pub paused: bool,
     /// 预警或拦截的可见原因。
     pub message: String,
+    /// 与当前提示对应的计量事实，仅用于展示，不持久化或参与判定。
+    pub notice: Option<BudgetNotice>,
+}
+/// 预演按原有优先级选择的单个预警或超限原因。
+#[derive(Clone, Copy, Debug)]
+pub struct BudgetNotice {
+    /// 是否应用当前密钥上限。
+    pub per_key: bool,
+    /// 与 METRICS 相同的计量槽位。
+    pub metric: usize,
+    /// 已使用的调用次数或令牌数。
+    pub used: u64,
+    /// 当前槽位的上限，单位与用量相同。
+    pub maximum: u64,
+    /// 未超限时为空，只提醒接近上限。
+    pub effect: Option<Overflow>,
 }
 impl Ledger {
     /// 汇总指定密钥或全部密钥的日月用量。
@@ -102,6 +118,13 @@ impl Ledger {
                     && (b.overflow == Overflow::All
                         || automatic && b.overflow == Overflow::Automation);
                 if full || used[i].saturating_mul(100) >= max.saturating_mul(b.warning.into()) {
+                    status.notice = Some(BudgetNotice {
+                        per_key: scope.is_some(),
+                        metric: i,
+                        used: used[i],
+                        maximum: max,
+                        effect: full.then_some(b.overflow),
+                    });
                     status.message = format!(
                         "{alias}{}已用 {} / {max} · {}",
                         METRICS[i],
@@ -138,6 +161,17 @@ pub fn day(at: i64) -> String {
         .format("%Y-%m-%d")
         .to_string()
 }
+/// 实际计量事务因超限而拒绝请求。原说明仅用于现有审计，窗口使用固定错误码。
+#[derive(Debug, Clone)]
+pub struct BudgetExceeded(pub String);
+impl std::fmt::Display for BudgetExceeded {
+    /// 保留原有诊断和审计内容。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for BudgetExceeded {}
+
 /// 计量操作异步返回的记录标识。
 pub type Receipt = std::pin::Pin<Box<dyn Future<Output = Result<String>> + Send>>;
 /// 对接持久化用量和预算检查。

@@ -1,0 +1,15 @@
+{
+  "queue.title": "待审批请求",
+  "queue.scope": "可勾选同一邮箱的同类请求，批量处理。待审批任务保留 7 天。",
+  "queue.selected": "已选 {count} 项",
+  "queue.clear": "取消选择",
+  "queue.denyBatch": "拒绝所选",
+  "queue.allowBatch": "仅本次允许所选",
+  "queue.history": "审批与记录",
+  "queue.empty": "暂无待审批请求",
+  "queue.run": "运行编号",
+  "queue.deny": "拒绝",
+  "queue.allow": "仅本次允许",
+  "queue.allowed": "已提交单次授权请求，请在活动记录查看执行结果。",
+  "queue.denied": "已拒绝所选请求。"
+}

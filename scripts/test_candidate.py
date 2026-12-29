@@ -55,7 +55,7 @@ class CandidateTests(unittest.TestCase):
         for name, test in candidate.ACCEPTANCE.items():
             package = '固定自签名打包 Owl' if name == 'macos-arm64' else '打包 Owl'
             steps = [dict(name=s, conclusion='success')
-                     for s in ('构建正式版', package, test, '保存验收产物')]
+                     for s in ('校验分级升级、草稿回写与重开', '构建正式版', package, test, '保存验收产物')]
             jobs.append(dict(name=name, conclusion='success', steps=steps, head_sha=PIN,
                              run_attempt=1 if name == 'windows-x64' else 2))
         origin = dict(id=71, repository_id=123, head_repository_id=123,
@@ -64,13 +64,13 @@ class CandidateTests(unittest.TestCase):
                         digest='sha256:' + 'b' * 64, expired=False, expires_at='2099-01-01T00:00:00Z')
         return deepcopy((run, jobs, artifact))
 
-    def resolve(self, run, jobs, artifact, count=1):
+    def resolve(self, run, jobs, artifact, count=1, tag=TAG):
         """只允许查询指定工作流、提交、作业和有确切名称的归档。"""
         responses = {
             f'/actions/workflows/build.yml/runs?event=push&branch=main&head_sha={PIN}':
                 dict(total_count=count, workflow_runs=[run] * count),
             '/actions/runs/71/jobs?filter=latest&per_page=100': dict(jobs=jobs),
-            f'/actions/runs/71/artifacts?name=candidate-{TAG}-{PIN}-2':
+            f'/actions/runs/71/artifacts?name=candidate-{tag}-{PIN}-2':
                 dict(artifacts=[artifact] if artifact else []),
         }
 
@@ -79,7 +79,18 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(method, 'GET')
             return responses[path]
 
-        return candidate.select(api, TAG, PIN)
+        return candidate.select(api, tag, PIN)
+
+    def test_existing_204_handoff(self):
+        """旧候选仍可交接，后续版本必须有成功的双平台分级验收。"""
+        run, jobs, artifact = self.fixture()
+        for job in jobs[1:]:
+            job['steps'][0]['name'] = '校验从 v1.0.6 升级及草稿回写'
+        with self.assertRaises(ValueError):
+            self.resolve(run, jobs, artifact)
+        run['head_commit']['message'] = 'v2.0.4\n\n[RELEASE] 已有候选'
+        artifact['name'] = f'candidate-v2.0.4-{PIN}-2'
+        self.assertEqual(self.resolve(run, jobs, artifact, tag='v2.0.4')['artifact_id'], 82)
 
     def test_retry_reuses_other_platform(self):
         """完整验收后只输出不可变运行及产物编号。"""

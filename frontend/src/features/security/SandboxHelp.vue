@@ -3,34 +3,27 @@
 import { computed, ref } from "vue";
 import { Box, FileLock2, Timer, ShieldAlert } from "lucide-vue-next";
 import DialogHeader from "../../shared/ui/DialogHeader.vue";
-import { t } from "../../bridge";
+import { msg } from "../../bridge";
 
 const trigger = ref<HTMLButtonElement>();
 const box = ref<HTMLDialogElement>();
 const sections = computed(() => [
   {
     icon: FileLock2,
-    title: t("隔离邮件和图片", "Isolated mail and images"),
-    text: t(
-      "Owl 在本机的受限进程中解析原信、提取附件、清洗 HTML 和转换图片。邮箱凭据留在主程序中。远程图片仍按你的授权加载。",
-      "Restricted local processes parse messages, extract attachments, sanitize HTML and convert images. Account credentials stay in Owl. Remote images still require your permission.",
+    title: msg("ui.security.isolatedMailAndImages"),
+    text: msg(
+      "ui.security.restrictedLocalProcessesParseMessagesExtractAttachments",
     ),
   },
   {
     icon: Timer,
-    title: t("按需启动，空闲退出", "Starts on demand"),
-    text: t(
-      "连续收信或查看图片时，Owl 会短暂复用处理进程。空闲 5 秒后自动退出，下次需要时再启动。",
-      "Owl briefly reuses workers while syncing mail or viewing images. Each exits after 5 seconds of inactivity and restarts when needed.",
-    ),
+    title: msg("ui.security.startsOnDemand"),
+    text: msg("ui.security.owlBrieflyReusesWorkersWhileSyncingMail"),
   },
   {
     icon: ShieldAlert,
-    title: t("启动失败时", "If startup fails"),
-    text: t(
-      "Owl 会暂停新的启动尝试，保留服务器上的原信。请稍后重新同步或加载图片。若仍失败，请查看活动记录。",
-      "Owl pauses new launches and leaves originals on the server. Try syncing or loading the image again later. If the issue persists, check Activity.",
-    ),
+    title: msg("ui.security.ifStartupFails"),
+    text: msg("ui.security.owlPausesNewLaunchesAndLeavesOriginals"),
   },
 ]);
 </script>
@@ -41,7 +34,7 @@ const sections = computed(() => [
     aria-haspopup="dialog"
     @click="box?.showModal()"
   >
-    <Box aria-hidden="true" />{{ t("沙箱说明", "Sandbox") }}
+    <Box aria-hidden="true" />{{ msg("ui.security.sandbox") }}
   </button>
   <dialog
     ref="box"
@@ -55,7 +48,7 @@ const sections = computed(() => [
       focus-close
       @close="box?.close()"
     >
-      {{ t("邮件沙箱", "Mail sandbox") }}
+      {{ msg("ui.security.mailSandbox") }}
     </DialogHeader>
     <div
       class="scroll dialog-body"
@@ -71,12 +64,7 @@ const sections = computed(() => [
         </div>
       </section>
       <p class="note">
-        {{
-          t(
-            "关闭邮件安全检测不会关闭沙箱。使用其他应用打开附件时，Owl 的沙箱无法提供保护。",
-            "The sandbox stays enabled even if mail checks are off. Attachments opened in other apps are outside Owl’s sandbox.",
-          )
-        }}
+        {{ msg("ui.security.theSandboxStaysEnabledEvenIfMail") }}
       </p>
     </div>
   </dialog>

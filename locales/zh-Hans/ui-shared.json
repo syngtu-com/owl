@@ -1,0 +1,18 @@
+{
+  "ui.shared.allAccountsIncludingFutureOnes": "全部邮箱（含新增）",
+  "ui.shared.amber": "琥珀棕",
+  "ui.shared.close": "关闭",
+  "ui.shared.custom": "自定义配色",
+  "ui.shared.delegate": "紧急不重要",
+  "ui.shared.doFirst": "重要且紧急",
+  "ui.shared.later": "不重要不紧急",
+  "ui.shared.night": "夜枭黑",
+  "ui.shared.noAccountsSelected": "未选择邮箱",
+  "ui.shared.noAvailableAccounts": "暂无可用邮箱",
+  "ui.shared.ocean": "深海蓝",
+  "ui.shared.schedule": "重要不紧急",
+  "ui.shared.snow": "晨雾白",
+  "ui.shared.system": "跟随系统",
+  "ui.shared.violet": "曜夜紫",
+  "ui.shared.yesterday": "昨天"
+}

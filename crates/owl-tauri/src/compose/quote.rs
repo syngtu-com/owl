@@ -30,10 +30,10 @@ fn scan(nodes: &[Node], slots: &mut BTreeSet<Slot>) {
 }
 
 /// 重建时移除所有外部图片引用。未加载或被拒绝的内容只发占位文字。
-fn replace(nodes: &mut [Node], approved: &BTreeMap<Slot, usize>) {
+fn replace(nodes: &mut [Node], approved: &BTreeMap<Slot, usize>, omitted: &str) {
     for node in nodes {
         match node {
-            Node::Group(_, _, children) => replace(children, approved),
+            Node::Group(_, _, children) => replace(children, approved, omitted),
             Node::Image {
                 source, index, alt, ..
             } => {
@@ -42,9 +42,9 @@ fn replace(nodes: &mut [Node], approved: &BTreeMap<Slot, usize>) {
                     *index = i;
                 } else {
                     *node = typeset::line(if alt.is_empty() {
-                        "[原图未附带]".into()
+                        format!("[{omitted}]")
                     } else {
-                        format!("[原图未附带 · {alt}]")
+                        format!("[{omitted} · {alt}]")
                     });
                 }
             }
@@ -102,6 +102,8 @@ impl Original {
         m: &Mail,
         reply: &mut Mail,
         p: &Value,
+        lang: i18n::Locale,
+        header: String,
     ) -> Option<Self> {
         let mut nodes = safe_nodes(m)?.to_vec();
         let mut slots = BTreeSet::new();
@@ -129,15 +131,8 @@ impl Original {
                 approved.insert((host, index), i);
             }
         }
-        replace(&mut nodes, &approved);
-        nodes.insert(
-            0,
-            typeset::line(format!(
-                "-------- 原邮件 --------\n发件人：{}\n主题：{}\n\n",
-                m.from,
-                m.title()
-            )),
-        );
+        replace(&mut nodes, &approved, lang.mail_omitted());
+        nodes.insert(0, typeset::line(header));
         reply.body.clear();
         Some(Self {
             pixels: files.iter().map(|f| f.bytes.clone()).collect(),
@@ -211,6 +206,7 @@ mod tests {
         replace(
             &mut nodes,
             &BTreeMap::from([((Some("a.invalid".into()), 0), 2)]),
+            i18n::Locale::DEFAULT.mail_omitted(),
         );
         for n in [0, 2] {
             assert!(matches!(

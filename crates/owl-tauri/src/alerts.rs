@@ -37,37 +37,71 @@ pub(super) fn sync(app: &AppHandle, s: &Session, a: Appearance) {
 #[cfg(windows)]
 mod win;
 
+/// 原生取消与授权失败分别处理，Display 仅用于兼容旧命令。
+#[derive(Debug)]
+pub(super) struct Cancelled;
+impl std::fmt::Display for Cancelled {
+    /// 保持尚未迁移的错误展示和日志行为。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("操作已取消")
+    }
+}
+impl std::error::Error for Cancelled {}
+
 /// 文案来自具体业务操作，绝不接收 WebView 指定的按钮和批准结果。
 pub(super) async fn confirm(
     app: &AppHandle,
+    lang: i18n::Locale,
     title: &str,
     text: String,
     accept: &str,
     danger: bool,
 ) -> Result<()> {
     ensure!(
-        show(app, title, text, (accept, None, "取消"), danger).await? == Some(0),
-        "操作已取消"
+        show(
+            app,
+            title,
+            text,
+            (accept, None, lang.dialog_cancel()),
+            danger
+        )
+        .await?
+            == Some(0),
+        Cancelled
     );
     Ok(())
 }
 
+/// 同一弹窗的标题、后果和按钮全部来自创建时的语言快照，关闭或取消绝不删除。
+pub(super) async fn confirm_task_delete(app: &AppHandle, lang: i18n::Locale) -> Result<()> {
+    destructive(
+        app,
+        lang,
+        lang.task_delete_title(),
+        lang.task_delete_body().into(),
+        lang.task_delete_action(),
+    )
+    .await
+}
+/// 常规确认与危险操作共用相同的取消语义。
 pub(super) async fn require(
     app: &AppHandle,
+    lang: i18n::Locale,
     title: &str,
     text: String,
     accept: &str,
 ) -> Result<()> {
-    confirm(app, title, text, accept, false).await
+    confirm(app, lang, title, text, accept, false).await
 }
 
 pub(super) async fn destructive(
     app: &AppHandle,
+    lang: i18n::Locale,
     title: &str,
     text: String,
     accept: &str,
 ) -> Result<()> {
-    confirm(app, title, text, accept, true).await
+    confirm(app, lang, title, text, accept, true).await
 }
 
 /// 临时许可和单次许可只通过不同的原生按钮产生。

@@ -1606,7 +1606,7 @@ impl Owl {
         let needs = k.assistant_needs(mails.len(), &scoped.access);
         let check = scoped.evaluate(needs);
         let decision = check.decision;
-        ensure!(decision != Decision::Deny, "{}", check.reasons.join("，"));
+        ensure!(decision != Decision::Deny, "{}", check.explanation());
         let temporary = self
             .ai
             .grant

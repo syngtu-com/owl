@@ -1,0 +1,7 @@
+{
+  "defaultLocale": "zh-Hans",
+  "languages": [
+    { "id": "zh-Hans", "value": "zh", "name": "简体中文", "format": "zh-CN", "dir": "ltr" },
+    { "id": "en", "value": "en", "name": "English", "format": "en-US", "dir": "ltr" }
+  ]
+}

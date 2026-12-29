@@ -695,23 +695,27 @@ async fn fetch(
         enabled,
     );
     if count > 0 && matches!(db.desktop_preferences().await,Ok(Ok(p)) if p.mail) {
-        notify(&app, "新邮件", format!("收到 {count} 封新邮件"));
+        let lang = s.language.snapshot().locale;
+        notify(&app, lang.notify_mail(), lang.notify_incoming(count as u64));
     }
     if enabled {
         let now = chrono::Local::now().format("%H:%M").to_string();
         let result = if info.obsolete {
             warning = true;
-            "原信已变化或已同步，请刷新邮箱".to_owned()
+            Receipt::Obsolete(now)
         } else if selected.is_some() && !info.partial() {
-            "已补同步 1 封邮件".to_owned()
+            Receipt::Recovered(now)
         } else {
-            info.status(incoming.len())
+            Receipt::Synced {
+                time: now,
+                added: incoming.len() as u64,
+                sandbox: info.sandbox_unavailable(),
+                sent: info.sent_hint(),
+                skipped: info.skipped as u64,
+                reasons: info.skip_reasons().collect(),
+            }
         };
-        s.receipt(
-            &a,
-            if warning { "warning" } else { "ok" },
-            format!("{now} {result}"),
-        );
+        s.receipt(&a, if warning { "warning" } else { "ok" }, result);
     }
     let added = incoming.len();
     let arrived = incoming.iter().any(|m| m.folder == Folder::Inbox);
@@ -749,13 +753,13 @@ impl Processing {
         if self.changed {
             self.changed = false;
             if refresh(s).await.is_err() {
-                s.status("列表更新失败，请刷新")
+                s.status(Status::Sync(SyncStatus::ListFailed))
             }
         }
         if self.task.as_ref().is_some_and(|j| j.is_finished())
             && !matches!(self.task.take().unwrap().await, Ok(Ok(())))
         {
-            s.status("部分收信规则未完成，请查看活动记录")
+            s.status(Status::Sync(SyncStatus::RulesFailed))
         }
         if self.task.is_none() && !self.items.is_empty() {
             let handle = app.clone();
@@ -889,14 +893,11 @@ impl Slot {
                     &self.account,
                     "error",
                     if self.health.disabled {
-                        "请在服务商设置中开启 IMAP".into()
+                        Receipt::Disabled
                     } else if self.rejected {
-                        "请在邮箱管理中重新登录".into()
+                        Receipt::Rejected
                     } else {
-                        format!(
-                            "{} 同步失败 · 请查看活动记录",
-                            chrono::Local::now().format("%H:%M")
-                        )
+                        Receipt::Failed(chrono::Local::now().format("%H:%M").to_string())
                     },
                 );
                 warning = true;
@@ -904,13 +905,13 @@ impl Slot {
             Err(_) => {}
         }
         if cancelled {
-            s.receipt(&self.account, "warning", "已取消同步".into());
+            s.receipt(&self.account, "warning", Receipt::Cancelled);
         } else if run.manual && !stale {
-            s.status(if warning {
-                "部分任务未完成，请查看活动记录"
+            s.status(Status::Sync(if warning {
+                SyncStatus::Partial
             } else {
-                "同步完成"
-            });
+                SyncStatus::Complete
+            }));
         }
     }
     /// 发布显示状态，倒计时使用秒，不包含凭据、服务器、网络信息。
@@ -1098,7 +1099,7 @@ pub(super) async fn run(app: AppHandle) {
         let cancel = guard.is_some() && s.stop_sync.load(Ordering::Acquire);
         if running == 0 && guard.is_some() {
             if cancel {
-                s.status("已取消同步")
+                s.status(Status::Sync(SyncStatus::Cancelled))
             }
             guard = None;
         }

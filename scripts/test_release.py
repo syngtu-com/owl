@@ -103,6 +103,8 @@ class ReleaseTests(unittest.TestCase):
                         stage = 'upgrade' if steps else 'install'
                         flags = [arg for arg in args[1:] if arg.startswith('/DIR=')]
                         self.assertEqual(flags, [] if steps else [f'/DIR={dest}'])
+                        self.assertIn('/LANG:en' if steps else '/LANG:zh', args)
+                        self.assertIn('/VERYSILENT', args)
                         self.assertNotIn('/NOICONS', args)
                         dest.mkdir(exist_ok=True)
                         (dest / 'Owl.exe').write_bytes(b'program')
@@ -128,6 +130,32 @@ class ReleaseTests(unittest.TestCase):
                         self.assertEqual(steps, ['install', 'upgrade', 'uninstall'])
                         self.assertEqual([call.args for call in registration.call_args_list],
                                          [(dest, False), (dest, True), (dest, True), (dest, False)])
+
+    def test_install_languages(self):
+        """安装器自有提示逐项配对，不读取客户端偏好，不改变静默重启条件。"""
+        source = (release.ROOT / 'scripts/owl.iss').read_text(encoding='utf-8-sig')
+        messages = source.split('[CustomMessages]')[1].split('[Files]')[0]
+        for language in ('en', 'zh'):
+            self.assertIn(f'Name: "{language}"; MessagesFile:', source)
+            self.assertEqual(sorted(re.findall(rf'^{language}\.(\w+)=.+$', messages, re.M)),
+                             ['LaunchOwl', 'QuitFirst', 'RequestQuit'])
+        # 即使没有 Windows 编译器也要覆盖常见的安装、覆盖升级与卸载异常。
+        section = source.split('[Messages]')[1].split('[CustomMessages]')[0]
+        labels = re.findall(r'^zh\.(\w+)=(.+)$', section, re.M)
+        catalog = dict(labels)
+        self.assertEqual(len(catalog), len(labels))
+        for key, params in {
+            'DiskSpaceWarning': ['%1', '%2'], 'ErrorCreatingDir': ['%1'],
+            'ErrorCopying': [], 'ErrorReplacingExistingFile': [], 'ErrorRestartReplace': [],
+            'UninstallNotFound': ['%1'], 'UninstallOpenError': ['%1'],
+            'UninstallDataCorrupted': ['%1'], 'UninstallUnsupportedVer': ['%1'],
+        }.items():
+            self.assertRegex(catalog[key], r'[\u4e00-\u9fff]')
+            self.assertEqual(re.findall(r'%[1-9]', catalog[key]), params)
+        self.assertNotIn('owl.language', source)
+        self.assertIn('Flags: nowait postinstall skipifsilent', source)
+        self.assertIn("WizardSilent and (ExpandConstant('{param:OWLUPDATE|0}') = '1')", source)
+        self.assertIn('if WizardSilent then Exit;', source)
 
     def test_readme_links_and_downloads(self):
         """各语言互链完整，徽章指向本项目，截图及站内文档真实存在。"""

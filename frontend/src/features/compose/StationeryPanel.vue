@@ -3,7 +3,7 @@
 import { confirmEnter } from "../../shared/composables/keyboard";
 import { computed } from "vue";
 import { X, Trash2 } from "lucide-vue-next";
-import { t, type Draft } from "../../bridge";
+import { type Draft, msg } from "../../bridge";
 defineProps<{
   email?: string;
   selection: boolean;
@@ -19,25 +19,16 @@ const emit = defineEmits<{
 }>();
 const presets = computed(() => [
   [
-    t("会议邀请", "Meeting invitation"),
-    t(
-      "你好，\n\n邀请你参加本次会议。\n会议时间：\n会议地点：\n讨论事项：\n\n请确认是否方便参加，谢谢。",
-      "Hello,\n\nTime:\nLocation:\nAgenda:\n\nPlease confirm your availability.",
-    ),
+    msg("ui.compose.meetingInvitation"),
+    msg("ui.compose.helloTimeLocationAgendaPleaseConfirmYour"),
   ],
   [
-    t("进度更新", "Progress update"),
-    t(
-      "你好，\n\n本周进展\n\n待确认事项\n\n下一步计划\n",
-      "Hello,\n\nProgress\n\nOpen questions\n\nNext steps",
-    ),
+    msg("ui.compose.progressUpdate"),
+    msg("ui.compose.helloProgressOpenQuestionsNextSteps"),
   ],
   [
-    t("邮件跟进", "Follow-up"),
-    t(
-      "你好，\n\n想跟进一下上次邮件中提到的事项。如有更新，烦请告知。\n\n谢谢！",
-      "Hello,\n\nAny updates on my previous email?\n\nThank you!",
-    ),
+    msg("ui.compose.followUp"),
+    msg("ui.compose.helloAnyUpdatesOnMyPreviousEmail"),
   ],
 ]);
 </script>
@@ -46,22 +37,19 @@ const presets = computed(() => [
     <div class="bar">
       <span class="grow ellipsis">{{
         signature
-          ? (email ?? "") + t(" 的签名 · 插入到正文末尾", " · Append signature")
-          : t(
-              "本机模板 · 在光标处插入，仅填入空白主题",
-              "Local templates · Insert at cursor and fill an empty subject",
-            )
+          ? (email ?? "") + msg("ui.compose.appendSignature")
+          : msg("ui.compose.localTemplatesInsertAtCursorAndFill")
       }}</span>
       <button
         :disabled="busy"
-        :title="t('关闭面板', 'Close panel')"
+        :title="msg('ui.compose.closePanel')"
         @click="emit('close')"
       >
         <X />
       </button>
     </div>
     <div class="bar wrap" v-if="!signature">
-      <small>{{ t("内置", "Built-in") }}</small>
+      <small>{{ msg("ui.compose.builtIn") }}</small>
       <button
         class="outline"
         v-for="[subject, body] in presets"
@@ -73,10 +61,7 @@ const presets = computed(() => [
       </button>
     </div>
     <small v-else-if="!library.length">{{
-      t(
-        "先在正文中写好签名，选中后打开此面板保存。可以包含字体、链接和图片。",
-        "Select a signature in the editor to save it, including styles, links and pictures.",
-      )
+      msg("ui.compose.selectASignatureInTheEditorTo")
     }}</small>
     <div class="stationery-items" v-if="library.length">
       <div class="bar" v-for="v in library" :key="v.id">
@@ -84,11 +69,11 @@ const presets = computed(() => [
           :disabled="busy"
           @click="emit('action', 'load', v.id)"
         >
-          {{ t("插入", "Insert") }}
+          {{ msg("ui.compose.insert") }}
         </button>
         <button
           :disabled="busy"
-          :title="t('删除', 'Remove') + ' ' + v.name"
+          :title="msg('ui.compose.remove') + ' ' + v.name"
           @click="emit('action', 'remove', v.id)"
         >
           <Trash2 />
@@ -101,8 +86,8 @@ const presets = computed(() => [
         maxlength="80"
         :aria-label="
           signature
-            ? t('签名名称', 'Signature name')
-            : t('模板名称', 'Template name')
+            ? msg('ui.compose.signatureName')
+            : msg('ui.compose.templateName')
         "
         :disabled="busy"
         v-model="name"
@@ -111,23 +96,23 @@ const presets = computed(() => [
         "
         :placeholder="
           signature
-            ? t('签名名称', 'Signature name')
-            : t('模板名称', 'Template name')
+            ? msg('ui.compose.signatureName')
+            : msg('ui.compose.templateName')
         "
       /><button
         class="primary"
         :title="
           !selection
-            ? t('保存当前正文', 'Save body')
-            : t('保存选中内容', 'Save selection')
+            ? msg('ui.compose.saveBody')
+            : msg('ui.compose.saveSelection')
         "
         :disabled="busy || !name.trim()"
         @click="emit('action', 'save')"
       >
         {{
           signature
-            ? t("保存签名", "Save signature")
-            : t("保存模板", "Save template")
+            ? msg("ui.compose.saveSignature")
+            : msg("ui.compose.saveTemplate")
         }}
       </button>
     </div>

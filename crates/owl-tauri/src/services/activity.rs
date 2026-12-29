@@ -1,5 +1,6 @@
 //! 本机活动按来源投影。当前筛选、合并排序和显示条数由同一份窗口快照计算。
 //! @author Andersen
+mod labels;
 use super::*;
 use store::{
     diagnostics::{Module, Snapshot},
@@ -7,43 +8,62 @@ use store::{
 };
 
 /// 保留运行状态原值及按时间写入的各步骤，后续服务商重试仍按原始状态复核。
-fn task(row: &TaskRun) -> Value {
+fn task(lang: i18n::Locale, row: &TaskRun) -> Value {
     json!({
         "run":row.id, "owner":row.account, "parent":row.parent, "remote":row.remote,
-        "title":row.title, "category":row.label, "state":row.state, "detail":row.detail,
+        "title":row.title, "category":lang.run_text(&row.label), "state":row.state, "detail":lang.run_text(&row.detail),
         "time":row.updated,
-        "events":row.events.iter().map(|e|json!([e.at,e.state,e.detail])).collect::<Vec<_>>()
+        "events":row.events.iter().map(|e|json!([e.at,e.state,lang.run_text(&e.detail)])).collect::<Vec<_>>()
     })
 }
 
 /// 面向界面的标题、等级与详情取自同一事件定义。复制与搜索始终使用完整摘要，避免解析多行文字。
-fn journal(snapshot: Snapshot) -> Value {
+fn journal(lang: i18n::Locale, snapshot: Snapshot) -> Value {
     let logs = snapshot
         .rows
         .iter()
         .map(|row| {
             let event = row.event.detail();
+            let (severity, state) = lang.log_level(event.level);
+            let (title, help) = lang.log_message(row.event);
+            let category = lang.log_module(event.module);
+            let context = [
+                row.mailbox.map(|n| lang.journal_mailbox(n as u64)),
+                (!row.reason.is_empty()).then(|| lang.log_reason(&row.reason)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let detail = format!(
+                "{}  {state}  {category}  {}  {title}  {context}\nOwl {} · {} · #{}\n{help}",
+                row.time(),
+                event.code,
+                row.version,
+                row.system,
+                row.id
+            );
             json!({
                 "id":row.id,"time":row.at,"localTime":row.time(),
-                "title":event.title,"category":event.module.label(),"code":event.code,
-                "state":event.level.label(),"severity":event.level.label(),
-                "context":row.context(),"help":event.help,"version":row.version,"system":row.system,
-                "detail":row.summary()
+                "title":title,"category":category,"code":event.code,
+                "state":state,"severity":severity,
+                "context":context,"help":help,"version":row.version,"system":row.system,
+                "detail":detail, "original":row.summary()
             })
         })
         .collect::<Vec<_>>();
     json!({
         "temporary":snapshot.temporary,"failed":snapshot.failed,
-        "modules":Module::ALL.map(Module::label),"logs":logs
+        "modules":Module::ALL.map(|m|lang.log_module(m)),"logs":logs
     })
 }
 
 /// 只读取指定来源。保留存储层的数量上限，不在合并、筛选前额外截断任一类别。
-pub(super) async fn snapshot(d: &Application, group: &str) -> Result<Value> {
+pub(super) async fn snapshot(lang: i18n::Locale, d: &Application, group: &str) -> Result<Value> {
     let db = &d.db;
     let all = group.is_empty() || group == "all";
     let mut data = if all || group == "logs" {
-        journal(db.runtime_logs(None).await??)
+        journal(lang, db.runtime_logs(None).await??)
     } else {
         json!({})
     };
@@ -53,7 +73,7 @@ pub(super) async fn snapshot(d: &Application, group: &str) -> Result<Value> {
                 .await??
                 .iter()
                 .map(|r| {
-                    let mut v = task(r);
+                    let mut v = task(lang, r);
                     v["events"] = Value::Null;
                     v
                 })
@@ -61,11 +81,12 @@ pub(super) async fn snapshot(d: &Application, group: &str) -> Result<Value> {
         );
     }
     if all || group == "audit" {
-        data["audit"] = json!(db.permission_history().await??);
+        data["audit"] = lang.audit(db.permission_history().await??);
     }
     if all || group == "calls" {
         let (settings, stats) = db.ai_preferences().await??;
-        data["calls"] = controls::view(d, &settings, &stats, &json!({"page":"calls"})).await?;
+        data["calls"] =
+            controls::view(lang, d, &settings, &stats, &json!({"page":"calls"})).await?;
     }
     Ok(data)
 }
@@ -96,16 +117,40 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let summary = rows[0].summary();
-        let data = journal(Snapshot {
-            rows,
-            temporary: true,
-            failed: false,
-        });
+        let english = journal(
+            i18n::Locale::parse("en").unwrap(),
+            Snapshot {
+                rows: vec![Entry {
+                    id: 3,
+                    at: 1760000000,
+                    event: Event::Receive,
+                    reason: "网络超时".into(),
+                    mailbox: Some(2),
+                    version: "2.0.0".into(),
+                    system: "test".into(),
+                }],
+                temporary: false,
+                failed: false,
+            },
+        );
+        let projected = &english["logs"][0];
+        assert_eq!(projected["original"], summary);
+        assert_eq!(projected["severity"], "error");
+        assert_eq!(projected["context"], "Account #2 · Network timed out");
+        assert_eq!(projected["title"], "Inbox sync failed");
+        let data = journal(
+            i18n::Locale::DEFAULT,
+            Snapshot {
+                rows,
+                temporary: true,
+                failed: false,
+            },
+        );
         assert_eq!(data["modules"].as_array().unwrap().len(), Module::ALL.len());
         assert_eq!(data["logs"].as_array().unwrap().len(), 3);
         for (i, state) in ["错误", "警告", "信息"].into_iter().enumerate() {
             assert_eq!(data["logs"][i]["state"], state);
-            assert_eq!(data["logs"][i]["severity"], state);
+            assert_eq!(data["logs"][i]["severity"], ["error", "warning", "info"][i]);
         }
         let row = &data["logs"][0];
         assert_eq!(row["context"], "邮箱 #2 · 网络超时");
@@ -140,7 +185,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let data = task(&row);
+        let data = task(i18n::Locale::DEFAULT, &row);
         assert_eq!(data["state"], "uncertain");
         assert_eq!(data["parent"], "parent");
         assert_eq!(data["events"][1][1], "submitting");

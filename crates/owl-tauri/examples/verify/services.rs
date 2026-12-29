@@ -106,7 +106,7 @@ fn respond(
         op,
         &input,
         Some((if proceed { accept } else { "取消" }, accept)),
-        if proceed { "" } else { "操作已取消" },
+        if proceed { "" } else { "action.cancelled" },
     )
 }
 
@@ -172,7 +172,7 @@ pub(super) fn run(a: &AppHandle, db: Store, profiles: Profiles) -> Result<()> {
     apply("svc07", maintenance, "保存并应用")?;
     ensure!(db.usage().blocking_recv()??.policy == policy);
     let delete = json!({"action":"deleteResult","result":result,"owner":key,"id":"probe"});
-    reject("svc08", delete.clone(), "删除")?;
+    reject("svc08", delete.clone(), "删除分析结果")?;
     reject("svc09", json!({"action":"migrateAll"}), "迁移与清理")?;
     reject(
         "svc10",
@@ -190,7 +190,7 @@ pub(super) fn run(a: &AppHandle, db: Store, profiles: Profiles) -> Result<()> {
     let all = json!({"action":"clearHistory"});
     reject("svc14", all.clone(), "全部清空")?;
     let one = json!({"action":"deleteSession","id":chat});
-    reject("svc15", one.clone(), "删除")?;
+    reject("svc15", one.clone(), "删除对话")?;
     let days = json!({"action":"retention","value":42});
     reject("svc16", days.clone(), "保存设置")?;
     let remove = json!({"action":"removeModel","id":model.id});
@@ -240,7 +240,7 @@ pub(super) fn run(a: &AppHandle, db: Store, profiles: Profiles) -> Result<()> {
     ensure!(db.content_book().blocking_recv()??.rules == [rule]);
     ensure!(json!(db.ai_preferences().blocking_recv()??.0) == json!(cfg));
     println!("PASS services-cancel-preserves-data");
-    apply("svc08", delete, "删除")?;
+    apply("svc08", delete, "删除分析结果")?;
     ensure!(db.results(owner.clone()).blocking_recv()??.is_empty());
     apply("svc12", resolve, "已核对，结束写回")?;
     ensure!(
@@ -256,7 +256,7 @@ pub(super) fn run(a: &AppHandle, db: Store, profiles: Profiles) -> Result<()> {
             .iter()
             .any(|r| r.id == task.id)
     );
-    apply("svc15", one, "删除")?;
+    apply("svc15", one, "删除对话")?;
     ensure!(db.sessions().blocking_recv()??.is_empty());
     let extra = owl_app::store::chats::Session::new(None);
     db.save_session(&extra, false).blocking_recv()??;

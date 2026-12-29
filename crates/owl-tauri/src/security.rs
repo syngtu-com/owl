@@ -91,7 +91,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                     && matches!(text(p, "tab"), "review" | "ack")),
             "只有风险提醒支持跨页复核"
         );
-        let result = db
+        let mut result = db
             .security_page(
                 &profiles,
                 p.clone(),
@@ -103,8 +103,21 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
             api::visible_keys(&profiles) == api::visible_keys(&s.data.lock().await.profiles),
             "邮箱范围已变化，请刷新"
         );
+        let lang = i18n::locale(app);
+        if let Some(rows) = result["rows"].as_array_mut() {
+            lang.cards(rows)?;
+        }
+        if let Some(history) = result["history"].as_array_mut() {
+            lang.cards(history)?;
+            for event in history {
+                if let Some(stage) = event["stage"].as_str() {
+                    event["stage"] = json!(lang.run_text(stage));
+                }
+            }
+        }
         return Ok(result);
     }
+    let lang = i18n::locale(app);
     let _policy = s.policy.write().await;
     let mut d = s.data.lock().await;
     let db = d.db.clone();
@@ -119,28 +132,19 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
             let (change, accept) = match text(p, "rule") {
                 "Block" => {
                     rules.0.insert(key.clone(), SenderRule::Block);
-                    ("加入黑名单", "加入黑名单")
+                    (lang.security_block_body(&key), lang.security_block())
                 }
                 "Trust" => {
                     rules.0.insert(key.clone(), SenderRule::Trust);
-                    (
-                        "加入白名单，仅跳过垃圾邮件分类，仍执行风险检测",
-                        "加入白名单",
-                    )
+                    (lang.security_trust_body(&key), lang.security_trust())
                 }
                 "remove" => {
                     rules.0.remove(&key).context("规则已变化")?;
-                    ("移出名单", "移出名单")
+                    (lang.security_remove_body(&key), lang.security_remove())
                 }
                 _ => anyhow::bail!("未知操作"),
             };
-            alerts::require(
-                app,
-                "更改发件人规则？",
-                format!("将 {key} {change}？适用于本机所有邮箱。"),
-                accept,
-            )
-            .await?;
+            alerts::require(app, lang, lang.security_sender(), change, accept).await?;
             db.save_preference("security_senders", rules).await??;
         }
         "review" => {
@@ -169,22 +173,26 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
             if matches!(action, RiskReview::Release | RiskReview::Reinstate) {
                 ensure!(mails.len() == 1 && p["batch"] != true, "只能单独恢复邮件");
                 let m = mails[0];
-                let verb = if matches!(action, RiskReview::Release) {
-                    "解除本封邮件限制，恢复正文及相关操作"
-                } else {
-                    "重新拦截这封邮件"
-                };
-                alerts::require(
-                    app,
-                    "更改邮件限制？",
-                    format!("{verb}？\n{}", m.filtered(m.title())),
-                    if action == RiskReview::Release {
-                        "解除限制"
+                let subject = lang.filtered(
+                    m,
+                    if m.subject.trim().is_empty() {
+                        lang.send_empty()
                     } else {
-                        "重新拦截"
+                        &m.subject
                     },
-                )
-                .await?;
+                );
+                let (body, action_label) = if action == RiskReview::Release {
+                    (
+                        lang.security_release_body(&subject),
+                        lang.security_release(),
+                    )
+                } else {
+                    (
+                        lang.security_reinstate_body(&subject),
+                        lang.security_reinstate(),
+                    )
+                };
+                alerts::require(app, lang, lang.security_restriction(), body, action_label).await?;
                 let f = db.review_security(m, action).await??;
                 if let Ok((i, _, _)) = find(&d, &keys[0]) {
                     d.mails[i].security = Some(f);
@@ -192,9 +200,9 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
             } else {
                 if p["group"] == true || p["batch"] == true || mails.len() > 1 {
                     let (status, verb) = if action == RiskReview::Acknowledge {
-                        ("review", "标记已知晓")
+                        ("review", lang.security_ack())
                     } else {
-                        ("ack", "重新提醒")
+                        ("ack", lang.security_remind())
                     };
                     // 重新计算当前筛选的总数和前一百个双键，选中的原件已单独读取并将在写事务中再核查。
                     let check =
@@ -215,12 +223,14 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                         total.checked_sub(mails.len()).context("复核数量已变化")?
                     };
                     let count = mails.len();
-                    let accounts =
-                        api::mailbox_scope(&d.profiles, mails.iter().map(|m| m.owner.as_str()));
-                    let message = format!(
-                        "范围：{accounts}。将其中的 {count} 封邮件{verb}？\n仅调整提醒，仍保留风险拦截。本次筛选中另有 {remaining} 封不会变更。"
+                    let accounts = api::mailbox_scope(
+                        lang,
+                        &d.profiles,
+                        mails.iter().map(|m| m.owner.as_str()),
                     );
-                    alerts::require(app, "批量更改风险提醒？", message, verb).await?;
+                    let message =
+                        lang.security_batch_body(&accounts, count as u64, verb, remaining as u64);
+                    alerts::require(app, lang, lang.security_batch(), message, verb).await?;
                 }
                 let mut results = db.review_security_batch(&mails, action).await??;
                 for key in keys {
@@ -256,15 +266,15 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                 .find(|v| v.kind == kind && v.host == text(p, "host"))
                 .context("来源已变化")?;
             let (mut rule, scope) = match text(p, "scope") {
-                "message" => (Rule::message(m, item), "此邮件"),
+                "message" => (Rule::message(m, item), lang.security_message()),
                 "domain" => (
                     Rule {
                         scope: content::Scope::Domain,
                         ..Rule::message(m, item)
                     },
-                    "所有邮件（精确域名）",
+                    lang.security_domain(),
                 ),
-                "sender" => (Rule::sender(m, item).context("无法识别发件人")?, "此发件人"),
+                "sender" => (Rule::sender(m, item).context("无法识别发件人")?, ""),
                 _ => anyhow::bail!("请选择有效范围"),
             };
             rule.block = p["block"].as_bool().context("请选择授权方式")?;
@@ -291,41 +301,28 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, p: &Value) -> Result<Va
                     "无法授权此来源"
                 );
             }
-            let verb = if rule.block {
-                "阻止"
-            } else {
-                "阅读时自动加载"
-            };
             let target = if let content::Scope::Sender(sender) = &rule.scope {
                 sender.as_str()
             } else {
                 scope
             };
             let accounts = if rule.owner.is_none() {
-                "本机全部邮箱（含新增）".to_owned()
+                lang.security_all().to_owned()
             } else {
-                format!("仅 {}", account.email)
+                lang.security_only(&account.email)
             };
-            let risk = if rule.block {
-                ""
+            let (message, accept) = if rule.block {
+                (
+                    lang.security_stop_body(lang.content(kind), &item.host, &accounts, target),
+                    lang.security_stop(),
+                )
             } else {
-                "\n加载图片可能透露 IP 地址和阅读时间。"
+                (
+                    lang.security_allow_body(lang.content(kind), &item.host, &accounts, target),
+                    lang.security_allow(),
+                )
             };
-            alerts::require(
-                app,
-                "保存来源访问规则？",
-                format!(
-                    "{verb}{} {}？\n适用范围：{accounts} · {target}{risk}",
-                    kind.label(),
-                    item.host
-                ),
-                if rule.block {
-                    "阻止访问"
-                } else {
-                    "允许自动加载"
-                },
-            )
-            .await?;
+            alerts::require(app, lang, lang.security_origin(), message, accept).await?;
             db.set_content_rule(old, Some(rule)).await??;
         }
         _ => anyhow::bail!("未知安全操作"),

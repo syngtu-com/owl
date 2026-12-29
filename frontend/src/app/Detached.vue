@@ -4,7 +4,7 @@ import StatusFeedback from "../layouts/StatusFeedback.vue";
 import TitleBar from "../layouts/TitleBar.vue";
 // 独立窗口只持有助手所需状态。设置、添加邮件及写信返回主窗口处理。@author Andersen
 import { ref, shallowRef, nextTick, onMounted } from "vue";
-import { call, theme, initial, error, warn } from "../bridge";
+import { call, theme, initial, error, warn, applyInitial } from "../bridge";
 import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
 import Assistant from "../features/assistant/Assistant.vue";
 import { connect, type DockEvent } from "../platform/dock";
@@ -19,10 +19,7 @@ async function dock() {
 }
 onMounted(() =>
   connect(async (data) => {
-    if (data.prefs) {
-      initial.value = data.prefs;
-      document.documentElement.lang = data.prefs.lang;
-    }
+    if (data.prefs) applyInitial(data.prefs);
     if (data.kind === "theme") return;
     if (data.kind === "append") {
       if (data.attached)

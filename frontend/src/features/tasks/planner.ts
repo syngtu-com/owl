@@ -1,13 +1,13 @@
 // 邮件、任务和编辑器共用的四象限顺序和来源类型。@author Andersen
 import { computed } from "vue";
-import { t, type Row, type Key, quadrants } from "../../bridge";
+import { type Row, type Key, quadrants, msg } from "../../bridge";
 export type Priority = keyof typeof quadrants.value;
 export const order: Priority[] = ["Q1", "Q2", "Q3", "Q4"];
 export const hints = computed(() => ({
-  Q1: t("立即处理", "Do first"),
-  Q2: t("安排时间", "Schedule"),
-  Q3: t("考虑委派", "Delegate"),
-  Q4: t("稍后再看", "Later"),
+  Q1: msg("ui.tasks.doFirst"),
+  Q2: msg("ui.tasks.schedule"),
+  Q3: msg("ui.tasks.delegate"),
+  Q4: msg("ui.tasks.later"),
 }));
 export type Task = {
   id?: string;

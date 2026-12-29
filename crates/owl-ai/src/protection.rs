@@ -301,7 +301,7 @@ impl Settings {
         };
         let config = scoped.current().ok_or_else(|| anyhow!("请先启用模型"))?;
         let mut r = scoped.execute(Capability::Analyze, || {
-            config.request(scoped.effective(), kind, Some(&data), &[], "")
+            config.build_request(scoped.effective(), kind, &[&data], &[], "", self.output)
         })??;
         r.bind(&scoped, source, vec![owner.clone()]);
         Ok(r)

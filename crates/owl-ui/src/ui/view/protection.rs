@@ -347,7 +347,7 @@ impl Owl {
                     actions
                         .iter()
                         .enumerate()
-                        .map(|(i, &t)| (Pick::Action(i), t.into()))
+                        .map(|(i, &t)| (Pick::Action(i), t.label().into()))
                         .collect(),
                     cx,
                 ),
@@ -376,7 +376,7 @@ impl Owl {
             )
             .child(line());
         for reason in result.reasons {
-            details = details.child(text(reason, 12.5, palette().sub));
+            details = details.child(text(reason.original(), 12.5, palette().sub));
         }
         if needs.contains(&C::Read) || needs.contains(&C::Analyze) {
             let privacy = &scope.access.controls.privacy;

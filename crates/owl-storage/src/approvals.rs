@@ -27,6 +27,9 @@ pub struct Remote {
 /// 可跨重启恢复的单次审批。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ticket {
+    /// 新请求固定语言及模板版本。缺字段的旧记录使用旧签名和原始中文默认值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<owl_ai::Generation>,
     /// 仅允许执行的历史处理技能。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<owl_ai::HistorySkill>,
@@ -61,6 +64,12 @@ pub struct Ticket {
     scope: String,
 }
 impl Ticket {
+    /// 不从当前界面猜测历史请求的语言。
+    pub fn output(&self) -> owl_ai::Output {
+        self.generation
+            .map_or(owl_ai::Output::LEGACY, |g| g.language)
+    }
+
     /// 续建审批时更新有效信息。
     pub fn renew(&mut self) {
         self.id = Uuid::new_v4();
@@ -69,6 +78,7 @@ impl Ticket {
     /// 为单封收件任务建立审批。
     pub fn mail(job: &jobs::JobRef, settings: &Settings) -> Self {
         let mut t = Self {
+            generation: Some(settings.output.generation()),
             run: Uuid::new_v4().to_string(),
             remote: None,
             history: None,
@@ -183,7 +193,7 @@ impl Ticket {
             None
         };
         let base = owl_ai::revision((access, rules, model, &s.customers, timing));
-        match self.history {
+        let base = match self.history {
             Some(skill) => owl_ai::revision((
                 base,
                 skill,
@@ -192,15 +202,138 @@ impl Ticket {
                 &self.source,
             )),
             None => base,
+        };
+        if let Some(generation) = self.generation {
+            owl_ai::revision((base, generation))
+        } else {
+            base
         }
     }
     /// 判断配置变更后审批是否仍可使用。
     pub fn valid(&self, s: &Settings) -> bool {
         self.expires > Utc::now().timestamp()
+            && self.generation.is_none_or(|g| g == g.language.generation())
             && (self.remote.as_ref().is_some_and(|r| !r.automatic)
                 || self.scope == self.signature(s))
     }
 }
+/// 未带版本的旧审批仍按原授权读取。未知模板不能使用旧授权。
+#[test]
+fn legacy_approval_preserves_output_and_signature() -> Result<()> {
+    let s = Settings::default().with_output(owl_ai::Output::parse("en").unwrap());
+    let job = jobs::JobRef {
+        owner: "qa".into(),
+        id: "1".into(),
+        spam_only: false,
+    };
+    let mut ticket = Ticket::mail(&job, &s);
+    ticket.generation = None;
+    ticket.scope = ticket.signature(&s);
+    let value = serde_json::to_value(ticket)?;
+    assert!(value.get("generation").is_none());
+    let mut old: Ticket = serde_json::from_value(value)?;
+    assert!(old.valid(&s));
+    assert_eq!(old.output(), owl_ai::Output::LEGACY);
+    let mut invalid = s.output.generation();
+    invalid.version += 1;
+    old.generation = Some(invalid);
+    old.scope = old.signature(&s);
+    assert!(!old.valid(&s));
+    Ok(())
+}
+/// 未知语言或版本只隔离当前审批，禁止按旧版消费或在清理时删除。其他存储错误继续上报。
+fn supported_ticket(raw: &str) -> Result<Option<Ticket>> {
+    let value: serde_json::Value = serde_json::from_str(raw)?;
+    if let Some(generation) = value.get("generation") {
+        let Ok(g) = serde_json::from_value::<owl_ai::Generation>(generation.clone()) else {
+            return Ok(None);
+        };
+        if g != g.language.generation() {
+            return Ok(None);
+        }
+    }
+    // 仍从原串解析，保留重复字段等检查。
+    Ok(Some(serde_json::from_str(raw)?))
+}
+
+/// 未知审批不能领取，也不能阻断同库正常审批和设置写入。
+#[test]
+fn future_ticket_stays_inert() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("synthetic.sqlite");
+    let (db, _, _) = Store::open(&path)?;
+    let mut settings = db.ai_settings().blocking_recv()??;
+    settings
+        .access
+        .set(owl_ai::Capability::MailRead, owl_ai::Decision::Ask);
+    assert_eq!(
+        settings.access.decision(owl_ai::Capability::MailRead),
+        owl_ai::Decision::Ask
+    );
+    let sql = Connection::open(path)?;
+    for id in ["known", "language", "version"] {
+        let t = Ticket::mail(
+            &jobs::JobRef {
+                owner: "fixture".into(),
+                id: id.into(),
+                spam_only: false,
+            },
+            &settings,
+        );
+        let mut v = serde_json::to_value(&t)?;
+        if id == "language" {
+            v["generation"]["language"] = "future-locale".into()
+        }
+        if id == "version" {
+            v["generation"]["version"] = 999.into()
+        }
+        let raw = v.to_string();
+        sql.execute(
+            "INSERT INTO approvals VALUES(?,?,?,?,?)",
+            params![t.id.to_string(), t.owner, id, "mail", raw],
+        )?;
+        if id != "known" {
+            assert!(
+                db.take_approval(t.id, settings.clone(), true)
+                    .blocking_recv()??
+                    .is_none()
+            );
+            db.save_preference("ai_config", settings.clone())
+                .blocking_recv()??;
+            assert_eq!(
+                sql.query_row(
+                    "SELECT payload FROM approvals WHERE token=?",
+                    [t.id.to_string()],
+                    |r| r.get::<_, String>(0)
+                )?,
+                raw
+            );
+        }
+    }
+    let pending = db.waiting(settings.clone()).blocking_recv()??;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].source, "known");
+    // 收紧权限后旧的有效审批失效，隔离记录仍然不可领取。
+    let mut restricted = settings;
+    restricted
+        .access
+        .set(owl_ai::Capability::MailRead, owl_ai::Decision::Deny);
+    db.save_preference("ai_config", restricted)
+        .blocking_recv()??;
+    let saved = db.ai_settings().blocking_recv()??;
+    assert_eq!(
+        saved.access.decision(owl_ai::Capability::MailRead),
+        owl_ai::Decision::Deny
+    );
+    assert!(db.waiting(saved).blocking_recv()??.is_empty());
+    assert_eq!(
+        sql.query_row("SELECT count(*) FROM approvals", [], |r| r.get::<_, i64>(0))?,
+        2
+    );
+    assert!(supported_ticket("{").is_err());
+    Ok(())
+}
+
 /// 读取当前库的待处理请求。
 fn read_all(db: &Connection) -> Result<Vec<Ticket>> {
     let rows = db
@@ -208,7 +341,7 @@ fn read_all(db: &Connection) -> Result<Vec<Ticket>> {
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter()
-        .map(|raw| Ok(serde_json::from_str(&raw)?))
+        .filter_map(|raw| supported_ticket(&raw).transpose())
         .collect()
 }
 /// 移除不再有效的审批。
@@ -291,7 +424,9 @@ impl Store {
                 )
                 .optional()?;
             let Some(raw) = raw else { return Ok(None) };
-            let t: Ticket = serde_json::from_str(&raw)?;
+            let Some(t) = supported_ticket(&raw)? else {
+                return Ok(None);
+            };
             let valid = t.id == id
                 && t.valid(&settings)
                 && if t.remote.is_some() {

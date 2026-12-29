@@ -1,0 +1,74 @@
+{
+  "providers.qq": {
+    "target": "web"
+  },
+  "providers.qqHint": {
+    "target": "web"
+  },
+  "providers.netease163": {
+    "target": "web"
+  },
+  "providers.neteaseHint": {
+    "target": "web"
+  },
+  "providers.netease126": {
+    "target": "web"
+  },
+  "providers.yeah": {
+    "target": "web"
+  },
+  "providers.gmailHint": {
+    "target": "web"
+  },
+  "providers.outlookHint": {
+    "target": "web"
+  },
+  "providers.m365Hint": {
+    "target": "web"
+  },
+  "providers.icloud": {
+    "target": "web"
+  },
+  "providers.icloudHint": {
+    "target": "web"
+  },
+  "providers.yahoo": {
+    "target": "web"
+  },
+  "providers.yahooHint": {
+    "target": "web"
+  },
+  "providers.tencent": {
+    "target": "web"
+  },
+  "providers.tencentHint": {
+    "target": "web"
+  },
+  "providers.aliyun": {
+    "target": "web"
+  },
+  "providers.aliyunHint": {
+    "target": "web"
+  },
+  "providers.feishu": {
+    "target": "web"
+  },
+  "providers.feishuHint": {
+    "target": "web"
+  },
+  "providers.custom": {
+    "target": "web"
+  },
+  "providers.customHint": {
+    "target": "web"
+  },
+  "providers.customModel": {
+    "target": "web"
+  },
+  "providers.doubao": {
+    "target": "web"
+  },
+  "providers.qwen": {
+    "target": "web"
+  }
+}

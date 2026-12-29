@@ -214,13 +214,13 @@ impl Store {
             let mut out=Vec::with_capacity(keys.len());
             for (owner,id) in keys {
                 if let Some(row)=stmt.query([&owner,&id])?.next()?{
-                    out.push(card(row)?);
+                    out.push(card(db,row)?);
                 } else {
                     let payload:Option<String>=db.query_row("SELECT payload FROM messages WHERE account=? AND id=?",params![owner,id],|r|r.get(0)).optional()?;
                     if let Some(raw)=payload{
                         let m=projected(&raw)?;
                         let q:Option<String>=db.query_row("SELECT json_extract(payload,'$.quadrant') FROM mail_analysis WHERE account=? AND mail_id=?",params![owner,id],|r|r.get(0)).optional()?.flatten();
-                        out.push(json!({"id":id,"owner":owner,"folder":m.folder,"title":m.filtered(m.title()),"sender":m.filtered(m.contact()),"time":m.time,"starred":m.starred,"unread":m.unread,"files":m.files.len(),"restricted":m.restricted(),"review":m.needs_security_review(),"awaiting":m.awaiting_confirmation,"quadrant":q,"snippet":if m.restricted(){"受限内容"}else{snippet(&m.body)}}));
+                        out.push(display_fields(&m,json!({"id":id,"owner":owner,"folder":m.folder,"title":m.filtered(m.title()),"sender":m.filtered(m.contact()),"time":m.time,"starred":m.starred,"unread":m.unread,"files":m.files.len(),"restricted":m.restricted(),"review":m.needs_security_review(),"awaiting":m.awaiting_confirmation,"quadrant":q,"snippet":if m.restricted(){"受限内容"}else{snippet(&m.body)}}),false));
                     }else{out.push(Value::Null)}
                 }
             }
@@ -482,13 +482,22 @@ fn security_rows(db: &Connection, p: &Value, limit: usize) -> Result<Value> {
     })?;
     let mut history = vec![];
     if tab == "history" {
-        let mut q=db.prepare(&format!("SELECT title,value FROM (SELECT stamp,s.rank,c.id AS mail_key,title,history{from} AND history IS NOT NULL),json_each(history) ORDER BY json_extract(value,'$[0]') DESC,stamp DESC,rank,mail_key,key LIMIT 100"))?;
+        let mut q=db.prepare(&format!("SELECT title,value,account,mail_key FROM (SELECT stamp,s.rank,c.id AS mail_key,c.account,title,history{from} AND history IS NOT NULL),json_each(history) ORDER BY json_extract(value,'$[0]') DESC,stamp DESC,rank,mail_key,key LIMIT 100"))?;
         let mut cursor = q.query([owner])?;
         while let Some(r) = cursor.next()? {
             let e: Value = serde_json::from_str(r.get_ref(1)?.as_str()?)?;
-            history.push(
-                json!({"time":e[0],"title":r.get::<_,String>(0)?,"stage":e[1],"blocked":e[2]}),
-            );
+            let title = r.get::<_, String>(0)?;
+            let mut row = json!({"time":e[0],"title":title,"stage":e[1],"blocked":e[2]});
+            if title == "(无主题)" || title.contains("〔已屏蔽外链〕") {
+                let raw: String = db
+                    .prepare_cached("SELECT payload FROM messages WHERE account=? AND id=?")?
+                    .query_row(
+                        params![r.get::<_, String>(2)?, r.get::<_, String>(3)?],
+                        |r| r.get(0),
+                    )?;
+                title_fields(&projected(&raw)?, &mut row);
+            }
+            history.push(row);
         }
     }
     let (filter, total) = match tab {
@@ -531,8 +540,8 @@ fn security_rows(db: &Connection, p: &Value, limit: usize) -> Result<Value> {
             } else {
                 "normal"
             };
-            recent.push(json!({"owner":m.owner,"id":m.id,"status":status,"title":m.filtered(m.title()),"from":m.filtered(m.sender()),"reason":m.security.as_ref().map(|f|f.reason()),"time":m.time,
-            "items":items.iter().map(|v|json!({"kind":v.kind.label(),"resource":v.kind,"image":v.kind==owl_core::safety::content::Kind::Image,"host":v.host,"count":v.count})).collect::<Vec<_>>() }));
+            recent.push(display_fields(&m,json!({"owner":m.owner,"id":m.id,"status":status,"title":m.filtered(m.title()),"from":m.filtered(m.sender()),"risks":m.security.as_ref().map(|f|&f.risks),"reason":m.security.as_ref().map(|f|f.reason()),"time":m.time,
+            "items":items.iter().map(|v|json!({"kind":v.kind.label(),"resource":v.kind,"image":v.kind==owl_core::safety::content::Kind::Image,"host":v.host,"count":v.count})).collect::<Vec<_>>() }),true));
         }
     }
     Ok(json!({"counts":counts,"rows":recent,"total":total,"senders":null,"history":history}))
@@ -652,11 +661,58 @@ fn position(db: &Connection, key: &Value) -> Result<Option<i64>> {
 }
 
 /// 列表与看板均只从投影表读取请求窗口。
-/// 邮件列表与关联卡片共用同一组列与返回契约。
-fn card(r: &rusqlite::Row<'_>) -> Result<Value> {
-    Ok(
-        json!({"id":r.get::<_,String>(0)?,"owner":r.get::<_,String>(1)?,"folder":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"sender":r.get::<_,String>(4)?,"time":r.get::<_,i64>(5)?,"starred":r.get::<_,bool>(6)?,"unread":r.get::<_,bool>(7)?,"files":r.get::<_,i64>(8)?,"restricted":r.get::<_,bool>(9)?,"review":r.get::<_,bool>(10)?,"awaiting":r.get::<_,bool>(11)?,"quadrant":r.get::<_,Option<String>>(12)?,"snippet":r.get::<_,String>(13)?}),
-    )
+/// 旧索引与安全历史只按原始主题的空值和检测结果识别系统生成的片段。
+fn title_fields(m: &Mail, row: &mut Value) {
+    if m.subject.trim().is_empty() {
+        row["title"] = json!("");
+    }
+    if let Some(parts) = m.blocked_parts(&m.subject) {
+        row["titleParts"] = json!(parts);
+    }
+}
+/// 仅向宿主标明系统占位与已脱敏片段，不按文字猜测用户输入。
+fn display_fields(m: &Mail, mut row: Value, security: bool) -> Value {
+    title_fields(m, &mut row);
+    if !security
+        && matches!(
+            m.folder,
+            owl_core::model::Folder::Sent | owl_core::model::Folder::Drafts
+        )
+        && m.to.is_empty()
+    {
+        row["sender"] = json!("");
+    }
+    let (key, text) = if security {
+        ("fromParts", m.sender())
+    } else {
+        ("senderParts", m.contact())
+    };
+    if let Some(parts) = m.blocked_parts(text) {
+        row[key] = json!(parts);
+    }
+    row
+}
+/// 旧索引已写入中文占位，仅对歧义项按邮箱及邮件编号回查。普通列表不追加读取。
+fn card(db: &Connection, r: &rusqlite::Row<'_>) -> Result<Value> {
+    let row = json!({"id":r.get::<_,String>(0)?,"owner":r.get::<_,String>(1)?,"folder":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"sender":r.get::<_,String>(4)?,"time":r.get::<_,i64>(5)?,"starred":r.get::<_,bool>(6)?,"unread":r.get::<_,bool>(7)?,"files":r.get::<_,i64>(8)?,"restricted":r.get::<_,bool>(9)?,"review":r.get::<_,bool>(10)?,"awaiting":r.get::<_,bool>(11)?,"quadrant":r.get::<_,Option<String>>(12)?,"snippet":r.get::<_,String>(13)?});
+    if row["title"] == "(无主题)"
+        || row["sender"] == "未填写收件人"
+        || (row["restricted"] == true
+            && ["title", "sender"].iter().any(|k| {
+                row[*k]
+                    .as_str()
+                    .is_some_and(|v| v.contains("〔已屏蔽外链〕"))
+            }))
+    {
+        let raw: String = db
+            .prepare_cached("SELECT payload FROM messages WHERE account=? AND id=?")?
+            .query_row(
+                params![r.get::<_, String>(1)?, r.get::<_, String>(0)?],
+                |r| r.get(0),
+            )?;
+        return Ok(display_fields(&projected(&raw)?, row, false));
+    }
+    Ok(row)
 }
 fn rows(db: &Connection, start: i64, bucket: Option<&str>) -> Result<Vec<Value>> {
     let tail = if bucket.is_some() {
@@ -672,7 +728,7 @@ fn rows(db: &Connection, start: i64, bucket: Option<&str>) -> Result<Vec<Value>>
     let mut cursor = stmt.raw_query();
     let mut out = vec![];
     while let Some(r) = cursor.next()? {
-        out.push(card(r)?);
+        out.push(card(db, r)?);
     }
     Ok(out)
 }

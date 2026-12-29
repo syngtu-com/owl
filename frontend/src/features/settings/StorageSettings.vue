@@ -13,7 +13,7 @@ import {
   RefreshCw,
   ChevronLeft,
 } from "lucide-vue-next";
-import { t, initial, call } from "../../bridge";
+import { currentLanguage,  initial, call, msg } from "../../bridge";
 import ReadFailure from "./ReadFailure.vue";
 import StoragePanel, { type StorageInfo } from "./StoragePanel.vue";
 import { storageSize as size } from "./storageSize";
@@ -125,7 +125,7 @@ async function change(action: string, extra: object = {}) {
     await call("settings", { action, ...extra });
     emit("changed");
     await load();
-    message.value = t("已保存", "Saved");
+    message.value = msg("ui.settings.saved2");
   } finally {
     waiting.value = false;
   }
@@ -149,13 +149,13 @@ async function change(action: string, extra: object = {}) {
   >
     <template v-if="group === 'mailboxes'"
       ><div class="bar">
-        <h3 class="grow">{{ t("分邮箱占用", "Account storage") }}</h3>
+        <h3 class="grow">{{ msg("ui.settings.accountStorage") }}</h3>
         <button data-subpage="manual" @click="emit('tab', 'manual')">
-          <Trash2 />{{ t("手动清理", "Manual cleanup") }}
+          <Trash2 />{{ msg("ui.settings.manualCleanup") }}
         </button>
       </div>
       <small v-if="!info.mailboxes.length">{{
-        t("暂无邮箱缓存", "No mailbox cache")
+        msg("ui.settings.noMailboxCache")
       }}</small>
       <div
         v-for="box in info.mailboxes"
@@ -170,23 +170,23 @@ async function change(action: string, extra: object = {}) {
           >{{
             prefs.accounts.find((a) => a.key === box.key)?.email ||
             box.address ||
-            t("已移除的邮箱", "Removed account")
+            msg("ui.settings.removedAccount")
           }}<small
-            >{{ t("附件", "Files") }} {{ size(box.files) }} ·
-            {{ t("图片", "Images") }} {{ size(box.images) }} ·
-            {{ t("分析与报告", "Results") }} {{ size(box.results) }}</small
+            >{{ msg("ui.settings.files2") }} {{ size(box.files) }} ·
+            {{ msg("ui.settings.images") }} {{ size(box.images) }} ·
+            {{ msg("ui.settings.results") }} {{ size(box.results) }}</small
           ></span
         >
         <div class="cache-amount">
           <b>{{ size(box.bytes) }}</b>
-          <small>{{ box.messages }} {{ t("封邮件", "messages") }}</small>
+          <small>{{ box.messages }} {{ msg("ui.settings.messages2") }}</small>
         </div>
         <button
           v-if="box.pictureCount"
           :disabled="waiting"
           @click="change('mailboxPictures', { key: box.key })"
         >
-          <Trash2 />{{ t("清除图片", "Clear images") }}
+          <Trash2 />{{ msg("ui.settings.clearImages") }}
         </button>
         <button
           class="outline"
@@ -194,7 +194,7 @@ async function change(action: string, extra: object = {}) {
           v-if="box.cached"
           @click="change('cache', { key: box.key })"
         >
-          <Trash2 />{{ t("清除缓存", "Clear cache") }} ({{ box.cached }})
+          <Trash2 />{{ msg("ui.settings.clearCache2") }} ({{ box.cached }})
         </button>
       </div>
     </template>
@@ -203,7 +203,7 @@ async function change(action: string, extra: object = {}) {
       class="back-to-cache"
       @click="emit('tab', 'mailboxes')"
     >
-      <ChevronLeft />{{ t("返回邮箱缓存", "Back to account cache") }}
+      <ChevronLeft />{{ msg("ui.settings.backToAccountCache") }}
     </button>
     <details
       v-if="group === 'manual'"
@@ -211,34 +211,24 @@ async function change(action: string, extra: object = {}) {
       class="panel active"
       open
     >
-      <summary>{{ t("手动清理", "Manual cleanup") }}</summary>
+      <summary>{{ msg("ui.settings.manualCleanup") }}</summary>
       <p>
-        {{
-          t(
-            "清除缓存保留本机草稿和已发副本，已下载邮件上的本地标记会丢失。",
-            "Clearing the cache keeps local drafts and sent copies but removes local flags on downloaded messages.",
-          )
-        }}
+        {{ msg("ui.settings.clearingTheCacheKeepsLocalDraftsAnd") }}
       </p>
       <button
         class="outline"
         :disabled="waiting || !info.cached"
         @click="change('cache', { all: true })"
       >
-        {{ t("清除所有邮箱缓存", "Clear all account caches") }} ({{
-          info.cached
-        }})
+        {{ msg("ui.settings.clearAllAccountCaches") }} ({{ info.cached }})
       </button>
       <section class="erase-zone stack">
         <h3 class="bar">
-          <TriangleAlert />{{ t("永久删除本地数据", "Permanent deletion") }}
+          <TriangleAlert />{{ msg("ui.settings.permanentDeletion") }}
         </h3>
         <p>
           {{
-            t(
-              "清空本地邮件会永久删除所有邮箱的本地邮件、草稿、附件和关联审批记录，请先备份。",
-              "Erasing local mail permanently deletes messages, drafts, attachments and associated approvals for all accounts. Back up first.",
-            )
+            msg("ui.settings.erasingLocalMailPermanentlyDeletesMessagesDrafts")
           }}
         </p>
         <div class="bar wrap">
@@ -246,97 +236,81 @@ async function change(action: string, extra: object = {}) {
             class="grow"
             v-model="erase"
             autocomplete="off"
-            :aria-label="t('清空本地邮件确认词', 'Deletion confirmation')"
-            :placeholder="t('输入 DELETE OWL', 'Type DELETE OWL')"
+            :aria-label="msg('ui.settings.deletionConfirmation')"
+            :placeholder="msg('ui.settings.typeDeleteOwl')"
           /><button
             class="danger"
             :disabled="waiting || erase !== 'DELETE OWL'"
             @click="change('eraseLocal', { confirm: erase })"
           >
-            <Trash2 />{{ t("清空本地邮件", "Erase local mail") }}
+            <Trash2 />{{ msg("ui.settings.eraseLocalMail") }}
           </button>
         </div>
       </section>
     </details>
     <template v-if="group === 'auto'"
-      ><SettingsRow :title="t('自动清理', 'Scheduled maintenance')"
+      ><SettingsRow :title="msg('ui.settings.scheduledMaintenance')"
         ><input role="switch" type="checkbox" v-model="info.policy.enabled"
       /></SettingsRow>
-      <small>{{
-        t(
-          "首次在启动或保存后的空闲检查时运行，之后每隔 24 小时到期，空闲时执行。应用关闭期间不会执行。",
-          "Runs when idle after launch or saving, then every 24 hours while running.",
-        )
-      }}</small>
+      <small>{{ msg("ui.settings.runsWhenIdleAfterLaunchOrSaving") }}</small>
       <template v-if="info.policy.enabled">
         <small>{{
-          t(
-            "保留天数为 0 表示不按时间清理。原始邮件、附件和草稿不会被定期删除。",
-            "Zero days disables expiry. Original mail, attachments and drafts are kept.",
-          )
+          msg("ui.settings.zeroDaysDisablesExpiryOriginalMailAttachments")
         }}</small>
         <div class="retention-settings">
           <h3 class="bar">
-            <CalendarClock />{{ t("保留期限", "Retention periods") }}
+            <CalendarClock />{{ msg("ui.settings.retentionPeriods") }}
           </h3>
           <label
             v-for="(label, k) in {
-              log_days: t('日志', 'Logs'),
+              log_days: msg('ui.settings.logs'),
 
-              task_days: t('已完成任务', 'Completed tasks'),
-              report_days: t('报告', 'Reports'),
-              analysis_days: t('分析结果', 'Analysis'),
-              content_days: t('内容记录', 'Content log'),
+              task_days: msg('ui.settings.completedTasks'),
+              report_days: msg('ui.settings.reports'),
+              analysis_days: msg('ui.settings.analysis2'),
+              content_days: msg('ui.settings.contentLog'),
             }"
-            >{{ label }} · {{ t("天", "days")
+            >{{ label }} · {{ msg("ui.settings.days")
             }}<select v-model.number="info.policy[k]" :aria-label="label">
               <option v-for="n in keepDays[k]" :value="n">
-                {{ n || t("不限", "No limit") }}
+                {{ n || msg("ui.settings.noLimit") }}
               </option>
             </select></label
           >
           <label
-            >{{ t("日志库容量", "Log storage")
+            >{{ msg("ui.settings.logStorage")
             }}<select v-model.number="info.policy.log_kib">
               <option v-for="n in [0, 64, 128, 256]" :value="n">
-                {{ n ? n + " KiB" : t("不限", "No limit") }}
+                {{ n ? n + " KiB" : msg("ui.settings.noLimit") }}
               </option>
             </select></label
           >
           <label
-            >{{ t("清理未被邮件引用的附件", "Reclaim unreferenced files")
+            >{{ msg("ui.settings.reclaimUnreferencedFiles")
             }}<input type="checkbox" v-model="info.policy.orphans"
           /></label></div
       ></template>
-      <h3 class="bar ruled"><Download />{{ t("升级缓存", "Updates") }}</h3>
+      <h3 class="bar ruled"><Download />{{ msg("ui.settings.updates") }}</h3>
       <small>{{
-        t(
-          "正式版启动后自动回收已安装的更新包。中断或取消的下载保留至少 24 小时。正在使用和归属不明的文件会保留。",
-          "Installed upgrades are reclaimed at launch. Incomplete downloads are retained at least 24 hours. In-use and unknown files are kept.",
-        )
+        msg("ui.settings.installedUpgradesAreReclaimedAtLaunchIncomplete")
       }}</small>
-      <h3 class="bar ruled">
-        <Image />{{ t("远程图片缓存", "Remote images") }}
-      </h3>
+      <h3 class="bar ruled"><Image />{{ msg("ui.settings.remoteImages") }}</h3>
       <small>{{
-        t(
-          "独立于自动清理。只保存持续授权的普通图片，超限优先淘汰旧图片。关闭磁盘缓存会清除已保存的图片副本。",
-          "Independent of maintenance. Only trusted images are cached. Turning caching off clears saved copies.",
-        )
+        msg("ui.settings.independentOfMaintenanceOnlyTrustedImagesAre")
       }}</small>
       <label
-        >{{ t("磁盘容量", "Disk capacity")
+        >{{ msg("ui.settings.diskCapacity")
         }}<select data-picture-cap v-model.number="info.policy.image_mib">
           <option v-for="n in [0, 64, 128, 256, 512]" :value="n">
-            {{ n ? n + " MiB" : t("关闭磁盘缓存", "Disable disk cache") }}
+            {{ n ? n + " MiB" : msg("ui.settings.disableDiskCache") }}
           </option>
         </select></label
       >
       <label v-if="info.policy.image_mib > 0"
-        >{{ t("保留时间", "Retention")
+        >{{ msg("ui.settings.retention2")
         }}<select data-picture-days v-model.number="info.policy.image_days">
           <option v-for="n in keepDays.image_days" :value="n">
-            {{ n }} {{ t("天", "days") }}
+            {{ n }} {{ msg("ui.settings.days") }}
           </option>
         </select></label
       >
@@ -347,7 +321,7 @@ async function change(action: string, extra: object = {}) {
           :disabled="waiting || !maintenanceDirty"
           @click="change('maintenance', { value: info.policy })"
         >
-          <Save />{{ t("保存设置", "Save settings") }}
+          <Save />{{ msg("ui.common.saveSettings") }}
         </button>
         <button
           v-if="maintenanceDirty"
@@ -355,7 +329,7 @@ async function change(action: string, extra: object = {}) {
           data-maintenance-reset
           @click="undoMaintenance"
         >
-          <X />{{ t("撤销更改", "Discard changes") }}
+          <X />{{ msg("ui.common.discardChanges") }}
         </button>
         <button
           v-if="!maintenanceDirty && info.policy.enabled"
@@ -363,15 +337,15 @@ async function change(action: string, extra: object = {}) {
           :disabled="waiting"
           @click="change('maintainNow')"
         >
-          <RefreshCw />{{ t("立即清理", "Run cleanup now") }}
+          <RefreshCw />{{ msg("ui.settings.runCleanupNow") }}
         </button>
         <small>{{
           maintenanceDirty
-            ? t("尚未保存", "Unsaved")
+            ? msg("ui.settings.unsaved")
             : info.lastRun
-              ? t("上次执行 · ", "Last run · ") +
-                new Date(info.lastRun * 1000).toLocaleString()
-              : t("暂无记录", "Never")
+              ? msg("ui.settings.lastRun") +
+                new Date(info.lastRun * 1000).toLocaleString(currentLanguage.format)
+              : msg("ui.settings.never")
         }}</small>
       </div></template
     >

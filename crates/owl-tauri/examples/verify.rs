@@ -862,6 +862,148 @@ fn assistant_tap(a: &AppHandle) -> Result<()> {
             !b.dispatchEvent(new Event('drop',init))"#,
     )
 }
+/// 在独立临时库切换语言，检查两个真实窗口、菜单标题和持久化，不调用外部服务。
+fn verify_language(a: &AppHandle, db: &owl_app::store::Store, owner: String) -> Result<()> {
+    use owl_app::todo::{Change, Quadrant, Source, Todo};
+    let original = db
+        .message(owner.clone(), "probe".into())
+        .blocking_recv()??
+        .context("缺少本次临时库的原信")?;
+    let mut task = Todo::new(Quadrant::Q2, Some(Source::of(&original)));
+    task.title = "QA linked task".into();
+    db.save_todos(Change {
+        put: vec![task.clone()],
+        ..Default::default()
+    })
+    .blocking_recv()??;
+    let delete = serde_json::json!({"action":"delete","id":task.id});
+
+    let prefs = owl_app::store::modules::ModulePreferences::new(db, "owl.language")?;
+    check(
+        a,
+        "language-settings",
+        "document.querySelector('[data-settings-button]').click();return true",
+    )?;
+    check(
+        a,
+        "language-appearance",
+        "document.querySelector('[data-section=appearance]').click();return true",
+    )?;
+    check(
+        a,
+        "language-guide",
+        "if(!document.querySelector('[data-interface-language]'))return false;document.querySelector('.top .lucide-sparkles').parentElement.click();return true",
+    )?;
+    check(
+        a,
+        "language-detach",
+        "const input=document.querySelector('.guide-form input');if(!input)return false;input.value='QA draft';input.dispatchEvent(new Event('input'));document.querySelector('.assistant .tools .lucide-external-link').parentElement.click();return true",
+    )?;
+    check(
+        a,
+        "floating-original",
+        "return document.querySelector('.guide-form input')?.value==='QA draft'",
+    )?;
+    for (value, tag, caption, title, article) in [
+        (
+            "en",
+            "en",
+            "Compose",
+            "AI assistant",
+            "How do I change the theme and list layout?",
+        ),
+        (
+            "zh",
+            "zh-Hans",
+            "写邮件",
+            "AI 助手",
+            "怎么切换皮肤和调整列表？",
+        ),
+        (
+            "en",
+            "en",
+            "Compose",
+            "AI assistant",
+            "How do I change the theme and list layout?",
+        ),
+    ] {
+        check(
+            a,
+            "language-change",
+            &format!(
+                "const el=document.querySelector('[data-interface-language]');el.value='{value}';el.dispatchEvent(new Event('change',{{bubbles:true}}));return true"
+            ),
+        )?;
+        check(
+            a,
+            "language-primary",
+            &format!(
+                "return document.documentElement.lang==='{tag}'&&!document.querySelector('[role=alert]')"
+            ),
+        )?;
+        check(
+            a,
+            "floating-language",
+            &format!(
+                "return document.documentElement.lang==='{tag}'&&document.querySelector('.guide-title')?.textContent.includes('{article}')&&document.querySelector('.guide-form input')?.value==='QA draft'"
+            ),
+        )?;
+        ensure!(
+            a.get_webview_window("assistant")
+                .context("助手未打开")?
+                .title()?
+                .ends_with(title)
+        );
+        ensure!(tauri::async_runtime::block_on(prefs.load::<String>())?.as_deref() == Some(value));
+        #[cfg(target_os = "macos")]
+        {
+            let groups = a.menu().context("缺少菜单")?.items()?;
+            let item = groups
+                .iter()
+                .find_map(|g| g.as_submenu()?.get("owl.compose"))
+                .context("写信命令缺失")?;
+            ensure!(item.as_menuitem().context("写信菜单类型错误")?.text()? == caption);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = caption;
+        let labels = if value == "en" {
+            ("Cancel", "Delete task")
+        } else {
+            ("取消", "删除待办")
+        };
+        native::request(
+            a,
+            "language-delete-cancel",
+            "tasks",
+            &delete,
+            Some(labels),
+            "action.cancelled",
+        )?;
+        ensure!(
+            db.planner()
+                .blocking_recv()??
+                .task(task.id)?
+                .source
+                .is_some()
+        );
+    }
+    native::request(
+        a,
+        "language-delete-task",
+        "tasks",
+        &delete,
+        Some(("Delete task", "Delete task")),
+        "",
+    )?;
+    ensure!(db.planner().blocking_recv()??.task(task.id).is_err());
+    ensure!(
+        db.message(owner, "probe".into())
+            .blocking_recv()??
+            .is_some_and(|m| m.body == original.body)
+    );
+    println!("PASS language-persistence-and-menus");
+    Ok(())
+}
 /// 真正点击本地页面并核对 SQLite 写入，关闭后重建同一 WebView。
 fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<()> {
     // 确保应用初始化结束后才执行窗口操作。
@@ -871,6 +1013,9 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
         "return !!document.querySelector('.top .search input') && !!document.querySelector('main footer')",
     )?;
     fixed_shell(a)?;
+    if std::env::args().any(|arg| arg == "--language-ui") {
+        return verify_language(a, &db, profiles.accounts[0].key());
+    }
     // 使用原生窗口和离线库，在首批及后续批次选中邮件，往返设置并核对实际可见区域。
     if std::env::args().any(|arg| arg == "--list-restore-ui") {
         for index in [52, 124] {
@@ -1189,7 +1334,7 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
         "prompt-reopen",
         "if(document.querySelector('dialog[open]'))return false;document.querySelector('.report-output .lucide-trash-2').parentElement.click();return true",
     )?;
-    native::check(a, "prompt-accept", "删除")?;
+    native::check(a, "prompt-accept", "删除分析结果")?;
     check(
         a,
         "result-removed",
@@ -2748,7 +2893,7 @@ fn test(a: &AppHandle, db: owl_app::store::Store, profiles: Profiles) -> Result<
             "report-delete",
             "document.querySelector('.report-detail [title=删除报告]').click();return true",
         ),
-        ("report-confirm", "删除"),
+        ("report-confirm", "删除智能报告"),
         (
             "report-removed",
             "return !!document.querySelector('.report-empty')&&!document.querySelector('dialog[open],.report-card,[role=alert]')",
@@ -3266,6 +3411,12 @@ fn main() -> Result<()> {
         services::seed(&mut data)?;
     } else if std::env::args().any(|arg| arg == "--other-ui") {
         other::seed(&mut data)?;
+    }
+    // 仅独立验收程序的合成库允许预置英文，覆盖菜单和首个弹窗的启动语言。
+    if std::env::args().any(|v| v == "--english") {
+        ensure!(std::env::args().any(|v| matches!(v.as_str(), "--other-ui" | "--services-ui")));
+        let prefs = owl_app::store::modules::ModulePreferences::new(&data.db, "owl.language")?;
+        tauri::async_runtime::block_on(prefs.save("en".to_owned()))?;
     }
     owl_tauri::launch(
         product,

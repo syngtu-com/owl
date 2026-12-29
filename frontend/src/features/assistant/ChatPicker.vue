@@ -5,7 +5,7 @@ import { ref, onMounted, onBeforeUnmount, watch, computed } from "vue";
 import { focusRow } from "../workspace/rowFocus";
 import Toggle from "../../shared/ui/Toggle.vue";
 import { Search, Check, Square, CheckSquare, RefreshCw } from "lucide-vue-next";
-import { call, initial, t, date } from "../../bridge";
+import { call, initial, date, msg } from "../../bridge";
 import type { ChatMail } from "../../platform/dock";
 const props = defineProps<{
   bound: ChatMail[];
@@ -57,9 +57,7 @@ async function search(id: number) {
   } catch (e) {
     if (seq === id) {
       loadError.value =
-        typeof e === "string" && e
-          ? e
-          : t("暂时无法读取邮件", "Couldn’t load mail");
+        typeof e === "string" && e ? e : msg("ui.assistant.couldntLoadMail");
     }
   } finally {
     if (seq === id) loading.value = false;
@@ -88,7 +86,7 @@ onBeforeUnmount(() => {
 <template>
   <section
     class="stack grow chat-picker"
-    :aria-label="t('关联邮件', 'Link mail')"
+    :aria-label="msg('ui.assistant.linkMail')"
     @keydown.esc.stop="pickerKeys"
   >
     <div class="bar">
@@ -96,50 +94,44 @@ onBeforeUnmount(() => {
         ref="input"
         @keydown.down="pickerKeys"
         type="search"
-        :aria-label="t('搜索邮件', 'Search mail')"
+        :aria-label="msg('ui.assistant.searchMail')"
         class="grow"
-        :placeholder="t('搜索邮件', 'Search mail')"
+        :placeholder="msg('ui.assistant.searchMail')"
         maxlength="256"
         v-model="query"
       /><small>{{ bound.length }}/{{ limit }}</small
       ><button class="primary" @click="emit('done')">
-        <Check />{{ t("完成", "Done") }}
+        <Check />{{ msg("ui.common.done") }}
       </button>
     </div>
     <small class="ellipsis" :title="viewLabel"
-      >{{ t("查找范围 · ", "Search in · ") }}{{ viewLabel }}</small
+      >{{ msg("ui.assistant.searchIn") }}{{ viewLabel }}</small
     >
     <label class="demand"
       ><span class="grow"
-        >{{ t("按需读取 · 所有会话", "On-demand reading · All chats")
+        >{{ msg("ui.assistant.onDemandReadingAllChats")
         }}<small>{{
           initial?.onDemand
-            ? t(
-                "普通提问由模型按需请求邮件，仍需读取授权。",
-                "The model requests mail as needed. Permission is required.",
-              )
-            : t(
-                "普通提问直接附带已获授权的邮件内容。",
-                "Questions include permitted email content.",
-              )
+            ? msg("ui.assistant.theModelRequestsMailAsNeededPermission")
+            : msg("ui.assistant.questionsIncludePermittedEmailContent")
         }}</small></span
       >
       <Toggle
-        :label="t('对话按需读取', 'Read on demand')"
+        :label="msg('ui.assistant.readOnDemand')"
         :model-value="!!initial?.onDemand"
         :disabled="busy || inSettings"
         @update:model-value="emit('demand', $event)"
     /></label>
     <div ref="results" class="grow results" :aria-busy="loading">
-      <small v-if="loading">{{ t("正在查找…", "Searching…") }}</small>
+      <small v-if="loading">{{ msg("ui.assistant.searching") }}</small>
       <div v-else-if="loadError" role="status" class="bar search-failure">
         <small class="grow">{{ loadError }}</small>
         <button class="outline" @click="refresh">
-          <RefreshCw />{{ t("重试", "Retry") }}
+          <RefreshCw />{{ msg("ui.common.retry") }}
         </button>
       </div>
       <small v-else-if="!rows.length">{{
-        t("没有匹配的邮件", "No matching messages in the selected accounts")
+        msg("ui.assistant.noMatchingMessagesInTheSelectedAccounts")
       }}</small>
       <button
         v-for="m in rows"
@@ -164,10 +156,7 @@ onBeforeUnmount(() => {
         >
       </button>
       <small v-if="total > rows.length">{{
-        t(
-          "仅显示最近 100 封匹配邮件，请细化搜索。",
-          "Showing the latest 100 matches. Refine your search.",
-        )
+        msg("ui.assistant.showingTheLatest100MatchesRefineYour")
       }}</small>
     </div>
   </section>

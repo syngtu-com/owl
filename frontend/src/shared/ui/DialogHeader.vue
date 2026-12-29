@@ -2,7 +2,7 @@
 // 只负责应用内表单与说明的标题和关闭入口，业务确认仍交给宿主。@author Andersen
 import type { Component } from "vue";
 import { X } from "lucide-vue-next";
-import { t } from "../../bridge";
+import { msg } from "../../bridge";
 import IconButton from "./IconButton.vue";
 defineProps<{
   titleId: string;
@@ -19,7 +19,7 @@ defineEmits<{ close: [] }>();
     </span>
     <h2 class="grow" :id="titleId"><slot /></h2>
     <IconButton
-      :label="t('关闭', 'Close')"
+      :label="msg('ui.shared.close')"
       :autofocus="focusClose"
       :disabled="busy"
       @click="$emit('close')"

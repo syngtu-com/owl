@@ -64,6 +64,7 @@ fn settings() -> Settings {
     let mut c = Config::preset(4);
     c.model = "fixture".into();
     Settings {
+        output: Default::default(),
         translation: Default::default(),
         active: Some(c.id.clone()),
         keys: vec![c],
@@ -253,7 +254,7 @@ fn local_ics_and_invoice_need_no_key_and_skip_cancelled_invitations() -> Result<
 fn retry_is_opt_in_transient_only_and_counts_each_attempt() -> Result<()> {
     for (enabled, permanent) in [(false, false), (true, true), (true, false)] {
         let (db, _, _) = fixture_store(Path::new(":memory:"))?;
-        let mut s = settings();
+        let mut s = settings().with_output(owl_app::ai::Output::parse("en").unwrap());
         s.automation.enabled.insert(RuleId::Translate);
         if enabled {
             s.automation.enabled.insert(RuleId::Retry);
@@ -268,6 +269,13 @@ fn retry_is_opt_in_transient_only_and_counts_each_attempt() -> Result<()> {
             ..Default::default()
         });
         let result = dispatch(&db, &s, &m, &fake);
+        assert!(
+            fake.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, body)| body.contains(s.output.automatic()))
+        );
         if enabled && !permanent {
             assert_eq!(result?, 2)
         } else {
@@ -981,7 +989,8 @@ fn manual_and_scheduled_approvals_keep_original_mail_set_across_restart() -> Res
     let rt = Runtime::new()?;
     let fake = Arc::new(Fake::default());
     let service = AssistantService::new(fake.clone(), Arc::new(LocalPolicy));
-    let mut s = settings();
+    let english = owl_app::ai::Output::parse("en").unwrap();
+    let mut s = settings().with_output(english);
     s.automation.enabled.insert(RuleId::Weekly);
     for src in [Source::ManualReport, Source::Scheduled] {
         s.access
@@ -1003,8 +1012,13 @@ fn manual_and_scheduled_approvals_keep_original_mail_set_across_restart() -> Res
     assert!(fake.calls.lock().unwrap().is_empty());
     drop(db);
     let (db, _, _) = Store::open(&path)?;
+    s.output = owl_app::ai::Output::LEGACY;
     let pending = db.waiting(s.clone()).blocking_recv()??;
     assert_eq!(pending.len(), 2);
+    assert!(pending.iter().all(|t| t.output() == english));
+    let mut altered = pending[0].clone();
+    altered.generation = Some(s.output.generation());
+    assert!(!altered.valid(&s));
     let later = (0..55)
         .map(|n| Mail {
             id: format!("new-{n}"),
@@ -1027,11 +1041,9 @@ fn manual_and_scheduled_approvals_keep_original_mail_set_across_restart() -> Res
     }
     let calls = fake.calls.lock().unwrap();
     assert_eq!(calls.len(), 2);
-    assert!(
-        calls
-            .iter()
-            .all(|(_, body)| body.contains("ORIGINAL_subject") && !body.contains("LATER_subject"))
-    );
+    assert!(calls.iter().all(|(_, body)| body.contains(english.weekly())
+        && body.contains("ORIGINAL_subject")
+        && !body.contains("LATER_subject")));
     Ok(())
 }
 

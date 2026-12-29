@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 在 sRGB 与 HSL 间切换。拖动时保留色相，避免灰色或取整使滑块跳动。@author Andersen
 import { reactive, watch } from "vue";
-import { t } from "../../bridge";
+import { msg } from "../../bridge";
 defineProps<{ label: string }>();
 const color = defineModel<string>("color", { required: true }),
   alpha = defineModel<number>("alpha", { required: true });
@@ -58,9 +58,9 @@ function adjust(key: keyof typeof hsl, e: Event) {
     <b>{{ label }}</b>
     <label
       v-for="(name, k) in {
-        h: t('色相', 'Hue'),
-        s: t('饱和度', 'Saturation'),
-        l: t('亮度', 'Lightness'),
+        h: msg('ui.settings.hue'),
+        s: msg('ui.settings.saturation'),
+        l: msg('ui.settings.lightness'),
       }"
       >{{ name }} {{ hsl[k] }}{{ k === "h" ? "°" : "%"
       }}<input
@@ -70,7 +70,7 @@ function adjust(key: keyof typeof hsl, e: Event) {
         @input="adjust(k, $event)"
     /></label>
     <label
-      >{{ t("不透明度", "Opacity") }}
+      >{{ msg("ui.settings.opacity") }}
       {{ Math.round((alpha / 255) * 100) }}%<input
         type="range"
         max="255"

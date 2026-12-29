@@ -12,6 +12,7 @@ pub(super) const TRANSLATION_FIRST: &str = "owl.translation-first";
 
 /// 仅展示宿主已校验的操作对象，按邮箱去重，禁止将原始组合键写入确认框。
 pub(super) fn mailbox_scope<'a>(
+    lang: i18n::Locale,
     profiles: &Profiles,
     keys: impl IntoIterator<Item = &'a str>,
 ) -> String {
@@ -31,9 +32,9 @@ pub(super) fn mailbox_scope<'a>(
             .enabled()
             .all(|(_, a)| owners.contains(a.key().as_str()))
     {
-        return format!("全部邮箱（{count}）");
+        return lang.accounts_all(count as u64);
     }
-    format!("已选邮箱（{count}）")
+    lang.accounts_selected(count as u64)
 }
 /// 解析必填参数，禁止隐式使用首个账号。
 pub(super) fn arg<T: DeserializeOwned>(input: &Value, key: &str) -> Result<T> {
@@ -129,17 +130,14 @@ async fn initial(app: &AppHandle, s: &Session) -> Result<Value> {
     let models = d.db.ai_settings().await??;
     let appearance = d.db.appearance().await??;
     alerts::sync(app, s, appearance);
-    let lang = ModulePreferences::new(&d.db, "owl.language")?
-        .load::<String>()
-        .await?
-        .unwrap_or_else(|| "zh".into());
+    let lang = s.language.snapshot();
     let translation_first = ModulePreferences::new(&d.db, TRANSLATION_FIRST)?
         .load::<bool>()
         .await?
         .unwrap_or(false);
     Ok(
         json!({"name":d.product.name,"version":d.product.version,"platform":format!("{} · {}",std::env::consts::OS,std::env::consts::ARCH),"debug":cfg!(debug_assertions),
-        "models":models.keys.iter().map(|m|json!({"id":m.id,"name":m.name,"model":m.model,"provider":m.provider})).collect::<Vec<_>>(),"activeModel":models.active,"canAskGuide":models.available(ai::Kind::Chat)&&d.assistant.allows(ai::Kind::Chat),"onDemand":models.access.on_demand,"accounts":accounts,"all":a.all_selected(),"providers":providers,"active":a.active,"lang":lang,
+        "models":models.keys.iter().map(|m|json!({"id":m.id,"name":m.name,"model":m.model,"provider":m.provider})).collect::<Vec<_>>(),"activeModel":models.active,"canAskGuide":models.available(ai::Kind::Chat)&&d.assistant.allows(ai::Kind::Chat),"onDemand":models.access.on_demand,"accounts":accounts,"all":a.all_selected(),"providers":providers,"active":a.active,"lang":lang.locale.value(),"languageRevision":lang.revision,
         "translationFirst":translation_first,
         "delivery":s.smart.prefs(),"mailSort":d.db.mail_sort().await??,"appearance":appearance,"palettes":palettes(appearance.custom),"notifications":d.db.desktop_preferences().await??,
         "proxy":a.network,"auto":!d.db.updates_disabled().await??,"dock":d.db.assistant_layout().await??,"layout":d.db.main_layout().await??}),
@@ -308,7 +306,7 @@ async fn list(s: &Session, p: &Value) -> Result<Value> {
     if !matrix {
         s.list_query.store(stamp, Ordering::Release);
     }
-    let result = db
+    let mut result = db
         .mail_page_while(&profiles, p.clone(), || {
             matrix || s.list_query.load(Ordering::Acquire) == stamp
         })
@@ -318,7 +316,26 @@ async fn list(s: &Session, p: &Value) -> Result<Value> {
         keys(&d.profiles) == keys(&profiles),
         "邮箱范围已变化，请刷新"
     );
+    drop(d);
+    localize_page(s.language.snapshot().locale, &mut result, matrix)?;
     Ok(result)
+}
+/// 主列表、四象限、助手选信共用展示出口。只修改已通过邮箱校验的结果。
+pub(super) fn localize_page(lang: i18n::Locale, result: &mut Value, matrix: bool) -> Result<()> {
+    if matrix {
+        for group in result
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|v| v.values_mut())
+        {
+            if let Some(rows) = group["rows"].as_array_mut() {
+                lang.cards(rows)?;
+            }
+        }
+    } else if let Some(rows) = result["rows"].as_array_mut() {
+        lang.cards(rows)?;
+    }
+    Ok(())
 }
 /// 全量命中先分组再分页，各象限独立滚动，避免按前一百封错误计数。
 #[cfg(test)]
@@ -470,11 +487,13 @@ async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
         match scoped.access.decision(ai::Capability::Tasks) {
             ai::Decision::Deny => anyhow::bail!("未授权创建待办"),
             ai::Decision::Ask => {
+                let lang = i18n::locale(app);
                 alerts::confirm(
                     app,
-                    "添加到待办事项",
-                    "允许将此建议保存到待办事项？".into(),
-                    "添加",
+                    lang,
+                    lang.task_add(),
+                    lang.task_add_body().into(),
+                    lang.task_accept(),
                     false,
                 )
                 .await?
@@ -547,7 +566,12 @@ async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
         let m = &fetch(&d, &json!({"owner":source.owner,"id":source.id}))
             .await
             .context("原邮件不在当前邮箱范围或已清除缓存")?;
-        return Ok(row(m, &list));
+        let mut value = row(m, &list);
+        let lang = s.language.snapshot().locale;
+        value["title"] = json!(lang.subject(m));
+        value["sender"] = json!(lang.contact(m));
+        lang.cards(std::slice::from_mut(&mut value))?;
+        return Ok(value);
     }
     if !action.is_empty() {
         let mut item = if matches!(action, "new" | "proposal") {
@@ -562,14 +586,7 @@ async fn tasks(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
         };
         match action {
             "delete" => {
-                alerts::confirm(
-                    app,
-                    "删除待办事项",
-                    "删除后无法撤销，关联邮件将保留。".into(),
-                    "删除",
-                    true,
-                )
-                .await?;
+                alerts::confirm_task_delete(app, s.language.snapshot().locale).await?;
                 let change = todo::Change {
                     delete: Some(item.id),
                     ..Default::default()
@@ -629,8 +646,18 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
                     .activity(focused, p["inbox"] == true, p["active"] == true);
             }
             let update = s.update.lock().unwrap().clone();
+            let status = s.status.lock().unwrap().clone();
+            let lang = s.language.snapshot().locale;
+            let (message, sync_status, device_code) = status.fields(lang);
+            let deliveries: serde_json::Map<String, Value> = s
+                .deliveries
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(key, row)| (key.clone(), row.view(lang)))
+                .collect();
             Ok(
-                json!({"deliveries":*s.deliveries.lock().unwrap(),"dueBatch":s.due_batch.load(Ordering::Acquire),"revision":s.revision.load(Ordering::SeqCst),"syncing":s.syncing.load(Ordering::SeqCst),"reporting":s.reporting.load(Ordering::Acquire),"status":s.status.lock().unwrap().clone(),"update":update.as_ref().and_then(|v|v.as_ref().ok()).map(String::as_str).unwrap_or_default(),"checked":update.is_some(),"updateError":update.as_ref().and_then(|v|v.as_ref().err())}),
+                json!({"deliveries":deliveries,"dueBatch":s.due_batch.load(Ordering::Acquire),"revision":s.revision.load(Ordering::SeqCst),"syncing":s.syncing.load(Ordering::SeqCst),"reporting":s.reporting.load(Ordering::Acquire),"status":message,"syncStatus":sync_status,"deviceCode":device_code,"update":update.as_ref().and_then(|v|v.as_ref().ok()).map(String::as_str).unwrap_or_default(),"checked":update.is_some(),"updateBlock":jobs::update_block(s),"updateError":update.as_ref().and_then(|v|v.as_ref().err())}),
             )
         }
         "list" => list(s, p).await,
@@ -653,19 +680,21 @@ async fn dispatch(app: &AppHandle, s: &Session, op: &str, p: &Value) -> Result<V
             s.rules_dirty.store(dirty, Ordering::SeqCst);
             if !dirty {
                 let mut status = s.status.lock().unwrap();
-                if *status == RULES_GUARD {
-                    status.clear();
+                if *status == Status::Rules {
+                    *status = Status::Empty;
                     s.changed();
                 }
             }
             Ok(Value::Null)
         }
         "discardRules" => {
+            let lang = i18n::locale(app);
             alerts::confirm(
                 app,
-                "放弃未保存的设置？",
-                "本页的修改还未保存。返回后可继续编辑或保存。".into(),
-                "放弃更改",
+                lang,
+                lang.settings_discard(),
+                lang.settings_discard_body().into(),
+                lang.settings_discard_action(),
                 true,
             )
             .await?;
@@ -744,7 +773,7 @@ pub(crate) async fn command(
     state: tauri::State<'_, Session>,
     op: String,
     input: Value,
-) -> Result<Value, String> {
+) -> Result<Value, Value> {
     let child = window.label() == "assistant"
         && (matches!(
             op.as_str(),
@@ -774,7 +803,7 @@ pub(crate) async fn command(
     if !(child || window.label() == "main" && op != "fromAssistant")
         || !window.url().is_ok_and(|u| trusted(&u))
     {
-        return Err("无权访问".into());
+        return Err(json!({"code":i18n::Failure::Denied}));
     }
     // 窗口由 Tauri 注入，拒绝调用者指定其他窗口。关闭仍经过草稿和托盘保护。
     #[cfg(windows)]
@@ -782,18 +811,19 @@ pub(crate) async fn command(
         let app = window.app_handle().clone();
         window
             .run_on_main_thread(move || super::request(&app, "quit"))
-            .map_err(|_| "无法退出".to_owned())?;
+            .map_err(|_| json!({"code":i18n::Failure::Failed}))?;
         return Ok(Value::Null);
     }
     #[cfg(windows)]
     if op == "windowAction" {
-        return windows::caption(&window, &input).map_err(|_| "窗口操作失败".into());
+        return windows::caption(&window, &input)
+            .map_err(|_| json!({"code":i18n::Failure::Failed}));
     }
     #[cfg(target_os = "macos")]
     if op == "dragTitle" {
         window
             .start_dragging()
-            .map_err(|_| "无法拖动窗口".to_owned())?;
+            .map_err(|_| json!({"code":i18n::Failure::Failed}))?;
         return Ok(Value::Null);
     }
     if matches!(
@@ -811,23 +841,214 @@ pub(crate) async fn command(
             dispatch(window.app_handle(), &state, &op, &input),
         )
         .await
-        .map_err(|e| {
-            let msg = e.to_string();
-            if msg.chars().count() <= 100
-                && msg.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
-                && !msg.contains(['@', '/', '\\', '\n', '\r'])
-            {
-                msg
-            } else {
-                "操作未完成，请检查当前设置和授权。".into()
-            }
-        })
+        .map_err(|e| command_error(e, &op, text(&input, "action")))
+}
+
+/// 取消只能由本机操作产生，服务商响应、路径和错误链均不进入 WebView。
+fn command_error(e: anyhow::Error, op: &str, action: &str) -> Value {
+    if e.is::<services::LoginCancelled>() || (op == "authorize" && e.is::<alerts::Cancelled>()) {
+        return json!({"code":"login.cancelled"});
+    }
+    if e.is::<alerts::Cancelled>() {
+        return json!({"code":"action.cancelled"});
+    }
+    if let Some(code) = e.downcast_ref::<i18n::Failure>() {
+        return json!({"code":code});
+    }
+    if e.is::<ai::BudgetExceeded>() {
+        return json!({"code":i18n::Failure::Budget});
+    }
+    // 兼容尚未类型化的本地错误。只精确匹配目录内的完整常量，绝不将输入用作提示或参数。
+    use i18n::Failure::*;
+    let reason = e.to_string();
+    let code = match reason.as_str() {
+        "请输入 1 到 500 字的配置问题" => GuideLength,
+        "问题中可能有邮箱地址、密钥或网络信息。请移除这些内容后再提问。" => {
+            GuidePrivate
+        }
+        "邮箱不可用"
+        | "请先启用邮箱"
+        | "请选择启用的邮箱"
+        | "请先选择已启用的邮箱"
+        | "请先选择邮箱" => Mailbox,
+        "未授权创建待办"
+        | "当前权限不允许此操作"
+        | "当前权限禁止翻译草稿"
+        | "请检查邮箱权限"
+        | "请检查模型与报告权限"
+        | "不能修改当前页面未使用的权限"
+        | "该权限不可更改"
+        | "无法授权此来源"
+        | "请检查保存译文权限"
+        | "继续翻译需要保存结果权限" => Denied,
+        "权限已变化"
+        | "授权已变化"
+        | "邮箱或权限已变化"
+        | "权限已改变，请刷新后重试"
+        | "规则或权限已变化，请重新加载"
+        | "权限已变化，请重新加载"
+        | "规则已发生变化，请重新加载"
+        | "邮箱或权限已变化，请重新选择"
+        | "设置或邮箱范围已变化，请重新选择操作"
+        | "邮箱范围已变化，请刷新"
+        | "邮箱、模型或授权发生变化，已取消调用"
+        | "邮箱列表已变化"
+        | "会话已变化，请重新确认" => Changed,
+        "邮件已变化，请刷新"
+        | "邮件已变化，请重新打开"
+        | "邮件列表已更新，请重新选择"
+        | "记录已变化"
+        | "规则已变化"
+        | "复核范围已变化，请刷新后重新选择"
+        | "任务状态已变化，请刷新核对"
+        | "任务已变化，请刷新核对"
+        | "草稿已变化"
+        | "日志已变化，请刷新后重试"
+        | "原信已变化，请重新打开"
+        | "链接已变化"
+        | "附件已变化" => Stale,
+        "登录超时，请重新发起授权"
+        | "登录已失效，请在邮箱管理中重新授权"
+        | "授权记录不可用，请重新登录"
+        | "原登录授权不可用"
+        | "登录已结束" => Expired,
+        "设备代码已过期，请重新获取" | "设备代码无效，请重新发起授权" => {
+            DeviceExpired
+        }
+        "未同意授权。请确认应用名称与所需权限后重试" => Refused,
+        "组织要求审批，请联系管理员允许此应用访问邮箱"
+        | "组织访问策略阻止了登录，请联系管理员"
+        | "请使用组织指定的应用重新登录" => Organization,
+        "账户与目录不匹配，请核对登录范围、租户 ID 和浏览器中的账号"
+        | "当前目录找不到应用，请核对客户端 ID 和租户"
+        | "请为桌面应用启用公共客户端，使用设备代码时需允许公共客户端流"
+        | "应用不可用。请核对客户端 ID、支持的账户类型和公共客户端设置"
+        | "回调地址不匹配，请在移动和桌面应用中登记 http://localhost" => Client,
+        "请检查应用是否获得 IMAP 收件、SMTP 发件和离线访问权限" => Scope,
+        "授权请求过于频繁，请稍后重试" | "授权服务暂不可用，请稍后重试" => {
+            LoginService
+        }
+        "无法打开登录页面，请检查默认浏览器" => Browser,
+        "请刷新待审批列表" | "审批已过期或重复" => Approval,
+        "只能一起处理同一邮箱的同类请求" => Group,
+        "模型调用失败，请检查连接、预算及权限" | "设置助手请求失败" => {
+            Model
+        }
+        "未启用模型" | "请先启用模型" | "请先配置模型" | "模型不可用" => {
+            NoModel
+        }
+        "请先启用收件规则" | "没有符合条件的收件，请检查模型、收件规则权限和邮箱范围。" => {
+            Rules
+        }
+        "请先关闭重要客户规则或保留至少一个地址" | "请先保存重要客户名单" => {
+            Customers
+        }
+        "未授权" | "请先解锁邮箱凭据" | "读取密钥失败" => Vault,
+        "凭据已变化" => CredentialChanged,
+        "请检查收件人、抄送和主题" => Address,
+        "请先保存并关闭草稿" | "请先保存草稿并关闭编辑器" | "已有草稿正在编辑" => {
+            Draft
+        }
+        "图片和附件合计超过 16 MiB"
+        | "正文图片最多 12 张"
+        | "插入后超过 12 张图片或 16 MiB 附件上限" => Attachments,
+        "图片过大" | "单张图片不得超过 4 MiB" => ImageSize,
+        "正文过长" | "段落过长" => TooLong,
+        "内容受限" | "受限内容不能传递给模型" | "受限邮件无法建立关联待办" => {
+            Restricted
+        }
+        "无法回读原信，请检查邮箱连接和原信是否可用" => ImageOriginal,
+        "原信与本地排版不一致，已停止加载图片" => ImageLayout,
+        "图片来源解析到了受限地址" => ImageBlocked,
+        "解析图片来源超时" | "无法解析图片来源，请检查网络" => Dns,
+        "图片授权或邮件已变化" => ImageChanged,
+        "请选择其他文件夹" | "无法访问所选目录" | "目标目录已有 Owl 配置" => {
+            Destination
+        }
+        "请检查系统通知权限" => Notification,
+        "操作正在进行"
+        | "请等待问题处理完成"
+        | "已有验证任务，请等待完成"
+        | "请等待当前邮箱操作完成" => Busy,
+        "开发版不安装正式更新" => Development,
+        _ => match (op, action) {
+            ("verify", _) | ("account", "verify") => Verify,
+            ("authorize", _) => return json!({"code":"login.failed"}),
+            ("send" | "save", _) => Delivery,
+            ("images", _) => Images,
+            ("account", "probe" | "discover" | "testRoute") => Connection,
+            ("ask" | "draftTranslation", _)
+            | ("settings", "activate" | "model" | "modelTest" | "modelStandby") => Model,
+            ("settings", "migrate" | "migrateAll") => Vault,
+            (
+                "settings",
+                "eraseLocal" | "cache" | "clearCategory" | "compact" | "mailboxPictures"
+                | "disposable" | "maintainNow" | "relocate" | "defaultLocation" | "migrateLog",
+            ) => Storage,
+            _ => Failed,
+        },
+    };
+    json!({"code":code})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 任何语言的第三方文字都不能触发取消或泄露到界面。
+    #[test]
+    fn command_failures_are_closed_and_language_independent() {
+        let startup = crate::startup_message("Owl", &anyhow::anyhow!("secret-path"));
+        assert!(startup.contains("无法启动") && startup.contains("Couldn’t start"));
+        assert!(!startup.contains("secret-path"));
+        for (op, err, expected) in [
+            (
+                "upgrade",
+                i18n::Failure::UpdateConnect.into(),
+                "error.updateConnect",
+            ),
+            ("verify", anyhow::anyhow!("secret-path"), "error.verify"),
+            (
+                "authorize",
+                services::LoginCancelled.into(),
+                "login.cancelled",
+            ),
+            ("authorize", alerts::Cancelled.into(), "login.cancelled"),
+            ("send", alerts::Cancelled.into(), "action.cancelled"),
+            (
+                "authorize",
+                anyhow::anyhow!("登录已失效，请在邮箱管理中重新授权"),
+                "error.expired",
+            ),
+            ("authorize", anyhow::anyhow!("已取消登录"), "login.failed"),
+            ("account", anyhow::anyhow!("邮箱不可用"), "error.mailbox"),
+            (
+                "approve",
+                anyhow::anyhow!("审批已过期或重复"),
+                "error.approval",
+            ),
+            (
+                "ask",
+                ai::BudgetExceeded("敏感审计信息".into()).into(),
+                "error.budget",
+            ),
+        ] {
+            assert_eq!(command_error(err, op, ""), json!({"code":expected}));
+        }
+        for reason in [
+            "操作已取消",
+            "任意中文令牌 abc",
+            "error.denied",
+            "foo@example.invalid",
+            "/private/path",
+            "失败\nsecret",
+        ] {
+            assert_eq!(
+                command_error(anyhow::anyhow!(reason), "config", ""),
+                json!({"code":"error.failed"})
+            );
+        }
+    }
     /// 同邮箱多封邮件只计一次，未参与本批的邮箱不计入，停用邮箱不影响全选。
     #[test]
     fn mailbox_scope_uses_verified_batch() {
@@ -841,16 +1062,68 @@ mod tests {
         profiles.accounts = accounts.to_vec();
         profiles.all();
         assert_eq!(
-            mailbox_scope(&profiles, [a.as_str(), &a]),
+            mailbox_scope(i18n::Locale::DEFAULT, &profiles, [a.as_str(), &a]),
             accounts[0].email
         );
-        assert_eq!(mailbox_scope(&profiles, [a.as_str(), &b]), "已选邮箱（2）");
         assert_eq!(
-            mailbox_scope(&profiles, [a.as_str(), &b, &c]),
+            mailbox_scope(i18n::Locale::DEFAULT, &profiles, [a.as_str(), &b]),
+            "已选邮箱（2）"
+        );
+        assert_eq!(
+            mailbox_scope(i18n::Locale::DEFAULT, &profiles, [a.as_str(), &b, &c]),
             "全部邮箱（3）"
         );
         profiles.toggle(2).unwrap();
-        assert_eq!(mailbox_scope(&profiles, [a.as_str(), &b]), "全部邮箱（2）");
+        assert_eq!(
+            mailbox_scope(i18n::Locale::DEFAULT, &profiles, [a.as_str(), &b]),
+            "全部邮箱（2）"
+        );
+    }
+
+    /// 通过真实索引验证旧占位与同名用户原文，切换语言不回写。
+    #[test]
+    fn indexed_placeholders_preserve_literal_mail() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (db, mut profiles, _) = store::Store::open_paged(dir.path())?;
+        let rt = tokio::runtime::Runtime::new()?;
+        let a = Account {
+            email: "fixture@example.invalid".into(),
+            imap: "demo".into(),
+            ..Default::default()
+        };
+        profiles.accounts.push(a.clone());
+        profiles.all();
+        let empty = Mail {
+            folder: Folder::Drafts,
+            id: "empty".into(),
+            time: 2,
+            ..Default::default()
+        };
+        let literal = Mail {
+            folder: Folder::Drafts,
+            id: "literal".into(),
+            subject: "(无主题)".into(),
+            to: "未填写收件人".into(),
+            time: 1,
+            ..Default::default()
+        };
+        db.ingest(a.clone(), vec![empty, literal])
+            .blocking_recv()??;
+        for lang in [i18n::Locale::parse("en").unwrap(), i18n::Locale::DEFAULT] {
+            let mut page =
+                rt.block_on(db.mail_page(&profiles, json!({"folder":"Drafts","sort":"newest"})))?;
+            localize_page(lang, &mut page, false)?;
+            assert_eq!(page["rows"][0]["title"], lang.mail_no_subject());
+            assert_eq!(page["rows"][0]["sender"], lang.mail_no_recipient());
+            assert_eq!(page["rows"][1]["title"], "(无主题)");
+            assert_eq!(page["rows"][1]["sender"], "未填写收件人");
+        }
+        let original = db
+            .message(a.key(), "empty".into())
+            .blocking_recv()??
+            .unwrap();
+        assert!(original.subject.is_empty() && original.to.is_empty());
+        Ok(())
     }
 
     /// 直接对照原来的全量算法，覆盖同秒、重复编号、搜索、四象限、已读固定及深页。
@@ -930,7 +1203,8 @@ mod tests {
                     .extend(extra.as_object().unwrap().clone());
                 let (mut matches, mut counts) = filter_mail(&profiles, &mails, &plan, &p);
                 order_mail(&mut matches, &plan, &p)?;
-                let got = rt.block_on(db.mail_page(&profiles, p.clone()))?;
+                let mut got = rt.block_on(db.mail_page(&profiles, p.clone()))?;
+                localize_page(i18n::Locale::DEFAULT, &mut got, p["matrix"] == true)?;
                 if p["matrix"] == true {
                     assert_eq!(got, matrix(&matches, &plan, &p));
                     continue;
@@ -944,7 +1218,17 @@ mod tests {
                     .iter()
                     .skip(offset)
                     .take(100)
-                    .map(|m| row(m, &plan))
+                    .map(|m| {
+                        let mut expected = row(m, &plan);
+                        // 对照原有界面值，并独立从信封核对缓存重绘所需的空值标记。
+                        if m.subject.trim().is_empty() {
+                            expected["missingTitle"] = json!(true);
+                        }
+                        if matches!(m.folder, Folder::Drafts | Folder::Sent) && m.to.is_empty() {
+                            expected["missingRecipient"] = json!(true);
+                        }
+                        expected
+                    })
                     .collect::<Vec<_>>();
                 for (i, r) in expected.iter().enumerate() {
                     assert_eq!(got["rows"][i], *r, "{p} row {i}");

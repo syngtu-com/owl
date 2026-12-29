@@ -16,11 +16,11 @@ import SegmentGroup from "../../shared/ui/SegmentGroup.vue";
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 import {
   call,
-  t,
   initial,
   type Key,
   type ImageSource,
   type SourceRule,
+  msg,
 } from "../../bridge";
 const props = defineProps<{
   mail: Key;
@@ -33,8 +33,8 @@ const props = defineProps<{
 function onlyAccount(key: string) {
   const email = initial.value?.accounts.find((a) => a.key === key)?.email;
   return email
-    ? t("仅 ", "Only ") + email
-    : t("仅收件邮箱", "Receiving account only");
+    ? msg("ui.mail.only") + email
+    : msg("ui.mail.receivingAccountOnly");
 }
 const emit = defineEmits<{ changed: [] }>();
 type Scope = "message" | "sender" | "domain";
@@ -76,8 +76,8 @@ function choose(scope: Scope, block = false) {
 }
 const label = (rule: SourceRule) =>
   rule.scope === "domain"
-    ? t("精确域名", "Exact domain")
-    : rule.scope.sender || t("此邮件", "This message");
+    ? msg("ui.common.exactDomain")
+    : rule.scope.sender || msg("ui.mail.thisMessage");
 const editing = computed(() =>
   props.source?.rules.some(
     (r) =>
@@ -114,7 +114,7 @@ async function save(rule?: SourceRule, remove = false) {
 }
 </script>
 <template>
-  <ActionMenu :label="t('来源权限', 'Content permissions') + ' · ' + host">
+  <ActionMenu :label="msg('ui.mail.contentPermissions') + ' · ' + host">
     <template #trigger="{ show, open }"
       ><button
         class="outline"
@@ -126,57 +126,53 @@ async function save(rule?: SourceRule, remove = false) {
         @click="show"
         @keydown.up.down.prevent="show"
       >
-        {{ t("权限", "Permissions") }}<ChevronDown /></button
+        {{ msg("ui.mail.permissions") }}<ChevronDown /></button
     ></template>
     <template v-if="mayAllow">
       <button role="menuitem" @click="choose('message')">
-        <ShieldCheck />{{ t("允许此邮件", "Allow this message") }}
+        <ShieldCheck />{{ msg("ui.mail.allowThisMessage") }}
       </button>
       <button
         v-if="!source || source.sender"
         role="menuitem"
         @click="choose('sender')"
       >
-        <ShieldCheck />{{ t("信任此发件人", "Trust this sender") }}
+        <ShieldCheck />{{ msg("ui.mail.trustThisSender") }}
       </button>
       <button role="menuitem" @click="choose('domain')">
-        <ShieldCheck />{{ t("信任此域名", "Trust this domain") }}
+        <ShieldCheck />{{ msg("ui.mail.trustThisDomain") }}
       </button>
       <hr />
     </template>
     <button role="menuitem" @click="choose('message', true)">
-      <ShieldBan />{{
-        t("阻止此邮件的此类内容", "Block this content in this message")
-      }}
+      <ShieldBan />{{ msg("ui.mail.blockThisContentInThisMessage") }}
     </button>
     <button
       v-if="!source || source.sender"
       role="menuitem"
       @click="choose('sender', true)"
     >
-      <ShieldBan />{{
-        t("阻止此发件人的此类内容", "Block this content from sender")
-      }}
+      <ShieldBan />{{ msg("ui.mail.blockThisContentFromSender") }}
     </button>
     <button v-if="host" role="menuitem" @click="choose('domain', true)">
-      <ShieldBan />{{ t("始终阻止此域名", "Always block this domain") }}
+      <ShieldBan />{{ msg("ui.mail.alwaysBlockThisDomain") }}
     </button>
   </ActionMenu>
   <div v-for="rule in source?.rules" class="bar wrap rule-row">
     <small class="grow"
-      >{{ rule.block ? t("阻止", "Block") : t("允许", "Allow") }} ·
+      >{{ rule.block ? msg("ui.mail.block") : msg("ui.common.allow") }} ·
       {{ label(rule) }} ·
       {{ rule.owner ? onlyAccount(rule.owner) : globalAccountsLabel() }}
-      {{ !rule.host ? t(" · 全部来源", " · All sources") : "" }}
-      {{ rule.paused ? t("已暂停", "Paused") : "" }}</small
+      {{ !rule.host ? msg("ui.mail.allSources") : "" }}
+      {{ rule.paused ? msg("ui.mail.paused") : "" }}</small
     >
     <button :disabled="pending || source?.locked" @click="save(rule)">
       <Play v-if="rule.paused" /><Pause v-else />{{
-        rule.paused ? t("恢复", "Resume") : t("暂停", "Pause")
+        rule.paused ? msg("ui.common.resume") : msg("ui.common.pause")
       }}
     </button>
     <button :disabled="pending || source?.locked" @click="save(rule, true)">
-      <Trash2 />{{ t("移除", "Remove") }}
+      <Trash2 />{{ msg("ui.common.remove") }}
     </button>
   </div>
   <div
@@ -184,35 +180,30 @@ async function save(rule?: SourceRule, remove = false) {
     class="stack rule-row rule-intent"
     tabindex="-1"
     role="group"
-    :aria-label="t('确认来源权限', 'Review permissions')"
+    :aria-label="msg('ui.mail.reviewPermissions')"
     @keydown.esc.stop.prevent="cancel"
     v-if="intent"
   >
     <b
       >{{
-        intent.block
-          ? t("持续阻止", "Always block")
-          : t("持续允许", "Always allow")
+        intent.block ? msg("ui.mail.alwaysBlock") : msg("ui.mail.alwaysAllow")
       }}
       · {{ host }} ·
       {{
         intent.scope === "sender"
-          ? source?.sender || t("此发件人", "This sender")
+          ? source?.sender || msg("ui.mail.thisSender")
           : intent.scope === "domain"
-            ? t("精确域名", "Exact domain")
-            : t("此邮件", "This message")
+            ? msg("ui.common.exactDomain")
+            : msg("ui.mail.thisMessage")
       }}</b
     >
     <small v-if="!intent.block">{{
-      t(
-        "自动加载可能向来源透露 IP 和阅读时间。仅对普通图片生效。",
-        "Loading images may reveal your IP address and reading time. Ordinary images only.",
-      )
+      msg("ui.mail.loadingImagesMayRevealYourIpAddress")
     }}</small>
     <div class="bar wrap">
       <SegmentGroup
         class="bar wrap rule-scope"
-        :aria-label="t('授权范围', 'Account scope')"
+        :aria-label="msg('ui.mail.accountScope')"
         v-if="intent.scope !== 'message'"
       >
         <button
@@ -228,11 +219,11 @@ async function save(rule?: SourceRule, remove = false) {
       >
       <span class="grow" />
       <button :disabled="pending" @click="cancel">
-        <X />{{ t("取消", "Cancel") }}
+        <X />{{ msg("ui.common.cancel") }}
       </button>
       <button class="primary" :disabled="pending" @click="save()">
         <Save />{{
-          editing ? t("更新规则", "Update rule") : t("保存规则", "Save rule")
+          editing ? msg("ui.mail.updateRule") : msg("ui.mail.saveRule")
         }}
       </button>
     </div>

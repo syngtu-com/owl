@@ -1,0 +1,18 @@
+{
+  "ui.shared.allAccountsIncludingFutureOnes": "All accounts, including future ones",
+  "ui.shared.amber": "Amber",
+  "ui.shared.close": "Close",
+  "ui.shared.custom": "Custom",
+  "ui.shared.delegate": "Delegate",
+  "ui.shared.doFirst": "Do first",
+  "ui.shared.later": "Later",
+  "ui.shared.night": "Night",
+  "ui.shared.noAccountsSelected": "No accounts selected",
+  "ui.shared.noAvailableAccounts": "No available accounts",
+  "ui.shared.ocean": "Ocean",
+  "ui.shared.schedule": "Schedule",
+  "ui.shared.snow": "Snow",
+  "ui.shared.system": "System",
+  "ui.shared.violet": "Violet",
+  "ui.shared.yesterday": "Yesterday"
+}

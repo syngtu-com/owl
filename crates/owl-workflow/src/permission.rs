@@ -117,7 +117,7 @@ impl Step<'_> {
                 .trace(
                     &self.ticket.run,
                     "running",
-                    format!("{} · 禁止 · {}", id.label(), check.reasons.join("，")),
+                    format!("{} · 禁止 · {}", id.label(), check.explanation()),
                 )
                 .await??;
         }

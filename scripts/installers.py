@@ -196,7 +196,9 @@ def check_windows_install(payload, setup, manifest, version, *, real_binary):
     args = [setup, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART']
     personal = {dest / 'personal.sqlite': b'local index', dest / 'notes' / 'draft.eml': b'local draft'}
     for first in (True, False):
-        subprocess.run(args + ([f'/DIR={dest}'] if first else []), timeout=120, check=True)
+        # 首装和覆盖分别走两套安装语言，静默流程不启动客户端。
+        language = '/LANG:zh' if first else '/LANG:en'
+        subprocess.run([*args, language] + ([f'/DIR={dest}'] if first else []), timeout=120, check=True)
         check_windows_registration(dest, True)
         compare(payload, dest)
         if (dest / manifest.name).read_bytes() != manifest.read_bytes():

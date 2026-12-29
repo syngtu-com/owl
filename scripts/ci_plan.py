@@ -11,13 +11,13 @@ from release import ROOT
 DOC_FILES = {'README.md', 'CONTRIBUTING.md', 'CLA.md', 'scripts/test_public_files.py'}
 # 安装器、沙箱、存储和系统集成改动需要额外的安装升级验收。
 NATIVE = (
-    'crates/owl-tauri/', 'crates/owl-sandbox/', 'crates/owl-platform/', 'crates/owl-desktop/',
+    'migrations/', 'crates/owl-tauri/', 'crates/owl-sandbox/', 'crates/owl-platform/', 'crates/owl-desktop/',
     'crates/owl-updater/', 'crates/owl-runtime/', 'vendor/gpui_platform_macos/',
     'crates/owl-storage/', 'assets/windows/', 'frontend/src/platform/',
 )
 # 直接影响程序包、安装流程和原生窗口的单文件入口。
 PACKAGING = {
-    'scripts/compatibility.py', 'scripts/installers.py', 'scripts/check_setup.py',
+    'scripts/upgrade_plan.py', 'scripts/compatibility.py', 'scripts/installers.py', 'scripts/check_setup.py',
     'scripts/check_shortcut.ps1', 'scripts/owl.iss', 'scripts/package_macos.py',
     'scripts/release.py', 'scripts/compile_release.py', 'scripts/dmg_background.swift',
     'scripts/requirements-dmg.txt', 'scripts/sandbox_checks.py', 'scripts/sign_macos_ci.py',
@@ -32,7 +32,8 @@ UI = ('frontend/src/features/', 'frontend/src/shared/', 'frontend/src/layouts/',
 # 名称只供日志展示，禁止使用提交文案控制是否跳过检查。
 LABELS = {'docs': '文档验证', 'frontend': '前端验证', 'desktop': '客户端验证',
           'workflow': '客户端验证与 Linux 前端回归',
-          'acceptance': '安装升级验收', 'candidate': '正式候选构建'}
+          'acceptance': '安装升级验收', 'candidate': '正式候选构建',
+          'history': '每周升级回归'}
 
 
 def classify(paths, *, screenshots_only=False):
@@ -59,6 +60,8 @@ def classify(paths, *, screenshots_only=False):
 
 def scope(event, payload, pin, tag, root=ROOT):
     """推送比较整批前后快照，PR 从共同祖先比较。缺少历史时保留完整安装验收。"""
+    if event == 'schedule':
+        return 'history'
     if tag:
         return 'candidate'
     if event == 'push' and not payload.get('forced') and payload.get('after') == pin:

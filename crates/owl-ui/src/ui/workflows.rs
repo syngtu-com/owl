@@ -84,7 +84,16 @@ impl Owl {
 
     /// 判断邮箱未进入报告范围的原因。
     pub(super) fn report_exclusion(&self, a: &Account, ty: ReportType) -> Option<&'static str> {
+        use automation::ReportExclusion::*;
         ty.exclusion(&self.profiles, &self.ai.settings, a)
+            .map(|reason| match reason {
+                Outside => "不在当前视图",
+                Unavailable => "邮箱未就绪",
+                Scope => "不在报告规则范围",
+                Model => "未启用模型",
+                Privacy => "数据保护限制",
+                Permissions => "缺少权限",
+            })
     }
     /// 从当前选择发起一次性报告。
     pub(super) fn manual_report(&mut self, ty: ReportType, cx: &mut Context<Self>) -> Result<()> {

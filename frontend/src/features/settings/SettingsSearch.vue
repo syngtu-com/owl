@@ -3,7 +3,8 @@
 import { plainKey } from "../../shared/composables/keyboard";
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { Search, CornerDownLeft, X, ChevronRight } from "lucide-vue-next";
-import { t } from "../../bridge";
+import { searchAliases } from "../../shared/i18n";
+import { msg } from "../../bridge";
 import { primaryKey } from "../../platform/desktopInput";
 import { revealMenuItem } from "../../shared/ui/menuScroll";
 import type { SettingsPage } from "./registry";
@@ -14,42 +15,38 @@ const field = ref<HTMLInputElement>(),
   selected = ref(0),
   expanded = ref(false);
 const mac = navigator.platform.includes("Mac");
+// 关键词只来自已注册的内置资源，界面换语言后仍能用原来的词查找。
 const terms: Record<string, string> = {
-  accounts:
-    "添加邮箱 登录 授权 Outlook MSN Microsoft Gmail QQ IMAP SMTP OAuth sign in mailbox",
-  ai: "模型 供应商 密钥 OpenAI DeepSeek 豆包 通义千问 API Key 配置 API 地址 模型 ID api endpoint model",
-  calls: "模型调用 请求日志 API 日志 AI 调用 日志 API calls model calls",
-  permissions: "权限 允许 拒绝 审批策略 权限管理 allow deny",
-  data: "数据访问 邮件正文 附件 读取 mail access attachments",
-  privacy: "隐私 脱敏 敏感数据 数据保护 privacy redaction",
-  check: "权限检查 校验 permissions check",
-  runs: "任务 失败 重试 自动化 任务日志 run history",
-  audit: "权限 执行 记录 audit",
-  logs: "运行日志 导出 错误 诊断 runtime logs export",
-  retention: "日志保留 日志大小 日志天数 retention",
-  mailboxes: "缓存 各邮箱占用 清空本地邮件 mailbox cache",
-  auto: "自动清理 远程图片 缓存 上限 自动维护 maintenance cache",
-  translation: "翻译 术语 glossary translation",
-  usage: "调用次数 预算 token quota budget",
-  rules: "规则 自动化 automation",
-  scheduled: "周报 日报 智能报告 schedule",
-  policy: "重试 待发送草稿 policy retry",
-  incoming:
-    "四象限 待办 分类 新邮件 重要客户 发票 会议提醒 翻译与总结 处理已有邮件 incoming",
-  safety:
-    "钓鱼 图片 二维码 拦截 扫描 防护 垃圾邮件过滤 垃圾邮件分类 反垃圾 垃圾箱 phishing qr spam junk filter",
-  credentials: "钥匙串 凭据 密码 keychain password",
-  proxy: "网络 VPN SOCKS5 HTTP proxy",
-  notifications: "角标 声音 托盘 提醒 badge sound tray",
-  appearance:
-    "语言 界面语言 英文 英语 中文 简体中文 皮肤 自定义配色 主题 深色 浅色 列表密度 头像 跟随系统 language English Chinese theme colors density avatar",
-  activity: "记录 日志 log",
-  storage: "缓存 清理 占用 cache",
-  location: "路径 目录 path folder",
-  about:
-    "自动检查更新 自动更新 升级 版本 许可 发布页 源码 商业授权 第三方许可 update version license source",
-  execution: "历史 重试 任务 写回 retry",
-  approvals: "审批 approval",
+  accounts: searchAliases("search.accounts"),
+  ai: searchAliases("search.ai"),
+  calls: searchAliases("search.calls"),
+  permissions: searchAliases("search.permissions"),
+  data: searchAliases("search.data"),
+  privacy: searchAliases("search.privacy"),
+  check: searchAliases("search.check"),
+  runs: searchAliases("search.runs"),
+  audit: searchAliases("search.audit"),
+  logs: searchAliases("search.logs"),
+  retention: searchAliases("search.retention"),
+  mailboxes: searchAliases("search.mailboxes"),
+  auto: searchAliases("search.auto"),
+  translation: searchAliases("search.translation"),
+  usage: searchAliases("search.usage"),
+  rules: searchAliases("search.rules"),
+  scheduled: searchAliases("search.scheduled"),
+  policy: searchAliases("search.policy"),
+  incoming: searchAliases("search.incoming"),
+  safety: searchAliases("search.safety"),
+  credentials: searchAliases("search.credentials"),
+  proxy: searchAliases("search.proxy"),
+  notifications: searchAliases("search.notifications"),
+  appearance: searchAliases("search.appearance"),
+  activity: searchAliases("search.activity"),
+  storage: searchAliases("search.storage"),
+  location: searchAliases("search.location"),
+  about: searchAliases("search.about"),
+  execution: searchAliases("search.execution"),
+  approvals: searchAliases("search.approvals"),
 };
 const results = computed(() => {
   // 兼容全角字符、APIKey、API-Key 等常见拼写，不扩展检索到真实用户数据。
@@ -61,29 +58,29 @@ const results = computed(() => {
       const tabs: Record<string, string> =
         p.id === "rules"
           ? {
-              incoming: t("新邮件处理", "Incoming"),
-              scheduled: t("定时报告", "Scheduled reports"),
-              policy: t("执行策略", "Policy"),
+              incoming: msg("ui.common.incoming"),
+              scheduled: msg("ui.common.scheduledReports"),
+              policy: msg("ui.common.policy"),
             }
           : p.tabs
             ? { ...p.tabs }
             : {};
-      if (p.id === "storage") tabs.retention = t("日志保留", "Log retention");
+      if (p.id === "storage") tabs.retention = msg("ui.settings.logRetention");
       if (!Object.keys(tabs).length) tabs[""] = p.title;
       return Object.entries(tabs).map(([tab, label]) => ({
         page: p,
         tab,
         label,
-        keyword: [
-          p.title,
-          label,
-          p.id,
-          tab,
-          terms[tab || p.id],
-          words.length > 1 || !p.tabs ? terms[p.id] : "",
-        ]
-          .join(" ")
-          .toLowerCase(),
+        keyword: normalize(
+          [
+            p.title,
+            label,
+            p.id,
+            tab,
+            terms[tab || p.id],
+            words.length > 1 || !p.tabs ? terms[p.id] : "",
+          ].join(" "),
+        ),
       }));
     })
     .filter((row) =>
@@ -194,8 +191,8 @@ onUnmounted(() => window.removeEventListener("keydown", shortcut));
           expanded && results.length ? 'setting-hit-' + selected : undefined
         "
         v-model="query"
-        :aria-label="t('搜索设置', 'Search settings')"
-        :placeholder="t('搜索设置', 'Search settings')"
+        :aria-label="msg('ui.settings.searchSettings')"
+        :placeholder="msg('ui.settings.searchSettings')"
         @keydown="key"
         @focus="
           expanded = true;
@@ -205,7 +202,7 @@ onUnmounted(() => window.removeEventListener("keydown", shortcut));
       />
       <button
         v-if="query"
-        :aria-label="t('清空搜索', 'Clear search')"
+        :aria-label="msg('ui.common.clearSearch')"
         @mousedown.prevent
         @click="
           query = '';
@@ -221,7 +218,7 @@ onUnmounted(() => window.removeEventListener("keydown", shortcut));
         @mousedown.prevent
         v-if="expanded"
         role="listbox"
-        :aria-label="t('设置位置', 'Settings destinations')"
+        :aria-label="msg('ui.settings.settingsDestinations')"
       >
         <div
           v-for="(hit, i) in results"
@@ -243,7 +240,7 @@ onUnmounted(() => window.removeEventListener("keydown", shortcut));
           />
         </div>
         <p role="status" v-if="!results.length">
-          {{ t("未找到匹配的设置", "No matching settings") }}
+          {{ msg("ui.settings.noMatchingSettings") }}
         </p>
       </div>
     </div>

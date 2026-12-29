@@ -3,7 +3,7 @@
 import { ref, shallowRef, watch } from "vue";
 import { Bell, ListTodo, X } from "lucide-vue-next";
 import DialogHeader from "../../shared/ui/DialogHeader.vue";
-import { call, date, pulse, t, warn } from "../../bridge";
+import { call, date, pulse, warn, msg } from "../../bridge";
 const props = defineProps<{ batch: number }>();
 // 时间为 Unix 秒，只在前台且有未读提醒时取回本地标题。
 type Alert = { id: string; title: string; due: number };
@@ -57,13 +57,10 @@ async function dismiss() {
   <div v-if="alerts.length" class="bar due-banner" role="status">
     <Bell />
     <span class="ellipsis grow" :title="alerts[0].title"
-      >{{ t("待办到期", "Task due") }} · {{ alerts[0].title
+      >{{ msg("ui.tasks.taskDue") }} · {{ alerts[0].title
       }}{{
         alerts.length > 1
-          ? t(
-              " 等 " + alerts.length + " 项",
-              " and " + (alerts.length - 1) + " more",
-            )
+          ? msg("ui.tasks.otherAlerts", { remaining: alerts.length - 1 })
           : ""
       }}</span
     >
@@ -73,11 +70,11 @@ async function dismiss() {
       :disabled="acknowledging"
       @click="box?.showModal()"
     >
-      <ListTodo />{{ t("查看提醒", "View reminders") }}
+      <ListTodo />{{ msg("ui.tasks.viewReminders") }}
     </button>
     <button
       :disabled="acknowledging"
-      :aria-label="t('关闭提醒', 'Dismiss reminder')"
+      :aria-label="msg('ui.tasks.dismissReminder')"
       @click="dismiss"
     >
       <X />
@@ -94,7 +91,7 @@ async function dismiss() {
         focus-close
         @close="box?.close()"
       >
-        {{ t("全部邮箱到期提醒", "Due across accounts") }}
+        {{ msg("ui.tasks.dueAcrossAccounts") }}
       </DialogHeader>
       <div
         class="scroll dialog-body"

@@ -33,7 +33,15 @@ import {
 import { focusRow } from "./rowFocus";
 import StatusLabel from "../../shared/ui/StatusLabel.vue";
 import MailBadge from "../../shared/icons/MailBadge.vue";
-import { call, t, pulse, initial, warn, type Row } from "../../bridge";
+import {
+  currentLanguage,
+  call,
+  pulse,
+  initial,
+  warn,
+  type Row,
+  msg,
+} from "../../bridge";
 import { vMarkdown } from "../../render/index";
 
 const props = defineProps<{ query: string; hidden: boolean }>();
@@ -54,6 +62,8 @@ type Report = {
   body?: string;
   bodyMatch?: boolean;
   origin: string | null;
+  /** 来源枚举由宿主发送，历史无来源报告仍显示旧归档说明。 */
+  originId?: string | null;
   preview: string;
 };
 type Plan = {
@@ -122,22 +132,19 @@ const visible = computed(() => {
 });
 function metadata(r: Report) {
   const source =
-    r.origin === "手动报告"
-      ? t("手动报告", "Manual")
-      : r.origin === "定时报告"
-        ? t("定时报告", "Scheduled")
-        : r.origin || t("历史归档", "Archive");
+    r.originId === "manual_report"
+      ? msg("ui.workspace.manual")
+      : r.originId === "scheduled"
+        ? msg("ui.workspace.scheduled")
+        : r.origin || msg("ui.workspace.archive");
   return (
-    new Date(r.time * 1000).toLocaleString(
-      initial.value?.lang === "en" ? "en" : "zh-CN",
-      {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-      },
-    ) +
+    new Date(r.time * 1000).toLocaleString(currentLanguage.value.format, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }) +
     " · " +
     source
   );
@@ -264,16 +271,13 @@ async function remove(result: string) {
   await call("settings", { action: "deleteResult", result, report: true });
   if (result === selected.value) back();
   reportIssue.value = false;
-  notice.value = t(
-    "报告已删除，来源邮件已保留。",
-    "Report deleted. Source messages kept.",
-  );
+  notice.value = msg("ui.workspace.reportDeletedSourceMessagesKept");
   await load();
 }
 async function copy(body: string) {
   await navigator.clipboard.writeText(body);
   reportIssue.value = false;
-  notice.value = t("已复制", "Copied");
+  notice.value = msg("ui.common.copied");
 }
 /// 只接收当前邮箱范围内最新一次读取，读取失败时提示重试。
 async function load() {
@@ -294,7 +298,7 @@ async function load() {
     if (selected.value && !current.value) {
       back();
       reportIssue.value = true;
-      notice.value = t("报告已不可用。", "Report unavailable.");
+      notice.value = msg("ui.workspace.reportUnavailable");
     } else if (current.value?.sources)
       await readSources(current.value.id, request);
   } catch (e) {
@@ -337,21 +341,15 @@ async function report() {
     reportIssue.value = !!(errors || skipped || pending);
     notice.value =
       !generated.length && !pending && !errors
-        ? t(
-            "当前时段没有匹配的邮件，未生成报告。",
-            "No matching mail in this period.",
-          )
+        ? msg("ui.workspace.noMatchingMailInThisPeriod")
         : [
-            t(
-              "本次已保存 " + generated.length + " 份报告",
-              generated.length + " saved",
-            ),
-            errors ? t(errors + " 个邮箱失败", errors + " failed") : "",
+            msg("ui.workspace.savedReports", { count: generated.length }),
+            errors ? msg("ui.workspace.failedReports", { count: errors }) : "",
             pending
-              ? t(pending + " 份等待审批", pending + " pending approval")
+              ? msg("ui.workspace.pendingReports", { count: pending })
               : "",
             skipped
-              ? t("跳过 " + skipped + " 个邮箱", skipped + " skipped")
+              ? msg("ui.workspace.skippedReports", { count: skipped })
               : "",
           ]
             .filter(Boolean)
@@ -430,13 +428,13 @@ onBeforeUnmount(() => {
     <div class="bar tools wrap">
       <button
         v-if="current && !plan"
-        :title="t('返回报告列表', 'Back to reports')"
+        :title="msg('ui.workspace.backToReports')"
         @click="back"
       >
         <ChevronLeft />
       </button>
       <h2 class="grow bar">
-        <FileText aria-hidden="true" />{{ t("智能报告", "Reports") }}
+        <FileText aria-hidden="true" />{{ msg("ui.common.reports") }}
         <small v-if="!current && !plan" class="ellipsis" :title="viewLabel">{{
           viewLabel
         }}</small>
@@ -448,13 +446,13 @@ onBeforeUnmount(() => {
         class="primary"
         data-generate
       >
-        <Sparkles />{{ t("生成报告", "Generate report") }}
+        <Sparkles />{{ msg("ui.workspace.generateReport") }}
       </button>
       <button @click="emit('settings', 'rules', 'scheduled')" data-schedule>
-        <Clock />{{ t("定时设置", "Schedule") }}
+        <Clock />{{ msg("ui.common.schedule") }}
       </button>
       <button
-        :title="t('刷新报告', 'Refresh reports')"
+        :title="msg('ui.workspace.refreshReports')"
         :disabled="loading"
         @click="refresh"
       >
@@ -464,13 +462,13 @@ onBeforeUnmount(() => {
     <div v-if="!plan && !current" class="bar wrap chips report-filters">
       <SegmentGroup
         class="bar filter-set"
-        :aria-label="t('报告类型', 'Report type')"
+        :aria-label="msg('ui.workspace.reportType')"
       >
         <button
           v-for="(name, k) in {
-            '': t('全部', 'All'),
-            daily: t('日报', 'Daily'),
-            weekly: t('周报', 'Weekly'),
+            '': msg('ui.common.all'),
+            daily: msg('ui.workspace.daily'),
+            weekly: msg('ui.workspace.weekly'),
           }"
           :data-kind="k"
           :class="{ primary: kind === k }"
@@ -481,11 +479,11 @@ onBeforeUnmount(() => {
         </button>
       </SegmentGroup>
       <small class="grow"
-        >{{ visible.length }} {{ t("份报告", "reports") }}</small
+        >{{ visible.length }} {{ msg("ui.workspace.reports") }}</small
       >
       <SegmentGroup
         class="bar filter-set"
-        :aria-label="t('时间范围', 'Date range')"
+        :aria-label="msg('ui.common.dateRange')"
       >
         <button
           v-for="n in [0, 7, 30]"
@@ -496,8 +494,8 @@ onBeforeUnmount(() => {
         >
           {{
             n
-              ? t("近 " + n + " 天", "Last " + n + " days")
-              : t("全部时间", "Any time")
+              ? msg("ui.common.lastDays", { count: Number(n) })
+              : msg("ui.common.anyTime")
           }}
         </button>
       </SegmentGroup>
@@ -510,7 +508,7 @@ onBeforeUnmount(() => {
           role="status"
           :tone="busy ? 'info' : reportIssue ? 'star' : 'sub'"
           >{{
-            busy ? t("正在生成报告…", "Generating reports…") : notice
+            busy ? msg("ui.workspace.generatingReports") : notice
           }}</StatusLabel
         >
         <button
@@ -518,13 +516,13 @@ onBeforeUnmount(() => {
           class="banner bar"
           @click="emit('settings', 'permissions', 'approvals')"
         >
-          <ShieldCheck />{{ t("待审批", "Pending approvals") }} · {{ approvals
-          }}<ChevronRight />
+          <ShieldCheck />{{ msg("ui.workspace.pendingApprovals") }} ·
+          {{ approvals }}<ChevronRight />
         </button>
         <section v-if="plan" class="panel stack report-plan">
           <SegmentGroup
             class="bar wrap chips filter-set"
-            :aria-label="t('生成周期', 'Report period')"
+            :aria-label="msg('ui.workspace.reportPeriod')"
           >
             <button
               v-for="w in [true, false]"
@@ -536,26 +534,22 @@ onBeforeUnmount(() => {
             >
               {{
                 w
-                  ? t("本周工作报告", "Weekly report")
-                  : t("昨日重要邮件汇总", "Yesterday’s important mail")
+                  ? msg("ui.common.weeklyReport")
+                  : msg("ui.common.yesterdaysImportantMail")
               }}
             </button>
           </SegmentGroup>
           <p>
             {{
               weekly
-                ? t(
-                    "本周一至今的收发邮件，汇总进展、风险和后续计划。",
-                    "Review progress, risks and next steps since Monday.",
-                  )
-                : t(
-                    "昨日未关联本机回复的星标、重要象限及重要客户来信。",
-                    "Yesterday’s starred, priority and customer mail with no local reply.",
+                ? msg("ui.workspace.reviewProgressRisksAndNextStepsSince")
+                : msg(
+                    "ui.workspace.yesterdaysStarredPriorityAndCustomerMailWith",
                   )
             }}
           </p>
           <b class="ellipsis" :title="reportScope"
-            >{{ t("本次生成 · ", "Generate for · ") }}{{ reportScope }}</b
+            >{{ msg("ui.workspace.generateFor") }}{{ reportScope }}</b
           >
           <div class="bar account-line" v-for="a in plan.accounts" :key="a.key">
             <MailBadge :account="accounts.find((v) => v.key === a.key)" /><span
@@ -578,34 +572,23 @@ onBeforeUnmount(() => {
               <Check v-if="chosen.includes(a.key)" /><Mail v-else />{{
                 a.reason ||
                 (chosen.includes(a.key)
-                  ? t("已选择", "Selected")
-                  : t("选择", "Select"))
+                  ? msg("ui.workspace.selected")
+                  : msg("ui.workspace.select"))
               }}
             </button>
           </div>
           <div class="bar wrap" v-if="!chosen.length">
-            <small>{{
-              t("请选择可用邮箱", "Choose an available account")
-            }}</small>
+            <small>{{ msg("ui.workspace.chooseAnAvailableAccount") }}</small>
             <button @click="emit('settings', 'ai')">
-              <Settings />{{ t("AI 模型", "AI models") }}
+              <Settings />{{ msg("ui.workspace.aiModels") }}
             </button>
             <button @click="emit('settings', 'permissions')">
-              <ShieldCheck />{{ t("权限管理", "Permissions") }}
+              <ShieldCheck />{{ msg("ui.common.permissions") }}
             </button>
           </div>
           <div class="banner bar">
-            <Info />{{ plan.model || t("未启用模型", "No model") }} ·
-            {{
-              t(
-                "将按邮箱生成 " +
-                  chosen.length +
-                  " 份报告。每份最多向模型提供 50 封邮件的时间、联系人、主题与正文片段，共 3,000 字以内，可能产生费用。仅本次生效。",
-                "Generate " +
-                  chosen.length +
-                  " reports. Each shares dates, contacts, subjects and excerpts from up to 50 messages, limited to 3,000 characters. One-time access. Charges may apply.",
-              )
-            }}
+            <Info />{{ plan.model || msg("ui.workspace.noModel") }} ·
+            {{ msg("ui.workspace.generateReports", { count: chosen.length }) }}
           </div>
           <div class="bar">
             <span class="grow" /><button
@@ -614,8 +597,8 @@ onBeforeUnmount(() => {
             >
               <ChevronLeft />{{
                 current
-                  ? t("返回报告", "Back to report")
-                  : t("返回报告列表", "Back to reports")
+                  ? msg("ui.workspace.backToReport")
+                  : msg("ui.workspace.backToReports")
               }}</button
             ><button
               class="primary"
@@ -623,7 +606,7 @@ onBeforeUnmount(() => {
               :disabled="busy || !chosen.length || !plan.modelId"
               @click="report"
             >
-              <Sparkles />{{ t("确认生成", "Generate") }}
+              <Sparkles />{{ msg("ui.workspace.generate") }}
             </button>
           </div>
         </section>
@@ -636,14 +619,14 @@ onBeforeUnmount(() => {
               }}{{ current.model ? " · " + current.model : "" }}</small
             >
             <button
-              :title="t('复制报告', 'Copy report')"
+              :title="msg('ui.workspace.copyReport')"
               :disabled="!detail"
               @click="detail && copy(detail)"
             >
               <Copy />
             </button>
             <button
-              :title="t('删除报告', 'Delete report')"
+              :title="msg('ui.workspace.deleteReport')"
               @click="remove(current.id)"
             >
               <Trash2 />
@@ -658,32 +641,29 @@ onBeforeUnmount(() => {
             v-else-if="detailFailed"
             @click="readDetail(current.id, request)"
           >
-            <RefreshCw />{{ t("重新加载报告", "Reload report") }}
+            <RefreshCw />{{ msg("ui.workspace.reloadReport") }}
           </button>
           <small v-else role="status">{{
-            t("正在加载报告…", "Loading report…")
+            msg("ui.workspace.loadingReport")
           }}</small>
-          <h2 class="account-line">{{ t("来源邮件", "Source messages") }}</h2>
+          <h2 class="account-line">{{ msg("ui.workspace.sourceMessages") }}</h2>
           <small v-if="!current.sources">{{
-            t("历史报告未记录来源邮件明细。", "No source details recorded.")
+            msg("ui.workspace.noSourceDetailsRecorded")
           }}</small>
           <div v-else-if="sourceFailed" class="bar wrap" role="status">
             <small class="grow">{{
-              t(
-                "暂时无法读取来源邮件。",
-                "Source messages could not be loaded.",
-              )
+              msg("ui.workspace.sourceMessagesCouldNotBeLoaded")
             }}</small>
             <button class="outline" @click="readSources(current.id, request)">
-              <RefreshCw />{{ t("重试", "Retry") }}
+              <RefreshCw />{{ msg("ui.common.retry") }}
             </button>
           </div>
           <div class="bar" v-for="(r, i) in sources" :key="i">
             <Mail /><span class="grow ellipsis" :title="r?.title">{{
-              r?.title || t("本机暂无此邮件", "Not on this device")
+              r?.title || msg("ui.workspace.notOnThisDevice")
             }}</span
             ><button data-source :disabled="!r" @click="r && emit('source', r)">
-              <ChevronRight />{{ t("查看原邮件", "View source message") }}
+              <ChevronRight />{{ msg("ui.workspace.viewSourceMessage") }}
             </button>
           </div>
         </section>
@@ -699,16 +679,10 @@ onBeforeUnmount(() => {
               aria-hidden="true"
             />{{
               loading
-                ? t("正在加载报告…", "Loading reports…")
+                ? msg("ui.workspace.loadingReports")
                 : failed
-                  ? t(
-                      "报告读取失败，请刷新重试。",
-                      "Could not load reports. Refresh to retry.",
-                    )
-                  : t(
-                      "当前筛选范围内暂无报告。可在「生成报告」中选择日报或周报，或在「定时设置」中启用自动生成。",
-                      "No matching reports. Generate a daily or weekly report, or set a schedule.",
-                    )
+                  ? msg("ui.workspace.couldNotLoadReportsRefreshToRetry")
+                  : msg("ui.workspace.noMatchingReportsGenerateADailyOr")
             }}
           </div>
           <section
@@ -725,14 +699,14 @@ onBeforeUnmount(() => {
                 @keydown="focusRow($event, scroller, '[data-report-id]')"
                 @click="openRecord(r.id, true)"
               >
-                <ChevronRight />{{ t("查看报告", "View report") }}
+                <ChevronRight />{{ msg("ui.workspace.viewReport") }}
               </button>
             </div>
             <small>{{ address(r) }} · {{ metadata(r) }}</small>
             <p class="ellipsis" :title="r.preview">{{ r.preview }}</p>
           </section>
           <button v-if="visible.length > limit" @click="limit += pageSize">
-            {{ t("加载更多报告", "Load more reports") }}
+            {{ msg("ui.workspace.loadMoreReports") }}
           </button>
         </template>
       </div>

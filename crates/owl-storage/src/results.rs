@@ -69,6 +69,12 @@ pub struct Artifact {
     /// 译文对齐及语言元数据。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<owl_ai::Translation>,
+    /// 生成时的默认语言与模板版本，历史未知记录不推断。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<owl_ai::Generation>,
+    /// 阅读摘要的模型、权限与隐私范围摘要，不保存授权或原始输入。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_scope: Option<String>,
     /// 与主要结果配套的补充文字。
     #[serde(skip)]
     pub companion: Option<String>,
@@ -116,6 +122,8 @@ impl Artifact {
     ) -> Self {
         Self {
             progress: None,
+            generation: None,
+            summary_scope: None,
             revises: None,
             id: Uuid::new_v4(),
             owner: mail.owner.clone(),
@@ -258,6 +266,8 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
         metadata.as_object_mut().unwrap().remove("body");
         let result = Artifact {
             progress: None,
+            generation: None,
+            summary_scope: None,
             revises: None,
             id: uuid,
             owner: owner.clone(),
@@ -303,6 +313,10 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
 /// 阅读器只需判断已保存版本和暂停进度，文本和排版映射留在 SQLite。
 #[derive(Deserialize)]
 pub struct ReaderEntry {
+    /// 历史版本缺少快照时只能作为档案显示。
+    pub generation: Option<owl_ai::Generation>,
+    /// 只供宿主比对，永不传给网页。
+    pub summary_scope: Option<String>,
     /// 版本主键。
     pub id: Uuid,
     /// 邮箱和原信编号仍从产物核对，避免损坏的索引跨账号串用。
@@ -357,6 +371,7 @@ impl Store {
         self.run(move|db|{
             let mut q=db.prepare_cached("SELECT json_object(
                 'id',json_extract(payload,'$.id'),'owner',json_extract(payload,'$.owner'),
+                'generation',json_extract(payload,'$.generation'),'summary_scope',json_extract(payload,'$.summary_scope'),
                 'sources',json_extract(payload,'$.sources'),'fingerprint',json_extract(payload,'$.fingerprint'),
                 'kind',json_extract(payload,'$.kind'),'created',created,'model',json_extract(payload,'$.model'),
                 'translation',CASE WHEN json_extract(payload,'$.translation.target') IS NOT NULL THEN json_object('target',json_extract(payload,'$.translation.target')) END,
@@ -422,7 +437,7 @@ impl Store {
                             serde_json::from_str(&s)?
                         }else{
                             let r=item.as_ref().context("报告已变化")?;
-                            let v=json!({"id":r.id,"time":r.created,"owner":r.owner,"title":r.title,"origin":r.origin.map(|v|v.label()),"preview":owl_core::model::markup::report_preview(&r.body),"sources":r.sources.len(),"kind":r.kind,"model":r.model});
+                            let v=json!({"id":r.id,"time":r.created,"owner":r.owner,"title":r.title,"origin":r.origin.map(|v|v.label()),"originId":r.origin,"preview":owl_core::model::markup::report_preview(&r.body),"sources":r.sources.len(),"kind":r.kind,"model":r.model});
                             tx.execute("INSERT INTO report_cards VALUES(?,?)",params![seq,v.to_string()])?;
                             v
                         };

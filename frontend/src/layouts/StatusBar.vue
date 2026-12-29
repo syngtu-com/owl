@@ -9,7 +9,7 @@ import {
   RefreshCw,
   ArrowUpCircle,
 } from "lucide-vue-next";
-import { pulse, error, t, initial as prefs } from "../bridge";
+import { pulse, error, msg, initial as prefs } from "../bridge";
 defineProps<{
   settings: string;
   settingsStatus: string;
@@ -28,17 +28,17 @@ const affected = computed(
 // 短时加速仅补充空闲或同步完成反馈，保留草稿保护、任务失败等重要信息。
 const deliveryStatus = computed(() => {
   const state = pulse.value;
+  if (state.deviceCode) return msg("login.device", { code: state.deviceCode });
   if (
-    (!state.status || state.status === "同步完成") &&
+    !state.status &&
+    (!state.syncStatus || state.syncStatus === "complete") &&
     visibleAccounts.value.some(
       (a) => state.deliveries?.[a.key]?.reception === "waiting",
     )
   ) {
-    return t(
-      "正在等待新邮件 · 已临时加快检查",
-      "Synced · Waiting for new mail",
-    );
+    return msg("sync.waiting");
   }
+  if (state.syncStatus) return msg(`sync.${state.syncStatus}`);
   return state.status || prefs.value?.name || "Owl";
 });
 </script>
@@ -50,7 +50,7 @@ const deliveryStatus = computed(() => {
     /><HardDrive v-else />
     <StatusFeedback v-if="error" />
     <span v-else-if="settings === 'safety'">{{
-      t("安全防护", "Content security")
+      msg("ui.common.contentSecurity")
     }}</span>
     <span
       v-else-if="settings && settingsStatus"
@@ -63,33 +63,33 @@ const deliveryStatus = computed(() => {
       v-else-if="folder === 'Reports' && !settings && !draft"
       class="ellipsis"
       :title="viewLabel"
-      >{{ t("智能报告 · ", "Reports · ") + viewLabel }}</span><template v-else
+      >{{ msg("ui.layouts.reports") + viewLabel }}</span><template v-else
       ><span
         v-if="visibleAccounts.length && !draft && !settings"
         class="ellipsis"
         :title="viewLabel"
       >
-        {{ folder === "Security" ? t("主视图 · ", "Main view · ") : ""
+        {{ folder === "Security" ? msg("ui.layouts.mainView") : ""
         }}{{ viewLabel }} ·
       </span>
       <span role="status" class="ellipsis" :title="deliveryStatus">{{
         deliveryStatus
       }}</span></template
-    ><button v-if="pulse.update" @click="$emit('update')">
+    ><button
+      v-if="pulse.update"
+      :title="msg('ui.settings.aboutOwl') + ' · ' + msg('ui.settings.softwareUpdate')"
+      :aria-label="msg('ui.settings.softwareUpdate') + ' ' + pulse.update"
+      @click="$emit('update')"
+    >
       <ArrowUpCircle />{{ pulse.update }}
     </button>
     <div class="grow" />
     <span v-if="affected" class="ellipsis danger" role="status"
       >{{ affected }}
-      {{
-        t(
-          "个邮箱联动异常 · 请查看邮箱管理",
-          "mailbox link errors · Check Accounts",
-        )
-      }}</span
+      {{ msg("ui.layouts.mailboxLinkErrorsCheckAccounts") }}</span
     >
     <span class="status-count" :class="{ 'has-unread': unread > 0 }"
-      >{{ unread }} {{ t("封未读", "unread") }}</span
+      >{{ unread }} {{ msg("ui.layouts.unread") }}</span
     >
   </footer>
 </template>

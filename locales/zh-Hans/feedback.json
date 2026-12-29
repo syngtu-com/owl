@@ -1,0 +1,20 @@
+{
+  "status.draft": "请先保存或关闭草稿",
+  "status.rules": "请先保存或撤销设置更改",
+  "status.tray": "无法建立系统托盘",
+  "status.recovered": "已补同步 1 封离线邮件",
+  "status.artifact": "已生成结果，未能存入原信",
+  "status.progress": "未保存翻译进度，本次翻译仍在继续",
+  "status.delivered": "已经投递，本地记录失败，请勿重新发送",
+  "status.connected": "连接正常",
+  "status.verified": "验证成功",
+  "status.cleaned": "已清理 {count} 封邮件、{files} 个附件",
+  "status.partial": "数据已清理，空间未完全释放，请稍后再整理",
+  "status.moved": "迁移完成，邮件和运行日志已统一存放",
+  "status.copies": "已切换，未能移除部分旧副本，请核对原存储位置。",
+  "status.startup": "无法启动 {name}。请检查数据目录的读写权限和可用空间后重试。",
+  "status.instance": "该数据目录正由其他 Owl 实例使用，请从托盘打开，或等其正常退出后再试。",
+  "status.sent": "邮件已发送",
+  "status.simulated": "已模拟发送，未向收件人投递",
+  "status.simulatedCopy": "已模拟发送，未向收件人投递。本地记录保存失败。"
+}

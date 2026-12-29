@@ -426,11 +426,19 @@ impl Mail {
     }
     /// 按安全状态过滤供展示的文字。
     pub fn filtered<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        self.filtered_with(text, "〔已屏蔽外链〕")
+    }
+    /// 仅替换检测到的外链。标记按纯文本处理，不展开正则捕获组。
+    pub fn filtered_with<'a>(&self, text: &'a str, marker: &str) -> Cow<'a, str> {
         if self.restricted() {
-            LINKS.replace_all(text, "〔已屏蔽外链〕")
+            LINKS.replace_all(text, regex::NoExpand(marker))
         } else {
             Cow::Borrowed(text)
         }
+    }
+    /// 为多语言列表保留已脱敏的文本片段，不包含原链接。
+    pub fn blocked_parts<'a>(&self, text: &'a str) -> Option<Vec<&'a str>> {
+        (self.restricted() && LINKS.is_match(text)).then(|| LINKS.split(text).collect())
     }
     /// 准备允许阅读的正文。
     pub fn display_body(&self) -> Cow<'_, str> {

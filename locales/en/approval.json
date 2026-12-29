@@ -1,0 +1,15 @@
+{
+  "queue.title": "Pending approvals",
+  "queue.scope": "Select matching requests for one account. Requests expire after 7 days.",
+  "queue.selected": "Selected: {count}",
+  "queue.clear": "Clear selection",
+  "queue.denyBatch": "Deny selected",
+  "queue.allowBatch": "Allow selected once",
+  "queue.history": "Approvals and history",
+  "queue.empty": "No pending requests",
+  "queue.run": "Run",
+  "queue.deny": "Deny",
+  "queue.allow": "Allow once",
+  "queue.allowed": "One-time approval submitted. Check Activity for the outcome.",
+  "queue.denied": "Selected requests denied."
+}

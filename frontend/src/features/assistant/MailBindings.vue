@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 邮件关联使用双键，移除入口可通过键盘直接到达。@author Andersen
 import { X } from "lucide-vue-next";
-import { t, date, initial } from "../../bridge";
+import { date, initial, msg } from "../../bridge";
 import type { ChatMail } from "../../platform/dock";
 defineProps<{ bound: ChatMail[]; busy: boolean }>();
 defineEmits<{ remove: [ChatMail] }>();
@@ -26,12 +26,8 @@ const labelFor = (r: ChatMail) =>
       class="ellipsis grow"
       >{{ r.title }}</span
     ><button
-      :title="
-        t('解除邮件关联，保留原邮件', 'Detach from chat and keep the message')
-      "
-      :aria-label="
-        t('解除邮件关联 · ', 'Detach message from chat · ') + r.title
-      "
+      :title="msg('ui.assistant.detachFromChatAndKeepTheMessage')"
+      :aria-label="msg('ui.assistant.detachMessageFromChat') + r.title"
       :disabled="busy"
       @click="$emit('remove', r)"
     >

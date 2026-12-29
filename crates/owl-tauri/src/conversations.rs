@@ -161,7 +161,7 @@ pub(super) async fn translate(
         if persist {
             item.progress = Some(job.progress());
             if !matches!(db.save_mail_result(item.clone()).await, Ok(Ok(()))) {
-                s.status("未保存翻译进度，本次翻译仍在继续");
+                s.status(Status::Progress);
             }
             s.changed();
         }
@@ -242,10 +242,24 @@ impl Grants {
             return Ok(text_token(p));
         }
         let needs = kind.assistant_needs(mails.len(), &settings.access);
-        let result=alerts::choose(app,"允许模型访问邮件？",format!(
-            "{} · {} 封邮件 · {} / {}\n{}\n\n临时授权仅限当前会话中的相同邮件和操作，可随时撤销。",
-            kind.label(),mails.len(),key.provider,key.model,settings.access.requested(needs)
-        ),("仅本次允许", Some("本会话允许 15 分钟"),"拒绝")).await?;
+        let lang = i18n::locale(app);
+        let result = alerts::choose(
+            app,
+            lang.access_mail(),
+            lang.access_mail_body(
+                lang.kind(kind),
+                mails.len() as u64,
+                &key.provider,
+                &key.model,
+                &lang.requested(&settings.access, needs),
+            ),
+            (
+                lang.access_once(),
+                Some(lang.access_session()),
+                lang.access_deny(),
+            ),
+        )
+        .await?;
         let mut state = self.state.lock().unwrap();
         ensure!(state.0 == epoch, "会话已变化，请重新确认");
         match result {
@@ -261,7 +275,7 @@ impl Grants {
                 });
                 Ok(Some(token))
             }
-            _ => anyhow::bail!("操作已取消"),
+            _ => anyhow::bail!(alerts::Cancelled),
         }
     }
     /// 返回成功请求仍然有效的剩余秒数，避免异步返回恢复过期标记。

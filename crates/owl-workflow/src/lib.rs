@@ -177,7 +177,7 @@ pub struct Work {
     /// 当前待执行的邮件引用。
     job: JobRef,
     /// 数据库对任务归属的确认结果。
-    claim: oneshot::Receiver<Result<Option<String>>>,
+    claim: oneshot::Receiver<Result<Option<(String, owl_ai::Output)>>>,
     /// 执行依赖的在途持久化操作。
     writes: Vec<oneshot::Receiver<Result<()>>>,
 }
@@ -194,10 +194,10 @@ impl Work {
         for receipt in self.writes {
             receipt.await??;
         }
-        let Some(run) = self.claim.await?? else {
+        let Some((run, output)) = self.claim.await?? else {
             return Ok(());
         };
-        let mut ticket = Ticket::mail(&self.job, settings);
+        let mut ticket = Ticket::mail(&self.job, &settings.clone().with_output(output));
         ticket.run = run;
         execute(
             Step {
@@ -241,7 +241,7 @@ pub async fn resolve(
         let Some(account) = db.enabled_account(ticket.owner.clone()).await?? else {
             anyhow::bail!("邮箱已停用")
         };
-        let mut settings = settings.clone();
+        let mut settings = settings.clone().with_output(ticket.output());
         if ticket.origin() == owl_ai::Source::ManualReport
             && let Some(rule) = ticket.rule
         {
@@ -316,15 +316,12 @@ async fn execute(
 ) -> Result<()> {
     let db = step.db;
     let id = step.ticket.run.clone();
-    let isolated = step.ticket.history.map(|skill| skill.isolated(settings));
-    let result = process_mail(
-        step,
-        rt,
-        service,
-        isolated.as_ref().unwrap_or(settings),
-        emit,
-    )
-    .await;
+    let mut isolated = step
+        .ticket
+        .history
+        .map_or_else(|| settings.clone(), |skill| skill.isolated(settings));
+    isolated.output = step.ticket.output();
+    let result = process_mail(step, rt, service, &isolated, emit).await;
     db.end_run(&id, result.is_err()).await??;
     result
 }

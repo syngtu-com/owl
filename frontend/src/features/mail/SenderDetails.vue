@@ -2,7 +2,7 @@
 // 阅读区发件摘要和收发件详情。@author Andersen
 import { computed } from "vue";
 import { ChevronDown, Search } from "lucide-vue-next";
-import { t, date, initial, type Row, type Reading } from "../../bridge";
+import { date, initial, type Row, type Reading, msg } from "../../bridge";
 import { avatarColor } from "../tasks/planner";
 import MailBadge from "../../shared/icons/MailBadge.vue";
 const emit = defineEmits<{ search: [string] }>();
@@ -29,7 +29,7 @@ const senderName = computed(() => {
     }}</i>
     <div class="sender-identity grow">
       <b class="ellipsis" :title="senderName" dir="auto">{{
-        row.sender || mail.from || t("未知发件人", "Unknown sender")
+        row.sender || mail.from || msg("ui.mail.unknownSender")
       }}</b>
       <span
         v-if="mail.from && row.sender && mail.from !== row.sender"
@@ -39,15 +39,15 @@ const senderName = computed(() => {
         >{{ mail.from }}</span
       >
       <span v-else-if="mail.to" class="ellipsis" :title="mail.to"
-        >{{ t("收件人", "To") }} · {{ mail.to }}</span
+        >{{ msg("ui.common.to") }} · {{ mail.to }}</span
       >
     </div>
     <small class="full-date">{{ date(row.time, true) }}</small>
     <small class="short-date">{{ date(row.time) }}</small>
     <details class="relative sender-details">
       <summary
-        :title="t('查看收发件详情', 'Message details')"
-        :aria-label="t('查看收发件详情', 'Message details')"
+        :title="msg('ui.mail.messageDetails')"
+        :aria-label="msg('ui.mail.messageDetails')"
       >
         <ChevronDown />
       </summary>
@@ -60,7 +60,7 @@ const senderName = computed(() => {
           }}</i>
           <div class="grow">
             <strong dir="auto">{{
-              row.sender || mail.from || t("未知发件人", "Unknown sender")
+              row.sender || mail.from || msg("ui.mail.unknownSender")
             }}</strong>
             <bdi
               v-if="mail.from && row.sender && row.sender !== mail.from"
@@ -68,16 +68,16 @@ const senderName = computed(() => {
               >{{ mail.from }}</bdi
             >
             <div class="address-row" v-if="mail.to">
-              <span>{{ t("收件人", "To") }}</span><bdi>{{ mail.to }}</bdi>
+              <span>{{ msg("ui.common.to") }}</span><bdi>{{ mail.to }}</bdi>
             </div>
             <div class="address-row" v-if="mail.cc">
-              <span>{{ t("抄送", "Cc") }}</span><bdi>{{ mail.cc }}</bdi>
+              <span>{{ msg("ui.common.cc") }}</span><bdi>{{ mail.cc }}</bdi>
             </div>
             <div
               v-if="owner && (initial?.accounts.length ?? 0) > 1"
               class="address-row"
             >
-              <span>{{ t("所属邮箱", "Mailbox") }}</span>
+              <span>{{ msg("ui.mail.mailbox") }}</span>
               <div class="bar">
                 <MailBadge :account="owner" :size="13" /><bdi dir="ltr">{{
                   owner.email
@@ -94,7 +94,7 @@ const senderName = computed(() => {
               class="outline"
               @click="emit('search', mail.from)"
             >
-              <Search />{{ t("搜索此地址", "Search this address") }}
+              <Search />{{ msg("ui.mail.searchThisAddress") }}
             </button>
           </div>
         </div>

@@ -129,7 +129,7 @@ impl Location {
         db: &mut Connection,
         journal: &mut Journal,
         dir: &Path,
-    ) -> Result<String> {
+    ) -> Result<(String, bool)> {
         let target = dir.canonicalize().context("无法访问所选目录")?;
         let old_log = self.journal_dir(db)?.to_path_buf();
         let mail_move = target != self.home;
@@ -198,10 +198,13 @@ impl Location {
             self.home = target;
             self.target_lock = guard;
         }
-        Ok(if failed.is_empty() {
-            "迁移完成，邮件和运行日志已统一存放".into()
-        } else {
-            format!("已切换，未能移除旧副本 · {}", failed.join("、"))
-        })
+        Ok((
+            if failed.is_empty() {
+                "迁移完成，邮件和运行日志已统一存放".into()
+            } else {
+                format!("已切换，未能移除旧副本 · {}", failed.join("、"))
+            },
+            !failed.is_empty(),
+        ))
     }
 }

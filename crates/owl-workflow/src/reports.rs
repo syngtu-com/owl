@@ -31,6 +31,22 @@ pub enum ReportType {
     /// 当周的邮件汇总。
     ThisWeek,
 }
+/// 报告排除原因由权限与范围校验产生，展示文本不参与决定。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportExclusion {
+    /// 不在当前视图。
+    Outside,
+    /// 邮箱未就绪。
+    Unavailable,
+    /// 不在报告规则范围。
+    Scope,
+    /// 未启用模型。
+    Model,
+    /// 数据保护限制。
+    Privacy,
+    /// 缺少权限。
+    Permissions,
+}
 impl ReportType {
     /// 计划与执行共用邮箱范围、模型数据保护和手动报告权限。
     pub fn exclusion(
@@ -38,27 +54,27 @@ impl ReportType {
         profiles: &owl_core::model::Profiles,
         settings: &Settings,
         a: &Account,
-    ) -> Option<&'static str> {
+    ) -> Option<ReportExclusion> {
         if !profiles.includes(a) {
-            return Some("不在当前视图");
+            return Some(ReportExclusion::Outside);
         }
         if !profiles.can_process(&a.key()) {
-            return Some("邮箱未就绪");
+            return Some(ReportExclusion::Unavailable);
         }
         if !settings.automation.includes(self.rule(), &a.key()) {
-            return Some("不在报告规则范围");
+            return Some(ReportExclusion::Scope);
         }
         let Some(model) = settings.current() else {
-            return Some("未启用模型");
+            return Some(ReportExclusion::Model);
         };
         let access = settings
             .access
             .scoped([a.key().as_str()], owl_ai::Source::ManualReport);
         if !access.controls.privacy.permits(model) {
-            return Some("数据保护限制");
+            return Some(ReportExclusion::Privacy);
         }
         if !self.rule().missing(&access).is_empty() {
-            return Some("缺少权限");
+            return Some(ReportExclusion::Permissions);
         }
         None
     }
@@ -266,7 +282,16 @@ impl ReportWindow {
                 return Ok(());
             }
             let n = rows.len().min(50);
-            let title = format!("{} · {}", self.date, kind.label());
+            let output = settings.output;
+            let title = format!(
+                "{} · {}",
+                self.date,
+                if daily {
+                    output.daily_title()
+                } else {
+                    output.weekly_title()
+                }
+            );
             let source = Mail {
                 owner: owner.clone(),
                 subject: title.clone(),
@@ -289,9 +314,9 @@ impl ReportWindow {
                 return Ok(());
             }
             let note = if rows.len() > n {
-                "仅汇总最新 50 封".to_owned()
+                output.latest().to_owned()
             } else {
-                format!("共 {n} 封")
+                output.count(n)
             };
             use owl_storage::results::{Artifact, Kind as Output};
             let mut m = Artifact::new(
@@ -303,6 +328,7 @@ impl ReportWindow {
                     .current()
                     .ok_or_else(|| anyhow::anyhow!("模型配置已失效"))?,
             );
+            m.generation = Some(output.generation());
             m.run = Some(step.ticket.run.clone());
             m.sources = rows.iter().take(n).map(|r| r.id.clone()).collect();
             if let Some(product) = settings

@@ -13,7 +13,7 @@ import {
   ShieldAlert,
 } from "lucide-vue-next";
 import { computed } from "vue";
-import { t, size } from "../../bridge";
+import { size, msg } from "../../bridge";
 const props = defineProps<{
   // 只展示文件名，长名称截断后可通过提示查看。
   name: string;
@@ -71,10 +71,10 @@ const icon = computed(() => {
 const action = computed(
   () =>
     (props.blocked
-      ? t("已禁止导出附件", "Attachment export blocked")
+      ? msg("ui.mail.attachmentExportBlocked")
       : props.removable
-        ? t("移除附件", "Remove attachment")
-        : t("保存附件", "Save attachment")) +
+        ? msg("ui.mail.removeAttachment")
+        : msg("ui.mail.saveAttachment")) +
     " " +
     props.name,
 );
@@ -93,7 +93,7 @@ const action = computed(
       <small
         >{{ size(bytes)
         }}<span v-if="blocked" class="blocked-label">
-          · {{ t("禁止导出", "Export blocked") }}</span
+          · {{ msg("ui.mail.exportBlocked") }}</span
         ></small
       >
     </span>

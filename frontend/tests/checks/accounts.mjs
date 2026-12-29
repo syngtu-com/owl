@@ -234,7 +234,7 @@ export async function checkAccounts(page, capture) {
   await page.getByText(/超过 32 MiB，请在邮箱网页版查看/).waitFor();
   assert.equal(await recover.count(), 1);
   await recover.click();
-  await page.getByText("邮件列表已更新，请重新选择").waitFor();
+  await page.getByText("记录已变化，请刷新后重新选择").waitFor();
   await page.evaluate(() => {
     window.rejectRecovery = false;
   });

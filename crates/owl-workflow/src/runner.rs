@@ -365,6 +365,7 @@ impl<D: Dispatcher> Runner<'_, D> {
                     ),
                     &answer,
                 );
+                item.generation = Some(self.settings.output.generation());
                 item.run = Some(self.run.to_owned());
                 return Ok(Some(Product::Result(Box::new(item))));
             }

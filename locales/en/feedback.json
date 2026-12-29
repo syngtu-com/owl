@@ -1,0 +1,20 @@
+{
+  "status.draft": "Save or close the draft first.",
+  "status.rules": "Save or discard changes to settings first.",
+  "status.tray": "Couldn’t create the system tray icon.",
+  "status.recovered": "Recovered one message for offline use.",
+  "status.artifact": "Result generated but couldn’t be saved with the original message.",
+  "status.progress": "Translation is continuing, but progress couldn’t be saved.",
+  "status.delivered": "Message delivered. The local copy couldn’t be saved. Do not send it again.",
+  "status.connected": "Connection successful",
+  "status.verified": "Access verified",
+  "status.cleaned": "Messages cleared: {count} · Attachments cleared: {files}",
+  "status.partial": "Data cleared. Some space is still in use. Try compacting the database later.",
+  "status.moved": "Migration complete. Mail and logs now share one location.",
+  "status.copies": "Storage switched. Some old copies remain. Check the previous location.",
+  "status.startup": "Couldn’t start {name}. Check data folder permissions and free space, then try again.",
+  "status.instance": "Another instance of Owl is using this data folder. Open it from the system tray or wait for it to quit before trying again.",
+  "status.sent": "Message sent.",
+  "status.simulated": "Simulated send complete. Nothing was sent to recipients.",
+  "status.simulatedCopy": "Simulated send complete. Nothing was sent to recipients. The local copy couldn’t be saved."
+}

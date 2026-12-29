@@ -17,6 +17,8 @@ from publish import require
 
 # 旧版标签按其原有工作流发布，禁止将调试验证结果提升为正式包。
 LAST_LEGACY = (1, 0, 3)
+# 已启动的旧候选按其原有步骤复核，避免本地更新阻止 v2.0.4 交接。
+LAST_FIXED_UPGRADE = (2, 0, 4)
 # 固定目标工作流和两个平台必须成功的安装包验收步骤。
 WORKFLOW = '.github/workflows/build.yml'
 ACCEPTANCE = {
@@ -66,6 +68,9 @@ def select(api, tag, pin):
             '无效的工作流运行编号')
     path = f'/actions/runs/{run_id}'
     jobs = api('GET', path + '/jobs?filter=latest&per_page=100')['jobs']
+    version = tuple(map(int, tag[1:].partition('-')[0].split('.')))
+    upgrade = ('校验从 v1.0.6 升级及草稿回写' if version <= LAST_FIXED_UPGRADE
+               else '校验分级升级、草稿回写与重开')
     for name in [*ACCEPTANCE, 'candidate']:
         matches = [job for job in jobs if job['name'] == name]
         require(len(matches) == 1 and matches[0]['conclusion'] == 'success' and
@@ -73,7 +78,7 @@ def select(api, tag, pin):
         if name in ACCEPTANCE:
             passed = {s['name'] for s in matches[0]['steps'] if s['conclusion'] == 'success'}
             package = '固定自签名打包 Owl' if name == 'macos-arm64' else '打包 Owl'
-            require({'构建正式版', package, ACCEPTANCE[name], '保存验收产物'} <= passed,
+            require({upgrade, '构建正式版', package, ACCEPTANCE[name], '保存验收产物'} <= passed,
                     f'{name} 未完成正式编译和安装包验收')
     # 单平台重试可以沿用另一平台的成功作业，只允许本次汇总生成的产物。
     name = f'candidate-{tag}-{pin}-{attempt}'

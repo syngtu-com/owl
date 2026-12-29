@@ -360,19 +360,45 @@ pub fn maintain_installation() {
     }
 }
 
-/// 保持界面诊断固定，不把 URL、代理信息或原始服务器响应带到界面。
-pub fn check_message(error: &anyhow::Error) -> &'static str {
+/// 检查失败时只返回固定类别，避免暴露 URL、代理信息或服务器响应。
+#[derive(Debug, Clone, Copy)]
+pub enum CheckFailure {
+    /// 请求超时。
+    Timeout,
+    /// 连接失败。
+    Connect,
+    /// 其他网络请求错误。
+    Request,
+    /// 发行渠道暂时不可用。
+    Unavailable,
+    /// 发行版本或文件信息异常。
+    Invalid,
+}
+
+/// 新旧宿主共用同一分类，不参与更新来源或校验判断。
+pub fn check_failure(error: &anyhow::Error) -> CheckFailure {
     if let Some(e) = error.downcast_ref::<reqwest::Error>() {
         if e.is_timeout() {
-            return "连接 GitHub 超时，请检查网络或系统代理后重试";
+            return CheckFailure::Timeout;
         }
         if e.is_connect() {
-            return "无法连接 GitHub，请检查网络、系统代理或 VPN";
+            return CheckFailure::Connect;
         }
-        return "GitHub 请求失败，请稍后重试或查看发布页";
+        return CheckFailure::Request;
     }
     if error.is::<stable::Unavailable>() {
-        return "GitHub 稳定版服务暂不可用，请稍后重试或查看发布页";
+        return CheckFailure::Unavailable;
     }
-    "稳定版的版本号、安装包或校验信息异常，请查看发布页"
+    CheckFailure::Invalid
+}
+
+/// 旧版宿主保留原有检查提示。
+pub fn check_message(error: &anyhow::Error) -> &'static str {
+    match check_failure(error) {
+        CheckFailure::Timeout => "连接 GitHub 超时，请检查网络或系统代理后重试",
+        CheckFailure::Connect => "无法连接 GitHub，请检查网络、系统代理或 VPN",
+        CheckFailure::Request => "GitHub 请求失败，请稍后重试或查看发布页",
+        CheckFailure::Unavailable => "GitHub 稳定版服务暂不可用，请稍后重试或查看发布页",
+        CheckFailure::Invalid => "稳定版的版本号、安装包或校验信息异常，请查看发布页",
+    }
 }

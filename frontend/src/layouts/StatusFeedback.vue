@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 主窗口和独立助手都允许选择、复制长错误。阅读或操作期间保留反馈。@author Andersen
 import { X } from "lucide-vue-next";
-import { dismissError, error, holdError, t } from "../bridge";
+import { dismissError, error, holdError, msg } from "../bridge";
 function fold(event: KeyboardEvent) {
   if (event.target instanceof HTMLElement) event.target.blur();
 }
@@ -22,7 +22,11 @@ function resume(event: Event) {
     <span tabindex="0" :title="error" @keydown.esc.stop="fold">{{
       error
     }}</span>
-    <button :aria-label="t('关闭提示', 'Dismiss')" @click="dismissError">
+    <button
+      :title="msg('ui.layouts.dismiss')"
+      :aria-label="msg('ui.layouts.dismiss')"
+      @click="dismissError"
+    >
       <X />
     </button>
   </div>

@@ -10,7 +10,7 @@ import {
 } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import type { MailTrace } from "../../bridge";
-import { call, date, t } from "../../bridge";
+import { call, date, msg } from "../../bridge";
 import ExecutionTrace from "../activity/ExecutionTrace.vue";
 import { runTone, statuses } from "../activity/execution";
 import StatusLabel from "../../shared/ui/StatusLabel.vue";
@@ -69,30 +69,27 @@ watch(
         />{{ statuses[trace.state] ?? trace.state }}</StatusLabel
       >
       <span class="grow ellipsis">{{ trace.label }}</span><small>{{
-        t("处理记录", "Processing history")
+        msg("ui.mail.processingHistory")
       }}</small
       ><ChevronDown />
     </summary>
     <div class="stack">
       <small
-        >{{ t("最近一次处理", "Latest operation") }} ·
+        >{{ msg("ui.mail.latestOperation") }} ·
         {{ date(trace.updated, true) }}</small
       >
       <ExecutionTrace v-if="events" :events="events" :run="true" />
       <button v-else-if="failed" @click="retry++">
-        {{ t("重新读取处理记录", "Reload processing history") }}
+        {{ msg("ui.mail.reloadProcessingHistory") }}
       </button>
       <small v-else role="status">{{
-        t("正在读取处理记录…", "Loading processing history…")
+        msg("ui.mail.loadingProcessingHistory")
       }}</small>
       <small v-if="trace.state === 'uncertain'">{{
-        t(
-          "服务商尚未确认，请先核对远端结果。",
-          "Check the provider before retrying.",
-        )
+        msg("ui.mail.checkTheProviderBeforeRetrying")
       }}</small>
       <button @click="$emit('activity', trace.run)">
-        <ScrollText />{{ t("查看活动记录", "View activity") }}
+        <ScrollText />{{ msg("ui.mail.viewActivity") }}
       </button>
     </div>
   </details>

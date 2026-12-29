@@ -59,6 +59,7 @@ fn setup() -> Settings {
     let mut c = Config::preset(4);
     c.model = "test".into();
     Settings {
+        output: Default::default(),
         translation: Default::default(),
         customers: String::new(),
         active: Some(c.id.clone()),

@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [安装与升级](distribution.md) · [登录配置](oauth.md) · [凭据管理](credentials.md)
 
-本手册对应 **Owl v2.0.4**。图例统一使用夜枭黑主题和虚构的冬季刊邮件。想跟着同一封信试用，可以依次查看[统一收件箱](#统一收件箱和发件人)、[邮件排序](#邮件排序)、[待办看板](#待办事项与四象限)、[回复草稿](#富文本写信)和[智能报告](#邮件分析与智能报告)。
+本手册对应 **Owl v2.0.5**。图例统一使用夜枭黑主题和虚构的冬季刊邮件。想跟着同一封信试用，可以依次查看[统一收件箱](#统一收件箱和发件人)、[邮件排序](#邮件排序)、[待办看板](#待办事项与四象限)、[回复草稿](#富文本写信)和[智能报告](#邮件分析与智能报告)。
 
 > **从 v1.0.6 升级**　保存草稿，从托盘或菜单栏完全退出，按[备份说明](#数据目录与备份)保存数据。正式版沿用原身份和数据目录，开发版单独存储。首次打开请核对邮箱、草稿与已保存的权限。遇到排版不兼容的复杂草稿，请保留原件，检查可编辑副本后再发信。仍在使用旧版时，可查阅 [v1.0.6 手册](https://github.com/syngtu-com/owl/blob/v1.0.6/docs/user-guide.md)。
 
@@ -60,7 +60,7 @@ AI 助手请求临时访问时，可选择「仅本次允许」「本会话允�
 
 点右上角齿轮或按 ⌘ , / Ctrl , 打开设置。左侧有「邮箱管理」「AI 助手」「邮件自动化」「权限管理」「凭据安全」「本地存储」「安全防护」「通知管理」「代理设置」「外观」「活动记录」和「关于 Owl」。关于页显示应用图标、版本、平台、软件作者、版权归属、使用许可和公司官网，也可以从桌面应用菜单直接打开。
 
-在「关于 Owl → 软件更新」可以手动检查更新，也可以关闭正式版默认开启的自动检查。看到「有新版本」时，先下载，待校验通过后保存工作并备份数据，再确认安装。Windows 便携版会打开安装向导。详见[应用内升级](distribution.md#应用内升级)。
+在「关于 Owl → 软件更新」可以手动检查更新，也可以关闭正式版默认开启的自动检查。点击底栏的新版本号可以打开更新页。升级前请保存工作并备份数据。若「安装更新」暂时不可用，请按页面提示保存并关闭草稿、保存或撤销设置更改，或等待同步和其他操作完成。按钮恢复后，点击「安装更新」并确认「下载并安装」。无需关闭底栏提示，Owl 也不会自动重试安装。Windows 便携版会打开安装向导。详见[应用内升级](distribution.md#应用内升级)。
 
 ### 边设置边查指南
 
@@ -73,6 +73,20 @@ AI 助手请求临时访问时，可选择「仅本次允许」「本会话允�
 ### 外观与邮件列表
 
 在「设置 → 外观 → 语言」切换简体中文或 English。界面语言和邮件翻译的目标语言可以分别选择。
+
+打开设置中的「设置指南」即可离线搜索中文或英文关键词。只有主动向 AI 提问才会提交问题。不要粘贴账号、验证码、密码、密钥或日志。
+
+新摘要、待办标题和报告默认使用提交时的界面语言。提问时可以明确指定回答语言。自动翻译仍把正文译成简体中文，手动翻译沿用所选目标语言。切换语言不会重写历史结果，也不会自动重算。旧摘要仍可从历史版本查看。审批前请核对邮箱范围与输出语言，已排队或待审批的任务保留原设置。
+
+升级前请保存草稿、备份数据并退出 Owl，包括托盘中的实例和便携版。Windows 安装向导的语言与客户端语言分开选择。升级后从开始菜单打开 Owl。在 macOS 上，打开磁盘映像并将 Owl 拖到「应用程序」。
+
+### Language and offline help
+
+Choose **Settings → Appearance → Language** to switch between English and Simplified Chinese. Open the settings guide and search in either language offline. Only an explicit request for AI help sends your question to the model. Keep passwords, addresses, verification codes, keys and logs out of the question.
+
+New summaries, task titles and reports use the interface language at submission by default. You can ask for a different language in a prompt. Automatic translation still targets Simplified Chinese. For manual translation, choose the target language separately. Switching languages keeps existing results and never requests a new version on its own. Older summaries remain available in version history. Check the mailbox scope and output language before granting approval. Pending requests keep their original language.
+
+Before upgrading, save your drafts, back up your data and quit Owl, including tray and portable copies. On Windows, the installer language is independent of the app setting. Open the installed copy from the Start menu. On macOS, open the disk image and drag Owl to Applications.
 
 ![设置中选中夜枭黑，也可以创建配色、调整密度、头像和界面语言](screenshots/v2/appearance.png)
 
@@ -387,7 +401,7 @@ Owl 需要使用原授权码登录 IMAP 和 SMTP，不能只保存单向哈希�
 | 7 | 发票附件归档 | 本机识别发票关键词和 PDF、OFD、XML 文件特征，创建归档副本并保留原信。未启用 OCR 或验真。 |
 | 8 | 会议提醒 | 本机解析单次 ICS 邀请，支持 UTC、本地浮动时间和 Asia/Shanghai。跳过取消、重复或时间不明确的日历事件。无日历附件时由 AI 提取正文时间，为明确的未来会议创建到期提醒。 |
 | 9 | 重要客户加星并起草回复 | 按完整邮箱地址匹配客户。需要读取邮件、对话邮件数据、创建草稿、自动化与报告数据及整理邮件权限。成功后加星，回复保存在草稿箱，发送前请核实对方身份与回复地址。 |
-| 10 | 英文邮件翻译与总结 | 以英文字母占比筛选候选，AI 生成中文摘要与译文并关联原邮件。其他拉丁字母语言也可能匹配。 |
+| 10 | 英文邮件翻译与总结 | 以英文字母占比筛选候选，AI 按任务创建时的界面语言生成摘要，将正文译成简体中文并关联原邮件。其他拉丁字母语言也可能匹配。 |
 
 在左侧工作区打开[安全中心](security-center.md)，查看风险邮件、受限内容、拦截记录、信任管理和安全统计。点击「我知道了」可收起单封提醒并保留防护，在「已知晓」中可重新提醒。待复核和已知晓两种状态均支持多选和全选当前筛选结果，批量操作只改变提醒状态。误报可以按单封恢复，之后可重新拦截。风险检测与垃圾邮件过滤分别设置邮箱范围，各自检查所需权限。白名单只跳过垃圾邮件分类，其他已启用的检测仍会执行。
 

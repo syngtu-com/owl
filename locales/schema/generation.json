@@ -1,0 +1,13 @@
+{
+  "generation.chat": {"target":"ai"},
+  "generation.summary": {"target":"ai"},
+  "generation.daily": {"target":"ai"},
+  "generation.weekly": {"target":"ai"},
+  "generation.tasks": {"target":"ai"},
+  "generation.automatic": {"target":"ai"},
+  "generation.guide": {"target":"ai"},
+  "generation.dailyTitle": {"target":"ai"},
+  "generation.weeklyTitle": {"target":"ai"},
+  "generation.latest": {"target":"ai"},
+  "generation.count": {"target":"ai","params":{"count":"number"}}
+}

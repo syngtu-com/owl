@@ -37,7 +37,17 @@ import {
   ListPlus,
   MailWarning,
 } from "lucide-vue-next";
-import { call, t, warn, quadrants, type Row, type Reading } from "../../bridge";
+import {
+  currentLanguage,
+  errorText,
+  isCancelled,
+  call,
+  warn,
+  quadrants,
+  type Row,
+  type Reading,
+  msg,
+} from "../../bridge";
 import SenderDetails from "./SenderDetails.vue";
 import RemoteImages from "./RemoteImages.vue";
 import MailTracePanel from "./MailTracePanel.vue";
@@ -163,7 +173,7 @@ async function loadImages(domain: string, automatic = false) {
     if (stale()) return;
     const received = Object.keys(loaded);
     if (domain && !received.length) {
-      failed.value.set(domain, t("没有匹配的图片", "No matching images"));
+      failed.value.set(domain, msg("ui.mail.noMatchingImages"));
       return;
     }
     failed.value.delete(domain);
@@ -172,7 +182,7 @@ async function loadImages(domain: string, automatic = false) {
       Object.values(slots).reduce((n, s) => n + s.length, 0) >
       32 * 1024 * 1024
     )
-      throw new Error(t("本封邮件已达到图片容量上限", "Image limit reached"));
+      throw new Error(msg("ui.mail.imageLimitReached"));
     images.value = slots;
     if (domain) {
       hiddenHosts.delete(domain);
@@ -184,24 +194,7 @@ async function loadImages(domain: string, automatic = false) {
   } catch (e) {
     if (stale()) return;
     // 只展示已知失败阶段，不把下载地址、服务器响应或凭据拼入提示。
-    if (domain && !String(e).includes("已取消")) {
-      const stages: Record<string, string> = {
-        "无法回读原信，请检查邮箱连接和原信是否可用":
-          "Check your mailbox connection and whether the message is available",
-        "原信与本地排版不一致，已停止加载图片":
-          "Images blocked because the message no longer matches the saved layout",
-        图片来源解析到了受限地址: "Address blocked by network policy",
-        解析图片来源超时: "DNS lookup timed out",
-        "无法解析图片来源，请检查网络": "Check DNS and network connection",
-        未加载到可显示的图片: "Could not download or decode images",
-        图片授权或邮件已变化: "Message or permission changed",
-      };
-      const reason = String(e);
-      failed.value.set(
-        domain,
-        Object.hasOwn(stages, reason) ? t(reason, stages[reason]) : "",
-      );
-    }
+    if (domain && !isCancelled(e)) failed.value.set(domain, errorText(e));
     throw e;
   } finally {
     if (seq === generation) loading.value = false;
@@ -243,30 +236,17 @@ const restoring = ref(false);
 const restoreError = ref("");
 const layoutNotice = computed(() => {
   if (restoreError.value) return restoreError.value;
-  if (restoring.value)
-    return t("正在从邮箱只读获取原信…", "Retrieving the original message…");
+  if (restoring.value) return msg("ui.mail.retrievingTheOriginalMessage");
   if (mail.value?.restoreLayout)
     return mail.value.html
-      ? t(
-          "可从邮箱补齐原信排版和链接。",
-          "Retrieve the original layout and links from your mailbox.",
-        )
-      : t(
-          "本机仅有文本，可从邮箱只读获取原信。",
-          "Only text is saved. Retrieve the original from your mailbox.",
-        );
+      ? msg("ui.mail.retrieveTheOriginalLayoutAndLinksFrom")
+      : msg("ui.mail.onlyTextIsSavedRetrieveTheOriginal");
   switch (mail.value?.fallback) {
     case "missing":
-      return t(
-        "本机未保存原始排版，已显示纯文本。",
-        "No saved layout. Showing plain text.",
-      );
+      return msg("ui.mail.noSavedLayoutShowingPlainText");
     case "invalid":
     case "limited":
-      return t(
-        "原始排版无法安全显示，已切换到纯文本。",
-        "The layout could not be displayed safely. Showing plain text.",
-      );
+      return msg("ui.mail.theLayoutCouldNotBeDisplayedSafely");
     default:
       return "";
   }
@@ -284,10 +264,7 @@ async function restoreLayout() {
     await read();
   } catch {
     if (context === analysisContext)
-      restoreError.value = t(
-        "未能补齐排版，请检查邮箱连接和原信是否可用。",
-        "Could not restore the layout. Check the connection and original message.",
-      );
+      restoreError.value = msg("ui.mail.couldNotRestoreTheLayoutCheckThe");
   } finally {
     restoring.value = false;
   }
@@ -310,7 +287,7 @@ const view = ref("original"),
   asText = ref(false);
 async function removeAnalysis(id: string) {
   const item = analysis.value.find((v) => v.id === id);
-  if (item?.temporary) temporary.delete(item.target || "summary");
+  if (item?.temporary) temporary.delete(temporarySlot(item));
   else await call("settings", { action: "deleteResult", ...key, result: id });
   analysis.value = analysis.value.filter((r) => r.id !== id);
   result.value = 0;
@@ -340,11 +317,16 @@ type Version = {
   edits?: TextEdit[];
   revise?: boolean;
   summary?: string;
+  /** 仅当前凭据、权限和模板匹配时返回语言自称。 */
+  summaryLanguage?: string | null;
 };
 const analysis = ref<Version[]>([]);
 const suggested = ref("");
 const language = ref("");
-// 仅在当前阅读组件中各保留一份摘要和每种语言的最新译文，不写入存储或助手历史。
+// 临时结果按任务和输出语言分开，原信校验失败时仍会一并释放。
+function temporarySlot(v: Version) {
+  return v.target || "summary." + (v.summaryLanguage ?? "legacy");
+}
 const temporary = new Map<string, Version>();
 onBeforeUnmount(() => {
   analysisContext++;
@@ -357,13 +339,25 @@ function matchingVersion(kind: "translation" | "summary", target = "") {
   const matches = (v: Version) =>
     kind === "translation"
       ? !!v.target && (!target || v.target === target)
-      : v.kind === "summary" || (!v.kind && v.title === "AI 摘要");
+      : v.kind === "summary" &&
+        v.summaryLanguage === currentLanguage.value.value;
   const current = analysis.value[result.value];
   return current && matches(current)
     ? result.value
     : analysis.value.findIndex(matches);
 }
-const summaryIndex = computed(() => matchingVersion("summary"));
+// 只有旧摘要时保留本地查看入口，不能把查看操作变成一次新调用。
+const summaryIndex = computed(() => {
+  const preferred = matchingVersion("summary");
+  return preferred >= 0
+    ? preferred
+    : analysis.value.findIndex((v) => v.kind === "summary");
+});
+const historicalSummary = computed(
+  () =>
+    analysis.value[summaryIndex.value]?.summaryLanguage !==
+    currentLanguage.value.value,
+);
 const translationIndex = computed(() => {
   const preferred = matchingVersion("translation", language.value);
   return preferred >= 0 ? preferred : matchingVersion("translation");
@@ -375,7 +369,9 @@ const targetLanguage = computed(
     suggested.value,
 );
 const showingSummary = computed(
-  () => view.value !== "original" && result.value === summaryIndex.value,
+  () =>
+    view.value !== "original" &&
+    analysis.value[result.value]?.kind === "summary",
 );
 const showingTranslation = computed(
   () => view.value !== "original" && result.value === translationIndex.value,
@@ -395,7 +391,9 @@ function chooseVersion() {
 function quickResult(kind: "summary" | "translate", target = "") {
   const index =
     kind === "summary"
-      ? summaryIndex.value
+      ? showingSummary.value
+        ? result.value
+        : summaryIndex.value
       : target
         ? matchingVersion("translation", target)
         : translationIndex.value;
@@ -444,14 +442,8 @@ const currentVersion = computed(() => {
 const canRevise = computed(() => !!currentVersion.value?.revise);
 const paragraphHint = computed(() =>
   canRevise.value
-    ? t(
-        "右键点击段落或聚焦后按回车，可复制或重译此段。",
-        "Right-click a paragraph or focus it and press Enter to copy or retranslate it.",
-      )
-    : t(
-        "右键点击段落或聚焦后按回车，可复制原文或译文。",
-        "Right-click a paragraph or focus it and press Enter to copy the original or translation.",
-      ),
+    ? msg("ui.mail.rightClickAParagraphOrFocusIt")
+    : msg("ui.mail.rightClickAParagraphOrFocusIt2"),
 );
 // 只按正在查看的版本标注语言，切到历史译文时不沿用默认目标语。
 const pairLabels = computed(() => {
@@ -460,10 +452,10 @@ const pairLabels = computed(() => {
     code && Object.hasOwn(translationLanguages, code) ? code : undefined;
   const name = lang ? translationLanguages[lang] : "";
   return {
-    original: t("原文", "Original"),
-    translated: [t("译文", "Translation"), name].filter(Boolean).join(" · "),
+    original: msg("ui.mail.original"),
+    translated: [msg("ui.mail.translation"), name].filter(Boolean).join(" · "),
     lang,
-    name: name || t("译文", "Translation"),
+    name: name || msg("ui.mail.translation"),
   };
 });
 // 只交换每一对的展示位置，保持段落索引和复制、重译操作的含义不变。
@@ -510,8 +502,8 @@ const translation = computed(() => {
     translationFirst: paired && translationFirst.value,
     labels: pairLabels.value,
     tailLabels: {
-      quote: t("历史引用", "Quoted message"),
-      subscription: t("订阅页脚", "Subscription details"),
+      quote: msg("ui.mail.quotedMessage"),
+      subscription: msg("ui.mail.subscriptionDetails"),
     },
   };
 });
@@ -548,7 +540,7 @@ watch(
         });
         if (!current) return;
         if (data?.id !== id || typeof data.body !== "string")
-          throw new Error(t("此版本暂时不可用", "Version unavailable"));
+          throw new Error(msg("ui.mail.versionUnavailable"));
         detail.value = data;
       } else {
         const data = await call<Presentation>("config", {
@@ -678,7 +670,7 @@ async function runReader(
     );
     if (seq !== analysisContext || blocked.value) return;
     if (reply.temporary) {
-      const slot = reply.temporary.target || "summary";
+      const slot = temporarySlot(reply.temporary);
       temporary.delete(slot);
       temporary.set(slot, reply.temporary);
     }
@@ -690,12 +682,7 @@ async function runReader(
       result.value = index;
       chooseVersion();
     } else {
-      warn(
-        t(
-          "未找到本次结果，请刷新本地版本。",
-          "Result unavailable. Refresh saved versions.",
-        ),
-      );
+      warn(msg("ui.mail.resultUnavailableRefreshSavedVersions"));
     }
   } catch (error) {
     if (seq === analysisContext) warn(error);
@@ -712,34 +699,34 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
     <div
       class="tools bar"
       role="group"
-      :aria-label="t('邮件操作', 'Message actions')"
+      :aria-label="msg('ui.mail.messageActions')"
     >
       <button v-if="row.folder === 'Drafts'" @click="emit('write', 'edit')">
         <SquarePen />{{
-          row.awaiting ? t("核对草稿", "Review draft") : t("继续编辑", "Edit")
+          row.awaiting ? msg("ui.mail.reviewDraft") : msg("ui.mail.edit")
         }}
       </button>
       <button
         v-else-if="row.folder !== 'Trash'"
-        :title="t('回复', 'Reply')"
+        :title="msg('ui.mail.reply')"
         @click="emit('write', 'reply')"
         :disabled="blocked"
       >
-        <Reply /><span>{{ t("回复", "Reply") }}</span>
+        <Reply /><span>{{ msg("ui.mail.reply") }}</span>
       </button>
       <button
         v-if="!['Drafts', 'Trash'].includes(row.folder)"
-        :title="t('转发', 'Forward')"
+        :title="msg('ui.mail.forward')"
         @click="emit('write', 'forward')"
         :disabled="blocked"
       >
-        <Forward /><span>{{ t("转发", "Forward") }}</span>
+        <Forward /><span>{{ msg("ui.mail.forward") }}</span>
       </button>
       <button
         class="read-state"
         @click="emit('mutate', 'seen', row.unread)"
         :title="
-          row.unread ? t('标记已读', 'Mark read') : t('标记未读', 'Mark unread')
+          row.unread ? msg('ui.mail.markRead') : msg('ui.mail.markUnread')
         "
       >
         <MailOpen v-if="row.unread" /><Mail v-else />
@@ -748,8 +735,8 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         v-if="['Inbox', 'Archive'].includes(row.folder)"
         :title="
           row.folder === 'Archive'
-            ? t('移回收件箱', 'Move to inbox')
-            : t('归档', 'Archive')
+            ? msg('ui.mail.moveToInbox')
+            : msg('ui.common.archive')
         "
         @click="emit('mutate', 'archive')"
       >
@@ -758,8 +745,8 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
       <button
         :title="
           row.folder === 'Trash'
-            ? t('恢复', 'Restore')
-            : t('移到已删除', 'Move to trash')
+            ? msg('ui.mail.restore')
+            : msg('ui.mail.moveToTrash')
         "
         @click="emit('mutate', 'trash')"
       >
@@ -767,38 +754,38 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
       </button>
       <ActionMenu
         v-if="row.folder === 'Inbox'"
-        :label="t('更多邮件操作', 'More actions')"
+        :label="msg('ui.mail.moreActions')"
       >
         <template #trigger="{ show, open }"
           ><button
             :aria-expanded="open"
             aria-haspopup="menu"
-            :title="t('更多邮件操作', 'More actions')"
+            :title="msg('ui.mail.moreActions')"
             @click="show"
             @keydown.up.down.prevent="show"
           >
             <Ellipsis /></button
         ></template>
         <button role="menuitem" @click="copyBody">
-          <Copy />{{ t("复制正文", "Copy message") }}
+          <Copy />{{ msg("ui.mail.copyMessage") }}
         </button>
         <button role="menuitem" @click="emit('mutate', 'spam')">
-          <MailWarning />{{ t("标为垃圾邮件", "Mark as junk") }}
+          <MailWarning />{{ msg("ui.mail.markAsJunk") }}
         </button>
       </ActionMenu>
-      <button v-else :title="t('复制正文', 'Copy message')" @click="copyBody">
+      <button v-else :title="msg('ui.mail.copyMessage')" @click="copyBody">
         <Copy />
       </button>
       <div class="grow" />
       <small v-if="position >= 0">{{ position + 1 }} / {{ total }}</small>
       <button
-        :title="t('上一封', 'Previous')"
+        :title="msg('ui.mail.previous')"
         :disabled="position <= 0"
         @click="emit('move', -1)"
       >
         <ChevronUp /></button
       ><button
-        :title="t('下一封', 'Next')"
+        :title="msg('ui.mail.next')"
         :disabled="position < 0 || position + 1 >= total"
         @click="emit('move', 1)"
       >
@@ -810,22 +797,22 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
       class="message"
       :class="{ rich: html }"
       role="region"
-      :aria-label="t('邮件内容', 'Message content')"
+      :aria-label="msg('ui.mail.messageContent')"
       tabindex="0"
     >
       <div class="bar subject-line">
         <h1 class="grow" dir="auto">
-          {{ mail.title || t("（无主题）", "(No subject)") }}
+          {{ mail.title || msg("ui.mail.noSubject") }}
         </h1>
         <button
           v-if="!blocked"
-          :title="t('添加到当前会话', 'Attach to conversation')"
+          :title="msg('ui.mail.attachToConversation')"
           @click="emit('attach')"
         >
           <Sparkles />
         </button>
         <button
-          :title="row.starred ? t('取消星标', 'Unstar') : t('添加星标', 'Star')"
+          :title="row.starred ? msg('ui.mail.unstar') : msg('ui.mail.star')"
           :aria-pressed="row.starred"
           @click="emit('mutate', 'star')"
         >
@@ -841,7 +828,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         <div class="bar priority-select" :data-q="row.quadrant">
           <span v-if="row.quadrant" class="priority"></span
           ><select
-            :aria-label="t('设置象限', 'Set priority')"
+            :aria-label="msg('ui.common.setPriority')"
             :value="row.quadrant ?? ''"
             @change="
               emit(
@@ -851,7 +838,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
               )
             "
           >
-            <option value="">{{ t("未分类", "Unassigned") }}</option>
+            <option value="">{{ msg("ui.common.unassigned") }}</option>
             <option v-for="(name, k) in quadrants" :data-q="k" :value="k">
               {{ name }}
             </option></select
@@ -863,27 +850,23 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         class="panel danger bar wrap safety-notice"
       >
         <ShieldAlert /><span class="grow">
-          {{
-            mail.reason || t("受限内容，仅显示纯文本", "Restricted. Text only.")
-          }} </span
+          {{ mail.reason || msg("ui.mail.restrictedTextOnly") }} </span
         ><button v-if="row.folder === 'Spam'" @click="emit('mutate', 'spam')">
-          <Inbox />{{ t("移回收件箱", "Move to inbox") }}
+          <Inbox />{{ msg("ui.mail.moveToInbox") }}
         </button>
         <button v-if="row.review" @click="emit('mutate', 'review', 'ack')">
-          {{ t("已核对", "Reviewed") }}
+          {{ msg("ui.mail.reviewed") }}
         </button>
       </div>
       <div class="bar wrap action-strip">
         <div
           role="group"
-          :aria-label="t('邮件助手', 'Message tools')"
+          :aria-label="msg('ui.mail.messageTools')"
           class="bar wrap quick"
           v-if="!blocked && !['Trash', 'Drafts'].includes(row.folder)"
         >
           <button v-if="analysisFailed" @click="loadAnalysis">
-            <RotateCcw />{{
-              t("读取失败，重新加载本地结果", "Retry loading saved results")
-            }}
+            <RotateCcw />{{ msg("ui.mail.retryLoadingSavedResults") }}
           </button>
           <button
             :disabled="resuming || !analysisReady || analysisFailed"
@@ -892,10 +875,12 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           >
             <FileText />{{
               showingSummary
-                ? t("收起摘要", "Hide summary")
+                ? msg("ui.mail.hideSummary")
                 : summaryIndex >= 0
-                  ? t("查看摘要", "Show summary")
-                  : t("总结邮件", "Summarize")
+                  ? historicalSummary
+                    ? msg("ui.mail.savedSummary")
+                    : msg("ui.mail.showSummary")
+                  : msg("ui.mail.summarize")
             }}
           </button>
           <span class="bar translation-actions">
@@ -903,7 +888,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
               v-if="running"
               @click="call('stopTranslation', { ticket: running })"
             >
-              <Languages />{{ t("暂停翻译", "Pause translation") }}
+              <Languages />{{ msg("ui.mail.pauseTranslation") }}
             </button>
             <button
               v-else
@@ -913,24 +898,24 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
             >
               <Languages />{{
                 showingTranslation
-                  ? t("返回原文", "Show original")
+                  ? msg("ui.mail.showOriginal")
                   : translationIndex >= 0
-                    ? t("查看译文", "Show translation")
+                    ? msg("ui.mail.showTranslation")
                     : targetLanguage
-                      ? t("译成", "Translate to ") +
+                      ? msg("ui.mail.translateTo") +
                         translationLanguages[targetLanguage]
-                      : t("翻译正文", "Translate")
+                      : msg("ui.mail.translate")
               }}
             </button>
             <ActionMenu
               v-if="!running"
-              :label="t('译文语言', 'Translation language')"
+              :label="msg('ui.common.translationLanguage')"
             >
               <template #trigger="{ show, open }">
                 <button
                   class="language-picker"
                   :disabled="resuming || !analysisReady || analysisFailed"
-                  :aria-label="t('选择译文语言', 'Choose translation language')"
+                  :aria-label="msg('ui.mail.chooseTranslationLanguage')"
                   aria-haspopup="menu"
                   :aria-expanded="open"
                   @click="show($event)"
@@ -949,14 +934,14 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                 <span class="grow">{{ name }}</span>
                 <small>{{
                   matchingVersion("translation", code) >= 0
-                    ? t("查看译文", "View")
-                    : t("翻译", "Translate")
+                    ? msg("ui.mail.view")
+                    : msg("ui.common.translate")
                 }}</small>
                 <Check v-if="code === targetLanguage" />
               </button>
             </ActionMenu>
           </span>
-          <ActionMenu :label="t('邮件待办', 'Mail tasks')">
+          <ActionMenu :label="msg('ui.mail.mailTasks')">
             <template #trigger="{ show, open }"
               ><button
                 aria-haspopup="menu"
@@ -964,21 +949,21 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                 @click="showTasks($event, show)"
                 @keydown.up.down.prevent="showTasks($event, show)"
               >
-                <ListPlus />{{ t("待办", "Task") }}<ChevronDown /></button
+                <ListPlus />{{ msg("ui.mail.task") }}<ChevronDown /></button
             ></template>
             <button role="menuitem" @click="emit('task')">
-              <ListPlus />{{ t("新建待办", "New task") }}
+              <ListPlus />{{ msg("ui.common.newTask") }}
             </button>
             <button
               role="menuitem"
               :disabled="['Trash', 'Drafts'].includes(row.folder)"
               @click="emit('ask', 'tasks')"
             >
-              <Sparkles />{{ t("AI 提取待办", "Extract tasks") }}
+              <Sparkles />{{ msg("ui.mail.extractTasks") }}
             </button>
             <template v-if="linked.length"
               ><hr />
-              <small>{{ t("关联待办", "Linked tasks") }}</small><button
+              <small>{{ msg("ui.mail.linkedTasks") }}</small><button
                 role="menuitem"
                 v-for="v in linked"
                 :key="v.id"
@@ -989,7 +974,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
             >
           </ActionMenu>
           <button @click="emit('ask', 'reply')">
-            <Reply />{{ t("起草回复", "Draft reply") }}
+            <Reply />{{ msg("ui.common.draftReply") }}
           </button>
         </div>
         <ReadingOptions
@@ -1013,7 +998,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           :disabled="resuming"
           @click="runReader('translate', '', p.id)"
         >
-          <Languages />{{ t("继续翻译", "Resume translation") }}
+          <Languages />{{ msg("ui.mail.resumeTranslation") }}
         </button>
       </div>
       <MailTracePanel
@@ -1034,10 +1019,10 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         >
           <RotateCcw />{{
             restoreError
-              ? t("重试", "Retry")
+              ? msg("ui.common.retry")
               : mail.html
-                ? t("补齐原信链接", "Restore original links")
-                : t("补齐排版", "Restore layout")
+                ? msg("ui.mail.restoreOriginalLinks")
+                : msg("ui.mail.restoreLayout")
           }}
         </button>
       </div>
@@ -1064,9 +1049,9 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
       >
         <button
           v-for="(label, k) in {
-            original: t('原文', 'Original'),
-            translated: t('译文与摘要', 'Translations & summaries'),
-            paired: t('双语对照', 'Bilingual'),
+            original: msg('ui.mail.original'),
+            translated: msg('ui.mail.translationsSummaries'),
+            paired: msg('ui.mail.bilingual'),
           }"
           :aria-pressed="view === k"
           :class="{ active: view === k }"
@@ -1074,7 +1059,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           :disabled="k === 'paired' && translationIndex < 0"
           :title="
             k === 'paired' && translationIndex < 0
-              ? t('请先翻译正文', 'Translate the message first')
+              ? msg('ui.mail.translateTheMessageFirst')
               : undefined
           "
         >
@@ -1082,13 +1067,19 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         </button>
         <select
           v-model="result"
-          :aria-label="t('历史版本', 'Version')"
+          :aria-label="msg('ui.mail.version')"
           @change="chooseVersion"
         >
           <option v-for="(v, i) in analysis" :key="v.id" :value="i">
-            {{ v.title }}
+            {{
+              v.kind === "translation"
+                ? msg("reader.translation")
+                : v.kind === "summary"
+                  ? msg("reader.summary")
+                  : v.title
+            }}
             {{ v.target ? translationLanguages[v.target] || v.target : "" }} ·
-            {{ new Date(v.time * 1000).toLocaleString() }}
+            {{ new Date(v.time * 1000).toLocaleString(currentLanguage.format) }}
           </option>
         </select>
       </SegmentGroup>
@@ -1115,7 +1106,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
               >{{ analysis[result].model }}
               {{
                 analysis[result].temporary
-                  ? t("· 仅本次查看，未保存", "· Temporary, not saved")
+                  ? msg("ui.mail.temporaryNotSaved")
                   : ""
               }}</span
             >
@@ -1132,30 +1123,28 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           >
             <Sparkles />{{
               analysis[result].target
-                ? t("重新翻译", "Translate again")
-                : t("重新总结", "Summarize again")
+                ? msg("ui.mail.translateAgain")
+                : msg("ui.mail.summarizeAgain")
             }}
           </button>
           <button
             :disabled="zoom <= 70"
             @click="zoom -= 10"
-            :aria-label="t('缩小字号', 'Zoom out')"
-            :title="t('缩小字号', 'Zoom out')"
+            :aria-label="msg('ui.mail.zoomOut')"
+            :title="msg('ui.mail.zoomOut')"
           >
             −</button
           ><button
             @click="zoom = 100"
-            :title="t('恢复默认字号', 'Reset text size')"
-            :aria-label="
-              t('恢复默认字号', 'Reset text size') + ' · ' + zoom + '%'
-            "
+            :title="msg('ui.mail.resetTextSize')"
+            :aria-label="msg('ui.mail.resetTextSize') + ' · ' + zoom + '%'"
           >
             {{ zoom }}%</button
           ><button
             :disabled="zoom >= 180"
             @click="zoom += 10"
-            :aria-label="t('放大字号', 'Zoom in')"
-            :title="t('放大字号', 'Zoom in')"
+            :aria-label="msg('ui.mail.zoomIn')"
+            :title="msg('ui.mail.zoomIn')"
           >
             +
           </button>
@@ -1163,17 +1152,17 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
             v-if="view !== 'paired'"
             :title="
               asText
-                ? t('恢复正文排版', 'Restore formatting')
-                : t('仅显示纯文本', 'Show plain text only')
+                ? msg('ui.mail.restoreFormatting')
+                : msg('ui.mail.showPlainTextOnly')
             "
             @click="asText = !asText"
           >
             <PanelsTopLeft v-if="asText" /><FileText v-else />{{
               asText
                 ? html && edits?.length
-                  ? t("原始排版", "Original layout")
-                  : t("格式化显示", "Formatted text")
-                : t("纯文本", "Plain text")
+                  ? msg("ui.mail.originalLayout")
+                  : msg("ui.mail.formattedText")
+                : msg("ui.mail.plainText")
             }}
           </button>
           <button
@@ -1186,26 +1175,17 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
             "
             :title="
               paragraphMode
-                ? t(
-                    '恢复原邮件的图文排版',
-                    'Restore the original message layout',
-                  )
+                ? msg('ui.mail.restoreTheOriginalMessageLayout')
                 : canRevise
-                  ? t(
-                      '按段落对照原文和译文，可单独复制或重译',
-                      'Compare paragraphs to copy or retranslate them',
-                    )
-                  : t(
-                      '按段落对照原文和译文，可单独复制',
-                      'Compare paragraphs to copy either version',
-                    )
+                  ? msg('ui.mail.compareParagraphsToCopyOrRetranslateThem')
+                  : msg('ui.mail.compareParagraphsToCopyEitherVersion')
             "
             @click="paragraphMode = !paragraphMode"
           >
             <PanelsTopLeft v-if="paragraphMode" /><Rows3 v-else />{{
               paragraphMode
-                ? t("原始排版", "Original layout")
-                : t("段落对照", "Compare paragraphs")
+                ? msg("ui.mail.originalLayout")
+                : msg("ui.mail.compareParagraphs")
             }}
           </button>
           <button
@@ -1214,14 +1194,14 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           >
             <Copy />{{
               showingTranslation
-                ? t("复制译文", "Copy translation")
+                ? msg("ui.mail.copyTranslation")
                 : showingSummary
-                  ? t("复制摘要", "Copy summary")
-                  : t("复制结果", "Copy result")
+                  ? msg("ui.mail.copySummary")
+                  : msg("ui.mail.copyResult")
             }}
           </button>
           <button
-            :title="t('删除此版本', 'Delete version')"
+            :title="msg('ui.mail.deleteVersion')"
             @click="removeAnalysis(analysis[result].id)"
           >
             <Trash2 />
@@ -1229,16 +1209,16 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
         </div>
         <div class="analysis-body" :style="{ fontSize: zoom + '%' }">
           <small v-if="currentVersion?.partial">{{
-            t("仅翻译了部分正文", "Partial translation")
+            msg("ui.mail.partialTranslation")
           }}</small>
           <p v-if="currentVersion?.summary">{{ currentVersion?.summary }}</p>
           <small v-if="mapping" role="status">{{
             analysis[result].lazy
-              ? t("正在读取本地结果…", "Loading saved result…")
-              : t("正在对齐原文…", "Matching paragraphs…")
+              ? msg("ui.mail.loadingSavedResult")
+              : msg("ui.mail.matchingParagraphs")
           }}</small>
           <button v-else-if="detailFailed" @click="retryDetail++">
-            {{ t("重新读取此版本", "Reload saved version") }}
+            {{ msg("ui.mail.reloadSavedVersion") }}
           </button>
           <MailFrame
             v-else
@@ -1249,8 +1229,8 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
             :scale="zoom"
             :title="
               view === 'paired'
-                ? t('双语邮件', 'Bilingual message')
-                : t('邮件译文', 'Translated message')
+                ? msg('ui.mail.bilingualMessage')
+                : msg('ui.mail.translatedMessage')
             "
           >
             <small
@@ -1263,19 +1243,14 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                   !edits?.length)
               "
               role="status"
-              >{{
-                t(
-                  "无法核对原文位置，已显示文本译文。",
-                  "Could not match the layout. Showing text.",
-                )
-              }}</small
+              >{{ msg("ui.mail.couldNotMatchTheLayoutShowingText") }}</small
             >
             <template v-if="view === 'paired' && pairedRows?.length">
               <small>{{ paragraphHint }}</small>
               <ActionMenu
                 v-for="([original, translated], idx) in pairedRows"
                 :key="analysis[result].id + '-' + idx"
-                :label="t('双语段落', 'Bilingual paragraph')"
+                :label="msg('ui.mail.bilingualParagraph')"
               >
                 <template #trigger="{ show, open }"
                   ><div
@@ -1283,12 +1258,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                     tabindex="0"
                     aria-haspopup="menu"
                     :aria-expanded="open"
-                    :aria-label="
-                      t(
-                        `第 ${idx + 1} 段，按回车打开菜单`,
-                        `Paragraph ${idx + 1}, press Enter for actions`,
-                      )
-                    "
+                    :aria-label="msg('ui.mail.paragraph', { count: idx + 1 })"
                     @contextmenu.prevent.stop="show($event, true)"
                     @keydown.shift.f10.prevent.stop="show"
                     @keydown.context-menu.prevent.stop="show"
@@ -1313,17 +1283,14 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
                   @click="revise(idx)"
                 >
                   <RotateCcw />{{
-                    t(
-                      "重译此段 · 相同片段同步更新",
-                      "Retranslate this paragraph and identical fragments",
-                    )
+                    msg("ui.mail.retranslateThisParagraphAndIdenticalFragments")
                   }}
                 </button>
                 <button role="menuitem" @click="copyAnalysis(original)">
-                  <Copy />{{ t("复制原文", "Copy original") }}
+                  <Copy />{{ msg("ui.mail.copyOriginal") }}
                 </button>
                 <button role="menuitem" @click="copyAnalysis(translated)">
-                  <Copy />{{ t("复制译文", "Copy translation") }}
+                  <Copy />{{ msg("ui.mail.copyTranslation") }}
                 </button>
               </ActionMenu>
             </template>
@@ -1355,13 +1322,10 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           :html="html"
           :pictures="images"
           :scale="readingSize"
-          :title="mail.title || t('（无主题）', '(No subject)')"
+          :title="mail.title || msg('ui.mail.noSubject')"
         >
           <small v-if="html" role="status">{{
-            t(
-              "原始排版无法安全显示，已切换到纯文本。",
-              "The layout could not be displayed safely. Showing plain text.",
-            )
+            msg("ui.mail.theLayoutCouldNotBeDisplayedSafely")
           }}</small>
           <div
             class="plain"
@@ -1374,7 +1338,7 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
       <div class="bar wrap attachments" v-if="!blocked && mail.files.length">
         <small
           ><Paperclip /> {{ mail.files.length }}
-          {{ t("个附件", "attachments") }}</small
+          {{ msg("ui.mail.attachments2") }}</small
         ><AttachmentCard
           v-for="(file, index) in mail.files.slice(0, attachmentLimit)"
           :key="index"
@@ -1387,18 +1351,16 @@ watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
           v-if="mail.files.length > attachmentLimit"
           @click="attachmentLimit += 20"
         >
-          {{ t("查看更多附件", "Show more attachments") }}
+          {{ msg("ui.mail.showMoreAttachments") }}
         </button>
       </div>
     </div>
   </section>
   <div v-else class="grow center">
     <button v-if="readFailed" @click="read">
-      <RotateCcw />{{
-        t("邮件读取失败，重新读取", "Message unavailable. Retry")
-      }}
+      <RotateCcw />{{ msg("ui.mail.messageUnavailableRetry") }}
     </button>
-    <small v-else>{{ t("读取邮件…", "Loading…") }}</small>
+    <small v-else>{{ msg("ui.mail.loading") }}</small>
   </div>
 </template>
 <style scoped>

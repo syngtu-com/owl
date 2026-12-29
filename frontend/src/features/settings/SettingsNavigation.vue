@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 设置导航仅发出选择，切换前的草稿保护由窗口统一处理。@author Andersen
-import { t } from "../../bridge";
+import { msg } from "../../bridge";
 import { moveFocus } from "../../shared/composables/focus";
 import { type SettingsPage } from "./registry";
 defineProps<{ pages: SettingsPage[] }>();
@@ -9,7 +9,7 @@ const page = defineModel<string>({ required: true });
 <template>
   <aside class="sidebar settingsNav">
     <nav
-      :aria-label="t('设置', 'Settings')"
+      :aria-label="msg('ui.common.settings')"
       @keydown="moveFocus($event, 'vertical')"
     >
       <template v-for="item in pages" :key="item.id">

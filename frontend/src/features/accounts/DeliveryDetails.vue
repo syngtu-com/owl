@@ -2,7 +2,7 @@
 // 当前邮箱的检查计划与按需读取的脱敏记录。@author Andersen
 import { computed, ref, watch } from "vue";
 import { ChevronDown, ChevronRight, Copy, RefreshCw } from "lucide-vue-next";
-import { call, initial, t, save, type Account } from "../../bridge";
+import { call, initial, save, type Account, msg } from "../../bridge";
 import { minutes, modeTitle, deliveryTime } from "./delivery";
 import SettingsRow from "../../shared/ui/SettingsRow.vue";
 
@@ -83,104 +83,61 @@ let sequence = 0;
 // 服务器临时异常不要求用户重新输入密码。
 const hint = computed(() => {
   if (props.account.simulated && !sample.value)
-    return t(
-      "离线示例邮箱。可切换收信方式，不会连接服务器。",
-      "Offline sample. Changing delivery settings does not connect to a server.",
-    );
+    return msg("ui.accounts.offlineSampleChangingDeliverySettingsDoesNot");
   switch (state.value) {
     case "poll":
       return current.value.liveState === "unsupported"
-        ? t(
-            "服务器未声明支持实时监听。Owl 会自动检查新邮件。",
-            "The server did not advertise IDLE. Owl checks for mail automatically.",
-          )
-        : t(
-            "Owl 会根据使用情况调整检查频率。",
-            "Owl adapts checks to your activity.",
-          );
+        ? msg("ui.accounts.theServerDidNotAdvertiseIdleOwl")
+        : msg("ui.accounts.owlAdaptsChecksToYourActivity");
     case "fallback":
       if (current.value.liveState === "compatible")
-        return t(
-          "定时收信 · 兼容模式。实时监听连续异常，Owl 将每天重新检测一次。",
-          "Scheduled delivery · Compatibility mode. Owl retries live delivery daily.",
+        return msg(
+          "ui.accounts.scheduledDeliveryCompatibilityModeOwlRetriesLive",
         );
       return current.value.nextLive
-        ? t(
-            "实时监听暂不可用。Owl 会定时检查新邮件，并自动尝试恢复实时接收。",
-            "Live delivery is temporarily unavailable. Scheduled checks continue while Owl retries.",
-          )
-        : t("正在使用定时检查。", "Using scheduled checks.");
+        ? msg("ui.accounts.liveDeliveryIsTemporarilyUnavailableScheduledChecks")
+        : msg("ui.accounts.usingScheduledChecks");
     case "disabled":
-      return t(
-        "请在邮箱网页版开启 IMAP 客户端访问，或联系管理员。开启后点击「立即检查」。",
-        "Enable IMAP in webmail or ask your administrator. Then check again.",
-      );
+      return msg("ui.accounts.enableImapInWebmailOrAskYour");
     case "login":
-      return t(
-        "当前授权不可用。重新登录后将恢复此邮箱的自动收信。",
-        "Sign in again to resume delivery for this account.",
-      );
+      return msg("ui.accounts.signInAgainToResumeDeliveryFor");
     case "queued":
-      return t(
-        "检查已排队，无需重复点击。",
-        "This check is queued. No further action is needed.",
-      );
+      return msg("ui.accounts.thisCheckIsQueuedNoFurtherAction");
     case "limited":
-      return t(
-        "服务商限制了登录频率。等待期间暂停连接，避免延长限制。",
-        "The provider has limited sign-ins. Connections are paused during the cooldown.",
-      );
+      return msg("ui.accounts.theProviderHasLimitedSignInsConnections");
     case "offline":
-      return t(
-        "当前网络不可用，恢复连接后会按设置检查。",
-        "Offline. Checks will resume according to your settings.",
-      );
+      return msg("ui.accounts.offlineChecksWillResumeAccordingToYour");
     case "retry":
-      return t(
-        "上次检查未完成，可能有新邮件尚未显示。Owl 会自动重试。",
-        "The last check failed. New mail may be delayed. Owl will retry automatically.",
-      );
+      return msg("ui.accounts.theLastCheckFailedNewMailMay");
     case "waiting":
-      return t(
-        "已临时加快检查，收到新邮件或满 3 分钟后自动结束。",
-        "Checking more often until mail arrives or three minutes pass.",
-      );
+      return msg("ui.accounts.checkingMoreOftenUntilMailArrivesOr");
     case "paused":
-      return t(
-        "自动收信已暂停。请确认后台收信和凭据设置。",
-        "Check background delivery and credential settings.",
-      );
+      return msg("ui.accounts.checkBackgroundDeliveryAndCredentialSettings");
     case "live":
-      return t(
-        "新邮件到达后自动收取，并定期校准收件箱。",
-        "Mail is received as it arrives, with periodic inbox checks.",
-      );
+      return msg("ui.accounts.mailIsReceivedAsItArrivesWith");
     default:
       return mode.value === "manual"
-        ? t("点击同步时才会收取新邮件。", "Check for new mail only on request.")
-        : t(
-            "此邮箱单独调度，不影响其他邮箱。",
-            "This account is scheduled independently.",
-          );
+        ? msg("ui.accounts.checkForNewMailOnlyOnRequest")
+        : msg("ui.accounts.thisAccountIsScheduledIndependently");
   }
 });
 const next = computed(() => {
   if (props.account.simulated && !sample.value) return "—";
-  if (state.value === "live") return t("来信时", "On arrival");
-  if (state.value === "queued") return t("已排队", "Queued");
-  if (state.value === "checking") return t("正在检查", "Checking");
-  if (mode.value === "manual") return t("手动触发", "On request");
+  if (state.value === "live") return msg("ui.accounts.onArrival");
+  if (state.value === "queued") return msg("ui.accounts.queued2");
+  if (state.value === "checking") return msg("ui.accounts.checking");
+  if (mode.value === "manual") return msg("ui.accounts.onRequest");
   return deliveryTime(current.value.nextCheck);
 });
 const live = computed(() => {
-  if (mode.value !== "smart") return t("未启用", "Off");
-  if (state.value === "live") return t("已连接", "Connected");
-  if (state.value === "connecting") return t("正在连接", "Connecting");
+  if (mode.value !== "smart") return msg("ui.accounts.off");
+  if (state.value === "live") return msg("ui.accounts.connected2");
+  if (state.value === "connecting") return msg("ui.accounts.connecting");
   if (current.value.liveState === "unsupported")
-    return t("未声明支持", "Not advertised");
-  if (current.value.nextLive) return t("暂不可用", "Unavailable");
+    return msg("ui.accounts.notAdvertised");
+  if (current.value.nextLive) return msg("ui.accounts.unavailable");
   if (["poll", "waiting"].includes(state.value ?? ""))
-    return t("使用轮询", "Polling");
+    return msg("ui.accounts.polling");
   return "—";
 });
 // 仅发送现有邮箱键和枚举值，失败后保持原选项。
@@ -237,12 +194,13 @@ async function copy(row: Trace) {
 <template>
   <section
     class="delivery-details"
-    :aria-label="t('同步详情', 'Delivery details')"
+    :aria-label="msg('ui.accounts.deliveryDetails')"
     @keydown.esc.stop="$emit('close')"
   >
     <div class="bar intro">
       <span class="grow"
-        ><strong v-if="sample">{{ t("离线示例", "Offline example") }} · </strong
+        ><strong v-if="sample"
+          >{{ msg("ui.accounts.offlineExample") }} · </strong
         >{{ hint }}</span
       >
       <button
@@ -253,59 +211,59 @@ async function copy(row: Trace) {
       >
         {{
           current.probeCooldown
-            ? t("稍后可检测", "Retry shortly")
-            : t("重新检测", "Retest live delivery")
+            ? msg("ui.accounts.retryShortly")
+            : msg("ui.accounts.retestLiveDelivery")
         }}
       </button>
       <button v-if="sample && canProbe" @click="preview(true)">
-        {{ t("模拟恢复监听", "Simulate recovery") }}
+        {{ msg("ui.accounts.simulateRecovery") }}
       </button>
       <button v-if="sample" @click="preview()">
-        <RefreshCw />{{ t("模拟检查", "Simulate check") }}
+        <RefreshCw />{{ msg("ui.accounts.simulateCheck") }}
       </button>
       <button
         v-else-if="state === 'login'"
         :disabled="busy"
         @click="$emit('renew')"
       >
-        {{ t("重新登录", "Sign in again") }}
+        {{ msg("ui.accounts.signInAgain2") }}
       </button>
       <button
         v-else-if="!account.simulated && state !== 'limited'"
         :disabled="busy"
         @click="$emit('check')"
       >
-        <RefreshCw />{{ t("立即检查", "Check now") }}
+        <RefreshCw />{{ msg("ui.accounts.checkNow") }}
       </button>
     </div>
     <small v-if="probeFailed" role="status">{{
-      t("当前无法检测，请稍后重试。", "Unable to retest now. Try again later.")
+      msg("ui.accounts.unableToRetestNowTryAgainLater")
     }}</small>
     <dl v-if="!account.simulated || sample">
       <div>
-        <dt>{{ t("上次成功收信", "Last successful check") }}</dt>
+        <dt>{{ msg("ui.accounts.lastSuccessfulCheck") }}</dt>
         <dd>
           {{
             current.lastSuccess
               ? deliveryTime(current.lastSuccess)
-              : t("本次尚无记录", "No check this session")
+              : msg("ui.accounts.noCheckThisSession")
           }}
         </dd>
       </div>
       <div>
-        <dt>{{ t("下次收信检查", "Next mail check") }}</dt>
+        <dt>{{ msg("ui.accounts.nextMailCheck") }}</dt>
         <dd>{{ next }}</dd>
       </div>
       <div>
-        <dt>{{ t("实时监听", "Live delivery") }}</dt>
+        <dt>{{ msg("ui.accounts.liveDelivery") }}</dt>
         <dd>{{ live }}</dd>
       </div>
       <div v-if="mode === 'smart' && current.nextLive">
-        <dt>{{ t("下次监听检测", "Next live check") }}</dt>
+        <dt>{{ msg("ui.accounts.nextLiveCheck") }}</dt>
         <dd>{{ deliveryTime(current.nextLive) }}</dd>
       </div>
     </dl>
-    <SettingsRow :title="t('此邮箱收信方式', 'Delivery for this account')">
+    <SettingsRow :title="msg('ui.accounts.deliveryForThisAccount')">
       <select
         data-account-delivery
         :disabled="saving"
@@ -313,7 +271,7 @@ async function copy(row: Trace) {
         @change="change"
       >
         <option value="">
-          {{ t("跟随全局", "Use default") }} · {{ modeTitle(globalMode) }}
+          {{ msg("ui.accounts.useDefault") }} · {{ modeTitle(globalMode) }}
         </option>
         <option value="smart">{{ modeTitle("smart") }}</option>
         <option v-for="n in minutes" :key="n" :value="String(n)">
@@ -323,7 +281,7 @@ async function copy(row: Trace) {
       </select>
     </SettingsRow>
     <small v-if="failed" role="alert" class="danger">{{
-      t("设置未保存，请重试。", "Could not save. Try again.")
+      msg("ui.accounts.couldNotSaveTryAgain")
     }}</small>
     <template v-if="!account.simulated || sample">
       <button
@@ -333,16 +291,16 @@ async function copy(row: Trace) {
         @click="expanded = !expanded"
       >
         <ChevronDown v-if="expanded" /><ChevronRight v-else />{{
-          t("本次运行的同步记录", "Sync log for this session")
+          msg("ui.accounts.syncLogForThisSession")
         }}
       </button>
       <div v-if="expanded" class="entries">
-        <small v-if="loading">{{ t("正在读取…", "Loading…") }}</small>
+        <small v-if="loading">{{ msg("ui.accounts.loading") }}</small>
         <button v-else-if="loadError" @click="load">
-          {{ t("读取失败，重试", "Could not load. Retry") }}
+          {{ msg("ui.accounts.couldNotLoadRetry") }}
         </button>
         <small v-else-if="!logs.length">{{
-          t("暂无手动检查或异常记录", "No manual checks or issues yet")
+          msg("ui.accounts.noManualChecksOrIssuesYet")
         }}</small>
         <details v-for="row in logs" :key="row.id">
           <summary>
@@ -352,10 +310,10 @@ async function copy(row: Trace) {
           <button @click="copy(row)">
             <Copy />{{
               copied === row.id
-                ? t("已复制", "Copied")
+                ? msg("ui.common.copied")
                 : copied === -row.id
-                  ? t("复制失败，重试", "Copy failed. Retry")
-                  : t("复制诊断信息", "Copy diagnostics")
+                  ? msg("ui.accounts.copyFailedRetry")
+                  : msg("ui.accounts.copyDiagnostics")
             }}
           </button>
         </details>

@@ -1,0 +1,18 @@
+{
+  "ui.shared.allAccountsIncludingFutureOnes": {"target":"web"},
+  "ui.shared.amber": {"target":"web"},
+  "ui.shared.close": {"target":"web"},
+  "ui.shared.custom": {"target":"web"},
+  "ui.shared.delegate": {"target":"web"},
+  "ui.shared.doFirst": {"target":"web"},
+  "ui.shared.later": {"target":"web"},
+  "ui.shared.night": {"target":"web"},
+  "ui.shared.noAccountsSelected": {"target":"web"},
+  "ui.shared.noAvailableAccounts": {"target":"web"},
+  "ui.shared.ocean": {"target":"web"},
+  "ui.shared.schedule": {"target":"web"},
+  "ui.shared.snow": {"target":"web"},
+  "ui.shared.system": {"target":"web"},
+  "ui.shared.violet": {"target":"web"},
+  "ui.shared.yesterday": {"target":"web"}
+}

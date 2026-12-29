@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vue-tsc --noEmit && vite build",
-    "gallery": "node gallery/serve.mjs",
+    "build": "node ../scripts/locales.mjs && vue-tsc --noEmit && vite build",
+    "gallery": "node ../scripts/locales.mjs && node gallery/serve.mjs",
     "test": "node --test tests/*.mjs"
   },
   "dependencies": {

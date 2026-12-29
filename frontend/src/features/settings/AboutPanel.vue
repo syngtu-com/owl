@@ -17,7 +17,7 @@ import {
   Building2,
   Scale,
 } from "lucide-vue-next";
-import { initial, pulse, t, call } from "../../bridge";
+import { initial, pulse, call, errorText, msg } from "../../bridge";
 // 使用本地图标标明目标类型；外部链接仍由宿主白名单处理。
 const destinations = {
   site: Globe,
@@ -26,17 +26,33 @@ const destinations = {
   commercial: Contact,
   third: BookOpen,
 };
-const props = defineProps<{ waiting: boolean }>();
+const props = defineProps<{
+  waiting: boolean;
+  /** 区分版本检查、明确请求的安装和安装前状态变化。 */
+  installPhase: "idle" | "preparing" | "interrupted";
+}>();
 const emit = defineEmits<{ update: [boolean?]; toggle: [Event] }>();
 const prefs = computed(() => initial.value!);
+// 与底栏错误的可见性无关。同步或编辑结束后，按宿主心跳恢复按钮，不自动安装。
+const block = computed(() =>
+  pulse.value.update && !prefs.value.debug
+    ? pulse.value.updateBlock || (pulse.value.syncing ? "error.updateSync" : null)
+    : null,
+);
 const status = computed(() => {
-  if (props.waiting) return t("正在检查更新…", "Checking for updates…");
-  if (pulse.value.updateError) return pulse.value.updateError;
+  if (props.installPhase === "preparing")
+    return msg("ui.settings.preparingUpdate");
+  if (props.waiting) return msg("ui.settings.checkingForUpdates");
+  if (pulse.value.updateError)
+    return errorText({ code: pulse.value.updateError });
+  if (block.value) return errorText({ code: block.value });
+  if (pulse.value.update && props.installPhase === "interrupted")
+    return msg("ui.settings.installAgain");
   if (pulse.value.update)
-    return t("发现新版本 ", "New version ") + pulse.value.update;
+    return msg("ui.settings.newVersion") + pulse.value.update;
   return pulse.value.checked
-    ? t("当前已是最新版本", "Up to date")
-    : t("尚未检查更新", "Updates have not been checked");
+    ? msg("ui.settings.upToDate")
+    : msg("ui.settings.updatesHaveNotBeenChecked");
 });
 </script>
 <template>
@@ -44,32 +60,34 @@ const status = computed(() => {
     <div class="welcome">
       <img src="../../../../assets/owl.png" alt="" width="92" height="92" />
       <h1>{{ prefs.name }}</h1>
-      <small>{{ t("中文桌面邮件客户端", "Desktop email client") }}</small>
+      <small>{{ msg("ui.settings.desktopEmailClient") }}</small>
     </div>
     <div class="panel version-check">
       <div class="bar wrap">
-        <b class="grow">{{ t("软件更新", "Software update") }}</b>
+        <b class="grow">{{ msg("ui.settings.softwareUpdate") }}</b>
         <button @click="call('destination', { id: 'releases' })">
-          <ExternalLink aria-hidden="true" />{{ t("发布页", "Releases") }}
+          <ExternalLink aria-hidden="true" />{{ msg("ui.settings.releases") }}
         </button>
         <button class="outline" :disabled="waiting" @click="emit('update')">
           <RefreshCw aria-hidden="true" />{{
             pulse.checked
-              ? t("再次检查", "Check again")
-              : t("检查更新", "Check for updates")
+              ? msg("ui.settings.checkAgain")
+              : msg("ui.settings.checkForUpdates")
           }}
         </button>
         <button
           v-if="pulse.update && !prefs.debug"
           class="primary"
-          :disabled="waiting"
+          :disabled="waiting || !!block"
+          aria-describedby="update-status"
           @click="emit('update', true)"
         >
-          <CloudDownload aria-hidden="true" />{{ t("安装更新", "Install") }}
+          <CloudDownload aria-hidden="true" />{{ msg("ui.settings.install") }}
           {{ pulse.update }}
         </button>
       </div>
       <small
+        id="update-status"
         role="status"
         class="bar update-status"
         :class="{ 'update-failed': !waiting && pulse.updateError }"
@@ -94,30 +112,28 @@ const status = computed(() => {
           type="checkbox"
           :checked="prefs.auto"
           @change="emit('toggle', $event)"
-        />{{ t("自动检查更新", "Check automatically") }}</label
+        />{{ msg("ui.settings.checkAutomatically") }}</label
       >
     </div>
     <div class="panel rows about-facts">
       <label
         ><span class="bar"
-          ><Package aria-hidden="true" />{{ t("版本", "Version") }}</span
+          ><Package aria-hidden="true" />{{ msg("ui.settings.version") }}</span
         ><b>{{ prefs.version }}</b></label
       >
       <label
         ><span class="bar"
-          ><Monitor aria-hidden="true" />{{ t("运行平台", "Platform") }}</span
+          ><Monitor aria-hidden="true" />{{ msg("ui.settings.platform") }}</span
         ><b>{{ prefs.platform }}</b></label
       >
       <label
         ><span class="bar"
-          ><Building2 aria-hidden="true" />{{ t("软件作者", "Author") }}</span
+          ><Building2 aria-hidden="true" />{{ msg("ui.settings.author") }}</span
         ><b>方寸星图</b></label
       >
       <label
         ><span class="bar"
-          ><Scale aria-hidden="true" />{{
-            t("许可（二选一）", "License")
-          }}</span
+          ><Scale aria-hidden="true" />{{ msg("ui.settings.license") }}</span
         ><b>PolyForm Noncommercial / Internal Use 1.0.0</b></label
       >
     </div>
@@ -127,10 +143,10 @@ const status = computed(() => {
         <button
           v-for="(v, k) in {
             site: 'www.syngtu.com',
-            license: t('使用许可', 'Terms'),
-            source: t('查看源码', 'Source'),
-            commercial: t('商业授权', 'Commercial'),
-            third: t('第三方许可', 'Third party'),
+            license: msg('ui.settings.terms'),
+            source: msg('ui.settings.source'),
+            commercial: msg('ui.settings.commercial'),
+            third: msg('ui.settings.thirdParty'),
           }"
           :key="k"
           @click="call('destination', { id: k })"

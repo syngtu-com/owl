@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 主窗口与独立助手使用同一个标题栏。只有空白和品牌区可以拖动。@author Andersen
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { call, initial, t, warn } from "../bridge";
+import { call, initial, warn, msg } from "../bridge";
 defineProps<{ detached?: boolean }>();
 const windows = computed(
   () =>
@@ -87,29 +87,33 @@ onBeforeUnmount(() => {
     <img src="../../../assets/owl.png" class="brand" alt="" draggable="false" />
     <strong class="ellipsis"
       >{{ initial?.name || "Owl"
-      }}{{ detached ? t(" · AI 助手", " · AI assistant") : "" }}</strong
+      }}{{ detached ? " · " + msg("assistant.title") : "" }}</strong
     >
     <slot />
     <div
       v-if="windows"
       role="group"
-      :aria-label="t('窗口操作', 'Window controls')"
+      :aria-label="msg('ui.layouts.windowControls')"
       class="caption"
       @mousedown.stop
       @dblclick.stop
     >
       <button
         data-caption="minimize"
-        :title="t('最小化', 'Minimize')"
-        :aria-label="t('最小化', 'Minimize')"
+        :title="msg('ui.layouts.minimize')"
+        :aria-label="msg('ui.layouts.minimize')"
         @click="act('minimize')"
       >
         <svg aria-hidden="true" viewBox="0 0 12 12"><path d="M1 6.5h10" /></svg>
       </button>
       <button
         data-caption="toggle"
-        :title="maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')"
-        :aria-label="maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')"
+        :title="
+          maximized ? msg('ui.layouts.restore') : msg('ui.layouts.maximize')
+        "
+        :aria-label="
+          maximized ? msg('ui.layouts.restore') : msg('ui.layouts.maximize')
+        "
         @click="act('toggle')"
       >
         <svg aria-hidden="true" viewBox="0 0 12 12">
@@ -119,8 +123,8 @@ onBeforeUnmount(() => {
       </button>
       <button
         data-caption="close"
-        :title="t('关闭窗口', 'Close window')"
-        :aria-label="t('关闭窗口', 'Close window')"
+        :title="msg('ui.layouts.closeWindow')"
+        :aria-label="msg('ui.layouts.closeWindow')"
         @click="act('close')"
       >
         <svg aria-hidden="true" viewBox="0 0 12 12">

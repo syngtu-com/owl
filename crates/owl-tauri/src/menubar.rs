@@ -4,72 +4,7 @@ use tauri::menu::{PredefinedMenuItem as Native, Submenu};
 
 /// 退出走与托盘相同的保护流程。编辑操作由当前第一响应者处理。
 pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
-    let name = Product::CURRENT.name;
-    let item = |id: &'static str, title: &str, key| MenuItem::with_id(app, id, title, true, key);
-    let app_menu = Submenu::with_items(
-        app,
-        name,
-        true,
-        &[
-            &item("owl.about", &format!("关于 {name}"), None)?,
-            &Native::separator(app)?,
-            &item("owl.settings", "设置…", Some("CmdOrCtrl+Comma"))?,
-            &Native::separator(app)?,
-            &Native::services(app, Some("服务"))?,
-            &Native::separator(app)?,
-            &Native::hide(app, Some(&format!("隐藏 {name}")))?,
-            &Native::hide_others(app, Some("隐藏其他应用"))?,
-            &Native::show_all(app, Some("全部显示"))?,
-            &Native::separator(app)?,
-            &item("owl.quit", &format!("退出 {name}"), Some("CmdOrCtrl+Q"))?,
-        ],
-    )?;
-    let mail = Submenu::with_items(
-        app,
-        "邮件",
-        true,
-        &[
-            &item("owl.compose", "写邮件", Some("CmdOrCtrl+N"))?,
-            &item("owl.save", "保存草稿", Some("CmdOrCtrl+S"))?,
-            &Native::separator(app)?,
-            &item("owl.search", "搜索邮件、报告或待办", Some("CmdOrCtrl+K"))?,
-        ],
-    )?;
-    let edit = Submenu::with_items(
-        app,
-        "编辑",
-        true,
-        &[
-            &Native::undo(app, Some("撤销"))?,
-            &Native::redo(app, Some("重做"))?,
-            &Native::separator(app)?,
-            &Native::cut(app, Some("剪切"))?,
-            &Native::copy(app, Some("复制"))?,
-            &Native::paste(app, Some("粘贴"))?,
-            &Native::select_all(app, Some("全选"))?,
-        ],
-    )?;
-    let view = Submenu::with_items(
-        app,
-        "显示",
-        true,
-        &[&Native::fullscreen(app, Some("切换全屏"))?],
-    )?;
-    let windows = Submenu::with_items(
-        app,
-        "窗口",
-        true,
-        &[
-            &Native::minimize(app, Some("最小化"))?,
-            &Native::maximize(app, Some("缩放"))?,
-            &Native::close_window(app, Some("关闭窗口"))?,
-        ],
-    )?;
-    app.set_menu(Menu::with_items(
-        app,
-        &[&app_menu, &mail, &edit, &view, &windows],
-    )?)?;
-    windows.set_as_windows_menu_for_nsapp()?;
+    refresh(app, app.state::<Session>().language.snapshot().locale)?;
     app.on_menu_event(|a, e| match e.id().as_ref() {
         "owl.quit" => request(a, "quit"),
         "owl.about" | "owl.settings" | "owl.save" | "owl.compose" | "owl.search" => {
@@ -84,5 +19,80 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
         }
         _ => {}
     });
+    Ok(())
+}
+
+/// 替换菜单内容时不再注册回调，保留原生命令、窗口角色和所有快捷键。
+pub(super) fn refresh(app: &AppHandle, lang: i18n::Locale) -> tauri::Result<()> {
+    let name = Product::CURRENT.name;
+    let item = |id: &'static str, title: &str, key| MenuItem::with_id(app, id, title, true, key);
+    let app_menu = Submenu::with_items(
+        app,
+        name,
+        true,
+        &[
+            &item("owl.about", &lang.menu_about(name), None)?,
+            &Native::separator(app)?,
+            &item(
+                "owl.settings",
+                lang.menu_settings(),
+                Some("CmdOrCtrl+Comma"),
+            )?,
+            &Native::separator(app)?,
+            &Native::services(app, Some(lang.menu_services()))?,
+            &Native::separator(app)?,
+            &Native::hide(app, Some(&lang.menu_hide(name)))?,
+            &Native::hide_others(app, Some(lang.menu_hide_others()))?,
+            &Native::show_all(app, Some(lang.menu_show_all()))?,
+            &Native::separator(app)?,
+            &item("owl.quit", &lang.menu_quit(name), Some("CmdOrCtrl+Q"))?,
+        ],
+    )?;
+    let mail = Submenu::with_items(
+        app,
+        lang.menu_mail(),
+        true,
+        &[
+            &item("owl.compose", lang.menu_compose(), Some("CmdOrCtrl+N"))?,
+            &item("owl.save", lang.menu_save(), Some("CmdOrCtrl+S"))?,
+            &Native::separator(app)?,
+            &item("owl.search", lang.menu_search(), Some("CmdOrCtrl+K"))?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        lang.menu_edit(),
+        true,
+        &[
+            &Native::undo(app, Some(lang.menu_undo()))?,
+            &Native::redo(app, Some(lang.menu_redo()))?,
+            &Native::separator(app)?,
+            &Native::cut(app, Some(lang.menu_cut()))?,
+            &Native::copy(app, Some(lang.menu_copy()))?,
+            &Native::paste(app, Some(lang.menu_paste()))?,
+            &Native::select_all(app, Some(lang.menu_select_all()))?,
+        ],
+    )?;
+    let view = Submenu::with_items(
+        app,
+        lang.menu_view(),
+        true,
+        &[&Native::fullscreen(app, Some(lang.menu_fullscreen()))?],
+    )?;
+    let windows = Submenu::with_items(
+        app,
+        lang.menu_window(),
+        true,
+        &[
+            &Native::minimize(app, Some(lang.menu_minimize()))?,
+            &Native::maximize(app, Some(lang.menu_zoom()))?,
+            &Native::close_window(app, Some(lang.menu_close()))?,
+        ],
+    )?;
+    app.set_menu(Menu::with_items(
+        app,
+        &[&app_menu, &mail, &edit, &view, &windows],
+    )?)?;
+    windows.set_as_windows_menu_for_nsapp()?;
     Ok(())
 }

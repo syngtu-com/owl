@@ -12,7 +12,7 @@ import {
   ScrollText,
   Database,
 } from "lucide-vue-next";
-import { call, t, initial } from "../../bridge";
+import { call, initial, msg } from "../../bridge";
 export type StorageInfo = {
   home: string;
   logHome: string;
@@ -62,123 +62,115 @@ const rows = computed(() => {
     amount = bytes(key),
   ) => ({ key, color, label, hint, action, amount });
   const updateHint = initial.value?.debug
-    ? t("开发版不访问正式版缓存", "Release cache excluded in development")
+    ? msg("ui.settings.releaseCacheExcludedInDevelopment")
     : u.packages == null
-      ? t("暂时无法统计，未计入总量", "Unavailable, excluded from total")
-      : t("安装包 ", "Packages ") +
+      ? msg("ui.settings.unavailableExcludedFromTotal")
+      : msg("ui.settings.packages") +
         storageSize(u.packages) +
-        t(" · 临时下载 ", " · Downloads ") +
+        msg("ui.settings.downloads") +
         storageSize(u.partial ?? 0);
   return [
     row(
       "mail",
       "var(--accent)",
-      t("邮件及元数据", "Mail and metadata"),
+      msg("ui.settings.mailAndMetadata"),
       u.messages +
-        t(" 封 · ", " messages · ") +
+        msg("ui.settings.messages") +
         u.cached +
-        t(" 封服务器缓存", " cached"),
-      t("查看邮箱缓存", "View account cache"),
+        msg("ui.settings.cached"),
+      msg("ui.settings.viewAccountCache"),
       u.mailSize,
     ),
     row(
       "orphans",
       "var(--success)",
-      t("附件", "Attachments"),
+      msg("ui.common.attachments"),
       u.attachments +
-        t(" 个 · ", " files · ") +
+        msg("ui.settings.files") +
         count("orphans") +
-        t(" 个未引用", " unused"),
-      t("清理未引用", "Clear unused"),
+        msg("ui.settings.unused"),
+      msg("ui.settings.clearUnused"),
       u.files,
     ),
     row(
       "pictures",
       "var(--info)",
-      t("远程图片", "Remote images"),
-      count("pictures") + t(" 张 · 持续信任的普通图片", " · Trusted images"),
-      t("清除图片", "Clear images"),
+      msg("ui.common.remoteImages"),
+      count("pictures") + msg("ui.settings.trustedImages"),
+      msg("ui.settings.clearImages"),
     ),
     row(
       "updates",
       "var(--star)",
-      t("升级缓存", "Updates"),
+      msg("ui.settings.updates"),
       updateHint,
-      t("清理升级缓存", "Clear updates"),
+      msg("ui.settings.clearUpdates"),
       u.updateSize,
     ),
     row(
       "analyses",
       "var(--unread)",
-      t("邮件分析", "Analysis"),
-      count("analyses") + t(" 条 · 译文与摘要", " · Translation and summary"),
-      t("清除分析", "Clear analysis"),
+      msg("ui.settings.analysis"),
+      count("analyses") + msg("ui.settings.translationAndSummary"),
+      msg("ui.settings.clearAnalysis"),
     ),
     row(
       "reports",
       "var(--success)",
-      t("智能报告", "Reports"),
-      count("reports") + t(" 份 · 日报与周报", " · Daily and weekly"),
-      t("清除报告", "Clear reports"),
+      msg("ui.common.reports"),
+      count("reports") + msg("ui.settings.dailyAndWeekly"),
+      msg("ui.settings.clearReports"),
     ),
     row(
       "chats",
       "var(--accent)",
-      t("AI 会话", "AI chats"),
-      count("chats") + t(" 个会话", " chats"),
-      t("清除会话", "Clear chats"),
+      msg("ui.settings.aiChats"),
+      count("chats") + msg("ui.settings.chats"),
+      msg("ui.settings.clearChats"),
     ),
     row(
       "calls",
       "var(--sub)",
-      t("AI 调用日志", "AI call logs"),
-      count("calls") + t(" 条 · 保留用量统计", " · Keep usage statistics"),
-      t("清除调用日志", "Clear call logs"),
+      msg("ui.settings.aiCallLogs"),
+      count("calls") + msg("ui.settings.keepUsageStatistics"),
+      msg("ui.settings.clearCallLogs"),
     ),
     row(
       "tasks",
       "var(--star)",
-      t("自动化任务", "Automation"),
-      count("tasks") +
-        t(" 项可清理 · 保留未完成任务", " · Keep unfinished jobs"),
-      t("清理已结束", "Clear finished"),
+      msg("ui.settings.automation"),
+      count("tasks") + msg("ui.settings.keepUnfinishedJobs"),
+      msg("ui.settings.clearFinished"),
     ),
     row(
       "content",
       "var(--warning)",
-      t("内容操作记录", "Content history"),
-      count("content") + t(" 条 · 保留安全规则", " · Keep security rules"),
-      t("清除记录", "Clear history"),
+      msg("ui.settings.contentHistory"),
+      count("content") + msg("ui.settings.keepSecurityRules"),
+      msg("ui.settings.clearHistory"),
     ),
     row(
       "runtime",
       "var(--info)",
-      t("运行日志", "Runtime logs"),
+      msg("ui.settings.runtimeLogs"),
       u.temporary
-        ? t("只保存在内存", "Memory only")
-        : count("runtime") +
-            t(" 条 · 含日志库基础空间", " · Includes database overhead"),
-      t("清除运行日志", "Clear runtime logs"),
+        ? msg("ui.settings.memoryOnly")
+        : count("runtime") + msg("ui.settings.includesDatabaseOverhead"),
+      msg("ui.settings.clearRuntimeLogs"),
     ),
     row(
       "work",
       "var(--success)",
-      t("工作数据", "Work data"),
-      t(
-        "待办、四象限、签名和模板",
-        "Tasks, quadrants, signatures and templates",
-      ),
+      msg("ui.settings.workData"),
+      msg("ui.settings.tasksQuadrantsSignaturesAndTemplates"),
       "",
       u.workSize,
     ),
     row(
       "system",
       "var(--outline)",
-      t("系统数据", "System data"),
-      t(
-        "配置、索引、其他数据及运行文件",
-        "Configuration, indexes and runtime files",
-      ),
+      msg("ui.settings.systemData"),
+      msg("ui.settings.configurationIndexesAndRuntimeFiles"),
       "",
       u.systemSize,
     ),
@@ -188,28 +180,25 @@ const rows = computed(() => {
 <template>
   <div v-if="location" class="storage-paths panel stack">
     <div class="bar">
-      <FolderOpen /><b class="grow">{{ t("邮件数据", "Mail data") }}</b
+      <FolderOpen /><b class="grow">{{ msg("ui.settings.mailData") }}</b
       ><small>{{
         usage.custom
-          ? t("自定义位置", "Custom location")
-          : t("默认位置", "Default location")
+          ? msg("ui.settings.customLocation")
+          : msg("ui.settings.defaultLocation")
       }}</small>
     </div>
     <code>{{ usage.home }}</code>
     <small>{{
-      t(
-        "包含全部邮箱、邮件、附件、签名、模板、AI 会话、待办、自动化记录和偏好设置。",
-        "Includes all accounts, mail, attachments, signatures, templates, AI chats, tasks, automation history and preferences.",
-      )
+      msg("ui.settings.includesAllAccountsMailAttachmentsSignaturesTemplates")
     }}</small>
     <div class="bar ruled">
-      <ScrollText /><b class="grow">{{ t("运行日志", "Runtime logs") }}</b
+      <ScrollText /><b class="grow">{{ msg("ui.settings.runtimeLogs") }}</b
       ><small>{{
         usage.temporary
-          ? t("只保存在内存", "Memory only")
+          ? msg("ui.settings.memoryOnly")
           : usage.separateLog
-            ? t("单独存放", "Stored separately")
-            : t("与邮件统一存放", "Stored with mail")
+            ? msg("ui.settings.storedSeparately")
+            : msg("ui.settings.storedWithMail")
       }}</small>
     </div>
     <code v-if="!usage.temporary">{{ usage.logHome }}</code>
@@ -219,45 +208,40 @@ const rows = computed(() => {
         :disabled="waiting"
         @click="emit('action', 'relocate')"
       >
-        <HardDrive />{{ t("更改位置", "Move storage") }}
+        <HardDrive />{{ msg("ui.settings.moveStorage") }}
       </button>
       <button @click="call('destination', { id: 'storage' })">
-        <ExternalLink />{{ t("打开文件夹", "Open folder") }}
+        <ExternalLink />{{ msg("ui.settings.openFolder") }}
       </button>
       <button
         :disabled="waiting || !usage.custom"
         @click="emit('action', 'defaultLocation')"
       >
-        <RefreshCw />{{ t("恢复默认位置", "Restore default location") }}
+        <RefreshCw />{{ msg("ui.settings.restoreDefaultLocation") }}
       </button>
       <button
         v-if="usage.separateLog"
         :disabled="waiting"
         @click="emit('action', 'migrateLog')"
       >
-        {{ t("迁移运行日志", "Move runtime logs") }}
+        {{ msg("ui.settings.moveRuntimeLogs") }}
       </button>
     </div>
-    <small>{{
-      t(
-        "更改位置会一同迁移邮件库和运行日志。目录指针、启动锁、手动备份和已另存的文件保留原处。加密凭据库保留在初始目录。",
-        "Moving storage moves the mail database and logs. The directory pointer, startup lock, backups, exported files and encrypted vault stay in place.",
-      )
-    }}</small>
+    <small>{{ msg("ui.settings.movingStorageMovesTheMailDatabaseAnd") }}</small>
     <button @click="emit('section', 'credentials')">
-      <KeyRound />{{ t("查看凭据安全", "View credential security") }}
+      <KeyRound />{{ msg("ui.settings.viewCredentialSecurity") }}
     </button>
   </div>
   <template v-else>
     <div class="panel usage-overview">
       <div class="bar">
-        <HardDrive /><b class="grow">{{ t("本机占用", "Local storage") }}</b
+        <HardDrive /><b class="grow">{{ msg("ui.settings.localStorage") }}</b
         ><strong>{{ storageSize(usage.disk + usage.updateSize) }}</strong>
       </div>
       <div
         class="usage-meter"
         role="img"
-        :aria-label="t('存储占用分类', 'Storage breakdown')"
+        :aria-label="msg('ui.settings.storageBreakdown')"
       >
         <i
           v-for="r in rows"
@@ -269,14 +253,11 @@ const rows = computed(() => {
       <div class="bar wrap storage-summary">
         <div class="grow">
           <b
-            >{{ t("可清理缓存", "Reclaimable cache") }}
+            >{{ msg("ui.settings.reclaimableCache") }}
             {{ storageSize(cleanable) }}</b
           >
           <small>{{
-            t(
-              "仅清理远程图片副本和闲置升级文件，保留邮件、附件与会话。",
-              "Only remote images and unused updates. Mail, files and conversations are kept.",
-            )
+            msg("ui.settings.onlyRemoteImagesAndUnusedUpdatesMail")
           }}</small>
         </div>
         <button
@@ -286,7 +267,7 @@ const rows = computed(() => {
             emit('action', 'disposable', { updates: bytes('updates') > 0 })
           "
         >
-          <Trash2 />{{ t("清理缓存", "Clear cache") }}
+          <Trash2 />{{ msg("ui.settings.clearCache") }}
         </button>
       </div>
       <div class="usage-rows ruled">
@@ -318,29 +299,26 @@ const rows = computed(() => {
         <Database />
         <div class="grow">
           <b
-            >{{ t("数据库可整理约", "Reclaimable database space") }}
+            >{{ msg("ui.settings.reclaimableDatabaseSpace") }}
             {{ storageSize(usage.unused) }}</b
           >
           <small
-            >{{ t("空闲页", "Free pages") }}
+            >{{ msg("ui.settings.freePages") }}
             {{ storageSize(usage.freePages) }} ·
-            {{ t("未引用附件", "Unused attachments") }}
+            {{ msg("ui.settings.unusedAttachments") }}
             {{ storageSize(bytes("orphans"))
-            }}{{ t("，已包含在上方分类中。", ", included above.") }}</small
+            }}{{ msg("ui.settings.includedAbove") }}</small
           >
         </div>
         <button
           :disabled="waiting || !usage.unused"
           @click="emit('action', 'compact')"
         >
-          <RefreshCw />{{ t("整理空间", "Compact") }}
+          <RefreshCw />{{ msg("ui.settings.compact2") }}
         </button>
       </div>
       <small>{{
-        t(
-          "按邮件库、日志库与升级下载文件统计。清理后的空闲页可复用，整理后才可能缩小文件。同一邮箱内相同的图片只计一次。",
-          "Totals include the mail database, logs and updates. Free pages can be reused. Compaction may shrink files. Duplicate images count once per account.",
-        )
+        msg("ui.settings.totalsIncludeTheMailDatabaseLogsAnd")
       }}</small>
     </div>
     <div class="bar panel storage-link">
@@ -348,7 +326,7 @@ const rows = computed(() => {
         usage.home
       }}</span
       ><button @click="emit('tab', 'location')">
-        <ChevronRight />{{ t("存储位置", "Storage location") }}
+        <ChevronRight />{{ msg("ui.settings.storageLocation") }}
       </button>
     </div>
   </template>

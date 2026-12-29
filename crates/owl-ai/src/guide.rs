@@ -13,6 +13,10 @@ static SENSITIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
 
 /// 本地帮助条目，搜索词不随请求发送。
 pub struct Article {
+    /// 跨语言配对的文章标识，不从标题推断。
+    pub id: &'static str,
+    /// 稳定的页面标识，旧界面仍可传入原中文主题。
+    pub section: &'static str,
     /// 导航中对应的设置分类。
     pub topic: &'static str,
     /// 面向用户的常见问题。
@@ -23,282 +27,87 @@ pub struct Article {
     pub answer: &'static str,
 }
 
-/// 静态索引，不启动后台服务或读写本地数据库。
-const fn entry(
-    topic: &'static str,
-    title: &'static str,
-    keywords: &'static str,
-    answer: &'static str,
-) -> Article {
-    Article {
-        topic,
-        title,
-        keywords,
-        answer,
-    }
+include!(concat!(env!("OUT_DIR"), "/locale.rs"));
+
+/// 旧界面只使用原始中文索引。
+const ARTICLES: &[Article] = Output::LEGACY.articles();
+
+/// 仅接受内置页面或历史主题，拒绝将任意窗口输入拼入系统提示。
+fn section(topic: &str) -> Option<&'static str> {
+    ARTICLES
+        .iter()
+        .find(|a| a.section == topic || a.topic == topic)
+        .map(|a| a.section)
 }
 
-/// 各设置页的操作路径和容易混淆的权限边界。
-const ARTICLES: &[Article] = &[
-    entry(
-        "邮箱管理",
-        "如何快速添加邮箱？",
-        "添加邮箱 配置邮箱 新增 登录 收件箱",
-        "在「邮箱管理」点「添加邮箱」，填写完整地址。Owl 在本机匹配常见服务商。确认服务商和登录方式后连接，首次同步可在后台继续。",
-    ),
-    entry(
-        "邮箱管理",
-        "如何同步被跳过的大邮件？",
-        "跳过 查找 补同步 大邮件 附件 单封超过 16 MiB 额度不足",
-        "在「邮箱管理」展开对应账号的「查看跳过的邮件」，确认主题与大小后点「同步此邮件」。常规同步上限仍为 16 MiB。单封补同步最多 32 MiB，超过时请在邮箱网页版查看。列表为空时可先同步此邮箱。",
-    ),
-    entry(
-        "邮箱管理",
-        "怎样更新失效的登录？",
-        "重新登录 重新授权 重复 失效 同步失败",
-        "在「邮箱管理」查看最近同步结果。对已有地址重新登录或更新授权，保留原账号和本机草稿。先检查代理和服务商是否允许第三方登录。",
-    ),
-    entry(
-        "添加邮箱",
-        "QQ 和网易邮箱怎么获取授权码？",
-        "qq foxmail 网易 163 126 yeah 授权码",
-        "在服务商网页设置里开启 IMAP/SMTP，按提示生成客户端授权码。只粘贴到 Owl 的授权码输入框，不要发给助手。",
-    ),
-    entry(
-        "添加邮箱",
-        "Gmail 如何登录？",
-        "gmail google 谷歌 应用专用密码",
-        "选择 Gmail。可用 Google 账号生成的应用专用密码，或配置自己的桌面 OAuth 应用后在浏览器授权。连接超时时先检查该邮箱的代理。",
-    ),
-    entry(
-        "添加邮箱",
-        "Outlook 能用浏览器授权吗？",
-        "outlook microsoft 微软 365 hotmail msn 浏览器 oauth 设备代码 客户端 ID 租户",
-        "Owl 正式版已预置 Microsoft 登录。在添加邮箱中，MSN、Hotmail、Live 和 Outlook.com 选 Outlook / Hotmail，工作或学校邮箱选 Microsoft 365，在浏览器确认账号并授权。组织要求审批时请联系管理员。可在应用配置中使用自有应用或指定租户。浏览器回调受限时可尝试设备代码登录。授权后编辑邮箱可单独检查 IMAP 和 SMTP AUTH 权限。请勿分享设备代码。",
-    ),
-    entry(
-        "添加邮箱",
-        "如何连接 iCloud 邮箱？",
-        "icloud apple 苹果",
-        "选择 iCloud，填写完整邮箱地址，在 Apple 账户生成 App 专用密码并填入登录框。",
-    ),
-    entry(
-        "添加邮箱",
-        "Yahoo 邮箱如何使用应用专用密码？",
-        "yahoo ymail",
-        "在 Yahoo 账户安全设置中生成应用专用密码。回到 Owl，选择 Yahoo 邮箱，填写完整邮箱地址和应用专用密码。请勿把密码粘贴到助手对话中。",
-    ),
-    entry(
-        "添加邮箱",
-        "企业邮箱如何查找服务器？",
-        "企业 域名 服务器 自动发现 阿里 飞书 腾讯企业邮",
-        "优先使用服务商预设。手动查找会把域名发给 Cloudflare DNS 和 Thunderbird。对照管理员提供的地址核实收发服务器后再登录。",
-    ),
-    entry(
-        "添加邮箱",
-        "为什么测试通过却不能收发？",
-        "测试 imap smtp 端口 连接失败 收不到 发不出",
-        "分别测试 IMAP 收件和 SMTP 发件。测试只验证加密连接，登录还需有效授权和协议权限。检查服务商要求的端口与邮箱代理。",
-    ),
-    entry(
-        "网络与代理",
-        "如何只让指定邮箱走代理？",
-        "代理 vpn socks5 http 超时 网络",
-        "打开「代理设置」，选择系统代理、HTTP 或 SOCKS5，勾选邮箱后保存。添加邮箱时也可以单独选择网络。VPN 由系统管理，直连仍遵循系统路由。",
-    ),
-    entry(
-        "通知管理",
-        "收不到新邮件或待办提醒怎么办？",
-        "通知 提醒 横幅 角标 待办 未读",
-        "在「通知管理」打开对应提醒，发送测试通知。检查系统通知权限和专注模式。待办建议需确认后才会启用提醒。",
-    ),
-    entry(
-        "通知管理",
-        "关掉窗口后还能同步吗？",
-        "托盘 后台 关闭窗口 菜单栏",
-        "在「通知管理」开启后台运行。托盘或菜单栏可用时关闭窗口，Owl 保留同步和提醒。选择「退出」会停止后台任务。",
-    ),
-    entry(
-        "外观",
-        "怎么切换皮肤和调整列表？",
-        "皮肤 深色 浅色 主题 字体 头像 密度 外观 自定义配色 强调色 HEX",
-        "在「外观」点「创建配色」或「编辑配色」，点击色块或输入 HEX 后按回车。预览三栏效果，点「应用配色」。标题栏调色板可切换主题。列表密度和头像显示也可在「外观」调整。",
-    ),
-    entry(
-        "操作联动",
-        "已读或星标会同步到服务器吗？",
-        "联动 已读 星标 删除 归档 写回",
-        "在「邮箱管理」中打开目标邮箱的「… → 操作联动」，开启总开关，选择项目并保存。每个邮箱独立配置。",
-    ),
-    entry(
-        "凭据安全",
-        "如何检查本机保存的凭据？",
-        "凭据 钥匙串 授权码存储 迁移密钥",
-        "在「凭据安全」刷新本机状态，按提示迁移旧凭据。替换授权码请回到邮箱管理，替换模型密钥请打开 AI 助手设置。",
-    ),
-    entry(
-        "活动记录",
-        "在哪里排查同步失败？",
-        "日志 活动记录 排查 诊断 同步错误",
-        "在「活动记录」查看对应时间的运行记录，结合邮箱管理中的同步状态排查登录、网络和服务器问题。不要把原始日志发给模型。",
-    ),
-    entry(
-        "安全防护",
-        "如何处理被拦截的邮件？",
-        "安全 风险 钓鱼 拦截 误报 远程图片",
-        "到「安全中心」复核风险原因和受限内容。确认发件人、目标地址和附件可信后再单独恢复。需要调整检测范围时打开「安全防护」。",
-    ),
-    entry(
-        "安全防护",
-        "如何开启垃圾邮件过滤？",
-        "垃圾 垃圾邮件 垃圾邮件过滤 反垃圾 垃圾箱 spam junk",
-        "打开「安全防护 → 垃圾邮件过滤」，选择邮箱，开启并保存。需要启用模型，授权读取邮件、自动化与报告数据和移动邮件。模型判为垃圾邮件且置信度达到 90% 时，邮件移入本地垃圾箱，跳过后续规则。误判可移回收件箱。写回服务商需单独开启联动并授权。",
-    ),
-    entry(
-        "邮件自动化",
-        "如何只对工作邮箱启用规则？",
-        "自动化 规则 范围 提取待办 四象限 发票",
-        "在「邮件自动化 → 新邮件处理」选择规则和适用邮箱，启用并保存。规则开关不会自动授予权限，标记 AI 的规则还需要可用模型。",
-    ),
-    entry(
-        "定时报告",
-        "如何安排自动生成报告？",
-        "报告 日报 周报 定时",
-        "在「邮件自动化 → 定时报告」选择邮箱和执行计划，检查模型、分析和结果保存权限。定时执行需要 Owl 保持运行。",
-    ),
-    entry(
-        "执行策略",
-        "为什么自动化在等待确认？",
-        "策略 确认 审批 自动执行",
-        "查看「邮件自动化 → 执行策略」及「权限管理」中的审批要求。核对请求的操作和邮箱后再决定是否允许。",
-    ),
-    entry(
-        "AI 助手",
-        "怎么接入模型？",
-        "模型 api key 密钥 供应商 接入 deepseek",
-        "打开「AI 助手 → API Key 管理」，添加密钥，核对供应商、API 地址和模型，验证后启用。未配置模型时也可查阅本机指南。",
-    ),
-    entry(
-        "翻译",
-        "在哪里调整译文？",
-        "翻译 术语 词条 译文",
-        "在 AI 助手设置的翻译选项中调整风格和个人词条。翻译邮件前确认所用模型和邮件读取权限。",
-    ),
-    entry(
-        "权限管理",
-        "怎样限制 AI 读取邮件？",
-        "权限 读取 隐私 授权 访问 安全性",
-        "在「权限管理」检查读取邮件和对话邮件数据的授权，并核对邮箱和来源限制。用权限检查模拟目标操作，确认后再保存。",
-    ),
-    entry(
-        "用量与限额",
-        "怎么控制模型费用？",
-        "用量 限额 费用 预算 统计 token",
-        "打开「AI 助手 → 用量与限额」，检查全局和单条密钥的用量及上限。设置指南的本地查找不会调用模型。",
-    ),
-    entry(
-        "调用明细",
-        "如何追查 AI 调用？",
-        "调用 明细 计费",
-        "在 AI 助手的调用记录中查找相应时间和密钥的请求，结合用量统计检查失败和费用。",
-    ),
-    entry(
-        "本地存储",
-        "如何安全释放空间？",
-        "存储 缓存 清理 空间 磁盘",
-        "在「本地存储」先查看各类占用，备份重要数据，核对清理类别与范围后再确认。需要保留的离线邮件、草稿和附件请先独立备份。",
-    ),
-    entry(
-        "各邮箱占用",
-        "怎么查看单个邮箱的占用？",
-        "占用 大小 各邮箱",
-        "在「本地存储」按邮箱查看用量，确认目标账号和本机数据的可恢复性，再决定是否清理。",
-    ),
-    entry(
-        "自动清理",
-        "如何设置保留时间？",
-        "自动清理 保留 日志保留 过期",
-        "打开「本地存储 → 自动清理」，检查维护范围和保留期限，保存策略。修改前先备份需要长期保留的本机记录。",
-    ),
-    entry(
-        "更改位置",
-        "怎样迁移本地数据？",
-        "目录 位置 迁移 路径 备份",
-        "先备份数据，在「本地存储」选择新位置并按提示迁移。完成并核对邮件和草稿前保留原副本。",
-    ),
-    entry(
-        "关于 Owl",
-        "怎么下载稳定版更新？",
-        "更新 升级 稳定版 版本 发布页",
-        "在「关于 Owl」重新检查更新。暂时无法获取稳定版时可查看发布页。手动安装前请备份并从托盘或菜单栏退出旧版。",
-    ),
-    entry(
-        "扩展",
-        "扩展设置由谁提供？",
-        "扩展 模块",
-        "扩展设置由相应模块提供。按页面说明确认适用范围和保存方式，缺少说明时请联系模块管理员。",
-    ),
-];
-
-/// 优先匹配明确的问题，分数相同时优先当前设置页。空问题只推荐当前页。
+/// 兼容旧版工作区调用。
 pub fn lookup(topic: &str, query: &str) -> Vec<&'static Article> {
-    let q = query.trim().to_ascii_lowercase();
-    let mut hits = Vec::new();
-    for article in ARTICLES {
-        let local = article.topic == topic;
-        let score = if q.is_empty() {
-            usize::from(local)
-        } else if article.title.to_ascii_lowercase() == q {
-            1000
-        } else {
-            article
-                .keywords
-                .split_whitespace()
-                .filter(|word| q.contains(word))
-                .map(|w| w.chars().count())
-                .sum::<usize>()
-                + usize::from(article.title.to_ascii_lowercase().contains(&q))
-                + 6 * usize::from(article.topic.contains(&q) || q.contains(article.topic))
-        };
-        if score > 0 {
-            hits.push(((score, local), article));
-        }
-    }
-    hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-    hits.into_iter().take(3).map(|(_, a)| a).collect()
+    Output::LEGACY.lookup(topic, query, None)
 }
 
-/// 推荐只读取服务商标识。用户主动搜索时仍可跨页查找其他服务商。
-pub fn lookup_for_provider(
-    topic: &str,
-    query: &str,
-    provider: Option<&str>,
-) -> Vec<&'static Article> {
-    if topic != "添加邮箱" || !query.trim().is_empty() {
-        return lookup(topic, query);
-    }
-    let Some(preset) = provider.and_then(MailProvider::by_id) else {
-        return lookup(topic, "");
-    };
-    let keyword = match preset.id {
-        "m365" => "outlook",
-        "aliyun" | "tencent" | "feishu" | "custom" => "企业",
-        other => other,
-    };
-    let mut entries = Vec::new();
-    for tag in [keyword, "imap", "企业", "代理"] {
-        if let Some(item) = ARTICLES
-            .iter()
-            .find(|a| a.keywords.split_whitespace().any(|k| k == tag))
-            && !entries.iter().any(|a: &&Article| a.title == item.title)
+impl Output {
+    /// 推荐以预设代号选取，跨语言搜索按相同文章的最高得分排序，最多返回三条。
+    pub fn lookup(self, topic: &str, query: &str, provider: Option<&str>) -> Vec<&'static Article> {
+        let page = section(topic);
+        let q = query.trim().to_lowercase();
+        let entries = self.articles();
+        if q.is_empty()
+            && page == Some("add")
+            && let Some(p) = provider.and_then(MailProvider::by_id)
         {
-            entries.push(item);
+            let first = match p.id {
+                "m365" | "outlook" => "outlook",
+                "qq" | "163" | "126" | "yeah" => "code",
+                "aliyun" | "tencent" | "feishu" | "custom" => "business",
+                other => other,
+            };
+            let mut hits = Vec::new();
+            for id in [first, "protocols", "business", "network"] {
+                if let Some(a) = entries.iter().find(|a| a.id == id)
+                    && !hits.iter().any(|b: &&Article| b.id == a.id)
+                {
+                    hits.push(a);
+                }
+                if hits.len() == 3 {
+                    break;
+                }
+            }
+            return hits;
         }
-        if entries.len() == 3 {
-            break;
+        let mut hits = Vec::new();
+        for (i, a) in entries.iter().enumerate() {
+            let local = page == Some(a.section);
+            let score = if q.is_empty() {
+                usize::from(local)
+            } else {
+                Self::ALL
+                    .iter()
+                    .map(|language| {
+                        let other = &language.articles()[i];
+                        let title = other.title.to_lowercase();
+                        let topic = other.topic.to_lowercase();
+                        if title == q {
+                            return 1000;
+                        }
+                        other
+                            .keywords
+                            .split_whitespace()
+                            .filter(|w| q.contains(&w.to_lowercase()))
+                            .map(|w| w.chars().count())
+                            .sum::<usize>()
+                            + usize::from(title.contains(&q))
+                            + 6 * usize::from(topic.contains(&q) || q.contains(&topic))
+                    })
+                    .max()
+                    .unwrap_or_default()
+            };
+            if score > 0 {
+                hits.push(((score, local), a))
+            }
         }
+        hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        hits.into_iter().take(3).map(|(_, a)| a).collect()
     }
-    entries
 }
 
 impl Settings {
@@ -322,22 +131,25 @@ impl Settings {
             .and_then(MailProvider::by_id)
             .map(|p| format!("{}。{}", p.name, p.hint))
             .unwrap_or_default();
-        let mut hits = lookup(topic, question);
+        let mut hits = self.output.lookup(topic, question, provider);
         if hits.is_empty() {
-            hits = lookup_for_provider(topic, "", provider);
+            hits = self.output.lookup(topic, "", provider);
         }
         let guide = hits
             .iter()
             .map(|a| format!("{} · {} {}", a.topic, a.title, a.answer))
             .collect::<Vec<_>>()
             .join("\n");
-        let page = ARTICLES
+        let page = self
+            .output
+            .articles()
             .iter()
-            .find(|a| a.topic == topic)
-            .map_or("设置", |a| a.topic);
+            .find(|a| Some(a.section) == section(topic))
+            .map_or("Owl", |a| a.topic);
         let mut request = self.request(Kind::Chat, None, &[], question)?;
         request.body["messages"][0]["content"] = json!(format!(
-            "你是 Owl 设置助手。当前页为{page}。{preset} 只依据以下内置指南解释设置，用简短中文纯文本给出操作路径。资料不足请明确说明。不能操作客户端或读取表单，不索要密码、验证码、密钥、账号或原始日志，不输出链接，不建议关闭安全保护。\n{guide}"
+            "{}\nOwl · {page} · {preset}\n{guide}",
+            self.output.guide()
         ));
         Ok(request)
     }
@@ -361,7 +173,7 @@ fn provider_recommendations_are_local_and_do_not_override_search() {
         ("feishu", "企业"),
         ("custom", "企业"),
     ] {
-        let hits = lookup_for_provider("添加邮箱", " ", Some(id));
+        let hits = Output::LEGACY.lookup("添加邮箱", " ", Some(id));
         assert_eq!(hits.len(), 3, "{id}");
         assert!(hits[0].title.contains(title), "{id}");
         assert_ne!(hits[0].title, hits[2].title);
@@ -373,7 +185,7 @@ fn provider_recommendations_are_local_and_do_not_override_search() {
     ] {
         let titles = |hits: Vec<&Article>| hits.into_iter().map(|a| a.title).collect::<Vec<_>>();
         assert_eq!(
-            titles(lookup_for_provider(topic, q, Some(id))),
+            titles(Output::LEGACY.lookup(topic, q, Some(id))),
             titles(lookup(topic, q))
         );
     }
@@ -403,6 +215,12 @@ fn help_is_single_turn_and_rejects_obvious_secrets() -> Result<()> {
             .to_string()
             .contains("private.example.org")
     );
+    settings.output = Output::parse("en").unwrap();
+    let english = settings
+        .settings_help("appearance", None, "How do I change the theme?")?
+        .into_input();
+    let system = english.body["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains(settings.output.guide()) && system.contains("Open Appearance"));
     for q in [
         "my@example.org",
         "验证码是123456",
@@ -445,5 +263,21 @@ fn offline_search_follows_topic_and_specific_question() {
     assert!(lookup("外观", "不相关的搜索短语").is_empty());
     for a in ARTICLES {
         assert_eq!(lookup("外观", a.title)[0].title, a.title);
+    }
+}
+
+/// 每个内置语言按同一标识排序，跨语言检索不会改变答案语言。
+#[test]
+fn guides_share_ids_and_local_search_never_requires_a_model() {
+    for &lang in Output::ALL {
+        assert_eq!(lang.articles().len(), 33);
+        for (a, b) in lang.articles().iter().zip(ARTICLES) {
+            assert_eq!((a.section, a.id), (b.section, b.id));
+            assert_eq!(lang.lookup(a.section, a.title, None)[0].id, a.id);
+        }
+        assert_eq!(lang.lookup("add", "", Some("qq"))[0].id, "code");
+        assert_eq!(lang.lookup("add", "", Some("icloud"))[0].id, "icloud");
+        assert_eq!(lang.lookup("add", "language", None)[0].id, "theme");
+        assert!(lang.lookup("add", "zzzyyy", None).is_empty());
     }
 }

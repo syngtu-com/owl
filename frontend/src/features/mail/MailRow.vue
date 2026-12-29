@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // 行高由虚拟滚动统一管理。仅发出当前双键对应的操作，不持有邮件正文。@author Andersen
+import { computed } from "vue";
 import { contextKey, plainKey } from "../../shared/composables/keyboard";
 import {
   Square,
@@ -8,10 +9,10 @@ import {
   Paperclip,
   ShieldAlert,
 } from "lucide-vue-next";
-import { t, date, quadrants, type Account, type Row } from "../../bridge";
+import { date, quadrants, type Account, type Row, msg } from "../../bridge";
 import MailBadge from "../../shared/icons/MailBadge.vue";
 import { avatarColor, type Priority } from "../tasks/planner";
-defineProps<{
+const props = defineProps<{
   r: Row;
   account?: Account;
   folder: string;
@@ -21,6 +22,17 @@ defineProps<{
   index: number;
   avatars: boolean;
 }>();
+// 已缓存的列表行只随语言重绘系统文字。用户填写的同名主题或地址保持原样。
+const sender = computed(() =>
+  props.r.missingRecipient
+    ? msg("mail.noRecipient")
+    : props.r.senderParts?.join(msg("risk.blocked")) ?? props.r.sender,
+);
+const subject = computed(() =>
+  props.r.missingTitle
+    ? msg("mail.noSubject")
+    : props.r.titleParts?.join(msg("risk.blocked")) ?? props.r.title,
+);
 const emit = defineEmits<{
   pick: [MouseEvent];
   menu: [MouseEvent | KeyboardEvent];
@@ -62,38 +74,38 @@ function navigate(event: KeyboardEvent, index: number) {
   >
     <component v-if="multi" :is="active ? SquareCheck : Square" /><i
       v-else-if="avatars"
-      :style="avatarColor(r.sender)"
+      :style="avatarColor(sender)"
       class="avatar"
       aria-hidden="true"
-      >{{ String.fromCodePoint(r.sender.codePointAt(0) ?? 0x2022) }}</i
+      >{{ String.fromCodePoint(sender.codePointAt(0) ?? 0x2022) }}</i
     >
     <div class="grow row-main">
       <div class="bar origin">
-        <b class="ellipsis grow" :title="r.sender" dir="auto">{{
-          r.sender || t("未知发件人", "Unknown sender")
+        <b class="ellipsis grow" :title="sender" dir="auto">{{
+          sender || msg("ui.mail.unknownSender")
         }}</b>
         <Star
           v-if="r.starred"
           class="gold"
-          :aria-label="t('星标', 'Starred')"
+          :aria-label="msg('ui.mail.starred')"
         />
         <Paperclip
-          :aria-label="r.files + t(' 个附件', ' attachments')"
+          :aria-label="r.files + msg('ui.mail.attachments')"
           v-if="r.files"
         />
         <small v-if="folder === 'Unread'" class="pin-status"
           ><span
             v-if="r.unread"
             class="new-dot"
-            :aria-label="t('未读', 'Unread')"
+            :aria-label="msg('ui.mail.unread')"
           ></span
-          ><template v-else>{{ t("已读", "Read") }}</template></small
+          ><template v-else>{{ msg("ui.mail.read") }}</template></small
         ><small>{{ date(r.time) }}</small>
       </div>
-      <div class="ellipsis subject" :title="r.title" dir="auto">
+      <div class="ellipsis subject" :title="subject" dir="auto">
         <span v-if="r.awaiting && folder === 'Drafts'" class="priority"
-          >{{ t("待核对", "Review") }} · </span
-        >{{ r.title || t("（无主题）", "(No subject)") }}
+          >{{ msg("ui.mail.review") }} · </span
+        >{{ subject || msg("ui.mail.noSubject") }}
       </div>
       <small
         v-if="height > 69"
@@ -101,13 +113,13 @@ function navigate(event: KeyboardEvent, index: number) {
         dir="auto"
         ><ShieldAlert v-if="r.restricted" />{{
           r.restricted
-            ? t("受限内容", "Restricted")
-            : r.snippet || t("(无正文)", "(No message body)")
+            ? msg("ui.common.restricted")
+            : r.snippet || msg("ui.mail.noMessageBody")
         }}</small
       >
       <small class="bar row-meta"
         ><span v-if="r.restricted && height <= 69" class="danger restricted"
-          ><ShieldAlert />{{ t("受限内容", "Restricted") }}</span
+          ><ShieldAlert />{{ msg("ui.common.restricted") }}</span
         ><span v-if="r.quadrant" class="priority" :data-q="r.quadrant">{{
           quadrants[r.quadrant as Priority]
         }}</span

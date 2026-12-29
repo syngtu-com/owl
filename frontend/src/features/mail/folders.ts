@@ -1,6 +1,6 @@
 // 收件箱和工作区稳定标识与本地化名称。@author Andersen
 import { computed } from "vue";
-import { t } from "../../bridge";
+import { msg } from "../../bridge";
 import {
   Inbox,
   FilePenLine,
@@ -18,17 +18,17 @@ import {
 export const folders = computed(
   () =>
     [
-      ["Inbox", t("收件箱", "Inbox"), Inbox],
-      ["Drafts", t("草稿箱", "Drafts"), FilePenLine],
-      ["Sent", t("已发送", "Sent"), Send],
-      ["Archive", t("归档", "Archive"), Archive],
-      ["Trash", t("已删除", "Trash"), Trash2],
-      ["Starred", t("星标邮件", "Starred"), Star],
-      ["Unread", t("未读邮件", "Unread"), Mail],
-      ["Files", t("带附件", "Attachments"), Paperclip],
-      ["Spam", t("垃圾箱", "Junk"), MailWarning],
-      ["Security", t("安全中心", "Security"), ShieldCheck],
-      ["Tasks", t("待办事项", "Tasks"), ListChecks],
-      ["Reports", t("智能报告", "Reports"), FileText],
+      ["Inbox", msg("ui.common.inbox"), Inbox],
+      ["Drafts", msg("ui.mail.drafts"), FilePenLine],
+      ["Sent", msg("ui.common.sent"), Send],
+      ["Archive", msg("ui.common.archive"), Archive],
+      ["Trash", msg("ui.mail.trash"), Trash2],
+      ["Starred", msg("ui.mail.starred2"), Star],
+      ["Unread", msg("ui.common.unread"), Mail],
+      ["Files", msg("ui.mail.attachments3"), Paperclip],
+      ["Spam", msg("ui.mail.junk"), MailWarning],
+      ["Security", msg("ui.common.security"), ShieldCheck],
+      ["Tasks", msg("ui.common.tasks"), ListChecks],
+      ["Reports", msg("ui.common.reports"), FileText],
     ] as const,
 );

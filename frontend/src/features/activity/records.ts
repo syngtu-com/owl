@@ -1,10 +1,18 @@
 // 汇总宿主已脱敏的任务、审批、调用和运行日志。相同时间按来源顺序展示。@author Andersen
-import { t } from "../../app/state";
+import { msg } from "../../app/state";
 import { runTone } from "./execution";
 import type { StatusTone } from "../../shared/ui/status";
 
 export type RecordItem = {
-  severity?: string;
+  /** 宿主返回的固定日志等级，展示文本放在 state。 */
+  severity?: "error" | "warning" | "info";
+  /** 保留复制原诊断证据的语义。 */
+  original?: string;
+  // 复制权限记录时保留当时的原文。
+  originalAction?: string;
+  originalResult?: string;
+  /** 调用是否失败由计量结果决定。 */
+  failed?: boolean;
   code?: string;
   help?: string;
   context?: string;
@@ -35,7 +43,13 @@ export type Snapshot = {
   failed?: boolean;
   logs?: RecordItem[];
   runs?: RecordItem[];
-  audit?: { time: number; action: string; result: string }[];
+  audit?: {
+    time: number;
+    action: string;
+    result: string;
+    originalAction?: string;
+    originalResult?: string;
+  }[];
   calls?: {
     time: number;
     task: string;
@@ -69,13 +83,14 @@ function describe(c: NonNullable<Snapshot["calls"]>[number]) {
   const s = c.timing;
   const lines = [
     [
-      c.error || (c.failed ? t("失败", "Failed") : t("成功", "Success")),
+      c.error ||
+        (c.failed ? msg("ui.common.failed") : msg("ui.activity.success")),
       c.ms + " ms",
-      t("输入", "Input") +
+      msg("ui.common.input") +
         " " +
         (c.input ?? "—") +
         " / " +
-        t("输出", "Output") +
+        msg("ui.common.output") +
         " " +
         (c.output ?? "—") +
         " Token",
@@ -83,32 +98,32 @@ function describe(c: NonNullable<Snapshot["calls"]>[number]) {
   ];
   if (c.preparation != null)
     lines.push(
-      t("本机处理 ", "Local setup ") +
+      msg("ui.activity.localSetup") +
         c.preparation +
         " ms" +
         (c.reuse
           ? " · " +
-            t("复用 ", "Reused ") +
+            msg("ui.activity.reused") +
             c.reuse +
-            t(" 段固定译文", " glossary matches")
+            msg("ui.activity.glossaryMatches")
           : ""),
     );
   if (s) {
     lines.push(
       [
         c.sync == null
-          ? t("同步状态未知", "Sync status unknown")
+          ? msg("ui.activity.syncStatusUnknown")
           : c.sync
-            ? t("启动翻译时正在同步", "Syncing")
-            : t("启动翻译时未同步", "Not syncing"),
+            ? msg("ui.activity.syncing")
+            : msg("ui.activity.notSyncing"),
         s.waiting === "Credential"
-          ? t("等待凭据", "Waiting for credentials")
+          ? msg("ui.activity.waitingForCredentials")
           : s.waiting === "Client"
-            ? t("等待网络客户端", "Waiting for network client")
+            ? msg("ui.activity.waitingForNetworkClient")
             : [
-                t("排队 ", "Queue ") + s.queue_ms + " ms",
-                t("凭据 ", "Credentials ") + s.credential_ms + " ms",
-                t("客户端 ", "Client ") + s.client_ms + " ms",
+                msg("ui.activity.queue") + s.queue_ms + " ms",
+                msg("ui.activity.credentials") + s.credential_ms + " ms",
+                msg("ui.activity.client") + s.client_ms + " ms",
               ].join(" · "),
       ]
         .filter(Boolean)
@@ -116,24 +131,24 @@ function describe(c: NonNullable<Snapshot["calls"]>[number]) {
     );
     if (s.vault_db_ms != null && s.vault_unlock_ms != null)
       lines.push(
-        t("本次会话初始化 · 打开库 ", "Session setup · Vault ") +
+        msg("ui.activity.sessionSetupVault") +
           s.vault_db_ms +
           " ms · " +
-          t("解锁和校验 ", "Unlock ") +
+          msg("ui.activity.unlock") +
           s.vault_unlock_ms +
           " ms · " +
-          t("本次读取 ", "Read ") +
+          msg("ui.activity.read") +
           (s.record_us == null
-            ? t("未完成", "Incomplete")
+            ? msg("ui.activity.incomplete")
             : s.record_us + " μs"),
       );
   }
   if (c.run)
     lines.push(
-      (c.source || t("调用", "Call")) +
-        t(" · 第 ", " · Attempt ") +
+      (c.source || msg("ui.activity.call")) +
+        msg("ui.activity.attempt") +
         (c.attempt ?? 1) +
-        t(" 次 · 运行编号 ", " · Run ") +
+        msg("ui.activity.run2") +
         c.run,
     );
   if (c.notice) lines.push(c.notice);
@@ -142,12 +157,11 @@ function describe(c: NonNullable<Snapshot["calls"]>[number]) {
 // 与旧版按状态对应到主题色，不用固定 RGB，也不依赖当前界面语言。
 export function tint(r: Entry): StatusTone {
   if (r.origin === "logs") {
-    const level = r.severity ?? r.state;
-    return level === "错误" ? "error" : level === "警告" ? "star" : "info";
+    const level = r.severity;
+    return level === "error" ? "error" : level === "warning" ? "star" : "info";
   }
   if (r.origin === "audit") return "accent";
-  if (r.origin === "calls")
-    return r.state === t("失败", "Failed") ? "star" : "sub";
+  if (r.origin === "calls") return r.failed ? "star" : "sub";
   return runTone(r.state);
 }
 export function entries(s: Snapshot): Entry[] {
@@ -156,8 +170,10 @@ export function entries(s: Snapshot): Entry[] {
     ...(s.audit ?? []).map((a) => ({
       time: a.time,
       title: a.action,
+      originalAction: a.originalAction,
+      originalResult: a.originalResult,
       origin: "audit" as const,
-      category: t("权限", "Access"),
+      category: msg("ui.common.access"),
       state: a.result,
       detail: a.result,
     })),
@@ -165,8 +181,9 @@ export function entries(s: Snapshot): Entry[] {
       time: c.time,
       title: c.task,
       origin: "calls" as const,
-      category: c.name || t("模型", "Model"),
-      state: c.failed ? t("失败", "Failed") : t("成功", "Success"),
+      category: c.name || msg("ui.common.model"),
+      failed: c.failed,
+      state: c.failed ? msg("ui.common.failed") : msg("ui.activity.success"),
       provider: c.provider,
       model: c.model,
       detail: describe(c),

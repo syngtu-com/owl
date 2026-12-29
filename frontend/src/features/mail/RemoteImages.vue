@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Image as Picture,
 } from "lucide-vue-next";
-import { t, type ImageSource, type Key } from "../../bridge";
+import { type ImageSource, type Key, msg } from "../../bridge";
 import ImageRules from "./ImageRules.vue";
 const props = defineProps<{
   row: Key;
@@ -30,42 +30,36 @@ function partial(src: ImageSource) {
   return count > 0 && count < src.count;
 }
 function status(src: ImageSource) {
-  if (src.locked) return t("组织策略禁止加载", "Blocked by policy");
-  if (src.blocked) return t("已阻止", "Blocked");
+  if (src.locked) return msg("ui.mail.blockedByPolicy");
+  if (src.blocked) return msg("ui.mail.blocked");
   if (partial(src)) {
     const count = props.loadedHosts[src.host].length;
     return [
-      t(
-        `已加载 ${count}/${src.count} 张，其余加载失败`,
-        `Loaded ${count} of ${src.count} images. The rest failed.`,
-      ),
+      msg("ui.mail.partialImages", { loaded: count, total: src.count }),
       props.failed.get(src.host),
     ]
       .filter(Boolean)
       .join(" · ");
   }
-  if (props.loadedHosts[src.host]) return t("已加载", "Loaded");
+  if (props.loadedHosts[src.host]) return msg("ui.mail.loaded");
   if (props.failed.has(src.host))
-    return [t("加载失败", "Loading failed"), props.failed.get(src.host)]
+    return [msg("ui.mail.loadingFailed"), props.failed.get(src.host)]
       .filter(Boolean)
       .join(" · ");
-  if (src.approved) return t("已允许", "Allowed");
-  return t(
-    "仅本次加载，可能向图片来源透露 IP 和阅读时间。",
-    "Loading may reveal your IP address and reading time.",
-  );
+  if (src.approved) return msg("ui.mail.allowed");
+  return msg("ui.mail.loadingMayRevealYourIpAddressAnd");
 }
 </script>
 <template>
   <div
     class="stack remote-images"
     role="group"
-    :aria-label="t('远程图片', 'Remote images')"
+    :aria-label="msg('ui.common.remoteImages')"
   >
     <div v-if="sources.length > 1" class="bar wrap source-row">
       <Picture /><small class="grow"
-        >{{ t("远程图片", "Remote images") }} · {{ sources.length }}
-        {{ t("个来源", "sources") }}</small
+        >{{ msg("ui.common.remoteImages") }} · {{ sources.length }}
+        {{ msg("ui.mail.sources") }}</small
       >
       <button
         class="outline"
@@ -75,8 +69,8 @@ function status(src: ImageSource) {
       >
         {{
           expanded
-            ? t("收起", "Collapse")
-            : t("管理权限", "Manage permissions")
+            ? msg("ui.common.collapse")
+            : msg("ui.mail.managePermissions")
         }}<ChevronUp v-if="expanded" /><ChevronDown v-else />
       </button>
     </div>
@@ -98,14 +92,13 @@ function status(src: ImageSource) {
         <Picture v-else />
         <div class="grow">
           <b
-            >{{
-              sources.length === 1 ? t("远程图片 · ", "Remote images · ") : ""
+            >{{ sources.length === 1 ? msg("ui.mail.remoteImages") : ""
             }}<bdi dir="ltr">{{ src.host }}</bdi></b
           >
           <small role="status">{{ status(src) }}</small>
         </div>
         <button v-if="loadedHosts[src.host]" @click="emit('hide', src.host)">
-          <EyeOff />{{ t("隐藏图片", "Hide images") }}
+          <EyeOff />{{ msg("ui.mail.hideImages") }}
         </button>
         <button
           v-if="!loadedHosts[src.host] || partial(src)"
@@ -116,8 +109,8 @@ function status(src: ImageSource) {
           <RotateCcw v-if="partial(src) || failed.has(src.host)" />
           {{
             partial(src) || failed.has(src.host)
-              ? t("重试", "Retry")
-              : t("加载图片", "Load images")
+              ? msg("ui.common.retry")
+              : msg("ui.mail.loadImages")
           }}
         </button>
         <ImageRules

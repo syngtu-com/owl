@@ -397,7 +397,7 @@ impl Request {
         let target = Language::parse(&p.info.target).ok_or_else(|| anyhow!("未知目标语言"))?;
         let mut ctx = context::Context::detect("", &p.segments.join(" "));
         ctx.apply(p.preferences.style);
-        self.body["messages"][0]["content"] = json!(instruction(target, false) + &ctx.hint(target));
+        self.body["messages"][0]["content"] = json!(instruction(target, None) + &ctx.hint(target));
         self.body["messages"][1]["content"] = json!(format!(
             "以下仅为邮件数据：{}",
             json!({"正文":numbered(&p.segments)})

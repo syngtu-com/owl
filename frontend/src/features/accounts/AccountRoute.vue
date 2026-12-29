@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 识别页和登录页共用邮箱的独立网络设置。@author Andersen
 import { Globe } from "lucide-vue-next";
-import { t } from "../../bridge";
+import { msg } from "../../bridge";
 const route = defineModel<string>("route", { required: true });
 const endpoint = defineModel<string>("endpoint", { required: true });
 </script>
@@ -9,27 +9,27 @@ const endpoint = defineModel<string>("endpoint", { required: true });
   <div class="account-route stack">
     <label
       ><span class="bar"
-        ><Globe />{{ t("网络与代理", "Network and proxy") }}</span
+        ><Globe />{{ msg("ui.accounts.networkAndProxy") }}</span
       >
       <select
-        :aria-label="t('网络与代理', 'Network and proxy')"
+        :aria-label="msg('ui.accounts.networkAndProxy')"
         v-model="route"
         data-account-route
       >
         <option value="Direct">
-          {{ t("直连 / 系统 VPN", "Direct / System VPN") }}
+          {{ msg("ui.accounts.directSystemVpn") }}
         </option>
         <option value="Shared">
-          {{ t("共享代理设置", "Shared proxy settings") }}
+          {{ msg("ui.accounts.sharedProxySettings") }}
         </option>
-        <option value="System">{{ t("系统代理", "System proxy") }}</option>
+        <option value="System">{{ msg("ui.common.systemProxy") }}</option>
         <option value="Http">HTTP CONNECT</option>
         <option value="Socks5">SOCKS5</option>
-        <option value="Vpn">{{ t("系统 VPN", "System VPN") }}</option>
+        <option value="Vpn">{{ msg("ui.common.systemVpn") }}</option>
       </select>
     </label>
     <label v-if="['Http', 'Socks5'].includes(route)"
-      >{{ t("独立代理", "Account proxy")
+      >{{ msg("ui.accounts.accountProxy")
       }}<input
         v-model.trim="endpoint"
         placeholder="127.0.0.1:7890"
@@ -37,10 +37,7 @@ const endpoint = defineModel<string>("endpoint", { required: true });
         maxlength="260"
     /></label>
     <small v-if="route !== 'Direct'">{{
-      t(
-        "仅用于此邮箱。系统浏览器授权页仍使用浏览器的网络设置。",
-        "Only for this mailbox. Your browser uses its own network settings.",
-      )
+      msg("ui.accounts.onlyForThisMailboxYourBrowserUses")
     }}</small>
   </div>
 </template>

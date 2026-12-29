@@ -1,0 +1,15 @@
+{
+  "queue.title": {"target": "web"},
+  "queue.scope": {"target": "web"},
+  "queue.selected": {"target": "web", "params": {"count": "number"}},
+  "queue.clear": {"target": "web"},
+  "queue.denyBatch": {"target": "web"},
+  "queue.allowBatch": {"target": "web"},
+  "queue.history": {"target": "web"},
+  "queue.empty": {"target": "web"},
+  "queue.run": {"target": "web"},
+  "queue.deny": {"target": "web"},
+  "queue.allow": {"target": "web"},
+  "queue.allowed": {"target": "web"},
+  "queue.denied": {"target": "web"}
+}

@@ -356,7 +356,8 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
     api::load_mail(&mut d, p).await?;
     let (_, m, a) = find(&d, p)?;
     let db = d.db.clone();
-    let title = m.filtered(m.title()).to_string();
+    let lang = i18n::locale(app);
+    let title = lang.subject(m);
     let restore = can_restore(m, a, d.profiles.vault.contains_key(&m.owner));
     if op == "restoreLayout" {
         ensure!(restore, "此邮件无法补齐排版");
@@ -496,7 +497,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                 .flatten()
                 .map(|run| {
                     json!({
-                        "run":run.id,"label":run.label,"state":run.state,"updated":run.updated
+                        "run":run.id,"label":lang.run_text(&run.label),"state":run.state,"updated":run.updated
                     })
                 })
         } else {
@@ -514,7 +515,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             })
         };
         return Ok(
-            json!({"restoreLayout":restore,"fallback":fallback,"trace":trace,"title":title,"from":m.filtered(&m.from),"to":m.filtered(&m.to),"cc":m.filtered(&m.cc),"body":m.display_body(),"html":html,"files":files,"links":links,"domains":domains,"approved":approved,"sources":sources,"remote":m.has_remote_images(),"reason":m.security.as_ref().map(|v|v.reason())}),
+            json!({"restoreLayout":restore,"fallback":fallback,"trace":trace,"title":title,"from":lang.filtered(m,&m.from),"to":lang.filtered(m,&m.to),"cc":lang.filtered(m,&m.cc),"body":lang.filtered(m,&m.body),"html":html,"files":files,"links":links,"domains":domains,"approved":approved,"sources":sources,"remote":m.has_remote_images(),"reason":m.security.as_ref().map(|v|lang.risks(v.risks.iter().copied())),"risks":m.security.as_ref().map(|v|&v.risks)}),
         );
     }
     let m = m.clone();
@@ -582,7 +583,7 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         let dialog = app.dialog().file().set_file_name(&f.name);
         let path = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
             .await?
-            .context("已取消")?
+            .context(alerts::Cancelled)?
             .into_path()?;
         ensure!(
             !owl_app::safety::executable(&path.to_string_lossy()),
@@ -625,7 +626,15 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             Ok(())
         };
         check().await?;
-        alerts::require(app, "在浏览器中打开链接？", l.address.clone(), "打开链接").await?;
+        let lang = i18n::locale(app);
+        alerts::require(
+            app,
+            lang,
+            lang.security_open(),
+            l.address.clone(),
+            lang.security_open_action(),
+        )
+        .await?;
         check().await?;
         db.content_event(m.owner, m.id, Kind::Link, "打开链接")
             .await??;
@@ -698,10 +707,13 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
             return Ok(json!({}));
         }
         if !allowed {
+            let lang = i18n::locale(app);
             alerts::require(
-                app, "加载远程图片？",
-                format!("来源：{domain}\n\n仅加载这封邮件中的普通图片。该来源可能获知你的 IP 地址和阅读时间。"),
-                "仅本次加载",
+                app,
+                lang,
+                lang.security_images(),
+                lang.security_images_body(domain),
+                lang.security_load(),
             )
             .await?;
         }

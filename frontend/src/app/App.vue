@@ -58,6 +58,7 @@ import {
 } from "lucide-vue-next";
 import {
   initial as prefs,
+  msg,
   desktop,
   reload,
   pulse,
@@ -67,7 +68,6 @@ import {
   theme,
   palette,
   skins,
-  t,
   save,
   quadrants,
   type Account,
@@ -307,9 +307,8 @@ function pick(r: Row, e: MouseEvent) {
   multi.value = true;
   if (has(r)) picked.value = picked.value.filter((v) => !same(v, r));
   else if (r.restricted || r.folder === "Spam")
-    warn(t("受限邮件无法关联到助手", "Restricted message"));
-  else if (picked.value.length >= 20)
-    warn(t("最多关联 20 封邮件", "Up to 20 messages"));
+    warn(msg("ui.app.restrictedMessage"));
+  else if (picked.value.length >= 20) warn(msg("ui.common.upTo20Messages"));
   else picked.value.push(r);
 }
 function bindingInfo({
@@ -765,9 +764,7 @@ async function validateBindings() {
     if (items !== attached.value) return;
     attached.value = valid;
     if (valid.length < items.length)
-      warn(
-        t("已移除不可用的关联邮件", "Unavailable linked messages were removed"),
-      );
+      warn(msg("ui.app.unavailableLinkedMessagesWereRemoved"));
   } catch (err) {
     if (items !== attached.value) return;
     attached.value = [];
@@ -889,12 +886,7 @@ async function dockEvent(v: DockEvent) {
       editing.value ||
       settings.value
     ) {
-      warn(
-        t(
-          "请返回原邮件后再放入回复草稿",
-          "Return to the original message to draft a reply",
-        ),
-      );
+      warn(msg("ui.app.returnToTheOriginalMessageToDraft"));
       return;
     }
     await write("reply", v.value, row);
@@ -1188,9 +1180,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
       <IconButton
         v-if="!settings && !draft"
         :label="
-          narrow
-            ? t('展开侧边栏', 'Expand sidebar')
-            : t('收起侧边栏', 'Collapse sidebar')
+          narrow ? msg('ui.app.expandSidebar') : msg('ui.app.collapseSidebar')
         "
         :aria-expanded="!narrow"
         @click="
@@ -1205,14 +1195,10 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
         <Search /><input
           ref="search"
           v-model="query"
-          :aria-label="
-            t('搜索邮件、报告或待办', 'Search mail, reports or tasks')
-          "
-          :placeholder="
-            t('搜索邮件、报告或待办…', 'Search mail, reports or tasks…')
-          "
+          :aria-label="msg('ui.app.searchMailReportsOrTasks')"
+          :placeholder="msg('ui.app.searchMailReportsOrTasks2')"
         /><IconButton
-          :label="t('清空搜索', 'Clear search')"
+          :label="msg('ui.common.clearSearch')"
           v-if="query"
           @click="clearSearch"
           ><X /></IconButton
@@ -1222,7 +1208,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
       <IconButton
         v-if="!draft"
         :pressed="assistant"
-        :label="t('AI 助手', 'AI assistant')"
+        :label="msg('assistant.title')"
         @click="toggleAssistant"
       >
         <Sparkles />
@@ -1230,8 +1216,8 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
       <template v-if="!settings && !draft"
         ><details v-if="prefs" ref="appearanceMenu" class="relative skin-menu">
           <summary
-            :title="t('切换外观', 'Switch appearance')"
-            :aria-label="t('切换外观', 'Switch appearance')"
+            :title="msg('ui.app.switchAppearance')"
+            :aria-label="msg('ui.app.switchAppearance')"
           >
             <Palette />
           </summary>
@@ -1264,23 +1250,19 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
               </button>
             </template>
             <button class="skin-settings" @click="settings = 'appearance'">
-              <Settings />{{ t("外观设置", "Appearance settings") }}
+              <Settings />{{ msg("ui.app.appearanceSettings") }}
             </button>
           </div>
         </details>
         <IconButton
-          :label="
-            pulse.syncing
-              ? t('取消同步', 'Cancel sync')
-              : t('同步邮件', 'Sync mail')
-          "
+          :label="pulse.syncing ? msg('sync.cancel') : msg('sync.action')"
           @click="desktop.sync(pulse.syncing)"
         >
           <X v-if="pulse.syncing" /><RefreshCw v-else />
         </IconButton>
         <IconButton
           :label="
-            settings ? t('关闭设置', 'Close settings') : t('设置', 'Settings')
+            settings ? msg('ui.app.closeSettings') : msg('ui.common.settings')
           "
           data-settings-button
           @click="settings = settings ? '' : 'accounts'"
@@ -1310,11 +1292,11 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
     >
       <section class="settings-frame page" v-if="settings">
         <div class="tools bar">
-          <h2 class="grow">{{ t("设置", "Settings") }}</h2>
+          <h2 class="grow">{{ msg("ui.common.settings") }}</h2>
           <button
             @click="settings = ''"
-            :title="t('关闭设置', 'Close settings')"
-            :aria-label="t('关闭设置', 'Close settings')"
+            :title="msg('ui.app.closeSettings')"
+            :aria-label="msg('ui.app.closeSettings')"
           >
             <ChevronLeft />
           </button>
@@ -1336,10 +1318,10 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
         <aside :class="['sidebar', { narrow }]">
           <button
             class="primary"
-            :title="t('写邮件', 'Compose')"
+            :title="msg('ui.common.compose')"
             @click="write()"
           >
-            <SquarePen /><span>{{ t("写邮件", "Compose") }}</span
+            <SquarePen /><span>{{ msg("ui.common.compose") }}</span
             ><kbd aria-hidden="true">{{ isMac ? "⌘ N" : "Ctrl N" }}</kbd>
           </button>
           <FolderNavigation
@@ -1394,15 +1376,15 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
             <div class="bar tools">
               <template v-if="multi"
                 ><b class="grow"
-                  >{{ t("已选", "Selected") }} {{ picked.length }}</b
+                  >{{ msg("ui.common.selected") }} {{ picked.length }}</b
                 ><button
                   class="primary"
                   :disabled="!picked.length"
                   @click="attach(picked)"
                 >
-                  <Sparkles />{{ t("添加到助手", "Attach") }}</button
+                  <Sparkles />{{ msg("ui.app.attach") }}</button
                 ><IconButton
-                  :label="t('退出多选', 'Exit selection mode')"
+                  :label="msg('ui.app.exitSelectionMode')"
                   @click="resetMulti"
                   ><X /></IconButton
               ></template>
@@ -1412,12 +1394,12 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
                   @click="back"
                   :title="
                     origin?.folder === 'Reports'
-                      ? t('返回报告', 'Back to reports')
+                      ? msg('ui.app.backToReports')
                       : origin?.folder === 'Security'
-                        ? t('返回安全中心', 'Back to security')
+                        ? msg('ui.app.backToSecurity')
                         : origin?.folder === 'Tasks'
-                          ? t('返回待办事项', 'Back to tasks')
-                          : t('返回四象限', 'Back to matrix')
+                          ? msg('ui.app.backToTasks')
+                          : msg('ui.common.backToMatrix')
                   "
                 >
                   <ChevronLeft /><ShieldCheck
@@ -1428,15 +1410,15 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
                 </button>
                 <b class="ellipsis">{{
                   query
-                    ? t("搜索结果", "Results")
+                    ? msg("ui.app.results")
                     : folder === "Inbox" && active.length > 1
-                      ? t("统一收件箱", "Unified inbox")
+                      ? msg("ui.app.unifiedInbox")
                       : title
                 }}</b><LoaderCircle
                   v-if="listBusy && total"
                   class="spin"
                   role="status"
-                  :aria-label="t('正在读取邮件', 'Loading messages')"
+                  :aria-label="msg('ui.app.loadingMessages')"
                 /><small v-else>{{ displayedCount }}</small>
                 <div class="grow" />
                 <button
@@ -1445,19 +1427,19 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
                   "
                   :title="
                     reviewDrafts
-                      ? t('显示全部草稿', 'Show all drafts')
-                      : t('只看待核对的草稿', 'Show drafts for review')
+                      ? msg('ui.app.showAllDrafts')
+                      : msg('ui.app.showDraftsForReview')
                   "
                   @click="reviewDrafts = !reviewDrafts"
                 >
                   <FilePenLine />{{
                     reviewDrafts
-                      ? t("全部草稿", "All drafts")
-                      : t("待核对", "For review")
+                      ? msg("ui.app.allDrafts")
+                      : msg("ui.app.forReview")
                   }}
                 </button>
                 <button
-                  :title="t('多选邮件', 'Select messages')"
+                  :title="msg('ui.app.selectMessages')"
                   @click="multi = true"
                 >
                   <ListChecks />
@@ -1467,14 +1449,14 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
                   class="show-matrix"
                   @click="showMatrix"
                 >
-                  <Grid2x2 />{{ t("四象限", "Matrix") }}
+                  <Grid2x2 />{{ msg("ui.common.matrix") }}
                 </button>
                 <MailSortMenu :sort="sort" @choose="chooseSort" />
               </template>
             </div>
             <div v-if="listFailed" class="list-feedback bar" role="alert">
               <CircleAlert /><span class="grow">{{
-                t("无法读取邮件列表", "Unable to load messages")
+                msg("ui.app.unableToLoadMessages")
               }}</span
               ><button
                 class="outline"
@@ -1486,7 +1468,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
               >
                 <LoaderCircle v-if="listBusy" class="spin" /><RefreshCw
                   v-else
-                />{{ t("重试", "Retry") }}
+                />{{ msg("ui.common.retry") }}
               </button>
             </div>
             <div
@@ -1499,23 +1481,21 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
               <EmptyState
                 v-if="listBusy && !total"
                 role="status"
-                :title="t('正在读取邮件…', 'Loading messages…')"
+                :title="msg('ui.app.loadingMessages2')"
                 ><template #icon><LoaderCircle class="spin" /></template
               ></EmptyState>
               <EmptyState
                 v-else-if="!total && !listFailed"
                 class="empty"
                 :title="
-                  query
-                    ? t('没有匹配的邮件', 'No matches')
-                    : t('暂无邮件', 'No messages')
+                  query ? msg('ui.app.noMatches') : msg('ui.app.noMessages')
                 "
               >
                 <template #icon
                   ><Search v-if="query" /><MailOpen v-else
                 /></template>
                 <button v-if="query" class="outline" @click="clearSearch">
-                  {{ t("清空搜索", "Clear search") }}
+                  {{ msg("ui.common.clearSearch") }}
                 </button>
               </EmptyState>
               <div
@@ -1552,7 +1532,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
               :min="245"
               :max="listLimit"
               :fallback="360"
-              :label="t('调整邮件列表宽度', 'Resize mail list')"
+              :label="msg('ui.app.resizeMailList')"
               @commit="layout"
               @reset="
                 listWidth = 360;
@@ -1588,27 +1568,21 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
             <h2>
               {{
                 active.length
-                  ? t("选择一封邮件", "Select a message")
-                  : t("添加你的第一个邮箱", "Add your first account")
+                  ? msg("ui.app.selectAMessage")
+                  : msg("ui.app.addYourFirstAccount")
               }}
             </h2>
             <small>{{
               active.length
-                ? t(
-                    "在左侧列表中选择邮件进行阅读",
-                    "Choose a message in the list",
-                  )
-                : t(
-                    "使用授权登录，或手动配置 IMAP 和 SMTP",
-                    "Sign in or configure IMAP and SMTP",
-                  )
+                ? msg("ui.app.chooseAMessageInTheList")
+                : msg("ui.app.signInOrConfigureImapAndSmtp")
             }}</small>
             <button
               v-if="!active.length"
               class="primary"
               @click="settings = 'accounts'"
             >
-              <Plus />{{ t("添加邮箱", "Add account") }}
+              <Plus />{{ msg("ui.common.addAccount") }}
             </button>
           </section>
         </template></template
@@ -1628,7 +1602,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
         class="dock-resize"
         reverse
         :horizontal="bottomDock"
-        :label="t('调整助手大小', 'Resize assistant')"
+        :label="msg('ui.app.resizeAssistant')"
         v-model="dockSize"
         :min="bottomDock ? 270 : 300"
         :max="dockLimit"
@@ -1666,14 +1640,14 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
     />
     <ActionMenu
       ref="mailMenu"
-      :label="t('邮件操作', 'Mail actions')"
+      :label="msg('ui.app.mailActions')"
       @closed="menu = undefined"
       ><template v-if="menu">
         <button @click="toTask(menu.r)">
-          <ListPlus />{{ t("转为待办", "Create task") }}
+          <ListPlus />{{ msg("ui.common.createTask") }}
         </button>
         <hr />
-        <small>{{ t("设置象限", "Set priority") }}</small>
+        <small>{{ msg("ui.common.setPriority") }}</small>
         <button
           v-for="(label, key) in quadrants"
           :data-q="key"
@@ -1684,7 +1658,7 @@ import ChoiceLayer from "../shared/ui/ChoiceLayer.vue";
           />
         </button>
         <button @click="mutate(menu.r, 'quadrant', null)">
-          {{ t("取消分类", "Clear priority") }}
+          {{ msg("ui.app.clearPriority") }}
         </button>
       </template></ActionMenu
     >

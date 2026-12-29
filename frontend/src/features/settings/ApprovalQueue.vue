@@ -9,7 +9,7 @@ import {
   Mail,
   CheckCircle2,
 } from "lucide-vue-next";
-import { t, call } from "../../bridge";
+import { msg, call } from "../../bridge";
 import ReadFailure from "./ReadFailure.vue";
 import Controls from "./Controls.vue";
 // 分组由 Rust 宿主生成，仅用于禁用跨组勾选，不作为授权依据。
@@ -23,6 +23,8 @@ type Ticket = {
   origin: string;
   group: string;
 };
+// 只报告审批提交结果，不将批准等同于下游执行成功。
+const receipt = ref<"queue.allowed" | "queue.denied">();
 const selectedTickets = ref<string[]>([]),
   resolving = ref(false);
 const selectedGroup = computed(
@@ -55,8 +57,10 @@ onMounted(load);
 async function approve(ids: string[], value: boolean) {
   if (resolving.value || !ids.length) return;
   resolving.value = true;
+  receipt.value = undefined;
   try {
     await call("approve", { ids: [...ids], value });
+    receipt.value = value ? "queue.allowed" : "queue.denied";
   } finally {
     try {
       await load();
@@ -71,7 +75,7 @@ async function approve(ids: string[], value: boolean) {
   <template v-if="ready">
     <div class="bar wrap approval-heading">
       <ShieldCheck />
-      <h3 class="grow">{{ t("待审批请求", "Pending approvals") }}</h3>
+      <h3 class="grow">{{ msg("queue.title") }}</h3>
       <span v-if="tickets.length">{{ tickets.length }}</span>
     </div>
     <div
@@ -80,30 +84,24 @@ async function approve(ids: string[], value: boolean) {
       :class="{ selecting: selectedTickets.length }"
     >
       <small class="grow" v-if="!selectedTickets.length">{{
-        t(
-          "可勾选同一邮箱的同类请求，批量处理。待审批任务保留 7 天。",
-          "Select matching requests for one mailbox. Requests expire after 7 days.",
-        )
+        msg("queue.scope")
       }}</small>
       <template v-else>
         <small role="status" class="grow">{{
-          t(
-            "已选 " + selectedTickets.length + " 项",
-            selectedTickets.length + " selected",
-          )
+          msg("queue.selected", { count: selectedTickets.length })
         }}</small>
         <button :disabled="resolving" @click="selectedTickets = []">
-          {{ t("取消选择", "Clear selection") }}
+          {{ msg("queue.clear") }}
         </button>
         <button :disabled="resolving" @click="approve(selectedTickets, false)">
-          <X />{{ t("拒绝所选", "Deny selected") }}
+          <X />{{ msg("queue.denyBatch") }}
         </button>
         <button
           class="primary"
           :disabled="resolving"
           @click="approve(selectedTickets, true)"
         >
-          <Check />{{ t("仅本次允许所选", "Allow selected once") }}
+          <Check />{{ msg("queue.allowBatch") }}
         </button>
       </template>
     </div>
@@ -113,12 +111,11 @@ async function approve(ids: string[], value: boolean) {
     class="stack approval-results pinned-results"
     role="region"
     tabindex="0"
-    :aria-label="t('审批与记录', 'Approvals and history')"
+    :aria-label="msg('queue.history')"
   >
+    <small v-if="receipt" role="status">{{ msg(receipt) }}</small>
     <div v-if="!tickets.length" class="panel bar approval-empty">
-      <CheckCircle2 /><small>{{
-        t("暂无待审批请求", "No pending requests")
-      }}</small>
+      <CheckCircle2 /><small>{{ msg("queue.empty") }}</small>
     </div>
     <div
       class="panel stack ticket"
@@ -141,19 +138,19 @@ async function approve(ids: string[], value: boolean) {
       </label>
       <div class="bar wrap ticket-meta">
         <Mail /><small class="grow">{{ item.account }}</small
-        ><small>{{ t("运行编号", "Run") }} {{ item.run }}</small>
+        ><small>{{ msg("queue.run") }} {{ item.run }}</small>
       </div>
       <span class="request-body">{{ item.requested }}</span>
       <div class="bar wrap ticket-actions">
         <div class="grow" />
         <button :disabled="resolving" @click="approve([item.id], false)">
-          <X />{{ t("拒绝", "Deny") }}</button
+          <X />{{ msg("queue.deny") }}</button
         ><button
           class="primary"
           :disabled="resolving"
           @click="approve([item.id], true)"
         >
-          <Check />{{ t("仅本次允许", "Allow once") }}
+          <Check />{{ msg("queue.allow") }}
         </button>
       </div>
     </div>

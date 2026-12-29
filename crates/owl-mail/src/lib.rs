@@ -7,7 +7,7 @@ mod proxy;
 mod skipped;
 pub use compose::preview_html;
 use owl_core::network::Route;
-pub use skipped::{MAX_SELECTED, Skipped};
+pub use skipped::{MAX_SELECTED, SkipReason, Skipped};
 mod html;
 pub use html::LayoutCache;
 pub mod link;
@@ -309,7 +309,7 @@ pub struct SyncInfo {
     /// 指定原信已移动、大小变化或已由另一次同步处理。
     pub obsolete: bool,
     /// 仅汇总固定原因，避免在状态栏泄露主题、邮件标识或服务器返回的原文。
-    skip_reasons: std::collections::BTreeMap<&'static str, usize>,
+    skip_reasons: std::collections::BTreeMap<SkipReason, usize>,
     /// 沙箱无法启动时停止本轮下载，保留已成功解析的邮件和未接收的服务器原信。
     sandbox_unavailable: bool,
     /// 已发送目录的同步提示。
@@ -327,13 +327,27 @@ impl SyncInfo {
         }
     }
     /// 每个未接收项目只记一个原因，已知和已删除的邮件不计入。
-    fn skip(&mut self, reason: &'static str) {
+    fn skip(&mut self, reason: SkipReason) {
         self.skipped += 1;
         *self.skip_reasons.entry(reason).or_default() += 1;
     }
     /// 判断是否仅完成部分同步。
     pub fn partial(&self) -> bool {
         self.sandbox_unavailable || self.sent_hint.is_some() || self.skipped > 0
+    }
+    /// 只读同步摘要，不包括账号、信封、原信或服务端响应。
+    pub fn sandbox_unavailable(&self) -> bool {
+        self.sandbox_unavailable
+    }
+    /// 已发送目录的固定失败原因，用于本地化收件结果。
+    pub fn sent_hint(&self) -> Option<&'static str> {
+        self.sent_hint
+    }
+    /// 按既有顺序读取固定的遗漏类别及各类封数。
+    pub fn skip_reasons(&self) -> impl Iterator<Item = (SkipReason, usize)> + '_ {
+        self.skip_reasons
+            .iter()
+            .map(|(&reason, &count)| (reason, count))
     }
     /// 汇总新增数量和遗漏原因。
     pub fn status(&self, added: usize) -> String {
@@ -485,15 +499,15 @@ fn pull_folder(
                 ));
             };
             let Some(size) = item.size.map(|size| size as usize) else {
-                skip("服务器未返回邮件大小");
+                skip(SkipReason::Size);
                 continue;
             };
             if size > MAX_BYTES {
-                skip("单封超过 16 MiB");
+                skip(SkipReason::Large);
                 continue;
             }
             if size > batch.budget {
-                skip("本轮 64 MiB 额度不足");
+                skip(SkipReason::Quota);
                 continue;
             }
             let data = session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")?;
@@ -502,18 +516,18 @@ fn pull_folder(
                 .find(|d| d.uid == Some(uid))
                 .and_then(|m| m.body())
             else {
-                skip("服务器未返回原信");
+                skip(SkipReason::Unavailable);
                 continue;
             };
             // 不能只依赖服务器预报的大小，超出本批预算时不再解析。
             let Some(remaining) = batch.budget.checked_sub(raw.len()) else {
-                skip("本轮 64 MiB 额度不足");
+                skip(SkipReason::Quota);
                 batch.budget = 0;
                 continue;
             };
             batch.budget = remaining;
             if raw.len() > MAX_BYTES {
-                skip("单封超过 16 MiB");
+                skip(SkipReason::Large);
                 continue;
             }
             let (mut mail, sources) = match decode_indexed(raw) {
@@ -523,7 +537,7 @@ fn pull_folder(
                     return Ok(());
                 }
                 Err(_) => {
-                    skip("邮件解析失败");
+                    skip(SkipReason::Parse);
                     continue;
                 }
             };
@@ -908,9 +922,9 @@ mod tests {
     fn partial_counts_by_reason() {
         let mut info = SyncInfo::default();
         assert_eq!(info.status(0), "已同步 · 新增 0 封");
-        info.skip("服务器未返回原信");
-        info.skip("邮件解析失败");
-        info.skip("邮件解析失败");
+        info.skip(SkipReason::Unavailable);
+        info.skip(SkipReason::Parse);
+        info.skip(SkipReason::Parse);
         let status = info.status(0);
         assert!(info.partial() && status.contains("跳过 3 封"));
         assert!(status.contains("服务器未返回原信 1 封") && status.contains("邮件解析失败 2 封"));
@@ -941,16 +955,10 @@ mod tests {
                 &MailAuth::Password("demo".into()),
             )?;
             let heads = session.fetch("1", "(UID RFC822.SIZE FLAGS ENVELOPE)")?;
-            let mut selected = Skipped::new(
-                &heads[0],
-                false,
-                "INBOX",
-                12,
-                87,
-                "本轮 64 MiB 额度不足",
-                false,
-            );
+            let mut selected =
+                Skipped::new(&heads[0], false, "INBOX", 12, 87, SkipReason::Quota, false);
             let detail = serde_json::to_value(&selected)?;
+            assert_eq!(detail["reason"], "quota");
             assert_eq!(detail["subject"], "Winter");
             assert_eq!(detail["address"], "editor@example.invalid");
             assert!(detail.get("uid").is_none() && detail.get("validity").is_none());

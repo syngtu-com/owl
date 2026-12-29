@@ -496,6 +496,9 @@ pub struct Mail {
     /// 仅供阅读。旧缓存为 None，回复、搜索和模型继续使用 body。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<Arc<reading::Body>>,
+    /// 本机草稿末尾为独立原信块。旧草稿缺少此标记时由宿主兼容识别。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub original_quote: bool,
     /// 缓存的原信排版内容。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<Arc<reading::WebDocument>>,
@@ -615,9 +618,24 @@ impl Mail {
     }
     /// 生成回复或转发草稿。
     pub fn response(&self, account: &Account, forward: bool) -> Self {
+        let header = format!(
+            "-------- 原邮件 --------\n发件人：{}\n主题：{}\n\n",
+            self.from,
+            self.filtered(self.title())
+        );
+        self.response_with(account, forward, &header, "〔已屏蔽外链〕")
+    }
+    /// 引文头由调用端生成。收件地址、附件排除和正文脱敏沿用同一处理。
+    pub fn response_with(
+        &self,
+        account: &Account,
+        forward: bool,
+        header: &str,
+        marker: &str,
+    ) -> Self {
         let mut m = Self::draft(account);
         let prefix = if forward { "Fwd: " } else { "Re: " };
-        let subject = self.filtered(&self.subject);
+        let subject = self.filtered_with(&self.subject, marker);
         m.subject = if subject.starts_with(prefix) {
             subject.into_owned()
         } else {
@@ -640,12 +658,7 @@ impl Mail {
             };
             m.in_reply_to = self.message_id.clone();
         }
-        m.body = format!(
-            "\n\n-------- 原邮件 --------\n发件人：{}\n主题：{}\n\n{}",
-            self.from,
-            self.filtered(self.title()),
-            self.display_body()
-        );
+        m.body = format!("\n\n{header}{}", self.filtered_with(&self.body, marker));
         m
     }
 }

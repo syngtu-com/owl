@@ -87,7 +87,14 @@ use super::native::request;
 /// 拒绝后检查明确的取消结果，预检失败不能冒充用户取消。
 fn cancel(a: &AppHandle, id: &str, op: &str, input: &Value, primary: &'static str) -> Result<()> {
     let button = if op == "ask" { "拒绝" } else { "取消" };
-    request(a, id, op, input, Some((button, primary)), "操作已取消")
+    request(
+        a,
+        id,
+        op,
+        input,
+        Some((button, primary)),
+        "action.cancelled",
+    )
 }
 
 /// 仅允许操作临时库中可验证的业务和模拟投递。
@@ -152,19 +159,26 @@ fn content(a: &AppHandle, db: &Store, owner: &str) -> Result<()> {
             .iter()
             .any(|r| r.block && r.owner.as_deref() == Some(owner) && r.host == "img.example.org")
     );
-    request(a, "reader443-blocked", "images", &key, None, "内容受限")
+    request(
+        a,
+        "reader443-blocked",
+        "images",
+        &key,
+        None,
+        "error.restricted",
+    )
 }
 
 /// 由真实建议保存产生待办编号，不使用伪造编号测试删除。
 fn tasks(a: &AppHandle, db: &Store, owner: &str) -> Result<()> {
     let add = json!({"action":"proposal","mail":{"owner":owner,"id":"probe"},"quadrant":"Q2","title":"QA proposal","due":null});
-    cancel(a, "api434", "tasks", &add, "添加")?;
+    cancel(a, "api434", "tasks", &add, "添加待办")?;
     ensure!(db.planner().blocking_recv()??.todos.is_empty());
-    accept(a, "api434-apply", "tasks", &add, "添加")?;
+    accept(a, "api434-apply", "tasks", &add, "添加待办")?;
     let tasks = db.planner().blocking_recv()??.todos;
     ensure!(tasks.len() == 1 && tasks[0].title == "QA proposal");
     let del = json!({"action":"delete","id":tasks[0].id});
-    cancel(a, "api525", "tasks", &del, "删除")?;
+    cancel(a, "api525", "tasks", &del, "删除待办")?;
     ensure!(
         db.planner()
             .blocking_recv()??
@@ -172,7 +186,7 @@ fn tasks(a: &AppHandle, db: &Store, owner: &str) -> Result<()> {
             .first()
             .is_some_and(|t| t.id == tasks[0].id)
     );
-    accept(a, "api525-apply", "tasks", &del, "删除")?;
+    accept(a, "api525-apply", "tasks", &del, "删除待办")?;
     ensure!(db.planner().blocking_recv()??.todos.is_empty());
     Ok(())
 }
@@ -208,9 +222,29 @@ fn compose(a: &AppHandle, db: &Store, profiles: &Profiles, owner: &str) -> Resul
         } else {
             "compose724"
         };
-        cancel(a, name, "stationery", &remove, "移除")?;
+        cancel(
+            a,
+            name,
+            "stationery",
+            &remove,
+            if signature {
+                "移除签名"
+            } else {
+                "移除模板"
+            },
+        )?;
         ensure!(db.stationery(owner.into()).blocking_recv()??.len() == 1);
-        accept(a, &format!("{name}-apply"), "stationery", &remove, "移除")?;
+        accept(
+            a,
+            &format!("{name}-apply"),
+            "stationery",
+            &remove,
+            if signature {
+                "移除签名"
+            } else {
+                "移除模板"
+            },
+        )?;
         ensure!(db.stationery(owner.into()).blocking_recv()??.is_empty());
     }
     let send = json!({"id":id,"sender":owner,"to":"qa@example.invalid","subject":"QA local send","markdown":"offline message"});
@@ -246,7 +280,7 @@ pub(super) fn run(a: &AppHandle, db: Store, profiles: Profiles) -> Result<()> {
         "upgrade",
         &json!({"install":true}),
         None,
-        "开发版不安装正式更新",
+        "error.development",
     )?;
     cancel(a, "jobs716", "automation", &json!({}), "开始处理")?;
     cancel(

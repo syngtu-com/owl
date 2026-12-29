@@ -166,7 +166,7 @@ fn meter_reservations_survive_cleanup_and_restart() -> Result<()> {
     let first = db.record(&log, None);
     let second = db.record(&log, None);
     rt.block_on(first)?;
-    assert!(rt.block_on(second).is_err());
+    assert!(rt.block_on(second).unwrap_err().is::<BudgetExceeded>());
     rt.block_on(db.record(&log, Some(42)))?;
     let mut stats = Stats::default();
     stats.add(log.clone());
@@ -174,6 +174,7 @@ fn meter_reservations_survive_cleanup_and_restart() -> Result<()> {
     db.save_preference(
         "permission_history",
         vec![AuditEntry {
+            code: None,
             time: 1,
             action: "test".into(),
             result: "ok".into(),

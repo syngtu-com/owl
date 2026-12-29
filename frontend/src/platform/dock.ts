@@ -22,7 +22,9 @@ export type GuideState = {
   prompt: string;
   query: string;
   response: string;
-  articles: { title: string; body: string }[];
+  /** 离线条目的展示语言，不改变已有模型回答。 */
+  language?: string;
+  articles: { id: string; title: string; body: string }[];
 };
 export type Conversation = {
   guide?: GuideState;

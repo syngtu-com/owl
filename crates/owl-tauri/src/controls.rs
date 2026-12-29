@@ -49,7 +49,7 @@ impl Check<'_> {
     pub(super) fn bind(&self, tx: tokio::sync::watch::Sender<bool>) -> Result<()> {
         let mut lock = (self.0).0.lock().unwrap();
         let a = lock.as_mut().context("验证已结束")?;
-        ensure!(!a.stopped, "操作已取消");
+        ensure!(!a.stopped, alerts::Cancelled);
         a.stop = Some(tx);
         Ok(())
     }
@@ -61,7 +61,7 @@ impl Check<'_> {
             .unwrap()
             .as_ref()
             .is_some_and(|a| !a.stopped);
-        ensure!(accepted, "操作已取消");
+        ensure!(accepted, alerts::Cancelled);
         Ok(())
     }
 }
@@ -114,6 +114,7 @@ fn usage_totals(settings: &ai::Settings, stats: &ai::Stats) -> Value {
 
 /// 不将配置、鉴权信息、日志调用上下文或正文返回给界面。
 pub(super) async fn view(
+    lang: i18n::Locale,
     d: &Application,
     settings: &ai::Settings,
     stats: &ai::Stats,
@@ -153,33 +154,45 @@ pub(super) async fn view(
  "calls"=>json!(stats.logs.iter().take(100).map(|l|{
  let trace=&l.trace;
  json!({
- "name":l.key_name,"provider":l.provider,"model":l.model,"task":l.task,
+ "name":l.key_name,"provider":l.provider,"model":l.model,"task":lang.task_name(&l.task),
  "time":l.time,"ms":l.ms,"input":l.input,"output":l.output,
  "failed":l.error.is_some()||trace.blocked,"error":l.error,
- "run":trace.run,"source":trace.source.map(ai::Source::label),"attempt":trace.attempt,
+ "run":trace.run,"source":trace.source.map(|source|lang.source(source)),"attempt":trace.attempt,
  "notice":trace.notice,"preparation":trace.preparation_ms,"reuse":trace.reused_segments,
  "sync":trace.sync_active,"timing":trace.timing.filter(|_|trace.blocked||trace.preparation_ms.is_some_and(|n|n>=500))
  })
  }).collect::<Vec<_>>()),
- "audit"=>json!(db.permission_history().await??),
+ "audit"=>lang.audit(db.permission_history().await??),
  "control"=>{
  use ai::Resource::*;
  let limits=if let Some(s)=source{a.sources.get(&s)}else{a.mailboxes.get(owner)};
  let scoped=a.scoped([owner],source.unwrap_or(ai::Source::Assistant));
  let privacy=if owner.is_empty(){a.controls.privacy.clone()}else{a.controls.owners.get(owner).cloned().unwrap_or_default()};
- let rows=[(Provider,"服务商联动"),(Mail,"邮件管理"),(Attachment,"附件管理"),(Todo,"待办事项"),(Model,"模型调用")].into_iter().flat_map(|(r,label)|ai::Capability::group(r).iter().map(move|c|(label,c))).map(|(group,c)|json!({"id":c,"label":c.label(),"detail":c.detail(),"group":group,"fixed":c.fixed().is_some(),"decision":a.decision(*c),"limit":limits.and_then(|m|m.get(c)),"effective":scoped.decision(*c)})).collect::<Vec<_>>();
+ let rows=[(Provider,"provider"),(Mail,"mail"),(Attachment,"attachment"),(Todo,"todo"),(Model,"model")].into_iter().flat_map(|(r,label)|ai::Capability::group(r).iter().map(move|c|(label,c))).map(|(group,c)|json!({"id":c,"label":lang.cap(*c),"detail":lang.detail(*c),"group":group,"fixed":c.fixed().is_some(),"decision":a.decision(*c),"limit":limits.and_then(|m|m.get(c)),"effective":scoped.decision(*c)})).collect::<Vec<_>>();
  let simulation=if p["simulate"]==true && !owner.is_empty(){
     ensure!(d.profiles.accounts.iter().any(|v|v.key()==owner),"邮箱不存在");
     let mut next=settings.clone();
     if !key.is_empty(){next.active=Some(key.into());}
     let src=source.unwrap_or(ai::Source::Assistant);
-    let view=owl_app::simulation::preview(&d.profiles,&next,&d.assistant,&db.ledger().await??,owner.to_owned(),src,p["index"].as_u64().unwrap_or(0) as usize);
+    let (view,notice)=owl_app::simulation::preview_with_notice(&d.profiles,&next,&d.assistant,&db.ledger().await??,owner.to_owned(),src,p["index"].as_u64().unwrap_or(0) as usize);
     let policy=&scoped.controls.privacy;
-    let mut hidden=policy.hidden.iter().map(|f|f.label()).collect::<Vec<_>>();
-    if policy.mask_email{hidden.push("邮箱地址");}
-    if policy.mask_phone{hidden.push("电话");}
+    let mut hidden=policy.hidden.iter().map(|f|lang.field(*f)).collect::<Vec<_>>();
+    if policy.mask_email{hidden.push(lang.field_address());}
+    if policy.mask_phone{hidden.push(lang.field_phone());}
     let uses_model=view.needs.iter().any(|c|matches!(c,ai::Capability::Read|ai::Capability::Analyze));
-    json!({"actions":view.actions,"index":view.index,"decision":view.result.decision.label(),"reasons":view.result.reasons,"hidden":hidden,"model":uses_model,"send":view.needs.contains(&ai::Capability::Send)})
+    let actions=view.actions.iter().map(|name|lang.preview_action(*name)).collect::<Vec<_>>();
+    let mut reasons=view.result.reasons.iter().map(|reason|lang.preview_reason(reason)).collect::<Vec<_>>();
+    if let Some((i,v))=notice{
+        let effect=match v.effect{
+            None=>lang.preview_warning(),
+            Some(ai::Overflow::Alert)=>lang.preview_alert(),
+            Some(ai::Overflow::Automation)=>lang.preview_automation(),
+            Some(ai::Overflow::All)=>lang.preview_all(),
+        };
+        let metrics=[lang.preview_day(),lang.preview_month(),lang.preview_day_tokens(),lang.preview_month_tokens()];
+        reasons[i]=lang.preview_limit(if v.per_key{lang.preview_key()}else{lang.preview_global()},metrics[v.metric],v.used,&v.maximum.to_string(),effect);
+    }
+    json!({"actions":actions,"index":view.index,"decision":lang.decision(view.result.decision),"reasons":reasons,"hidden":hidden,"model":uses_model,"send":view.needs.contains(&ai::Capability::Send)})
  }else{Value::Null};
  // 仅在日志保留页估计记录占用，不影响权限检查和其他设置的加载。
  let log_bytes = if p["retention"] == true { Some(db.log_bytes().await??) } else { None };
@@ -194,9 +207,9 @@ pub(super) async fn view(
     "host":k.url().ok().and_then(|u|u.host_str().map(str::to_owned)),
     "active":settings.selected(k),"allowed":global.permits(k),"localAllowed":local.permits(k)
  })).collect::<Vec<_>>(),
- "fields":ai::Field::ALL.map(|f|json!({"id":f,"name":f.label()})),
- "sources":ai::Source::ALL.map(|s|json!({"id":s,"name":s.label()})),
- "presets":ai::Preset::ALL.map(|preset|json!({"name":preset.label(),"active":Some(preset)==a.preset()}))})
+ "fields":ai::Field::ALL.map(|f|json!({"id":f,"name":lang.field(f)})),
+ "sources":ai::Source::ALL.map(|s|json!({"id":s,"name":lang.source(s)})),
+ "presets":ai::Preset::ALL.map(|preset|json!({"name":lang.preset(preset),"active":Some(preset)==a.preset()}))})
  }
  _=>anyhow::bail!("未知页面")
  };

@@ -8,7 +8,7 @@ import {
   ListOrdered,
   Mail,
 } from "lucide-vue-next";
-import { t, type MailSort } from "../../bridge";
+import { type MailSort, msg } from "../../bridge";
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 
 const props = defineProps<{ sort: MailSort }>();
@@ -16,16 +16,16 @@ const emit = defineEmits<{ choose: [value: MailSort] }>();
 const orders = computed(() => ({
   newest: {
     icon: ArrowDownWideNarrow,
-    label: t("最新邮件优先", "Newest first"),
+    label: msg("ui.mail.newestFirst"),
   },
-  oldest: { icon: ArrowUpNarrowWide, label: t("最早邮件优先", "Oldest first") },
+  oldest: { icon: ArrowUpNarrowWide, label: msg("ui.mail.oldestFirst") },
   priority: {
     icon: ListOrdered,
-    label: t("四象限优先级", "Quadrant priority"),
+    label: msg("ui.mail.quadrantPriority"),
   },
-  unread: { icon: Mail, label: t("未读优先", "Unread first") },
+  unread: { icon: Mail, label: msg("ui.mail.unreadFirst") },
 }));
-const label = computed(() => t("邮件排序", "Sort messages"));
+const label = computed(() => msg("ui.mail.sortMessages"));
 const current = computed(() => orders.value[props.sort]);
 </script>
 

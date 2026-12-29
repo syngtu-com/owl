@@ -61,6 +61,8 @@ struct Transport {
     api: Api,
     /// 后续请求共用的配置模板。
     template: Log,
+    /// 仅保留本次请求的计量错误类型，SDK 的任意错误文字不能决定是否超限。
+    limit: Arc<Mutex<Option<owl_ai::BudgetExceeded>>>,
     /// 记录每轮实际调用及用量。
     logs: Arc<Mutex<Vec<Log>>>,
     /// 当前调用获准的操作范围。
@@ -95,6 +97,11 @@ impl http::HttpClientExt for Transport {
             }
             let data = this.api.exchange(body, &mut log).await;
             log.ms = start.elapsed().as_millis() as u64;
+            if let Err(err) = &data
+                && let Some(limit) = err.downcast_ref::<owl_ai::BudgetExceeded>()
+            {
+                *this.limit.lock().unwrap() = Some(limit.clone());
+            }
             log.error = data.as_ref().err().map(ToString::to_string);
             this.logs.lock().unwrap().push(log);
             let (bytes, response) =
@@ -160,7 +167,9 @@ pub(super) async fn run(api: Api, request: &mut Input, logs: &mut Vec<Log>) -> R
     });
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let approved = Arc::new(AtomicBool::new(false));
+    let limit = Arc::new(Mutex::new(None));
     let transport = Transport {
+        limit: limit.clone(),
         approved: approved.clone(),
         api,
         template: request.log.clone(),
@@ -195,6 +204,9 @@ pub(super) async fn run(api: Api, request: &mut Input, logs: &mut Vec<Log>) -> R
         .max_turns(if request.tool_mail.is_some() { 2 } else { 1 })
         .await;
     logs.append(&mut recorded.lock().unwrap());
+    if let Some(err) = limit.lock().unwrap().take() {
+        return Err(err.into());
+    }
     if let Some(error) = logs.last().and_then(|l| l.error.as_ref()) {
         return Err(anyhow!(error.clone()));
     }

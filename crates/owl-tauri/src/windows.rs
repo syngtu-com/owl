@@ -447,7 +447,7 @@ pub(super) async fn action(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
                     "assistant",
                     WebviewUrl::App("index.html".into()),
                 )
-                .title(format!("{} · AI 助手", Product::CURRENT.name))
+                .title(s.language.snapshot().locale.window_title())
                 .inner_size(500., 720.)
                 .min_inner_size(400., 480.)
                 // 与 v1 原生窗口一致，macOS 激活主窗或独立助手时保留首击。

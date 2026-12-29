@@ -203,11 +203,7 @@ impl Owl {
             .scoped([mail.owner.as_str()], Source::Assistant);
         let needs = &[Capability::MailRead, Capability::Read, Capability::Reply];
         let check = scope.evaluate(needs);
-        ensure!(
-            check.decision != Decision::Deny,
-            "{}",
-            check.reasons.join("，")
-        );
+        ensure!(check.decision != Decision::Deny, "{}", check.explanation());
         let scope = scope
             .for_approved_operation(needs)
             .ok_or_else(|| anyhow!("请检查当前邮箱权限"))?;

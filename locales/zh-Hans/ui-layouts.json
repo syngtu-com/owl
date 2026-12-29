@@ -1,0 +1,16 @@
+{
+  "ui.layouts.closeWindow": "关闭窗口",
+  "ui.layouts.dismiss": "关闭提示",
+  "ui.layouts.folders": "文件夹",
+  "ui.layouts.mailNavigation": "邮箱导航",
+  "ui.layouts.mailboxLinkErrorsCheckAccounts": "个邮箱联动异常 · 请查看邮箱管理",
+  "ui.layouts.mainView": "主视图 · ",
+  "ui.layouts.maximize": "最大化",
+  "ui.layouts.minimize": "最小化",
+  "ui.layouts.reports": "智能报告 · ",
+  "ui.layouts.restore": "还原",
+  "ui.layouts.smartFolders": "智能邮箱",
+  "ui.layouts.unread": "封未读",
+  "ui.layouts.windowControls": "窗口操作",
+  "ui.layouts.workspace": "工作区"
+}

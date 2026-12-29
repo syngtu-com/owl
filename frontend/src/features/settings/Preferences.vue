@@ -25,7 +25,7 @@ import {
   RefreshCw,
   ScrollText,
 } from "lucide-vue-next";
-import { initial, dismissError, t, save, call, pulse } from "../../bridge";
+import { initial, dismissError, save, call, pulse, msg } from "../../bridge";
 import { defaultSection, helpTopic, settingsPages } from "./registry";
 import ReadFailure from "./ReadFailure.vue";
 import SettingsSearch from "./SettingsSearch.vue";
@@ -65,11 +65,11 @@ const connectionLabel = computed(() => {
   const current = activeConnection.value;
   if (page.value === "ai")
     return current
-      ? t("使用中 · ", "In use · ") + current.name + "  /  " + current.model
-      : t("未启用 API Key", "No active API key");
+      ? msg("ui.settings.inUse") + current.name + "  /  " + current.model
+      : msg("ui.settings.noActiveApiKey");
   return current
     ? current.name + " · " + current.model
-    : t("未启用模型 · 仅本机处理可用", "No active model · Local checks only");
+    : msg("ui.settings.noActiveModelLocalChecksOnly");
 });
 
 const pages = computed(settingsPages);
@@ -81,6 +81,8 @@ const group = ref(""),
 const info = ref<KeyConfig>();
 const message = ref(""),
   waiting = ref(false);
+// 安装被其他任务抢先占用时，只在当前更新页反馈，不留下需手动关闭的全局错误。
+const installPhase = ref<"idle" | "preparing" | "interrupted">("idle");
 // 子页仍在编辑时，页内跳转与关闭窗口共用宿主确认。
 const policyDirty = ref(false);
 function trackPolicy(v: boolean) {
@@ -152,6 +154,7 @@ async function seek(id: string, tab: string) {
 watch(
   page,
   () => {
+    if (installPhase.value === "interrupted") installPhase.value = "idle";
     policyDirty.value = false;
     const target =
       destination.value?.page === page.value
@@ -178,12 +181,7 @@ watch(group, () => {
   dismissError();
   emit(
     "status",
-    page.value === "ai"
-      ? t(
-          "AI 助手 · 同一时间仅使用一条 API Key",
-          "AI assistant · One active API key at a time",
-        )
-      : "",
+    page.value === "ai" ? msg("ui.settings.aiAssistantOneActiveApiKeyAt") : "",
   );
   if (pane.value) pane.value.scrollTop = 0;
 
@@ -247,18 +245,38 @@ async function change(action: string, extra: object = {}) {
     }
     emit("changed");
     await load();
-    message.value = t("已保存", "Saved");
+    message.value = msg("ui.settings.saved2");
   } finally {
     waiting.value = false;
   }
 }
+// 不排队、不自动重试。检查期间新开始的同步由宿主拒绝，回读状态后允许用户重新安装。
 async function update(install = false) {
+  if (waiting.value) return;
   waiting.value = true;
+  installPhase.value = install ? "preparing" : "idle";
   try {
     await call("upgrade", { install });
+  } catch (e) {
+    if (
+      !install ||
+      !(e && typeof e === "object" && "code" in e) ||
+      ![
+        "error.updateSync",
+        "error.updateSettings",
+        "error.draft",
+        "error.busy",
+      ].includes(String(e.code))
+    )
+      throw e;
+    if (page.value === "about") installPhase.value = "interrupted";
   } finally {
-    waiting.value = false;
-    pulse.value = await call("state");
+    try {
+      pulse.value = await call("state");
+    } finally {
+      if (installPhase.value === "preparing") installPhase.value = "idle";
+      waiting.value = false;
+    }
   }
 }
 </script>
@@ -285,7 +303,7 @@ async function update(install = false) {
           >{{ connectionLabel }}</small
         >
         <button v-if="page === 'appearance'" @click="restoreAppearance()">
-          <RotateCcw />{{ t("恢复默认外观", "Restore defaults") }}
+          <RotateCcw />{{ msg("ui.settings.restoreDefaults") }}
         </button>
         <small
           v-if="page === 'rules' || page === 'safety'"
@@ -297,19 +315,19 @@ async function update(install = false) {
           :disabled="policyDirty"
           :title="
             policyDirty
-              ? t('请先保存或撤销规则更改', 'Save or undo rule changes first')
+              ? msg('ui.settings.saveOrUndoRuleChangesFirst')
               : undefined
           "
           v-if="page === 'rules' || page === 'safety'"
           @click="page = 'permissions'"
         >
-          <ShieldCheck />{{ t("权限管理", "Permissions") }}
+          <ShieldCheck />{{ msg("ui.common.permissions") }}
         </button>
         <button v-if="['rules', 'safety'].includes(page)" @click="page = 'ai'">
-          <Settings />{{ t("模型设置", "Models") }}
+          <Settings />{{ msg("ui.common.models") }}
         </button>
         <button v-if="page === 'permissions'" @click="page = 'rules'">
-          <Workflow />{{ t("邮件自动化", "Automation") }}
+          <Workflow />{{ msg("ui.common.automation") }}
         </button>
         <button
           v-if="page === 'storage'"
@@ -317,7 +335,7 @@ async function update(install = false) {
           :class="{ active: group === 'retention' }"
           @click="openTab('retention')"
         >
-          <ScrollText />{{ t("日志保留", "Log retention") }}
+          <ScrollText />{{ msg("ui.settings.logRetention") }}
         </button>
         <button
           v-if="['storage', 'activity', 'permissions'].includes(page)"
@@ -326,15 +344,15 @@ async function update(install = false) {
         >
           <RefreshCw />{{
             page === "storage"
-              ? t("刷新统计", "Refresh stats")
-              : t("刷新", "Refresh")
+              ? msg("ui.settings.refreshStats")
+              : msg("ui.common.refresh")
           }}
         </button>
         <button v-if="page === 'activity'" @click="page = 'storage'">
-          <HardDrive />{{ t("存储管理", "Storage") }}
+          <HardDrive />{{ msg("ui.common.storage") }}
         </button>
         <button v-if="page === 'credentials'" @click="activityRevision++">
-          <RefreshCw />{{ t("刷新状态", "Refresh status") }}
+          <RefreshCw />{{ msg("ui.settings.refreshStatus") }}
         </button>
       </div>
       <SegmentGroup
@@ -442,6 +460,7 @@ async function update(install = false) {
       <template v-if="page === 'about'">
         <AboutPanel
           :waiting="waiting"
+          :install-phase="installPhase"
           @update="update"
           @toggle="toggle('auto', $event)"
         />

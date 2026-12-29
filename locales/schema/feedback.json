@@ -1,0 +1,20 @@
+{
+  "status.draft": {"target": "native"},
+  "status.rules": {"target": "native"},
+  "status.tray": {"target": "native"},
+  "status.recovered": {"target": "native"},
+  "status.artifact": {"target": "native"},
+  "status.progress": {"target": "native"},
+  "status.delivered": {"target": "native"},
+  "status.connected": {"target": "native"},
+  "status.verified": {"target": "native"},
+  "status.cleaned": {"target": "native", "params": {"count": "number", "files": "number"}},
+  "status.partial": {"target": "native"},
+  "status.moved": {"target": "native"},
+  "status.copies": {"target": "native"},
+  "status.startup": {"target": "native", "params": {"name": "string"}},
+  "status.instance": {"target": "native"},
+  "status.sent": {"target": "native"},
+  "status.simulated": {"target": "native"},
+  "status.simulatedCopy": {"target": "native"}
+}

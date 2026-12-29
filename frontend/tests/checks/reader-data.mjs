@@ -1,5 +1,5 @@
 // 阅读期的权限、附件和目标地址核对，仅临时扩展离线主窗口替身。@author Andersen
-import { workflow } from "./mail-layout.mjs";
+import { checkMailFrame, workflow } from "./mail-layout.mjs";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 
@@ -386,6 +386,10 @@ export async function checkReaderTranslations(page, capture) {
   await reader.locator(".layout-notice button").getByText("重试").click();
   const frame = reader.locator("iframe").contentFrame();
   await frame.getByText("View workflow run").waitFor();
+  // 补齐排版与本地图片相继返回。正文必须实际可见，且只能显示已授权的槽位。
+  await expect(frame.locator('img[src^="data:image/png;base64,"]')).toHaveCount(2);
+  await expect(frame.locator(".cta")).toBeVisible();
+  await checkMailFrame(reader.locator("iframe"));
   assert.equal(await page.evaluate(() => window.savedResultLoads), 0);
   await button("查看译文").click();
   await frame.locator(".cta").getByText("查看工作流").waitFor();
@@ -420,6 +424,8 @@ export async function checkReaderTranslations(page, capture) {
   await order("译文优先").click();
   await expect(legend).toHaveText(["简体中文", "原文"]);
   await expect(labels).toHaveText(["查看工作流", "View workflow run"]);
+  await expect(labels.last()).toBeVisible();
+  await checkMailFrame(reader.locator("iframe"));
   await capture("reader-translation-first");
   // 切换按钮始终标出下一步的显示方式，复制按钮始终只复制译文。
   await button("复制译文").click();

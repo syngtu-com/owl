@@ -4,7 +4,7 @@ import { plainKey } from "../../shared/composables/keyboard";
 import { ref, onMounted } from "vue";
 import { Mail, Check, Trash2, ListTodo } from "lucide-vue-next";
 import DialogHeader from "../../shared/ui/DialogHeader.vue";
-import { call, t, quadrants } from "../../bridge";
+import { errorText, call, quadrants, msg } from "../../bridge";
 import { type Task, order, hints } from "./planner";
 import { localTime, quickDeadline, readDeadline } from "./deadline";
 const props = defineProps<{ item: Task }>();
@@ -50,7 +50,7 @@ async function save(remove = false) {
     const v = draft.value;
     const seconds = remove ? v.due : readDeadline(due.value, v.due);
     if (seconds === undefined) {
-      failure.value = t("请检查截止时间", "Check the due date and time");
+      failure.value = msg("ui.tasks.checkTheDueDateAndTime");
       return;
     }
     await call("tasks", {
@@ -65,7 +65,7 @@ async function save(remove = false) {
     });
     emit("saved", seconds);
   } catch (e) {
-    failure.value = String(e);
+    failure.value = errorText(e);
   } finally {
     busy.value = false;
   }
@@ -89,10 +89,10 @@ async function save(remove = false) {
       >
         {{
           !draft.id
-            ? t("新建待办", "New task")
+            ? msg("ui.common.newTask")
             : draft.suggested
-              ? t("确认待办", "Review task")
-              : t("编辑待办", "Edit task")
+              ? msg("ui.tasks.reviewTask")
+              : msg("ui.tasks.editTask")
         }}
       </DialogHeader>
       <div class="task-fields dialog-body scroll stack">
@@ -104,25 +104,25 @@ async function save(remove = false) {
           >
         </div>
         <label
-          >{{ t("待办标题", "Title")
+          >{{ msg("ui.tasks.title")
           }}<input
             class="grow"
             autofocus
             v-model.trim="draft.title"
             required
             maxlength="160"
-            :placeholder="t('待办标题', 'Task title')"
+            :placeholder="msg('ui.tasks.taskTitle')"
         /></label>
         <label
-          >{{ t("负责人", "Person")
+          >{{ msg("ui.tasks.person")
           }}<input
             class="grow"
             v-model.trim="draft.person"
             maxlength="64"
-            :placeholder="t('相关人员', 'Person')"
+            :placeholder="msg('ui.tasks.person2')"
         /></label>
         <label
-          >{{ t("截止时间", "Due")
+          >{{ msg("ui.tasks.due")
           }}<input type="datetime-local" class="grow" v-model="due"
         /></label>
         <div class="bar wrap quick">
@@ -130,10 +130,10 @@ async function save(remove = false) {
             class="outline"
             type="button"
             v-for="(label, i) in [
-              t('1 小时后', 'In one hour'),
-              t('今天 18:00', 'Today 18:00'),
-              t('明天 18:00', 'Tomorrow 18:00'),
-              t('不设置', 'Clear'),
+              msg('ui.tasks.inOneHour'),
+              msg('ui.tasks.today1800'),
+              msg('ui.tasks.tomorrow1800'),
+              msg('ui.tasks.clear'),
             ]"
             :key="i"
             :disabled="busy || (i === 3 && !due)"
@@ -142,7 +142,7 @@ async function save(remove = false) {
             {{ label }}
           </button>
         </div>
-        <b id="task-priority">{{ t("时间管理四象限", "Priority") }}</b>
+        <b id="task-priority">{{ msg("ui.tasks.priority") }}</b>
         <div
           class="priority-grid"
           @keydown="movePriority"
@@ -165,13 +165,10 @@ async function save(remove = false) {
         </div>
         <label class="reminder"
           ><input type="checkbox" v-model="draft.remind" />{{
-            t("到期提醒", "Remind")
+            msg("ui.tasks.remind")
           }}
           <small>{{
-            t(
-              "需设置截止时间。退出期间错过的提醒会在下次启动时补发。",
-              "Set a due date. Missed reminders are checked the next time Owl opens.",
-            )
+            msg("ui.tasks.setADueDateMissedRemindersAre")
           }}</small></label
         >
       </div>
@@ -186,19 +183,19 @@ async function save(remove = false) {
         >
           <Trash2 />{{
             draft.suggested
-              ? t("忽略建议", "Dismiss suggestion")
-              : t("删除", "Delete")
+              ? msg("ui.tasks.dismissSuggestion")
+              : msg("ui.tasks.delete")
           }}
         </button>
         <div class="grow" />
         <button type="button" @click="emit('close')" :disabled="busy">
-          {{ t("取消", "Cancel") }}
+          {{ msg("ui.common.cancel") }}
         </button>
         <button class="primary" :disabled="busy || !draft.title.trim()">
           <Check />{{
             draft.id && !draft.suggested
-              ? t("保存更改", "Save changes")
-              : t("添加待办", "Add task")
+              ? msg("ui.tasks.saveChanges")
+              : msg("ui.tasks.addTask")
           }}
         </button>
       </div>

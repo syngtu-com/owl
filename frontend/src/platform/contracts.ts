@@ -5,6 +5,12 @@ export type Row = Key & {
   folder: string;
   title: string;
   sender: string;
+  /** 空值标记来自原始信封，仅用于语言切换时重绘占位。 */
+  missingTitle?: boolean;
+  missingRecipient?: boolean;
+  /** 宿主已移除链接，仅保留允许显示的文字。 */
+  titleParts?: string[];
+  senderParts?: string[];
   time: number;
   starred: boolean;
   unread: boolean;
@@ -202,7 +208,10 @@ export type Initial = {
   version: string;
   platform: string;
   debug: boolean;
+  /** 旧配置使用短代码，资源表负责解析规范标签。 */
   lang: string;
+  /** 同一进程内单调递增，不用于判断邮件是否变化。 */
+  languageRevision?: number;
   accounts: Account[];
   all: boolean;
   active: number;
@@ -279,9 +288,17 @@ export type Pulse = {
   syncing: boolean;
   reporting?: boolean;
   status: string;
+  /** 手动同步结果，未迁移的普通状态仍通过 status 展示。 */
+  syncStatus?:
+    "complete" | "partial" | "cancelled" | "listFailed" | "rulesFailed" | null;
+  /** 仅在设备登录时短暂展示。 */
+  deviceCode?: string | null;
   update: string;
   checked?: boolean;
-  updateError?: string;
+  /** 当前阻止安装的原因。只控制提示，安装前宿主仍须重新检查并持锁。 */
+  updateBlock?: string | null;
+  /** 更新检查的安全错误码。界面切换语言时重新翻译。 */
+  updateError?: string | null;
 };
 
 // 与 Rust Language::ALL 共用语言代码，阅读器与独立助手显示相同的目标语言。

@@ -20,8 +20,9 @@ import {
   RefreshCw,
   Info,
 } from "lucide-vue-next";
+import { modelName } from "../../app/providers";
 import ProviderMark from "../../shared/icons/ProviderMark.vue";
-import { call, t } from "../../bridge";
+import { call, msg } from "../../bridge";
 type Key = {
   id: string;
   name: string;
@@ -56,7 +57,9 @@ const visibleKeys = computed(() => {
   const q = keyQuery.value.trim().toLowerCase();
   if (!q || props.config.keys.length < 5) return props.config.keys;
   return props.config.keys.filter((m) =>
-    [m.name, m.provider, m.model].some((v) => v.toLowerCase().includes(q)),
+    [m.name, m.provider, modelName(m.provider), m.model].some((v) =>
+      v.toLowerCase().includes(q),
+    ),
   );
 });
 const draft = reactive({
@@ -239,10 +242,7 @@ async function inspect(action: "modelTest" | "modelCatalog") {
     });
     if (!alive) return;
     if (action === "modelTest")
-      note.value = t(
-        "连接成功，尚未保存更改。",
-        "Connection verified. No changes saved.",
-      );
+      note.value = msg("ui.settings.connectionVerifiedNoChangesSaved");
     else {
       catalog.value = result;
       expanded.value = true;
@@ -270,41 +270,35 @@ async function inspect(action: "modelTest" | "modelCatalog") {
     <fieldset class="stack key-list" :disabled="busy">
       <section v-if="!config.keys.length" class="panel stack key-empty">
         <span><KeyRound /></span>
-        <h3>{{ t("添加第一条 API Key", "Add your first API key") }}</h3>
+        <h3>{{ msg("ui.settings.addYourFirstApiKey") }}</h3>
         <small>{{
-          t(
-            "同一供应商可添加多条密钥，每次只启用一条。",
-            "You can save multiple keys per provider and activate one at a time.",
-          )
+          msg("ui.settings.youCanSaveMultipleKeysPerProvider")
         }}</small>
         <button class="primary" @click="open()">
-          <Plus />{{ t("添加 API Key", "Add API key") }}
+          <Plus />{{ msg("ui.settings.addApiKey") }}
         </button>
       </section>
       <template v-else>
         <div class="bar wrap">
           <h3 class="grow">
-            {{ t("已保存的密钥 · ", "Saved keys · ") + config.keys.length }}
+            {{ msg("ui.settings.savedKeys") + config.keys.length }}
           </h3>
           <button class="primary" @click="open()">
-            <Plus />{{ t("添加 API Key", "Add API key") }}
+            <Plus />{{ msg("ui.settings.addApiKey") }}
           </button>
         </div>
         <small>{{
-          t(
-            "切换成功后沿用全局模型权限。验证失败时，原密钥继续使用。",
-            "Switches retain global permissions. Failed verification keeps the previous key active.",
+          msg(
+            "ui.settings.switchesRetainGlobalPermissionsFailedVerificationKeeps",
           )
         }}</small>
         <div class="bar key-filter" v-if="config.keys.length >= 5">
           <Search aria-hidden="true" /><input
             class="grow"
             type="search"
-            :aria-label="t('筛选密钥', 'Filter keys')"
+            :aria-label="msg('ui.settings.filterKeys')"
             v-model="keyQuery"
-            :placeholder="
-              t('按名称、供应商或模型筛选', 'Filter by name, provider or model')
-            "
+            :placeholder="msg('ui.settings.filterByNameProviderOrModel')"
             @keydown.esc.stop="
               !$event.isComposing && $event.keyCode !== 229 && (keyQuery = '')
             "
@@ -319,13 +313,13 @@ async function inspect(action: "modelTest" | "modelCatalog") {
           ref="keyResults"
           role="region"
           tabindex="0"
-          :aria-label="t('密钥列表', 'Saved keys')"
+          :aria-label="msg('ui.settings.savedKeys2')"
         >
           <div v-if="!visibleKeys.length" class="bar key-no-match">
             <small class="grow">{{
-              t("没有匹配的密钥", "No matching keys")
+              msg("ui.settings.noMatchingKeys")
             }}</small><button @click="keyQuery = ''">
-              <X />{{ t("清除筛选", "Clear filter") }}
+              <X />{{ msg("ui.common.clearFilter") }}
             </button>
           </div>
           <div
@@ -343,15 +337,17 @@ async function inspect(action: "modelTest" | "modelCatalog") {
                     v-if="m.id === config.active"
                     class="key-active"
                     ><Check aria-hidden="true" />{{
-                      t("使用中", "Active")
+                      msg("ui.settings.active")
                     }}</span
                   >
                 </div>
-                <small class="ellipsis" :title="m.provider + ' · ' + m.model"
-                  >{{ m.provider }} · {{ m.model
+                <small
+                  class="ellipsis"
+                  :title="modelName(m.provider) + ' · ' + m.model"
+                  >{{ modelName(m.provider) }} · {{ m.model
                   }}{{
                     m.id === config.active && config.autoAnalysis
-                      ? t(" · 自动分析", " · Auto analysis")
+                      ? msg("ui.settings.autoAnalysis")
                       : ""
                   }}</small
                 >
@@ -361,24 +357,24 @@ async function inspect(action: "modelTest" | "modelCatalog") {
                   v-if="m.id !== config.active"
                   @click="verify('activate', { id: m.id })"
                 >
-                  <CircleCheck />{{ t("验证并启用", "Verify and activate") }}
+                  <CircleCheck />{{ msg("ui.settings.verifyAndActivate") }}
                 </button>
                 <button
                   v-else
                   @click="emit('change', 'deactivate', { id: m.id })"
                 >
-                  <Power />{{ t("停用", "Disable") }}
+                  <Power />{{ msg("ui.settings.disable") }}
                 </button>
                 <button
-                  :title="t('编辑密钥', 'Edit key')"
-                  :aria-label="t('编辑密钥', 'Edit key')"
+                  :title="msg('ui.settings.editKey')"
+                  :aria-label="msg('ui.settings.editKey')"
                   @click="open(m)"
                 >
                   <Pencil />
                 </button>
                 <button
-                  :title="t('删除密钥', 'Delete key')"
-                  :aria-label="t('删除密钥', 'Delete key')"
+                  :title="msg('ui.settings.deleteKey')"
+                  :aria-label="msg('ui.settings.deleteKey')"
                   data-remove-key
                   :aria-expanded="removing === m.id"
                   @click="removing = removing === m.id ? '' : m.id"
@@ -394,24 +390,18 @@ async function inspect(action: "modelTest" | "modelCatalog") {
             >
               <small class="grow">{{
                 m.id === config.active
-                  ? t(
-                      "删除后将停用 AI，并清除这条本机密钥。",
-                      "Removing this local key disables AI.",
-                    )
-                  : t(
-                      "同时清除这条本机密钥，不影响其他配置。",
-                      "This local key will be removed. Other keys are unaffected.",
-                    )
+                  ? msg("ui.settings.removingThisLocalKeyDisablesAi")
+                  : msg("ui.settings.thisLocalKeyWillBeRemovedOther")
               }}</small>
               <button data-keep-key @click="removing = ''">
-                <X />{{ t("取消", "Cancel") }}
+                <X />{{ msg("ui.common.cancel") }}
               </button>
               <button
                 class="danger"
                 data-confirm-key-removal
                 @click="emit('change', 'removeModel', { id: m.id })"
               >
-                <Trash2 />{{ t("确认删除", "Confirm removal") }}
+                <Trash2 />{{ msg("ui.settings.confirmRemoval") }}
               </button>
             </div>
           </div>
@@ -420,43 +410,38 @@ async function inspect(action: "modelTest" | "modelCatalog") {
     </fieldset>
     <small v-if="config.keys.length" class="bar budget-note"
       ><Info />{{
-        t(
-          "密钥在本机加密保存。验证仅发送测试文本，可能产生少量费用。",
-          "Keys are encrypted locally. Verification sends test text only and may incur a small charge.",
-        )
+        msg("ui.settings.keysAreEncryptedLocallyVerificationSendsTest")
       }}</small
     >
   </template>
 
   <fieldset v-else class="stack model-editor" :disabled="busy || loading">
     <div class="bar">
-      <button @click="close" :aria-label="t('返回密钥列表', 'Back to keys')">
+      <button @click="close" :aria-label="msg('ui.settings.backToKeys')">
         <ChevronLeft />
       </button>
 
       <h3 class="grow">
         {{
           draft.id
-            ? t("编辑 API Key", "Edit API key")
-            : t("添加 API Key", "Add API key")
+            ? msg("ui.settings.editApiKey")
+            : msg("ui.settings.addApiKey")
         }}
       </h3>
       <small v-if="modified" role="status">{{
-        t("尚未保存修改", "Unsaved changes")
+        msg("ui.settings.unsavedChanges2")
       }}</small>
     </div>
     <div class="panel stack model-fields">
       <label
-        >{{ t("密钥名称", "Key name")
+        >{{ msg("ui.settings.keyName")
         }}<input
           maxlength="32"
           v-model="draft.name"
-          :placeholder="
-            t('例如 工作邮箱、个人备用', 'e.g. Work, Personal backup')
-          "
+          :placeholder="msg('ui.settings.eGWorkPersonalBackup')"
       /></label>
       <label
-        >{{ t("接入供应商", "Provider")
+        >{{ msg("ui.settings.provider")
         }}<span class="model-provider bar"
           ><ProviderMark :provider="config.presets[draft.preset][0]" /><select
             data-providers
@@ -469,13 +454,13 @@ async function inspect(action: "modelTest" | "modelCatalog") {
               :value="i"
               :data-provider-icon="v[0]"
             >
-              {{ v[0] }}
+              {{ modelName(v[0]) }}
             </option>
           </select></span
         ></label
       >
       <label
-        >{{ t("API 地址", "API URL")
+        >{{ msg("ui.settings.apiUrl")
         }}<input v-model="draft.endpoint" spellcheck="false" autocomplete="off"
       /></label>
       <label
@@ -485,25 +470,20 @@ async function inspect(action: "modelTest" | "modelCatalog") {
           v-model="draft.key"
           :placeholder="
             reusable
-              ? t(
-                  '服务商和地址不变时，留空沿用原密钥',
-                  'Leave blank to reuse on the same endpoint',
-                )
-              : t('请输入 API Key', 'Enter API key')
+              ? msg('ui.settings.leaveBlankToReuseOnTheSame')
+              : msg('ui.settings.enterApiKey')
           "
       /></label>
       <label
-        >{{ t("模型 ID", "Model ID")
+        >{{ msg("ui.settings.modelId")
         }}<span class="bar"
           ><input
             class="grow"
             ref="modelInput"
             v-model="draft.model"
-            :placeholder="
-              t('填写模型 ID 或从列表中选择', 'Enter a model ID or pick one')
-            "
+            :placeholder="msg('ui.settings.enterAModelIdOrPickOne')"
           /><button v-if="catalog && !expanded" @click="reopenCatalog">
-            <ChevronRight />{{ t("选择模型", "Choose model") }}
+            <ChevronRight />{{ msg("ui.settings.chooseModel") }}
           </button>
           <button
             data-catalog
@@ -512,10 +492,10 @@ async function inspect(action: "modelTest" | "modelCatalog") {
           >
             <RefreshCw />{{
               fetching
-                ? t("拉取中…", "Fetching…")
+                ? msg("ui.settings.fetching")
                 : catalog
-                  ? t("刷新列表", "Refresh list")
-                  : t("拉取模型", "Fetch models")
+                  ? msg("ui.settings.refreshList")
+                  : msg("ui.settings.fetchModels")
             }}
           </button>
         </span></label
@@ -531,37 +511,37 @@ async function inspect(action: "modelTest" | "modelCatalog") {
         <div class="bar">
           <input
             ref="filter"
-            :aria-label="t('搜索模型', 'Filter models')"
+            :aria-label="msg('ui.settings.filterModels')"
             class="grow"
             v-model="query"
-            :placeholder="t('搜索模型', 'Filter models')"
+            :placeholder="msg('ui.settings.filterModels')"
           />
           <small role="status"
-            >{{ filtered.length }} {{ t("个模型", "models") }}</small
+            >{{ filtered.length }} {{ msg("ui.settings.models") }}</small
           >
           <button
             :disabled="offset === 0"
-            :aria-label="t('上一页模型', 'Previous models')"
+            :aria-label="msg('ui.settings.previousModels')"
             @click="offset -= pageSize"
           >
             <ChevronLeft />
           </button>
           <button
             :disabled="offset + pageSize >= filtered.length"
-            :aria-label="t('下一页模型', 'Next models')"
+            :aria-label="msg('ui.settings.nextModels')"
             @click="offset += pageSize"
           >
             <ChevronRight />
           </button>
           <button @click="collapseCatalog">
-            <ChevronUp />{{ t("收起模型列表", "Collapse models") }}
+            <ChevronUp />{{ msg("ui.settings.collapseModels") }}
           </button>
         </div>
         <div
           ref="modelResults"
           class="model-results"
           role="region"
-          :aria-label="t('模型列表', 'Models')"
+          :aria-label="msg('ui.settings.models2')"
         >
           <button
             v-for="id in filtered.slice(offset, offset + pageSize)"
@@ -581,45 +561,24 @@ async function inspect(action: "modelTest" | "modelCatalog") {
         </div>
         <small>{{
           filtered.length
-            ? t(
-                "列表可能包含非对话模型，请选择支持 Chat Completions 的模型。",
-                "Choose a model that supports Chat Completions.",
-              )
-            : t(
-                "没有匹配的模型，可以手动填写模型 ID。",
-                "No matches. Enter a model ID manually.",
-              )
+            ? msg("ui.settings.chooseAModelThatSupportsChatCompletions")
+            : msg("ui.settings.noMatchesEnterAModelIdManually")
         }}</small>
       </section>
       <small>{{
         provider === "豆包"
-          ? t(
-              "可填写火山方舟模型 ID 或接入点 ID（ep-…）。",
-              "Enter an Ark model ID or endpoint ID (ep-…).",
-            )
+          ? msg("ui.settings.enterAnArkModelIdOrEndpoint")
           : provider === "通义千问"
-            ? t(
-                "可使用百炼工作空间的兼容接口地址。",
-                "You can use your Model Studio workspace compatibility endpoint.",
-              )
-            : t(
-                "支持 OpenAI Chat Completions 协议，基础地址和完整接口地址均可。",
-                "Use a base URL or full OpenAI Chat Completions endpoint.",
-              )
+            ? msg("ui.settings.youCanUseYourModelStudioWorkspace")
+            : msg("ui.settings.useABaseUrlOrFullOpenai")
       }}</small>
       <small
         class="bar key-boundary"
         :class="{ threshold: current && !reusable }"
         ><LockKeyhole aria-hidden="true" />{{
           current && !reusable
-            ? t(
-                "更换供应商或 API 地址需重新填写密钥。启用后沿用全局模型权限。",
-                "Changing the provider or endpoint requires a new key. Global model permissions still apply.",
-              )
-            : t(
-                "启用后沿用全局模型权限。验证只发送测试文本，可能产生少量费用。",
-                "Activation retains global permissions. Test text may incur a small charge.",
-              )
+            ? msg("ui.settings.changingTheProviderOrEndpointRequiresA")
+            : msg("ui.settings.activationRetainsGlobalPermissionsTestTextMay")
         }}</small
       >
     </div>
@@ -631,8 +590,8 @@ async function inspect(action: "modelTest" | "modelCatalog") {
       >
         <CircleCheck />{{
           active
-            ? t("验证并保存", "Verify and save")
-            : t("保存并启用", "Save and activate")
+            ? msg("ui.common.verifyAndSave")
+            : msg("ui.settings.saveAndActivate")
         }}
       </button>
       <button
@@ -641,25 +600,25 @@ async function inspect(action: "modelTest" | "modelCatalog") {
         :disabled="!ready"
         @click="emit('change', 'modelStandby', { ...draft })"
       >
-        <Save />{{ t("仅保存", "Save only") }}
+        <Save />{{ msg("ui.settings.saveOnly") }}
       </button>
       <button data-test-key :disabled="!ready" @click="inspect('modelTest')">
-        <PlugZap />{{ t("测试连接", "Test connection") }}
+        <PlugZap />{{ msg("ui.settings.testConnection") }}
       </button>
-      <button @click="close"><X />{{ t("取消", "Cancel") }}</button>
+      <button @click="close"><X />{{ msg("ui.common.cancel") }}</button>
     </div>
     <small role="status" v-if="note || fetching">{{
-      loading ? t("正在连接…", "Connecting…") : note
+      loading ? msg("ui.common.connecting") : note
     }}</small>
   </fieldset>
   <div class="bar" v-if="testing">
     <small class="grow" role="status">{{
       stopping
-        ? t("正在取消…", "Cancelling…")
-        : t("正在验证连接…", "Verifying connection…")
+        ? msg("ui.settings.cancelling")
+        : msg("ui.settings.verifyingConnection")
     }}</small>
     <button data-cancel-model :disabled="stopping" @click="stopTest">
-      <X />{{ t("取消验证", "Cancel verification") }}
+      <X />{{ msg("ui.settings.cancelVerification") }}
     </button>
   </div>
 </template>

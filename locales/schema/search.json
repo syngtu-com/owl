@@ -1,0 +1,92 @@
+{
+  "search.accounts": {
+    "target": "web"
+  },
+  "search.ai": {
+    "target": "web"
+  },
+  "search.calls": {
+    "target": "web"
+  },
+  "search.permissions": {
+    "target": "web"
+  },
+  "search.data": {
+    "target": "web"
+  },
+  "search.privacy": {
+    "target": "web"
+  },
+  "search.check": {
+    "target": "web"
+  },
+  "search.runs": {
+    "target": "web"
+  },
+  "search.audit": {
+    "target": "web"
+  },
+  "search.logs": {
+    "target": "web"
+  },
+  "search.retention": {
+    "target": "web"
+  },
+  "search.mailboxes": {
+    "target": "web"
+  },
+  "search.auto": {
+    "target": "web"
+  },
+  "search.translation": {
+    "target": "web"
+  },
+  "search.usage": {
+    "target": "web"
+  },
+  "search.rules": {
+    "target": "web"
+  },
+  "search.scheduled": {
+    "target": "web"
+  },
+  "search.policy": {
+    "target": "web"
+  },
+  "search.incoming": {
+    "target": "web"
+  },
+  "search.safety": {
+    "target": "web"
+  },
+  "search.credentials": {
+    "target": "web"
+  },
+  "search.proxy": {
+    "target": "web"
+  },
+  "search.notifications": {
+    "target": "web"
+  },
+  "search.appearance": {
+    "target": "web"
+  },
+  "search.activity": {
+    "target": "web"
+  },
+  "search.storage": {
+    "target": "web"
+  },
+  "search.location": {
+    "target": "web"
+  },
+  "search.about": {
+    "target": "web"
+  },
+  "search.execution": {
+    "target": "web"
+  },
+  "search.approvals": {
+    "target": "web"
+  }
+}

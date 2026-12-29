@@ -27,7 +27,7 @@ import {
   Check,
   Trash2,
 } from "lucide-vue-next";
-import { t, initial, call } from "../../bridge";
+import { currentLanguage,  msg, initial, call } from "../../bridge";
 type Choice = { id: string; name: string };
 type Privacy = {
   blocked: boolean;
@@ -65,7 +65,8 @@ type Access = {
   privacy: Privacy;
   demand: boolean;
   rows: {
-    group: string;
+    /** 与 Resource 一一对应，不能用显示文字决定授权项归属。 */
+    group: keyof typeof groups;
     id: string;
     label: string;
     detail: string;
@@ -130,12 +131,13 @@ const control = computed(
 );
 const scoped = computed(() => !!(owner.value || source.value));
 const emit = defineEmits<{ dirty: [boolean] }>();
-const groups: Record<string, typeof Mail> = {
-  服务商联动: RefreshCw,
-  邮件管理: Mail,
-  附件管理: Paperclip,
-  待办事项: ListTodo,
-  模型调用: Sparkles,
+// 展开状态、图标和权限筛选始终使用同一稳定分组。
+const groups = {
+  provider: RefreshCw,
+  mail: Mail,
+  attachment: Paperclip,
+  todo: ListTodo,
+  model: Sparkles,
 };
 const closed = ref(new Set<string>());
 const editing = computed(() => ["permissions", "data"].includes(props.view));
@@ -144,7 +146,7 @@ const rows = computed(() =>
   (access.value?.rows ?? []).filter(
     (row) =>
       props.view === "check" ||
-      (row.group === "模型调用") === (props.view === "data"),
+      (row.group === "model") === (props.view === "data"),
   ),
 );
 const sections = computed(() =>
@@ -168,7 +170,7 @@ const privacyPreview = computed(() => {
     (p.local ? target.localAllowed : target.allowed) &&
     (p.targets === null || p.targets.includes(target.id));
   return {
-    hidden: hidden.join("、") || t("无", "None"),
+    hidden: hidden.join("、") || msg("ui.settings.none"),
     target: target?.name,
     allowed,
   };
@@ -251,14 +253,11 @@ const usageGroups = computed(() =>
     : [
         { title: "", values: usage.value.keys },
         {
-          title: t(
-            "已删除、已替换或未保存的密钥",
-            "Deleted, replaced or unsaved keys",
-          ),
+          title: msg("ui.settings.deletedReplacedOrUnsavedKeys"),
           values: usage.value.others ?? [],
         },
         {
-          title: t("历史用量", "Historical usage"),
+          title: msg("ui.settings.historicalUsage"),
           values: usage.value.legacy ?? [],
           legacy: true,
         },
@@ -280,9 +279,9 @@ function submitDecisions() {
   return update("decisions", value);
 }
 const decisions = computed(() => ({
-  allow: t("允许", "Allow"),
-  ask: t("每次询问", "Ask every time"),
-  deny: t("禁止", "Deny"),
+  allow: msg("ui.common.allow"),
+  ask: msg("ui.common.askEveryTime"),
+  deny: msg("ui.common.deny"),
 }));
 // 仅展示当前编辑层与全局的交集，正式执行继续由 Rust 合并各层并核验。
 type AccessRow = Access["rows"][number];
@@ -299,10 +298,10 @@ function level(r: AccessRow) {
 function scopedLabel(r: AccessRow) {
   const value = draftLevel(r);
   return !value
-    ? t("继承全局", "Inherited")
+    ? msg("ui.settings.inherited")
     : level(r) !== value
-      ? t("全局限制", "Globally restricted")
-      : t("单独设置", "Custom");
+      ? msg("ui.settings.globallyRestricted")
+      : msg("ui.settings.custom");
 }
 function count(items: AccessRow[], mode: string) {
   return items.filter((r) => !r.fixed && level(r) === mode).length;
@@ -313,27 +312,12 @@ const presetHint = computed(() => {
     : (access.value?.presets.findIndex((p) => p.active) ?? -1);
   return (
     [
-      t(
-        "所有可选权限均已关闭。手动收发、管理邮件不受影响。",
-        "All optional permissions are off. Manual mail actions remain available.",
-      ),
-      t(
-        "仅允许读取邮件。请在「数据访问」中单独选择可以提供给模型的内容。",
-        "Read only. Choose the data available to models separately under Access.",
-      ),
-      t(
-        "允许读取和起草，整理邮件、处理附件和创建提醒前会询问你。",
-        "Read and draft. Ask before organizing, handling files or creating reminders.",
-      ),
-      t(
-        "自动执行已开放的本机操作。发送仍需核对，数据访问需单独授权。",
-        "Automate permitted local actions. Sending requires review and model access needs separate permission.",
-      ),
+      msg("ui.settings.allOptionalPermissionsAreOffManualMail"),
+      msg("ui.settings.readOnlyChooseTheDataAvailableTo"),
+      msg("ui.settings.readAndDraftAskBeforeOrganizingHandling"),
+      msg("ui.settings.automatePermittedLocalActionsSendingRequiresReview"),
     ][id] ??
-    t(
-      "已自定义操作权限。切换方案会替换下方选项，「全部关闭」也会撤销模型数据访问。",
-      "Custom permissions. Switching presets replaces these choices. Turning everything off also revokes model access.",
-    )
+    msg("ui.settings.customPermissionsSwitchingPresetsReplacesTheseChoices")
   );
 });
 let token = 0;
@@ -425,8 +409,8 @@ async function update(action: string, value: unknown, extra: object = {}) {
     }
     message.value =
       action === "clearFinishedLogs"
-        ? t("已清理结束记录", "Finished records cleared")
-        : t("设置已保存", "Saved");
+        ? msg("ui.settings.finishedRecordsCleared")
+        : msg("ui.settings.saved");
   } catch (e) {
     if (
       action !== "decisions" &&
@@ -448,7 +432,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
       <div v-if="view !== 'retention'" class="bar wrap panel scope-picker">
         <SlidersHorizontal />
         <label class="grow"
-          >{{ t("权限范围", "Scope")
+          >{{ msg("ui.settings.scope")
           }}<select
             v-model="owner"
             :disabled="dirty || (!!source && view !== 'check')"
@@ -468,14 +452,14 @@ async function update(action: string, value: unknown, extra: object = {}) {
         <select
           v-if="view !== 'privacy'"
           v-model="source"
-          :aria-label="t('来源', 'Source')"
+          :aria-label="msg('ui.settings.source2')"
           :disabled="dirty || (!!owner && view !== 'check')"
         >
           <option value="">
             {{
               view === "check"
-                ? t("助手对话", "Assistant")
-                : t("全部来源", "All sources")
+                ? msg("ui.settings.assistant")
+                : msg("ui.settings.allSources")
             }}
           </option>
           <option v-for="s in access.sources" :value="s.id">
@@ -486,7 +470,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
       <template v-if="view === 'check'">
         <div v-if="access.simulation" class="panel stack simulation">
           <label
-            >{{ t("模拟执行", "Simulate action")
+            >{{ msg("ui.settings.simulateAction")
             }}<select v-model.number="operation">
               <option v-for="(name, i) in access.simulation.actions" :value="i">
                 {{ name }}
@@ -494,10 +478,10 @@ async function update(action: string, value: unknown, extra: object = {}) {
             </select></label
           >
           <label v-if="access.simulation.model"
-            >{{ t("模型", "Model")
+            >{{ msg("ui.common.model")
             }}<select v-model="key">
               <option value="">
-                {{ t("当前启用项", "Active connection") }}
+                {{ msg("ui.settings.activeConnection") }}
               </option>
               <option v-for="m in access.models" :value="m.id">
                 {{ m.name }}
@@ -505,7 +489,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
             </select></label
           >
           <b class="bar expected"
-            ><ListChecks />{{ t("预计结果", "Expected outcome") }} ·
+            ><ListChecks />{{ msg("ui.settings.expectedOutcome") }} ·
             {{ access.simulation.decision }}</b
           >
           <small v-for="reason in access.simulation.reasons">{{
@@ -513,40 +497,34 @@ async function update(action: string, value: unknown, extra: object = {}) {
           }}</small>
           <small
             v-if="access.simulation.model && access.simulation.hidden.length"
-            >{{ t("隐藏或遮盖", "Hidden or masked") }} ·
+            >{{ msg("ui.settings.hiddenOrMasked") }} ·
             {{ access.simulation.hidden.join("、") }}</small
           >
           <small v-if="access.simulation.send">{{
-            t(
-              "必须由你在写信窗口核对并发送。",
-              "Only you can review and send in Compose.",
-            )
+            msg("ui.settings.onlyYouCanReviewAndSendIn")
           }}</small>
           <small>{{
-            t(
-              "模拟不会读取邮件、切换密钥或调用模型。",
-              "Simulation reads no mail, changes no keys and makes no model calls.",
-            )
+            msg("ui.settings.simulationReadsNoMailChangesNoKeys")
           }}</small>
         </div>
-        <small v-else>{{ t("请先添加邮箱。", "Add an account first.") }}</small>
+        <small v-else>{{ msg("ui.settings.addAnAccountFirst") }}</small>
       </template>
       <template v-if="editing || view === 'check'">
         <small v-if="editing && scoped" data-scope-count>{{
           customCount
-            ? customCount + t(" 项单独设置", " custom settings")
-            : t("全部继承全局", "All inherited")
+            ? customCount + msg("ui.settings.customSettings")
+            : msg("ui.settings.allInherited")
         }}</small>
         <small v-else-if="editing && access.configured != null"
           >{{ access.configured
-          }}{{ t(" 个邮箱单独设置", " accounts with overrides") }}</small
+          }}{{ msg("ui.settings.accountsWithOverrides") }}</small
         >
         <section
           class="panel stack policy-presets"
           v-if="!scoped && view === 'permissions'"
         >
           <h3 class="bar">
-            <ShieldCheck />{{ t("权限方案", "Permission preset") }}
+            <ShieldCheck />{{ msg("ui.settings.permissionPreset") }}
           </h3>
           <div class="bar wrap">
             <button
@@ -563,14 +541,10 @@ async function update(action: string, value: unknown, extra: object = {}) {
         </section>
         <small>{{
           view === "check"
-            ? t(
-                "下列结果合并全局、邮箱和来源限制，实际执行仍需通过安全和预算检查。",
-                "Effective permissions before security and budget checks.",
+            ? msg(
+                "ui.settings.effectivePermissionsBeforeSecurityAndBudgetChecks",
               )
-            : t(
-                "邮箱和来源限制只会收紧全局权限。",
-                "Scoped decisions can only restrict global access.",
-              )
+            : msg("ui.settings.scopedDecisionsCanOnlyRestrictGlobalAccess")
         }}</small>
         <div
           class="panel rows permission-card"
@@ -585,9 +559,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
             "
           >
             <component :is="groups[group] ?? ShieldCheck" /><b class="grow">{{
-              group === "模型调用"
-                ? t("提供给模型的数据", "Model access")
-                : group
+              msg(`permissions.${group}`)
             }}</b>
             <small class="decision-counts">
               <span v-for="(caption, id) in decisions" :key="id">
@@ -601,7 +573,10 @@ async function update(action: string, value: unknown, extra: object = {}) {
             v-show="!closed.has(group)"
             class="bar"
           >
-            <LockKeyhole v-if="r.fixed" :aria-label="t('固定权限', 'Locked')" />
+            <LockKeyhole
+              v-if="r.fixed"
+              :aria-label="msg('ui.settings.locked')"
+            />
             <div class="grow">
               <b>{{ r.label }}</b><small>{{ r.detail }}</small>
             </div>
@@ -626,7 +601,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
                 value=""
                 :data-level="r.decision"
               >
-                {{ t("继承", "Inherit") }} ·
+                {{ msg("ui.settings.inherit") }} ·
                 {{ decisions[r.decision as keyof typeof decisions] }}
               </option>
               <template v-for="(name, id) in decisions" :key="id">
@@ -644,17 +619,17 @@ async function update(action: string, value: unknown, extra: object = {}) {
         <div v-if="editing" class="bar wrap decision-actions">
           <small class="grow">{{
             dirty
-              ? t("有未保存的更改", "Unsaved changes")
-              : t("所有模型共用", "Shared by all models")
+              ? msg("ui.common.unsavedChanges")
+              : msg("ui.settings.sharedByAllModels")
           }}</small>
           <button
             v-if="scoped && customCount"
             @click="rows.forEach((r) => choose(r, null))"
           >
-            <RotateCcw />{{ t("全部继承", "Inherit all") }}
+            <RotateCcw />{{ msg("ui.settings.inheritAll") }}
           </button>
           <button v-if="dirty" data-discard-decisions @click="changes = {}">
-            <RotateCcw />{{ t("撤销更改", "Discard changes") }}
+            <RotateCcw />{{ msg("ui.common.discardChanges") }}
           </button>
           <button
             class="primary"
@@ -662,13 +637,13 @@ async function update(action: string, value: unknown, extra: object = {}) {
             :disabled="!dirty"
             @click="submitDecisions"
           >
-            <Save />{{ t("保存设置", "Save settings") }}
+            <Save />{{ msg("ui.common.saveSettings") }}
           </button>
         </div>
       </template>
       <template v-if="view === 'data' && !scoped">
         <label class="panel demand-row"
-          >{{ t("按需读取邮件", "Read mail on demand")
+          >{{ msg("ui.settings.readMailOnDemand")
           }}<input
             type="checkbox"
             role="switch"
@@ -677,18 +652,15 @@ async function update(action: string, value: unknown, extra: object = {}) {
             :disabled="dirty"
         /></label>
         <small>{{
-          t(
-            "提供内容还需要「操作权限」中的读取邮件权限。附件、授权码和 API Key 不作为邮件内容提供给模型。",
-            "Mail access is also required. Attachments, app passwords and API keys are excluded.",
-          )
+          msg("ui.settings.mailAccessIsAlsoRequiredAttachmentsApp")
         }}</small>
       </template>
       <template v-if="view === 'privacy'">
         <div class="bar" v-if="owner">
           <small class="grow">{{
             access.inherited
-              ? t("继承全局", "Inheriting global policy")
-              : t("与全局取更严格的限制", "The stricter policy applies")
+              ? msg("ui.settings.inheritingGlobalPolicy")
+              : msg("ui.settings.theStricterPolicyApplies")
           }}</small>
           <button
             v-if="!access.inherited"
@@ -696,21 +668,21 @@ async function update(action: string, value: unknown, extra: object = {}) {
             :disabled="dirty"
             @click="update('inheritPrivacy', null)"
           >
-            {{ t("恢复继承", "Reset to inherited") }}
+            {{ msg("ui.settings.resetToInherited") }}
           </button>
         </div>
         <div class="panel rows">
-          <h3 class="bar"><Sparkles />{{ t("模型范围", "Model scope") }}</h3>
+          <h3 class="bar"><Sparkles />{{ msg("ui.settings.modelScope") }}</h3>
           <label
             v-for="(name, k) in {
-              blocked: t('禁止提供邮件', 'Block mail sharing'),
-              local: t('仅限本地模型', 'Local models only'),
+              blocked: msg('ui.settings.blockMailSharing'),
+              local: msg('ui.settings.localModelsOnly'),
             }"
             >{{ name
             }}<input type="checkbox" role="switch" v-model="access.privacy[k]"
           /></label>
           <label
-            >{{ t("限定可用模型", "Restrict models")
+            >{{ msg("ui.settings.restrictModels")
             }}<input
               type="checkbox"
               :checked="access.privacy.targets !== null"
@@ -720,17 +692,11 @@ async function update(action: string, value: unknown, extra: object = {}) {
               "
           /></label>
           <small v-if="access.privacy.local">{{
-            t(
-              "仅允许 localhost、127.0.0.1 和 [::1]。请确认本机服务不会转发数据。",
-              "Only localhost, 127.0.0.1 and [::1]. Check your local service does not forward data.",
-            )
+            msg("ui.settings.onlyLocalhost127001And")
           }}</small>
           <template v-if="access.privacy.targets">
             <small>{{
-              t(
-                "同时绑定配置、服务商、接口地址和模型。变更后需重新选择。",
-                "Changing the connection, provider, endpoint or model requires re-selection.",
-              )
+              msg("ui.settings.changingTheConnectionProviderEndpointOrModel")
             }}</small>
             <small
               v-if="
@@ -739,12 +705,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
                 )
               "
               class="threshold"
-              >{{
-                t(
-                  "未选中有效配置时禁止提供邮件。",
-                  "Mail sharing is blocked until a valid connection is selected.",
-                )
-              }}</small
+              >{{ msg("ui.settings.mailSharingIsBlockedUntilAValid") }}</small
             >
             <label
               class="privacy-target"
@@ -760,13 +721,10 @@ async function update(action: string, value: unknown, extra: object = {}) {
         </div>
         <section class="panel stack privacy-fields">
           <h3 class="bar">
-            <EyeOff />{{ t("隐藏邮件字段", "Hidden mail fields") }}
+            <EyeOff />{{ msg("ui.settings.hiddenMailFields") }}
           </h3>
           <small>{{
-            t(
-              "选中即隐藏。只会裁剪当前操作本来就能读取的字段。",
-              "Selected fields are removed before model requests.",
-            )
+            msg("ui.settings.selectedFieldsAreRemovedBeforeModelRequests")
           }}</small>
           <div class="bar wrap">
             <button
@@ -786,34 +744,29 @@ async function update(action: string, value: unknown, extra: object = {}) {
             </button>
           </div>
           <small v-if="privacyPreview" data-privacy-preview role="status"
-            >{{ t("当前隐藏 ", "Hidden ") }}{{ privacyPreview.hidden }} ·
+            >{{ msg("ui.settings.hidden") }}{{ privacyPreview.hidden }} ·
             <template v-if="privacyPreview.target"
               >{{ privacyPreview.target }} ·
               {{
                 privacyPreview.allowed
-                  ? t("符合模型范围", "Within model scope")
-                  : t("已限制", "Restricted")
+                  ? msg("ui.settings.withinModelScope")
+                  : msg("ui.settings.restricted")
               }}</template
             >
-            <template v-else>{{
-              t("尚未启用模型", "No active model")
-            }}</template>
+            <template v-else>{{ msg("ui.settings.noActiveModel") }}</template>
           </small>
         </section>
         <div class="panel rows">
           <h3 class="bar">
-            <LockKeyhole />{{ t("本机脱敏", "Local redaction") }}
+            <LockKeyhole />{{ msg("ui.settings.localRedaction") }}
           </h3>
           <small>{{
-            t(
-              "默认遮盖常见验证码、重置链接、密钥、身份证号和银行卡号。",
-              "Common verification codes, reset links, keys, identity and card numbers are masked by default.",
-            )
+            msg("ui.settings.commonVerificationCodesResetLinksKeysIdentity")
           }}</small>
           <label
             v-for="(name, k) in {
-              mask_phone: t('遮盖电话号码', 'Mask phone numbers'),
-              mask_email: t('遮盖邮箱地址', 'Mask addresses'),
+              mask_phone: msg('ui.settings.maskPhoneNumbers'),
+              mask_email: msg('ui.settings.maskAddresses'),
             }"
           >
             {{ name
@@ -826,38 +779,32 @@ async function update(action: string, value: unknown, extra: object = {}) {
         </div>
         <small class="bar budget-note"
           ><Info />{{
-            t(
-              "适用于对话、按需读信、收件规则和报告。签名、引用和敏感信息按格式识别，可能误判或遗漏。仅限制邮件数据时仍可进行纯文字对话。",
-              "Applies to chats, on-demand reading, rules and reports. Detection may miss sensitive text. Blocking mail does not block text-only chats.",
-            )
+            msg("ui.settings.appliesToChatsOnDemandReadingRules")
           }}</small
         >
       </template>
       <div v-if="view === 'privacy'" class="bar wrap">
         <small class="grow">{{
           privacyDirty
-            ? t("有未保存的更改", "Unsaved changes")
-            : t(
-                "多邮箱采用共同允许的范围。",
-                "Combined accounts use the most restrictive policy.",
-              )
+            ? msg("ui.common.unsavedChanges")
+            : msg("ui.settings.combinedAccountsUseTheMostRestrictivePolicy")
         }}</small>
         <button v-if="privacyDirty" @click="undoPrivacy">
-          <RotateCcw />{{ t("撤销更改", "Undo") }}
+          <RotateCcw />{{ msg("ui.common.undo") }}
         </button>
         <button
           class="primary"
           :disabled="!privacyDirty"
           @click="update('privacy', access.privacy)"
         >
-          <Save />{{ t("保存数据保护设置", "Save protections") }}
+          <Save />{{ msg("ui.settings.saveProtections") }}
         </button>
       </div>
       <div v-if="view === 'retention'" class="panel stack retention">
         <div class="bar wrap">
           <div class="bar period-field">
             <label for="retention-days">{{
-              t("日志保留", "Log retention")
+              msg("ui.settings.logRetention")
             }}</label>
             <div class="bar period-entry">
               <input
@@ -869,16 +816,16 @@ async function update(action: string, value: unknown, extra: object = {}) {
                 :aria-invalid="!validDays"
                 v-model.number="access.days"
               />
-              <span id="period-unit">{{ t("天", "days") }}</span>
-              <ActionMenu :label="t('常用保留期限', 'Retention presets')">
+              <span id="period-unit">{{ msg("ui.settings.days") }}</span>
+              <ActionMenu :label="msg('ui.settings.retentionPresets')">
                 <template #trigger="{ show, open }">
                   <button
                     type="button"
                     data-period-options
                     aria-haspopup="menu"
                     :aria-expanded="open"
-                    :aria-label="t('常用保留期限', 'Retention presets')"
-                    :title="t('常用保留期限', 'Retention presets')"
+                    :aria-label="msg('ui.settings.retentionPresets')"
+                    :title="msg('ui.settings.retentionPresets')"
                     @click="show($event)"
                     @keydown.down.prevent="show($event)"
                     @keydown.up.prevent="show($event)"
@@ -897,7 +844,9 @@ async function update(action: string, value: unknown, extra: object = {}) {
                   @click="access.days = n"
                 >
                   <span class="grow">{{
-                    n ? n + t(" 天", " days") : t("仅按条数", "Count only")
+                    n
+                      ? n + msg("ui.settings.days2")
+                      : msg("ui.settings.countOnly")
                   }}</span>
                   <Check v-if="access.days === n" />
                 </button>
@@ -905,7 +854,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
             </div>
           </div>
           <small class="grow" v-if="access.logBytes != null"
-            >{{ t("约 ", "Approx. ")
+            >{{ msg("ui.settings.approx")
             }}{{ (access.logBytes / 1024).toFixed(1) }} KB</small
           >
           <button
@@ -913,14 +862,11 @@ async function update(action: string, value: unknown, extra: object = {}) {
             :disabled="dirty"
             @click="update('clearFinishedLogs', null)"
           >
-            <Trash2 />{{ t("清理已结束记录", "Clear finished records") }}
+            <Trash2 />{{ msg("ui.settings.clearFinishedRecords") }}
           </button>
         </div>
         <small>{{
-          t(
-            "执行、审批和模型日志在保存设置和启动时按保留期清理。运行日志在「自动清理」设置。",
-            "Execution, approval and model logs follow this period on save and startup. Manage runtime logs under Auto cleanup.",
-          )
+          msg("ui.settings.executionApprovalAndModelLogsFollowThis")
         }}</small>
         <small
           v-if="
@@ -932,19 +878,16 @@ async function update(action: string, value: unknown, extra: object = {}) {
           class="threshold"
         >
           {{
-            t(
-              "保存后会立即永久清理超过此期限的执行、审批和模型日志。",
-              "Saving will permanently remove older execution, approval and model logs immediately.",
-            )
+            msg("ui.settings.savingWillPermanentlyRemoveOlderExecutionApproval")
           }}
         </small>
         <div class="bar wrap ruled-title">
           <small class="grow">{{
             !validDays
-              ? t("请输入 0 至 3650 天", "Enter 0 to 3650 days")
+              ? msg("ui.settings.enter0To3650Days")
               : daysDirty
-                ? t("有未保存的更改", "Unsaved changes")
-                : t("0 天表示仅按条数保留", "0 days retains by count only")
+                ? msg("ui.common.unsavedChanges")
+                : msg("ui.settings.value0DaysRetainsByCountOnly")
           }}</small>
           <button
             v-if="daysDirty"
@@ -954,7 +897,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
               message = '';
             "
           >
-            <RotateCcw />{{ t("撤销更改", "Undo") }}
+            <RotateCcw />{{ msg("ui.common.undo") }}
           </button>
           <button
             class="primary"
@@ -962,7 +905,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
             data-retention
             @click="update('retention', access.days)"
           >
-            <Save />{{ t("保存日志保留", "Save retention") }}
+            <Save />{{ msg("ui.settings.saveRetention") }}
           </button>
         </div>
       </div>
@@ -970,16 +913,16 @@ async function update(action: string, value: unknown, extra: object = {}) {
     <template v-if="usage">
       <div class="panel stack budget-panel">
         <h3 class="bar">
-          <ChartNoAxesColumn />{{ t("调用与用量", "Calls and usage") }}
+          <ChartNoAxesColumn />{{ msg("ui.settings.callsAndUsage") }}
         </h3>
         <label class="limit-row ruled-title">
-          <span>{{ t("统计范围", "Usage scope") }}</span><select
+          <span>{{ msg("ui.settings.usageScope") }}</span><select
             data-budget-scope
             :value="key"
             @change="switchKey"
           >
             <option value="">
-              {{ t("全局 · 所有密钥", "Global · All keys") }}
+              {{ msg("ui.settings.globalAllKeys") }}
             </option>
             <option
               v-for="v in usage.keys"
@@ -994,10 +937,10 @@ async function update(action: string, value: unknown, extra: object = {}) {
         <label
           class="limit-row"
           v-for="(label, i) in [
-            t('每日调用', 'Daily calls'),
-            t('每月调用', 'Monthly calls'),
-            t('每日 Token', 'Daily tokens'),
-            t('每月 Token', 'Monthly tokens'),
+            msg('ui.settings.dailyCalls'),
+            msg('ui.settings.monthlyCalls'),
+            msg('ui.settings.dailyTokens'),
+            msg('ui.settings.monthlyTokens'),
           ]"
           :key="i"
         >
@@ -1007,7 +950,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
             inputmode="numeric"
             :data-limit="i"
             :aria-invalid="!/^[0-9]{0,12}$/.test(limits[i])"
-            :placeholder="t('不限', 'Unlimited')"
+            :placeholder="msg('ui.settings.unlimited')"
             v-model="limits[i]"
           />
           <span class="usage-remaining">
@@ -1015,15 +958,15 @@ async function update(action: string, value: unknown, extra: object = {}) {
               as="small"
               :tone="nearLimit(i) ? 'star' : undefined"
               :class="{ threshold: nearLimit(i) }"
-              >{{ t("已用", "Used") }}
+              >{{ msg("ui.settings.used") }}
               <TokenAmount v-if="i >= 2" :count="usage.used[i] ?? 0" />
               <template v-else>{{ usage.used[i] }}</template>
               <template v-if="nearLimit(i)">
                 ·
                 {{
                   usage.used[i] >= Number(limits[i])
-                    ? t("已达上限", "At limit")
-                    : t("接近上限", "Near limit")
+                    ? msg("ui.settings.atLimit")
+                    : msg("ui.settings.nearLimit")
                 }}</template
               ></StatusLabel
             >
@@ -1047,7 +990,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
           </span>
         </label>
         <label class="limit-row ruled-title"
-          ><span>{{ t("预警比例", "Warning") }}</span>
+          ><span>{{ msg("ui.settings.warning") }}</span>
           <select v-model="usage.budget.warning" data-warning>
             <option
               v-for="n in [
@@ -1060,24 +1003,21 @@ async function update(action: string, value: unknown, extra: object = {}) {
           </select>
         </label>
         <label class="limit-row"
-          ><span>{{ t("达到上限", "At limit") }}</span
+          ><span>{{ msg("ui.settings.atLimit2") }}</span
           ><select v-model="usage.budget.overflow">
-            <option value="Alert">{{ t("仅提醒", "Warn only") }}</option>
+            <option value="Alert">{{ msg("ui.settings.warnOnly") }}</option>
             <option value="Automation">
-              {{ t("暂停自动化", "Pause automation") }}
+              {{ msg("ui.settings.pauseAutomation") }}
             </option>
             <option value="All">
-              {{ t("暂停全部调用", "Pause all calls") }}
+              {{ msg("ui.settings.pauseAllCalls") }}
             </option>
           </select></label
         >
       </div>
       <div class="bar budget-note">
         <Info /><small>{{
-          t(
-            "留空或填 0 表示不限。全局和密钥限额同时生效，按本机日期重置。暂停自动化仅限制收件规则和定时报告。连接测试、重试及按需读取的后续请求分别计次。Token 以返回用量为准，在途请求可能超过上限。",
-            "Blank or 0 means unlimited. Global and per-key limits apply together and reset on local dates. Pausing automation affects inbox rules and scheduled reports. Tests, retries and follow-up requests count separately. In-flight requests may exceed the limit.",
-          )
+          msg("ui.settings.blankOr0MeansUnlimitedGlobalAnd")
         }}</small>
       </div>
       <div v-if="changedBudget" class="bar wrap">
@@ -1088,12 +1028,12 @@ async function update(action: string, value: unknown, extra: object = {}) {
           class="grow threshold"
           >{{
             validBudget
-              ? t("限额有未保存的更改", "Unsaved changes")
-              : t("请输入最多 12 位非负整数", "Enter up to 12 digits")
+              ? msg("ui.settings.unsavedChanges")
+              : msg("ui.settings.enterUpTo12Digits")
           }}</StatusLabel
         >
         <button data-budget-undo @click="undoBudget">
-          <RotateCcw />{{ t("撤销更改", "Undo") }}
+          <RotateCcw />{{ msg("ui.common.undo") }}
         </button>
         <button
           class="primary"
@@ -1101,7 +1041,7 @@ async function update(action: string, value: unknown, extra: object = {}) {
           data-budget
           @click="saveBudget"
         >
-          <Save />{{ t("保存限额", "Save limits") }}
+          <Save />{{ msg("ui.settings.saveLimits") }}
         </button>
       </div>
       <template v-for="(g, i) in usageGroups" :key="i">
@@ -1109,32 +1049,21 @@ async function update(action: string, value: unknown, extra: object = {}) {
           <template v-if="!i">
             <div class="bar wrap token-heading">
               <Sparkles />
-              <h3 class="grow">{{ t("累计 Token", "Total tokens") }}</h3>
+              <h3 class="grow">{{ msg("ui.settings.totalTokens") }}</h3>
               <b data-total-tokens><TokenAmount :count="usage.total ?? 0" /></b>
             </div>
             <small>{{
-              t(
-                "按 API Key 分别统计，包含连接测试。只计入服务返回的用量，实际费用以供应商账单为准。",
-                "Per key, including tests. Only reported usage is counted. Refer to your provider for billing.",
-              )
+              msg("ui.settings.perKeyIncludingTestsOnlyReportedUsage")
             }}</small>
             <small
               v-if="!g.values.length && !usage.others?.length"
               class="ruled-title"
-              >{{
-                t(
-                  "暂无密钥。添加 API Key 后，可在这里查看每条密钥的用量。",
-                  "Add an API key to view usage.",
-                )
-              }}</small
+              >{{ msg("ui.settings.addAnApiKeyToViewUsage") }}</small
             >
           </template>
           <h3 v-else>{{ g.title }}</h3>
           <small v-if="g.legacy">{{
-            t(
-              "旧版仅记录了供应商合计。这部分用量已计入累计 Token，无法拆分到具体密钥。",
-              "Legacy totals are included once, by provider only.",
-            )
+            msg("ui.settings.legacyTotalsAreIncludedOnceByProvider")
           }}</small>
           <div
             v-for="(v, j) in g.values"
@@ -1148,17 +1077,17 @@ async function update(action: string, value: unknown, extra: object = {}) {
                   v.provider
                 }}</small
                 ><span class="key-active" v-if="v.active">{{
-                  t("使用中", "Active")
+                  msg("ui.settings.active")
                 }}</span>
               </div>
               <small
-                >{{ t("调用", "Calls") }} {{ v.totals?.calls ?? 0 }} ·
+                >{{ msg("ui.settings.calls") }} {{ v.totals?.calls ?? 0 }} ·
                 <StatusLabel :tone="v.totals?.errors ? 'error' : undefined"
-                  >{{ t("失败", "Failures") }}
+                  >{{ msg("ui.settings.failures") }}
                   {{ v.totals?.errors ?? 0 }}</StatusLabel
                 >
                 ·
-                {{ t("未报用量", "Unreported") }}
+                {{ msg("ui.settings.unreported") }}
                 {{ v.totals?.missing ?? 0 }}</small
               >
             </div>
@@ -1170,9 +1099,9 @@ async function update(action: string, value: unknown, extra: object = {}) {
                 Token
               </b>
               <small>
-                {{ t("输入", "Input") }}
+                {{ msg("ui.common.input") }}
                 <TokenAmount :count="v.totals?.input ?? 0" /> 　/　{{
-                  t("输出", "Output")
+                  msg("ui.common.output")
                 }}
                 <TokenAmount :count="v.totals?.output ?? 0" />
               </small>
@@ -1183,24 +1112,23 @@ async function update(action: string, value: unknown, extra: object = {}) {
     </template>
     <template v-if="view === 'calls' || view === 'audit'">
       <h3 class="bar" v-if="view === 'audit'">
-        <History />{{ t("权限操作记录", "Permission history") }}
+        <History />{{ msg("ui.settings.permissionHistory") }}
       </h3>
       <small v-if="view === 'audit'">{{
-        t(
-          "最近 200 条授权决策和设置变更，仅保存在本机。模型执行结果可在 AI 助手的调用日志查看。",
-          "The last 200 decisions and changes are stored locally. Model results appear in AI call logs.",
-        )
+        msg("ui.settings.theLast200DecisionsAndChangesAre")
       }}</small>
       <div class="bar">
         <small class="grow"
-          >{{ entries.length }} {{ t("条记录", "records") }}</small
-        ><button @click="load"><RefreshCw />{{ t("刷新", "Refresh") }}</button>
+          >{{ entries.length }} {{ msg("ui.settings.records") }}</small
+        ><button @click="load">
+          <RefreshCw />{{ msg("ui.common.refresh") }}
+        </button>
       </div>
       <div class="panel rows">
         <small v-if="!entries.length" class="audit-empty">{{
           view === "audit"
-            ? t("暂无权限操作记录", "No permission history")
-            : t("暂无调用记录", "No calls yet")
+            ? msg("ui.settings.noPermissionHistory")
+            : msg("ui.common.noCallsYet")
         }}</small>
         <div v-for="v in entries.slice(0, limit)" class="bar wrap">
           <ScrollText v-if="view === 'audit'" data-status="info" />
@@ -1210,16 +1138,20 @@ async function update(action: string, value: unknown, extra: object = {}) {
           <template v-else
             ><b>{{ v.task }} · {{ v.model }} · {{ v.name }}</b
             ><small :class="{ danger: v.failed }"
-              >{{ v.failed ? t("失败", "Failed") : t("成功", "Succeeded") }} ·
-              {{ v.ms }} ms · {{ v.input ?? "—" }} /
+              >{{
+                v.failed
+                  ? msg("ui.common.failed")
+                  : msg("ui.settings.succeeded")
+              }}
+              · {{ v.ms }} ms · {{ v.input ?? "—" }} /
               {{ v.output ?? "—" }} Token</small
             ></template
           >
-          <small>{{ new Date(v.time * 1000).toLocaleString() }}</small>
+          <small>{{ new Date(v.time * 1000).toLocaleString(currentLanguage.format) }}</small>
         </div>
       </div>
       <button v-if="entries.length > limit" @click="limit += 50">
-        {{ t("加载更多", "Load more") }}
+        {{ msg("ui.common.loadMore") }}
       </button>
     </template>
     <small v-if="message" role="status">{{ message }}</small>

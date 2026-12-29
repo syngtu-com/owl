@@ -51,10 +51,11 @@ import {
 } from "lucide-vue-next";
 import {
   call,
-  t,
   initial,
   pulse,
   dismissError,
+  isCancelled,
+  msg,
   connectionTestLabel,
   type Account,
 } from "../../bridge";
@@ -64,7 +65,9 @@ const emit = defineEmits<{
   status: [string];
   help: [{ topic: string; provider?: string }];
 }>();
+import { mailProvider } from "../../app/providers";
 const prefs = computed(() => initial.value!);
+const providers = computed(() => prefs.value.providers.map(mailProvider));
 const application = ref(false);
 // 筛选仅在本地执行，保留原始对象和下标，确保邮箱操作对应正确账号。
 const accountQuery = ref("");
@@ -143,33 +146,30 @@ function accountStatus(a: Account) {
   const labels: Record<string, string> = {
     fallback:
       a.liveState === "compatible"
-        ? t("定时收信 · 兼容模式", "Scheduled · Compatibility mode")
+        ? msg("ui.accounts.scheduledCompatibilityMode")
         : a.lastSuccess && a.syncLevel === "ok"
-          ? t("收信正常，已转为定时检查", "Receiving mail on a schedule")
-          : t("暂时定时检查", "Scheduled temporarily"),
-    disabled: t("需要开启 IMAP", "Enable IMAP"),
-    offline: t("等待网络恢复", "Waiting for network"),
+          ? msg("ui.accounts.receivingMailOnASchedule")
+          : msg("ui.accounts.scheduledTemporarily"),
+    disabled: msg("ui.accounts.enableImap"),
+    offline: msg("ui.accounts.waitingForNetwork"),
     limited:
-      t("服务商限制访问", "Provider rate limit") +
-      (a.nextCheck ? " · " + next + t(" 重试", " retry") : ""),
-    live: t("实时接收中", "Live"),
-    connecting: t("正在连接", "Connecting"),
-    poll: t("自动检查", "Adaptive checks"),
+      msg("ui.accounts.providerRateLimit") +
+      (a.nextCheck ? " · " + next + msg("ui.accounts.retry") : ""),
+    live: msg("ui.accounts.live"),
+    connecting: msg("ui.accounts.connecting"),
+    poll: msg("ui.accounts.adaptiveChecks"),
     fixed: a.deliveryMode
       ? modeTitle(a.deliveryMode)
-      : t("定时检查", "Scheduled"),
-    waiting: t(
-      "正在等待新邮件，已临时加快检查",
-      "Temporarily checking more often",
-    ),
-    manual: t("手动同步", "Manual"),
-    paused: t("已暂停自动收信", "Automatic checks paused"),
-    login: t("需要重新登录", "Sign in again"),
+      : msg("ui.accounts.scheduled"),
+    waiting: msg("ui.accounts.temporarilyCheckingMoreOften"),
+    manual: msg("ui.accounts.manual"),
+    paused: msg("ui.accounts.automaticChecksPaused"),
+    login: msg("ui.accounts.signInAgain"),
     retry:
-      t("暂时无法收信", "Check failed") +
+      msg("ui.accounts.checkFailed") +
       (a.nextCheck
-        ? " · " + next + t(" 自动重试", " retry")
-        : t(" · 稍后重试", " · Retrying soon")),
+        ? " · " + next + msg("ui.accounts.retry2")
+        : msg("ui.accounts.retryingSoon")),
   };
   if (
     ["disabled", "login", "offline", "limited", "retry"].includes(a.reception)
@@ -177,7 +177,7 @@ function accountStatus(a: Account) {
     return [
       labels[a.reception],
       a.lastSuccess
-        ? t("上次成功 ", "Last check ") + deliveryTime(a.lastSuccess)
+        ? msg("ui.accounts.lastCheck") + deliveryTime(a.lastSuccess)
         : "",
       a.linkError,
     ]
@@ -187,43 +187,30 @@ function accountStatus(a: Account) {
 }
 // 独立保留联动错误和收件跳过原因。
 function lastResult(a: Account) {
-  if (a.recovering)
-    return t("正在补同步 1 封邮件…", "Syncing one skipped message…");
-  if (a.reception === "queued") return t("等待同步", "Queued");
-  if (syncing(a)) return t("正在同步此邮箱…", "Syncing this account…");
+  if (a.recovering) return msg("ui.accounts.syncingOneSkippedMessage");
+  if (a.reception === "queued") return msg("ui.accounts.queued");
+  if (syncing(a)) return msg("ui.accounts.syncingThisAccount");
   const hint = !a.enabled
-    ? t("已停用 · 不参与收发", "Disabled · No mail activity")
+    ? msg("ui.accounts.disabledNoMailActivity")
     : a.simulated
-      ? t(
-          "开发模拟 · 图片离线加载，发送仅写入本机",
-          "Offline sample · Local delivery only",
-        )
+      ? msg("ui.accounts.offlineSampleLocalDeliveryOnly")
       : a.linkError
-        ? [t("联动异常 · ", "Link error · ") + a.linkError, a.syncStatus]
+        ? [msg("ui.accounts.linkError") + a.linkError, a.syncStatus]
             .filter(Boolean)
             .join(" · ")
         : a.syncLevel === "syncing"
-          ? t("正在同步…", "Syncing…")
+          ? msg("ui.accounts.syncing")
           : a.syncStatus
             ? a.syncStatus
             : a.oauth
-              ? t(
-                  "OAuth 已授权 · 等待同步",
-                  "OAuth authorized · Waiting for sync",
-                )
+              ? msg("ui.accounts.oauthAuthorizedWaitingForSync")
               : a.hasCredential
-                ? t(
-                    "授权码已保存 · 等待同步",
-                    "App password saved · Waiting for sync",
-                  )
+                ? msg("ui.accounts.appPasswordSavedWaitingForSync")
                 : a.hasCredential === false
-                  ? t(
-                      "尚未登录 · 仅离线浏览",
-                      "Not signed in · Local mail only",
-                    )
-                  : (prefs.value.providers.find((p) => p.id === a.provider)
-                      ?.name ?? "");
-  return (a.link?.enabled ? t("联动开启 · ", "Linked · ") : "") + hint;
+                  ? msg("ui.accounts.notSignedInLocalMailOnly")
+                  : (providers.value.find((p) => p.id === a.provider)?.name ??
+                    "");
+  return (a.link?.enabled ? msg("ui.accounts.linked") : "") + hint;
 }
 function closeMenu(event: MouseEvent) {
   const menu = (event.currentTarget as HTMLElement).closest("details");
@@ -232,9 +219,7 @@ function closeMenu(event: MouseEvent) {
 function configure() {
   edit();
   picking.value = false;
-  preset(
-    prefs.value.providers.find((v) => v.id === "outlook")?.id ?? form.provider,
-  );
+  preset(providers.value.find((v) => v.id === "outlook")?.id ?? form.provider);
   application.value = true;
 }
 const editing = ref(false),
@@ -263,7 +248,7 @@ const oauth = ref<{
   blockDevice: boolean;
 }>();
 const provider = computed(() =>
-  prefs.value.providers.find((v) => v.id === form.provider),
+  providers.value.find((v) => v.id === form.provider),
 );
 const advanced = ref(false),
   loginPending = ref(false),
@@ -306,7 +291,7 @@ async function toggleGoogle() {
   else secretInput.value?.focus();
 }
 function preset(id: string) {
-  const p = prefs.value.providers.find((v) => v.id === id);
+  const p = providers.value.find((v) => v.id === id);
   if (!p) return;
   advanced.value = id === "custom";
   googleLogin.value = id === "gmail" && !!p.oauth;
@@ -406,38 +391,37 @@ function resetAddress() {
 const known = computed(() => {
   if (!/^[^@\s]+@[^@\s]+$/.test(form.email)) return;
   const domain = form.email.split("@")[1].toLowerCase();
-  return prefs.value.providers.find((p) => p.domains?.includes(domain));
+  return providers.value.find((p) => p.domains?.includes(domain));
 });
 const groups = computed(() =>
   [
     {
-      title: t("常用邮箱", "Popular accounts"),
+      title: msg("ui.accounts.popularAccounts"),
       ids: ["gmail", "outlook", "icloud", "qq", "163", "126", "yeah", "yahoo"],
     },
     {
-      title: t("企业邮箱", "Business accounts"),
+      title: msg("ui.accounts.businessAccounts"),
       ids: ["m365", "tencent", "aliyun", "feishu"],
     },
   ].map((g) => ({
     ...g,
     providers: g.ids.flatMap((id) =>
-      prefs.value.providers.filter((p) => p.id === id),
+      providers.value.filter((p) => p.id === id),
     ),
   })),
 );
 function detail(id: string, oauth: boolean | null) {
   if (id === "m365" || id === "outlook") {
-    if (!oauth && !oauthManaged())
-      return t("需配置应用 ID", "Client ID required");
+    if (!oauth && !oauthManaged()) return msg("ui.accounts.clientIdRequired");
     return id === "m365"
-      ? t("工作或学校 · 一键登录", "Work or school · Sign in")
-      : t("个人账号 · 一键登录", "Personal · Sign in");
+      ? msg("ui.accounts.workOrSchoolSignIn")
+      : msg("ui.accounts.personalSignIn");
   }
-  if (id === "qq") return t("含 Foxmail", "Includes Foxmail");
-  if (id === "gmail" && oauth) return t("浏览器授权", "Browser sign-in");
+  if (id === "qq") return msg("ui.accounts.includesFoxmail");
+  if (id === "gmail" && oauth) return msg("ui.accounts.browserSignIn");
   return ["icloud", "gmail", "yahoo"].includes(id)
-    ? t("应用专用密码", "App password")
-    : t("客户端授权码", "Authorization code");
+    ? msg("ui.accounts.appPassword")
+    : msg("ui.accounts.authorizationCode");
 }
 function oauthManaged() {
   return !!oauth.value?.managed;
@@ -549,7 +533,7 @@ async function submit(mode: string) {
   if (duplicate.value) return;
   if (!form.email && (mode === "connect" || mode === "local")) {
     address.value?.focus();
-    notice.value = t("请填写邮箱地址", "Enter an email address");
+    notice.value = msg("ui.accounts.enterAnEmailAddress");
     return;
   }
   waiting.value = true;
@@ -565,10 +549,7 @@ async function submit(mode: string) {
       !secret &&
       (!stored.value || changedServers.value)
     ) {
-      notice.value = t(
-        "请填写授权码或使用浏览器登录",
-        "Enter an app password or sign in with your browser",
-      );
+      notice.value = msg("ui.accounts.enterAnAppPasswordOrSignIn");
       secretInput.value?.focus();
       return;
     }
@@ -594,7 +575,7 @@ async function submit(mode: string) {
     if (mode !== "local" && prefs.value.delivery?.mode !== "manual")
       await call("sync");
   } catch (e) {
-    if (disposed || e === "已取消登录" || e === "操作已取消") return;
+    if (disposed || isCancelled(e)) return;
     throw e;
   } finally {
     loginPending.value = false;
@@ -606,10 +587,10 @@ async function submit(mode: string) {
 }
 function tenantLabel(tenant: LoginTemplate["tenant"]) {
   if (typeof tenant !== "string")
-    return t("租户 ", "Directory ") + tenant.Directory;
-  if (tenant === "Organizations") return t("仅组织", "Organizations");
-  if (tenant === "Personal") return t("仅个人", "Personal");
-  return t("个人和组织", "Personal and organization");
+    return msg("ui.accounts.directory") + tenant.Directory;
+  if (tenant === "Organizations") return msg("ui.accounts.organizations");
+  if (tenant === "Personal") return msg("ui.accounts.personal");
+  return msg("ui.accounts.personalAndOrganization");
 }
 // 限于管理页移除清单中的指定项，不依据编辑中的目录或 ID 推断删除目标。
 async function template(item?: LoginTemplate) {
@@ -642,11 +623,8 @@ async function template(item?: LoginTemplate) {
     });
     await load();
     notice.value = item
-      ? t(
-          "已移除模板，现有邮箱授权保留",
-          "Template removed. Authorizations remain.",
-        )
-      : t("已保存本机模板", "Local template saved");
+      ? msg("ui.accounts.templateRemovedAuthorizationsRemain")
+      : msg("ui.accounts.localTemplateSaved");
   } finally {
     waiting.value = false;
   }
@@ -663,44 +641,30 @@ onMounted(async () => {
 const link = ref<Account>();
 // 顺序与 Rust LinkSettings.confirm 保持一致，关闭总开关时保留各操作的选择。
 const ops = [
-  [
-    "star",
-    Star,
-    t("星标", "Star"),
-    t("添加或取消星标。", "Add or remove a star."),
-  ],
+  ["star", Star, msg("ui.accounts.star"), msg("ui.accounts.addOrRemoveAStar")],
   [
     "seen",
     Mail,
-    t("已读状态", "Read status"),
-    t(
-      "包括打开邮件时自动标为已读，以及手动切换已读和未读。",
-      "Includes both automatic and manual changes.",
-    ),
+    msg("ui.accounts.readStatus"),
+    msg("ui.accounts.includesBothAutomaticAndManualChanges"),
   ],
   [
     "archive",
     Archive,
-    t("归档", "Archive"),
-    t(
-      "归档到服务商的归档文件夹，取消时移回收件箱。",
-      "Archive on the server or return to inbox.",
-    ),
+    msg("ui.common.archive"),
+    msg("ui.accounts.archiveOnTheServerOrReturnTo"),
   ],
   [
     "junk",
     MailWarning,
-    t("垃圾邮件", "Junk"),
-    t("移入服务商垃圾邮件文件夹或移回收件箱。", "Move between junk and inbox."),
+    msg("ui.accounts.junk"),
+    msg("ui.accounts.moveBetweenJunkAndInbox"),
   ],
   [
     "trash",
     Trash2,
-    t("删除与恢复", "Delete and restore"),
-    t(
-      "移入已删除文件夹，恢复时移回原位置。服务商可能定期清空已删除邮件。",
-      "Restore from trash before your provider empties it.",
-    ),
+    msg("ui.accounts.deleteAndRestore"),
+    msg("ui.accounts.restoreFromTrashBeforeYourProviderEmpties"),
   ],
 ] as const;
 const originalLink = ref("");
@@ -737,10 +701,7 @@ async function linkSave() {
       (v) => v.key === a.key && v.index === a.index,
     );
     if (!latest || JSON.stringify(latest.link) !== originalLink.value) {
-      notice.value = t(
-        "联动设置已变化，请返回后重新打开",
-        "Link settings changed. Go back and reopen this account.",
-      );
+      notice.value = msg("ui.accounts.linkSettingsChangedGoBackAndReopen");
       return;
     }
     await call("account", {
@@ -778,7 +739,7 @@ async function probe(action: string, outgoing = false) {
       form.imap = r.imap;
       form.smtp = r.smtp;
       notice.value = r.source;
-    } else notice.value = t("连接正常", "Connected");
+    } else notice.value = msg("ui.accounts.connected");
   } finally {
     waiting.value = false;
   }
@@ -793,16 +754,13 @@ async function pasteSecret() {
     value = await navigator.clipboard.readText();
   } catch {
     if (input === secretInput.value)
-      notice.value = t(
-        "请在授权码输入框中使用系统粘贴快捷键。",
-        "Use the system paste shortcut in the password field.",
-      );
+      notice.value = msg("ui.accounts.useTheSystemPasteShortcutInThe");
     return;
   }
   if (disposed || waiting.value || input !== secretInput.value) return;
   if (form.provider !== "custom") value = value.trim();
   if (!value || /[\u0000-\u001f\u007f-\u009f]/u.test(value)) {
-    notice.value = t("请复制单行授权码", "Copy a single-line app password");
+    notice.value = msg("ui.accounts.copyASingleLineAppPassword");
     return;
   }
   notice.value = "";
@@ -815,17 +773,16 @@ watch(
       "help",
       editing.value && !application.value
         ? {
-            topic: "添加邮箱",
+            topic: "add",
             provider: picking.value ? undefined : provider.value?.id,
           }
-        : { topic: "邮箱管理" },
+        : { topic: link.value ? "link" : "accounts" },
     );
     dismissError();
     emit(
       "status",
       editing.value && !picking.value && provider.value && !application.value
-        ? provider.value.name +
-            t(" · 已填入收发服务器", " · Servers configured")
+        ? provider.value.name + msg("ui.accounts.serversConfigured")
         : "",
     );
   },
@@ -834,16 +791,20 @@ watch(
 </script>
 <template>
   <div v-if="editing" class="bar account-heading">
-    <button :aria-label="t('返回', 'Back')" :disabled="waiting" @click="back">
+    <button
+      :aria-label="msg('ui.accounts.back')"
+      :disabled="waiting"
+      @click="back"
+    >
       <ChevronLeft />
     </button>
     <h2>
       {{
         application
-          ? t("Microsoft 应用配置", "Microsoft app settings")
+          ? msg("ui.accounts.microsoftAppSettings")
           : form.index == null
-            ? t("添加邮箱", "Add account")
-            : t("编辑邮箱", "Edit account")
+            ? msg("ui.common.addAccount")
+            : msg("ui.accounts.editAccount")
       }}
     </h2>
     <template v-if="!picking && !application && provider">
@@ -858,39 +819,36 @@ watch(
         />{{ provider.name }}</span
       >
       <button :disabled="waiting" data-change-provider @click="switchProvider">
-        <ChevronDown />{{ t("更换", "Change") }}
+        <ChevronDown />{{ msg("ui.accounts.change") }}
       </button>
     </template>
   </div>
   <div v-else-if="!link" class="bar wrap account-toolbar">
-    <h2>{{ t("邮箱管理", "Accounts") }}</h2>
+    <h2>{{ msg("ui.common.accounts") }}</h2>
     <small class="grow"
       >{{ prefs.accounts.filter((v) => v.enabled).length }} /
-      {{ prefs.accounts.length }} {{ t("已启用", "enabled") }}</small
+      {{ prefs.accounts.length }} {{ msg("ui.accounts.enabled") }}</small
     >
     <template v-if="!editing"
       ><button :disabled="waiting" @click="configure">
-        <KeyRound />{{ t("应用配置", "App settings") }}</button
+        <KeyRound />{{ msg("ui.accounts.appSettings") }}</button
       ><button class="primary" :disabled="waiting" @click="edit()">
-        <Plus />{{ t("添加邮箱", "Add account") }}
+        <Plus />{{ msg("ui.common.addAccount") }}
       </button></template
     >
   </div>
   <template v-if="!editing && !link">
     <DeliverySettings />
     <small v-if="allSimulated">{{
-      t(
-        "当前启用的都是离线模拟邮箱，仅使用本地邮件，不连接邮箱服务器或向外投递。",
-        "All enabled accounts use local sample mail. No server connection or external delivery.",
-      )
+      msg("ui.accounts.allEnabledAccountsUseLocalSampleMail")
     }}</small>
     <div v-if="searchable" class="bar account-search">
       <Search aria-hidden="true" /><input
         type="search"
         class="grow"
         v-model="accountQuery"
-        :placeholder="t('筛选邮箱地址', 'Filter by email address')"
-        :aria-label="t('筛选邮箱地址', 'Filter by email address')"
+        :placeholder="msg('ui.accounts.filterByEmailAddress')"
+        :aria-label="msg('ui.accounts.filterByEmailAddress')"
         autocomplete="off"
         @keydown.esc.stop="
           !$event.isComposing && $event.keyCode !== 229 && (accountQuery = '')
@@ -904,14 +862,14 @@ watch(
       v-if="prefs.accounts.length"
       ref="results"
       role="region"
-      :aria-label="t('邮箱列表', 'Account list')"
+      :aria-label="msg('ui.accounts.accountList')"
       tabindex="0"
     >
       <div class="bar search-empty" v-if="!visibleAccounts.length">
         <small class="grow">{{
-          t("没有匹配的邮箱", "No matching accounts")
+          msg("ui.accounts.noMatchingAccounts")
         }}</small><button @click="accountQuery = ''">
-          <X />{{ t("清除筛选", "Clear filter") }}
+          <X />{{ msg("ui.common.clearFilter") }}
         </button>
       </div>
       <div
@@ -960,13 +918,13 @@ watch(
             class="sync-disclosure"
             :data-delivery-details="a.key"
             :aria-expanded="expandedKey === a.key"
-            :aria-label="t('同步详情', 'Delivery details') + ' · ' + a.email"
+            :aria-label="msg('ui.accounts.deliveryDetails') + ' · ' + a.email"
             @click="expandedKey = expandedKey === a.key ? '' : a.key"
           >
             {{
               expandedKey === a.key
-                ? t("收起详情", "Hide details")
-                : t("同步详情", "Details")
+                ? msg("ui.accounts.hideDetails")
+                : msg("ui.accounts.details")
             }}<ChevronUp v-if="expandedKey === a.key" /><ChevronDown v-else />
           </button>
           <button
@@ -974,15 +932,15 @@ watch(
             data-account-sync
             :disabled="waiting || syncing(a) || a.reception === 'limited'"
             :aria-busy="syncing(a)"
-            :aria-label="t('同步此邮箱', 'Sync this account') + ' · ' + a.email"
+            :aria-label="msg('ui.accounts.syncThisAccount') + ' · ' + a.email"
             :title="
               a.reception === 'queued'
-                ? t('等待同步', 'Queued')
+                ? msg('ui.accounts.queued')
                 : a.reception === 'limited'
-                  ? t('服务商限制访问，请稍后重试', 'Provider rate limit')
+                  ? msg('ui.accounts.providerRateLimit2')
                   : syncing(a)
-                    ? t('正在同步此邮箱…', 'Syncing this account…')
-                    : t('同步此邮箱', 'Sync this account')
+                    ? msg('ui.accounts.syncingThisAccount')
+                    : msg('ui.accounts.syncThisAccount')
             "
             @click="syncAccount(a)"
           >
@@ -996,64 +954,66 @@ watch(
             data-account-toggle
             :title="
               a.enabled
-                ? t('停用邮箱', 'Disable account')
-                : t('启用邮箱', 'Enable account')
+                ? msg('ui.accounts.disableAccount')
+                : msg('ui.accounts.enableAccount')
             "
             :aria-pressed="a.enabled"
             @click="act('toggle', a)"
           >
             <ToggleRight v-if="a.enabled" /><ToggleLeft v-else />{{
-              a.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")
+              a.enabled
+                ? msg("ui.accounts.enabled2")
+                : msg("ui.accounts.disabled")
             }}
           </button>
           <button :disabled="waiting" data-account-edit @click="edit(a)">
-            <Pencil />{{ t("编辑", "Edit") }}
+            <Pencil />{{ msg("ui.accounts.edit") }}
           </button>
           <details class="relative" data-account-menu>
             <summary
-              :title="t('更多邮箱操作', 'More actions')"
-              :aria-label="t('更多邮箱操作', 'More actions')"
+              :title="msg('ui.accounts.moreActions')"
+              :aria-label="msg('ui.accounts.moreActions')"
             >
               <Ellipsis />
             </summary>
             <section class="popover links account-options" @click="closeMenu">
               <button :disabled="waiting" @click="linkTo(a)">
-                <Link2 />{{ t("操作联动", "Server actions") }}
+                <Link2 />{{ msg("ui.accounts.serverActions") }}
               </button>
               <button
                 :disabled="waiting"
                 data-renew-login
                 @click="edit(a, true)"
               >
-                <KeyRound />{{ t("重新登录", "Sign in again") }}
+                <KeyRound />{{ msg("ui.accounts.signInAgain2") }}
               </button>
               <button
                 v-if="a.oauth"
                 :disabled="waiting"
                 @click="act('verify', a)"
               >
-                <Inbox />{{ t("验证 IMAP 权限", "Verify IMAP access") }}
+                <Inbox />{{ msg("ui.accounts.verifyImapAccess") }}
               </button>
               <button
                 v-if="a.oauth"
                 :disabled="waiting"
                 @click="act('verify', a, true)"
               >
-                <Send />{{ t("验证 SMTP 权限", "Verify SMTP access") }}
+                <Send />{{ msg("ui.accounts.verifySmtpAccess") }}
               </button>
               <button
                 v-if="a.hasCredential || a.oauth"
                 :disabled="waiting"
                 @click="act('clear', a)"
               >
-                <Unplug />{{ t("清除本机登录凭据", "Clear saved credentials") }}
+                <Unplug />{{ msg("ui.accounts.clearSavedCredentials") }}
               </button>
               <button
                 class="danger"
                 :disabled="waiting"
                 @click="act('forget', a)"
               >
-                <Trash2 />{{ t("移除邮箱…", "Remove account…") }}
+                <Trash2 />{{ msg("ui.accounts.removeAccount") }}
               </button>
             </section>
           </details>
@@ -1077,33 +1037,25 @@ watch(
     </div>
     <div v-else class="panel stack empty-account">
       <MailPlus aria-hidden="true" /><b>{{
-        t("还没有添加个人邮箱", "No accounts added")
+        msg("ui.accounts.noAccountsAdded")
       }}</b>
-      <small>{{
-        t(
-          "输入邮箱地址自动识别，或选择服务商。企业邮箱可以按域名查找配置。",
-          "Enter an address or choose a provider. Business mail can be discovered by domain.",
-        )
-      }}</small>
+      <small>{{ msg("ui.accounts.enterAnAddressOrChooseAProvider") }}</small>
     </div>
     <small v-if="prefs.accounts.length">{{
-      t(
-        "左下角可勾选多个邮箱，点击邮箱地址可单独查看。写信时可选择任一已启用的邮箱，回复默认使用收到邮件的邮箱。",
-        "Select accounts at the bottom left. Click an address to view it alone. Replies default to the receiving account.",
-      )
+      msg("ui.accounts.selectAccountsAtTheBottomLeftClick")
     }}</small>
   </template>
   <template v-if="link">
     <div class="bar account-heading">
       <button
         data-close-links
-        :aria-label="t('返回邮箱管理', 'Back to accounts')"
+        :aria-label="msg('ui.accounts.backToAccounts')"
         :disabled="waiting"
         @click="closeLinks"
       >
         <ChevronLeft />
       </button>
-      <h2>{{ t("操作联动", "Server actions") }}</h2>
+      <h2>{{ msg("ui.accounts.serverActions") }}</h2>
       <small class="grow ellipsis">{{ link.email }}</small>
       <button
         v-if="linkDirty"
@@ -1111,7 +1063,7 @@ watch(
         data-undo-links
         @click="undoLinks"
       >
-        <RotateCcw />{{ t("撤销更改", "Undo") }}
+        <RotateCcw />{{ msg("ui.common.undo") }}
       </button>
       <button
         data-save-links
@@ -1119,17 +1071,14 @@ watch(
         :disabled="waiting || !linkDirty"
         @click="linkSave"
       >
-        <Save />{{ t("保存设置", "Save settings") }}
+        <Save />{{ msg("ui.common.saveSettings") }}
       </button>
     </div>
     <label class="panel bar"
       ><RefreshCw /><span class="grow"
-        >{{ t("同步本地操作到邮箱服务商", "Sync changes to server")
+        >{{ msg("ui.accounts.syncChangesToServer")
         }}<small>{{
-          t(
-            "仅对保存后在 Owl 中进行的操作生效，其他设备也能看到这些变更。",
-            "Changes after saving are visible on other devices.",
-          )
+          msg("ui.accounts.changesAfterSavingAreVisibleOnOther")
         }}</small></span
       ><input
         type="checkbox"
@@ -1144,19 +1093,10 @@ watch(
     >
       <ShieldCheck />{{
         !link.enabled
-          ? t(
-              "此邮箱已停用。可先保存设置，启用邮箱并登录后开始联动。",
-              "Disabled account. You can save now. Sign in and enable the account to start linking.",
-            )
+          ? msg("ui.accounts.disabledAccountYouCanSaveNowSign")
           : link.simulated
-            ? t(
-                "离线模拟邮箱不会向外提交操作。",
-                "Sample accounts never submit changes.",
-              )
-            : t(
-                "尚未保存登录凭据。可先保存设置，登录后开始联动。",
-                "Save your settings now and sign in later to start linking.",
-              )
+            ? msg("ui.accounts.sampleAccountsNeverSubmitChanges")
+            : msg("ui.accounts.saveYourSettingsNowAndSignIn")
       }}
     </small>
     <div class="panel pref-rows link-rows">
@@ -1167,10 +1107,10 @@ watch(
         <label v-if="link.link.enabled && link.link[k]"
           ><input
             type="checkbox"
-            :aria-label="name + t(' · 手动需确认', ' · Confirm')"
+            :aria-label="name + msg('ui.accounts.confirm')"
             :disabled="waiting"
             v-model="link.link.confirm[i]"
-          />{{ t("手动需确认", "Ask first") }}</label
+          />{{ msg("ui.accounts.askFirst") }}</label
         >
         <input
           :aria-label="name"
@@ -1183,24 +1123,21 @@ watch(
       </div>
     </div>
     <small>{{
-      t(
-        "勾选「手动需确认」后先在本机生效，批准后再写回。AI 加星和垃圾邮件过滤还需单独授权。关闭联动会取消未提交的操作。",
-        "Review changes before writing to the server. AI actions require separate permission. Turning sync off cancels pending writes.",
-      )
+      msg("ui.accounts.reviewChangesBeforeWritingToTheServer")
     }}</small>
   </template>
   <template v-if="editing">
     <fieldset v-if="picking" class="account-picker stack" :disabled="waiting">
       <form class="panel stack address-probe" @submit.prevent="identify">
         <label for="account-discovery"
-          ><Mail aria-hidden="true" />{{ t("邮箱地址", "Email") }}</label
+          ><Mail aria-hidden="true" />{{ msg("ui.accounts.email") }}</label
         >
         <div class="bar">
           <input
             id="account-discovery"
             ref="address"
             type="email"
-            :aria-label="t('邮箱地址', 'Email')"
+            :aria-label="msg('ui.accounts.email')"
             v-model.trim="form.email"
             placeholder="name@example.com"
             autocomplete="off"
@@ -1208,38 +1145,26 @@ watch(
           <button class="primary" :disabled="!form.email">
             <Search />{{
               duplicate
-                ? t("更新授权", "Renew access")
+                ? msg("ui.accounts.renewAccess")
                 : known
-                  ? t("继续", "Continue")
-                  : t("查找配置", "Discover")
+                  ? msg("ui.accounts.continue")
+                  : msg("ui.accounts.discover")
             }}
           </button>
         </div>
         <span v-if="duplicate">{{
-          t(
-            "该邮箱已添加，可更新原账号的授权并保留本地数据。",
-            "Already added. Renew access to keep your local data.",
-          )
+          msg("ui.accounts.alreadyAddedRenewAccessToKeepYour")
         }}</span>
         <span v-else-if="known" class="bar"
           ><img :src="providerIcon(known.id)" width="20" height="20" alt="" />{{
-            t(
-              "已识别为 " + known.name + "，收发设置将自动填入。",
-              "Detected " + known.name + ". Server settings will be filled in.",
-            )
+            msg("ui.accounts.detected", { provider: known.name })
           }}</span
         >
         <span v-else-if="form.email.includes('@')">{{
-          t(
-            "查找企业配置时仅向 Cloudflare DNS 和 Thunderbird 查询域名，不发送完整地址或密码。",
-            "Discovery sends only the domain to Cloudflare DNS and Thunderbird.",
-          )
+          msg("ui.accounts.discoverySendsOnlyTheDomainToCloudflare")
         }}</span>
         <span v-else>{{
-          t(
-            "输入邮箱地址自动识别，或在下方选择服务商。",
-            "Enter an email address or choose a provider below.",
-          )
+          msg("ui.accounts.enterAnEmailAddressOrChooseA")
         }}</span>
       </form>
       <template v-for="g in groups" :key="g.title">
@@ -1276,14 +1201,11 @@ watch(
       />
       <div class="bar wrap picker-help">
         <button @click="pick('custom')">
-          <Pencil />{{ t("手动配置 IMAP / SMTP", "Manual IMAP / SMTP") }}
+          <Pencil />{{ msg("ui.accounts.manualImapSmtp") }}
         </button>
         <small class="bar"
           ><LockKeyhole aria-hidden="true" />{{
-            t(
-              "授权码和刷新令牌仅在本机加密保存。",
-              "Credentials are encrypted locally.",
-            )
+            msg("ui.accounts.credentialsAreEncryptedLocally")
           }}</small
         >
       </div>
@@ -1297,13 +1219,13 @@ watch(
       />
       <section class="panel stack login-fields">
         <label v-if="application"
-          >{{ t("服务商", "Provider") }}
+          >{{ msg("ui.accounts.provider") }}
           <select
             :value="form.provider"
             @change="preset(($event.target as HTMLSelectElement).value)"
           >
             <option
-              v-for="p in prefs.providers.filter((v) =>
+              v-for="p in providers.filter((v) =>
                 ['outlook', 'm365'].includes(v.id),
               )"
               :data-service="p.id"
@@ -1314,67 +1236,64 @@ watch(
           </select>
         </label>
         <small v-if="application">{{
-          t(
-            "本机模板仅保存客户端 ID 和登录范围。移除模板会保留所有邮箱及授权。",
-            "Templates only store the client ID and sign-in scope. Removing one keeps accounts and authorizations.",
-          )
+          msg("ui.accounts.templatesOnlyStoreTheClientIdAnd")
         }}</small>
         <small v-else-if="supportsGoogle && googleLogin">{{
-          t(
-            "使用 Google 桌面应用授权，验证后同步邮箱。",
-            "Sign in with a Google desktop application to verify and sync.",
-          )
+          msg("ui.accounts.signInWithAGoogleDesktopApplication")
         }}</small>
         <small v-else-if="provider?.hint">{{ provider.hint }}</small>
         <label v-if="form.provider === 'custom'"
-          >{{ t("邮箱图标", "Mailbox icon")
+          >{{ msg("ui.accounts.mailboxIcon")
           }}<span class="bar">
             <MailBadge :account="form" :size="26" />
-            <select v-model="form.icon.glyph" :aria-label="t('图案', 'Icon')">
+            <select
+              v-model="form.icon.glyph"
+              :aria-label="msg('ui.accounts.icon')"
+            >
               <option
                 v-for="(label, k) in {
-                  initial: '首字母',
-                  mail: '信封',
-                  work: '工作',
-                  home: '家庭',
-                  team: '团队',
-                  study: '学习',
-                  finance: '财务',
-                  support: '客服',
-                  code: '开发',
-                  globe: '国际',
+                  initial: msg('ui.accounts.iconInitial'),
+                  mail: msg('ui.accounts.iconMail'),
+                  work: msg('ui.accounts.iconWork'),
+                  home: msg('ui.accounts.iconHome'),
+                  team: msg('ui.accounts.iconTeam'),
+                  study: msg('ui.accounts.iconStudy'),
+                  finance: msg('ui.accounts.iconFinance'),
+                  support: msg('ui.accounts.iconSupport'),
+                  code: msg('ui.accounts.iconCode'),
+                  globe: msg('ui.accounts.iconGlobe'),
                 }"
                 :data-glyph="k"
                 :data-tone="form.icon.tone"
                 :data-initial="form.email.slice(0, 1)"
                 :value="k"
               >
-                {{ t(label, k) }}
+                {{ label }}
               </option>
             </select>
             <select
               v-model="form.icon.tone"
-              :aria-label="t('图标颜色', 'Icon color')"
+              :aria-label="msg('ui.accounts.iconColor')"
             >
               <option
                 v-for="(label, k) in {
-                  gray: '石墨灰',
-                  blue: '蓝色',
-                  indigo: '靛蓝',
-                  violet: '紫色',
-                  pink: '玫红',
-                  red: '红色',
-                  orange: '橙色',
-                  green: '绿色',
-                  teal: '青绿',
-                  cyan: '湖蓝',
+                  gray: msg('ui.accounts.iconGray'),
+                  blue: msg('ui.accounts.iconBlue'),
+                  indigo: msg('ui.accounts.iconIndigo'),
+                  violet: msg('ui.accounts.iconViolet'),
+                  pink: msg('ui.accounts.iconPink'),
+                  red: msg('ui.accounts.iconRed'),
+                  orange: msg('ui.accounts.iconOrange'),
+                  green: msg('ui.accounts.iconGreen'),
+                  teal: msg('ui.accounts.iconTeal'),
+                  cyan: msg('ui.accounts.iconCyan'),
                 }"
                 :data-glyph="form.icon.glyph"
                 :data-tone="k"
                 :data-initial="form.email.slice(0, 1)"
                 :value="k"
               >
-                {{ t(label, k) }}
+                {{ label }}
               </option>
             </select>
           </span></label
@@ -1382,8 +1301,8 @@ watch(
         <label v-if="!application" class="login-field"
           >{{
             browserLogin && !current
-              ? t("邮箱地址（可选）", "Email (optional)")
-              : t("邮箱地址", "Email")
+              ? msg("ui.accounts.emailOptional")
+              : msg("ui.accounts.email")
           }}
           <input
             ref="address"
@@ -1401,37 +1320,29 @@ watch(
           class="stack"
           data-existing-account
         >
-          <b>{{ duplicate.email }} {{ t("已添加", "already exists") }}</b>
-          <small>{{
-            t(
-              "可在原邮箱上重新登录。邮件、草稿、规则和代理选择将保留。",
-              "Sign in again to keep mail, drafts, rules and proxy settings.",
-            )
-          }}</small>
+          <b>{{ duplicate.email }} {{ msg("ui.accounts.alreadyExists") }}</b>
+          <small>{{ msg("ui.accounts.signInAgainToKeepMailDrafts") }}</small>
           <div class="bar wrap">
             <button class="primary" data-renew-existing @click="renewDuplicate">
-              <KeyRound />{{ t("更新授权", "Renew access") }}
+              <KeyRound />{{ msg("ui.accounts.renewAccess") }}
             </button>
             <button @click="resetAddress">
-              <ChevronLeft />{{ t("换个地址", "Use another address") }}
+              <ChevronLeft />{{ msg("ui.accounts.useAnotherAddress") }}
             </button>
           </div>
         </div>
         <template v-else>
           <small v-if="changedServers" class="threshold">{{
-            t(
-              "已修改邮箱地址或服务器。保存后原登录凭据和操作联动设置将被清除。",
-              "Address or servers changed. Saving clears the old credentials and action links.",
-            )
+            msg("ui.accounts.addressOrServersChangedSavingClearsThe")
           }}</small>
           <template v-if="!browserLogin && !application">
             <label class="login-field"
               >{{
                 form.provider === "custom"
-                  ? t("密码 / 授权码", "Password / code")
+                  ? msg("ui.accounts.passwordCode")
                   : ["gmail", "icloud", "yahoo"].includes(form.provider)
-                    ? t("应用专用密码", "App password")
-                    : t("客户端授权码", "Authorization code")
+                    ? msg("ui.accounts.appPassword")
+                    : msg("ui.accounts.authorizationCode")
               }}
               <input
                 ref="secretInput"
@@ -1440,11 +1351,8 @@ watch(
                 v-model="form.secret"
                 :placeholder="
                   stored && !changedServers
-                    ? t(
-                        '留空沿用已保存的登录凭据',
-                        'Leave blank to reuse saved credentials',
-                      )
-                    : t('请输入客户端授权码', 'Enter app password')
+                    ? msg('ui.accounts.leaveBlankToReuseSavedCredentials')
+                    : msg('ui.accounts.enterAppPassword')
                 "
               />
             </label>
@@ -1458,36 +1366,26 @@ watch(
                   })
                 "
               >
-                <ExternalLink />{{
-                  t("前往官网获取授权码", "Get an app password")
-                }}
+                <ExternalLink />{{ msg("ui.accounts.getAnAppPassword") }}
               </button>
               <button data-paste-secret @click="pasteSecret">
-                <KeyRound />{{ t("粘贴授权码", "Paste code") }}
+                <KeyRound />{{ msg("ui.accounts.pasteCode") }}
               </button>
             </div>
           </template>
           <template v-if="browserLogin">
             <small v-if="!application && !oauthReady && !optionsOpen">{{
               microsoft
-                ? t(
-                    "请在「应用配置」中填写 Microsoft 桌面应用 ID。",
-                    "Enter a Microsoft desktop application ID under Application settings.",
-                  )
-                : t(
-                    "请在「应用配置」中填写 Google 桌面应用的客户端 ID 与密钥。",
-                    "Enter your Google desktop client ID and secret under Application settings.",
-                  )
+                ? msg("ui.accounts.enterAMicrosoftDesktopApplicationIdUnder")
+                : msg("ui.accounts.enterYourGoogleDesktopClientIdAnd")
             }}</small>
             <small v-if="canReuse && !application">{{
               reuseOAuth
-                ? t(
-                    "已保存授权 · 重新授权沿用原应用，展开配置可更换。",
-                    "Reauthorization uses the saved application. Expand settings to change it.",
+                ? msg(
+                    "ui.accounts.reauthorizationUsesTheSavedApplicationExpandSettings",
                   )
-                : t(
-                    "重新授权将使用下方配置，验证成功后替换原授权。",
-                    "The new application replaces your previous authorization after verification.",
+                : msg(
+                    "ui.accounts.theNewApplicationReplacesYourPreviousAuthorization",
                   )
             }}</small>
             <div v-if="!application" class="bar wrap">
@@ -1499,10 +1397,10 @@ watch(
               >
                 <KeyRound />{{
                   current?.oauth && unchangedAddress
-                    ? t("重新授权", "Reauthorize")
+                    ? msg("ui.accounts.reauthorize")
                     : microsoft
-                      ? t("使用 Microsoft 登录", "Sign in with Microsoft")
-                      : t("使用 Google 登录", "Sign in with Google")
+                      ? msg("ui.accounts.signInWithMicrosoft")
+                      : msg("ui.accounts.signInWithGoogle")
                 }}
               </button>
               <button
@@ -1511,11 +1409,11 @@ watch(
                 :disabled="!oauthReady"
                 @click="submit('device')"
               >
-                {{ t("设备码登录", "Device code") }}
+                {{ msg("ui.accounts.deviceCode") }}
               </button>
             </div>
             <small v-if="microsoft && oauth?.managed"
-              >{{ t("由组织管理", "Managed by your organization") }} ·
+              >{{ msg("ui.accounts.managedByYourOrganization") }} ·
               {{ oauth.managed.id }} ·
               {{ tenantLabel(oauth.managed.tenant) }}</small
             >
@@ -1526,48 +1424,45 @@ watch(
                 optionsOpen = ($event.currentTarget as HTMLDetailsElement).open
               "
             >
-              <summary>{{ t("应用配置", "Application settings") }}</summary>
+              <summary>{{ msg("ui.accounts.applicationSettings") }}</summary>
               <div class="stack">
                 <label
                   >Client ID<input
                     v-model.trim="form.client"
                     :placeholder="
                       provider?.oauth
-                        ? t('默认应用', 'Built-in application')
-                        : t('填写桌面应用 ID', 'Desktop application ID')
+                        ? msg('ui.accounts.builtInApplication')
+                        : msg('ui.accounts.desktopApplicationId')
                     "
                 /></label>
                 <label v-if="!microsoft"
-                  >{{ t("客户端密钥", "Client secret")
+                  >{{ msg("ui.accounts.clientSecret")
                   }}<input
                     type="password"
                     autocomplete="new-password"
                     v-model="form.clientSecret"
                 /></label>
                 <small v-if="!microsoft">{{
-                  t(
-                    "使用 Google Cloud 桌面应用的 OAuth 凭据。请勿填写邮箱密码或 Web 应用密钥。",
-                    "Use OAuth credentials from a Google Cloud desktop app. Never enter a mail password or web app secret.",
-                  )
+                  msg("ui.accounts.useOauthCredentialsFromAGoogleCloud")
                 }}</small>
                 <template v-else>
                   <label
-                    >{{ t("登录范围", "Tenant")
+                    >{{ msg("ui.accounts.tenant")
                     }}<select v-model="form.tenant">
                       <option value="">
-                        {{ t("根据邮箱类型", "Provider default") }}
+                        {{ msg("ui.accounts.providerDefault") }}
                       </option>
                       <option value="personal">
-                        {{ t("个人账户", "Personal") }}
+                        {{ msg("ui.accounts.personal2") }}
                       </option>
                       <option value="organizations">
-                        {{ t("工作或学校", "Organization") }}
+                        {{ msg("ui.accounts.organization") }}
                       </option>
                       <option value="common">
-                        {{ t("两者均可", "Common") }}
+                        {{ msg("ui.accounts.common") }}
                       </option>
                       <option value="directory">
-                        {{ t("指定目录", "Directory") }}
+                        {{ msg("ui.accounts.directory2") }}
                       </option>
                     </select></label
                   >
@@ -1580,9 +1475,7 @@ watch(
                       :disabled="!form.client || !oauthReady"
                       @click="template()"
                     >
-                      <Save />{{
-                        t("保存为本机模板", "Save as local template")
-                      }}
+                      <Save />{{ msg("ui.accounts.saveAsLocalTemplate") }}
                     </button>
                   </div>
                   <div
@@ -1595,14 +1488,14 @@ watch(
                       <small>{{ tenantLabel(v.tenant) }}</small>
                     </div>
                     <button data-use-application @click="apply(v.id, v.tenant)">
-                      <Check />{{ t("填入", "Use") }}
+                      <Check />{{ msg("ui.accounts.use") }}
                     </button>
                     <button
                       v-if="application"
                       data-forget-application
                       @click="template(v)"
                     >
-                      <Trash2 />{{ t("移除模板", "Forget") }}
+                      <Trash2 />{{ msg("ui.accounts.forget") }}
                     </button>
                   </div>
                 </template>
@@ -1611,7 +1504,7 @@ watch(
           >
           <template v-if="!browserLogin && !application">
             <div v-if="form.provider !== 'custom'" class="bar server-summary">
-              <span>{{ t("收发服务器", "Mail servers") }}</span>
+              <span>{{ msg("ui.accounts.mailServers") }}</span>
               <small class="grow">{{ form.imap }}　·　{{ form.smtp }}</small>
               <button
                 data-edit-servers
@@ -1619,36 +1512,33 @@ watch(
                 @click="advanced = !advanced"
               >
                 <ChevronUp v-if="advanced" /><ChevronDown v-else />{{
-                  advanced ? t("收起", "Collapse") : t("修改", "Edit")
+                  advanced
+                    ? msg("ui.common.collapse")
+                    : msg("ui.accounts.edit2")
                 }}
               </button>
             </div>
             <template v-if="advanced">
               <label class="login-field"
-                >{{ t("IMAP 收件", "IMAP")
+                >{{ msg("ui.accounts.imap")
                 }}<input
                   v-model.trim="form.imap"
                   placeholder="imap.example.com:993"
               /></label>
               <label class="login-field"
-                >{{ t("SMTP 发件", "SMTP")
+                >{{ msg("ui.accounts.smtp")
                 }}<input
                   v-model.trim="form.smtp"
                   placeholder="smtp.example.com:465"
               /></label>
-              <small>{{
-                t(
-                  "默认使用 TLS 端口 993 和 465。SMTP 端口 587 使用 STARTTLS。测试连接不会登录或收发邮件。",
-                  "TLS uses 993 and 465. SMTP on port 587 uses STARTTLS. Connection tests never sign in or send or receive mail.",
-                )
-              }}</small>
+              <small>{{ msg("ui.accounts.tlsUses993And465SmtpOn") }}</small>
               <div class="bar wrap">
                 <button
                   class="outline"
                   @click="probe('discover')"
                   :disabled="!form.email"
                 >
-                  <Search />{{ t("查找配置", "Discover settings") }}
+                  <Search />{{ msg("ui.accounts.discoverSettings") }}
                 </button>
                 <button @click="probe('probe')">
                   <Inbox />{{ connectionTestLabel("IMAP") }}
@@ -1659,24 +1549,15 @@ watch(
               </div>
             </template>
             <small>{{
-              t(
-                "「仅保存配置」将跳过连接验证，已填写的授权码也会保存。切换服务商会清空本次输入的授权码。",
-                "Save configuration skips testing and saves the entered password. Switching providers clears unsaved credentials.",
-              )
+              msg("ui.accounts.saveConfigurationSkipsTestingAndSavesThe")
             }}</small>
           </template>
           <small v-if="microsoft && !application">{{
-            t(
-              "登录后自动验证并同步邮箱。邮箱地址留空时请求基本资料以填入地址。",
-              "Sign in to verify and sync. Leave the email blank to use your Microsoft profile.",
-            )
+            msg("ui.accounts.signInToVerifyAndSyncLeave")
           }}</small>
           <template v-if="current?.oauth && !application">
             <small>{{
-              t(
-                "检查已保存邮箱及代理的权限，不下载正文或发送邮件。",
-                "Check permissions using the saved account and proxy. No message bodies are fetched and no mail is sent.",
-              )
+              msg("ui.accounts.checkPermissionsUsingTheSavedAccountAnd")
             }}</small>
             <div class="bar wrap">
               <button
@@ -1684,14 +1565,14 @@ watch(
                 data-verify-imap
                 @click="act('verify', current)"
               >
-                <Inbox />{{ t("验证 IMAP 权限", "Verify IMAP access") }}
+                <Inbox />{{ msg("ui.accounts.verifyImapAccess") }}
               </button>
               <button
                 :disabled="editDirty"
                 data-verify-smtp
                 @click="act('verify', current, true)"
               >
-                <Send />{{ t("验证 SMTP 权限", "Verify SMTP access") }}
+                <Send />{{ msg("ui.accounts.verifySmtpAccess") }}
               </button>
             </div>
           </template>
@@ -1705,8 +1586,8 @@ watch(
         >
           <CloudDownload />{{
             form.index != null
-              ? t("验证并保存", "Verify and save")
-              : t("添加邮箱", "Add account")
+              ? msg("ui.common.verifyAndSave")
+              : msg("ui.common.addAccount")
           }}
         </button>
         <button
@@ -1714,7 +1595,7 @@ watch(
           :disabled="browserLogin && !form.email"
           @click="submit('local')"
         >
-          <Save />{{ t("仅保存配置", "Save configuration") }}
+          <Save />{{ msg("ui.accounts.saveConfiguration") }}
         </button>
         <button
           v-if="supportsGoogle && !application"
@@ -1723,13 +1604,13 @@ watch(
         >
           <ShieldCheck />{{
             googleLogin
-              ? t("使用应用专用密码", "Use app password")
+              ? msg("ui.accounts.useAppPassword")
               : provider?.oauth
-                ? t("改用 Google 登录", "Sign in with Google")
-                : t("配置 Google 授权", "Configure Google sign-in")
+                ? msg("ui.accounts.signInWithGoogle2")
+                : msg("ui.accounts.configureGoogleSignIn")
           }}
         </button>
-        <button @click="closeEditor"><X />{{ t("取消", "Cancel") }}</button>
+        <button @click="closeEditor"><X />{{ msg("ui.common.cancel") }}</button>
         <button
           v-if="current && stored"
           class="danger"
@@ -1737,14 +1618,11 @@ watch(
           data-clear-account
           @click="act('clear', current)"
         >
-          <Unplug />{{ t("清除本机登录凭据", "Clear local credentials") }}
+          <Unplug />{{ msg("ui.accounts.clearLocalCredentials") }}
         </button>
       </div>
       <small v-if="!browserLogin && !application">{{
-        t(
-          "授权码在本机加密保存。邮箱和服务器不变时，留空沿用原码。更改地址或服务器后保存会清除旧码。详见「凭据安全」。",
-          "Credentials are encrypted on this device. Leave blank to reuse them for unchanged addresses and servers. Changing either clears the old password.",
-        )
+        msg("ui.accounts.credentialsAreEncryptedOnThisDeviceLeave")
       }}</small>
     </fieldset></template
   >
@@ -1756,35 +1634,28 @@ watch(
     role="status"
   >
     <div class="grow">
-      <b
-        v-if="deviceLogin && pulse.status?.startsWith('请在微软页面输入设备码')"
-        >{{ pulse.status }}</b
-      >
+      <b v-if="deviceLogin && pulse.deviceCode">{{
+        msg("login.device", { code: pulse.deviceCode })
+      }}</b>
       <small>{{
         deviceLogin
-          ? t(
-              "请只确认自己发起的登录，不要分享短码。",
-              "Approve only your own sign-in and never share the code.",
-            )
-          : t(
-              "请在浏览器中完成授权。",
-              "Finish signing in through your browser.",
-            )
+          ? msg("ui.accounts.approveOnlyYourOwnSignInAnd")
+          : msg("ui.accounts.finishSigningInThroughYourBrowser")
       }}</small>
     </div>
     <button data-reopen-login @click="call('reopenLogin')">
       <ExternalLink />{{
         deviceLogin
-          ? t("打开验证页", "Open verification page")
-          : t("重新打开浏览器", "Reopen browser")
+          ? msg("ui.accounts.openVerificationPage")
+          : msg("ui.accounts.reopenBrowser")
       }}
     </button>
     <button data-cancel-login @click="call('cancelLogin')">
-      <X />{{ t("取消登录", "Cancel sign-in") }}
+      <X />{{ msg("ui.accounts.cancelSignIn") }}
     </button>
   </div>
   <div v-else-if="waiting" class="banner bar" role="status">
-    {{ t("正在连接…", "Connecting…") }}
+    {{ msg("ui.common.connecting") }}
   </div>
   <small v-if="notice" role="status">{{ notice }}</small>
 </template>

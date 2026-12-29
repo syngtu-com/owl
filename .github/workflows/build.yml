@@ -4,7 +4,8 @@
 name: Owl · 变更验证
 # 创建运行时还没有文件差异。标题使用提交分类，实际范围由 plan 校验，写入运行摘要。
 run-name: >-
-  Owl · ${{ github.event_name == 'workflow_dispatch' && '安装升级验收' ||
+  Owl · ${{ github.event_name == 'schedule' && '每周升级回归' ||
+    github.event_name == 'workflow_dispatch' && '安装升级验收' ||
     github.event_name == 'pull_request' && format('PR 验证 · #{0}', github.event.number) ||
     contains(github.event.head_commit.message, '[RELEASE]') && '正式候选构建' ||
     contains(github.event.head_commit.message, '[NATIVE]') && '安装升级验收' ||
@@ -17,6 +18,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # 北京时间每周一 04:37，仅运行存储兼容性验证。
+    - cron: '37 20 * * 0'
 
 permissions:
   contents: read
@@ -35,8 +39,14 @@ jobs:
   plan:
     name: 变更范围与文档验证
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      bases: ${{ steps.history.outputs.bases }}
+      fixtures: ${{ steps.inputs.outputs.artifact-id }}
+      digest: ${{ steps.prepare.outputs.digest }}
       tag: ${{ steps.plan.outputs.tag }}
       level: ${{ steps.plan.outputs.level }}
     steps:
@@ -49,8 +59,39 @@ jobs:
         run: python3 scripts/candidate.py plan
       - name: 检查分级规则、公开文件、截图和文档链接
         run: |
-          PYTHONPATH=scripts python3 -m unittest test_ci_plan test_candidate test_public_files \
+          PYTHONPATH=scripts python3 -m unittest test_ci_plan test_candidate test_compatibility test_public_files \
             test_release.ReleaseTests.test_readme_links_and_downloads
+
+      - name: 锁定已发布稳定版与升级验收范围
+        id: history
+        if: contains(fromJSON('["candidate","acceptance","history"]'), steps.plan.outputs.level)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LEVEL: ${{ steps.plan.outputs.level }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: python3 scripts/upgrade_plan.py
+      - name: 复用同一生成器的合成数据库
+        if: steps.history.outputs.bases != ''
+        uses: actions/cache@v4
+        with:
+          path: target/upgrade-cache
+          key: ${{ steps.history.outputs.prefix }}${{ steps.history.outputs.key }}
+          restore-keys: ${{ steps.history.outputs.prefix }}
+      - name: 逐版核验样本并补齐缺失版本
+        id: prepare
+        if: steps.history.outputs.bases != ''
+        env:
+          OWL_BASELINES: ${{ steps.history.outputs.bases }}
+        run: python3 scripts/compatibility.py --stage prepare
+      - name: 保存本轮双平台共用的只读样本
+        if: steps.history.outputs.bases != ''
+        id: inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-inputs-${{ github.run_attempt }}
+          path: target/upgrade-inputs/
+          if-no-files-found: error
+          retention-days: 14
 
   frontend:
     name: 前端验证 · Chromium 与 WebKit
@@ -109,20 +150,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # 安装验收和正式候选需要固定的 v1.0.6 旧源码生成升级样本。
-          fetch-depth: ${{ (needs.plan.outputs.tag != '' || needs.plan.outputs.level == 'acceptance') && '0' || '1' }}
+          # 历史源码只在 Linux 准备样本时使用。
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/setup-node@v4
+        if: needs.plan.outputs.level != 'history'
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: 构建本地界面
+        if: needs.plan.outputs.level != 'history'
         run: python scripts/frontend.py --ci
       - name: 验证邮件隔离、助手和编辑器
-        if: runner.os == 'macOS'
+        if: needs.plan.outputs.level != 'history' && runner.os == 'macOS'
         working-directory: frontend
         run: |
           ./node_modules/.bin/playwright install chromium webkit
@@ -155,6 +198,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
       - name: 校验版本和脚本
+        if: needs.plan.outputs.level != 'history'
         # 此步骤只校验元数据、Python 和格式；保留 Bash 的逐条失败退出语义。
         shell: bash
         run: |
@@ -163,7 +207,7 @@ jobs:
           python scripts/licenses.py
           cargo fmt --all --check
       - name: 准备 Windows 安装器编译器
-        if: runner.os == 'Windows'
+        if: needs.plan.outputs.level != 'history' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -177,18 +221,33 @@ jobs:
           OWL_INSTALLER_RUNNER: ${{ runner.environment }}
         run: python scripts/check_setup.py
       - name: 准备离线依赖检查
+        if: needs.plan.outputs.level != 'history'
         run: cargo fetch --locked --target '${{ matrix.target }}'
       - name: 测试客户端和调试模拟隔离
+        if: needs.plan.outputs.level != 'history'
         run: cargo test --locked --workspace --target '${{ matrix.target }}'
-      - name: 校验从 v1.0.6 升级及草稿回写
-        if: needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != ''
-        run: python scripts/compatibility.py --ci-target '${{ matrix.target }}'
+      - name: 获取指定编号的升级样本
+        if: needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != '' || needs.plan.outputs.level == 'history'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.fixtures }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: target/upgrade-inputs
+      - name: 校验分级升级、草稿回写与重开
+        if: needs.plan.outputs.level == 'acceptance' || needs.plan.outputs.tag != '' || needs.plan.outputs.level == 'history'
+        env:
+          OWL_BASELINES: ${{ needs.plan.outputs.bases }}
+          OWL_FIXTURE_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: python scripts/compatibility.py --stage verify --ci-target '${{ matrix.target }}'
       - name: 核对隔离权限、复用和故障恢复
+        if: needs.plan.outputs.level != 'history'
         run: python scripts/sandbox_checks.py --target '${{ matrix.target }}'
       - name: 核对目标平台依赖和许可清单
+        if: needs.plan.outputs.level != 'history'
         run: python scripts/licenses.py --target '${{ matrix.target }}'
       - name: 测试 macOS 字体兼容补丁
-        if: runner.os == 'macOS'
+        if: needs.plan.outputs.level != 'history' && runner.os == 'macOS'
         run: cargo test --locked -p core-text font_traits_compatibility_tests --target '${{ matrix.target }}'
       - name: 构建调试程序
         if: (needs.plan.outputs.level == 'desktop' || needs.plan.outputs.level == 'workflow') && needs.plan.outputs.tag == ''

@@ -10,12 +10,12 @@ import {
   ExternalLink,
 } from "lucide-vue-next";
 import {
-  t,
   readingSize,
   save,
   translationFirst,
   warn,
   type Reading,
+  msg,
 } from "../../bridge";
 import ActionMenu from "../../shared/ui/ActionMenu.vue";
 defineProps<{ mail: Pick<Reading, "html" | "links">; blocked: boolean }>();
@@ -29,14 +29,14 @@ function setOrder(first: boolean) {
 </script>
 <template>
   <div class="bar wrap reading-options">
-    <ActionMenu :label="t('阅读选项', 'Reading options')">
+    <ActionMenu :label="msg('ui.mail.readingOptions')">
       <template #trigger="{ show, open }"
         ><button
           aria-haspopup="menu"
           :title="
             (plain || blocked || !mail.html
-              ? t('纯文本', 'Plain text')
-              : t('原始排版', 'Original layout')) +
+              ? msg('ui.mail.plainText')
+              : msg('ui.mail.originalLayout')) +
             ' · ' +
             readingSize +
             '%'
@@ -45,7 +45,7 @@ function setOrder(first: boolean) {
           @click="show"
           @keydown.up.down.prevent="show"
         >
-          <BookOpen /><span>{{ t("阅读选项", "Reading options") }}</span
+          <BookOpen /><span>{{ msg("ui.mail.readingOptions") }}</span
           ><span class="reading-size" v-if="readingSize !== 100"
             >{{ readingSize }}%</span
           ><ChevronDown /></button
@@ -55,7 +55,7 @@ function setOrder(first: boolean) {
         v-if="!blocked && mail.html"
         @click="plain = false"
       >
-        <span class="grow">{{ t("原始排版", "Original layout") }}</span><Check
+        <span class="grow">{{ msg("ui.mail.originalLayout") }}</span><Check
           v-if="!plain"
         />
       </button>
@@ -64,14 +64,14 @@ function setOrder(first: boolean) {
         :disabled="blocked || !mail.html"
         @click="plain = true"
       >
-        <span class="grow">{{ t("纯文本", "Plain text") }}</span><Check
+        <span class="grow">{{ msg("ui.mail.plainText") }}</span><Check
           v-if="plain || blocked || !mail.html"
         />
       </button>
       <hr />
-      <div role="group" :aria-label="t('双语对照顺序', 'Bilingual order')">
+      <div role="group" :aria-label="msg('ui.mail.bilingualOrder')">
         <small class="order-heading" aria-hidden="true">{{
-          t("双语对照顺序", "Bilingual order")
+          msg("ui.mail.bilingualOrder")
         }}</small>
         <button
           v-for="first in [false, true]"
@@ -82,8 +82,8 @@ function setOrder(first: boolean) {
         >
           <span class="grow">{{
             first
-              ? t("译文优先", "Translation first")
-              : t("原文优先", "Original first")
+              ? msg("ui.mail.translationFirst")
+              : msg("ui.mail.originalFirst")
           }}</span>
           <Check v-if="translationFirst === first" aria-hidden="true" />
         </button>
@@ -94,26 +94,26 @@ function setOrder(first: boolean) {
         :disabled="readingSize >= 180"
         @click="readingSize += 10"
       >
-        <ZoomIn />{{ t("放大正文", "Zoom in") }}
+        <ZoomIn />{{ msg("ui.mail.zoomIn2") }}
       </button>
       <button
         role="menuitem"
         :disabled="readingSize <= 70"
         @click="readingSize -= 10"
       >
-        <ZoomOut />{{ t("缩小正文", "Zoom out") }}
+        <ZoomOut />{{ msg("ui.mail.zoomOut2") }}
       </button>
       <button
         role="menuitem"
         :disabled="readingSize === 100"
         @click="readingSize = 100"
       >
-        <RotateCcw />{{ t("恢复默认字号", "Reset size") }} · {{ readingSize }}%
+        <RotateCcw />{{ msg("ui.mail.resetSize") }} · {{ readingSize }}%
       </button>
     </ActionMenu>
     <details v-if="!blocked && mail.links.length" class="relative reader-links">
       <summary>
-        <ExternalLink /> {{ t("链接", "Links") }} · {{ mail.links.length }}
+        <ExternalLink /> {{ msg("ui.mail.links") }} · {{ mail.links.length }}
       </summary>
       <section class="popover links">
         <div v-for="(l, i) in mail.links" :key="l.id" class="link-row">
@@ -121,17 +121,17 @@ function setOrder(first: boolean) {
             <b class="grow"
               >{{ i + 1 }} ·
               <bdi dir="ltr">{{
-                l.label || l.host || t("链接", "Link")
+                l.label || l.host || msg("ui.mail.link")
               }}</bdi></b
             >
             <span v-if="l.blocked" class="danger">{{
-              t("仅供核对，禁止打开", "Review only")
+              msg("ui.mail.reviewOnly")
             }}</span>
             <button v-else @click="emit('open', l.id)">
               <ExternalLink />{{
                 l.label
-                  ? t("从原信核对地址", "Verify original link")
-                  : t("确认在浏览器打开", "Open in browser")
+                  ? msg("ui.mail.verifyOriginalLink")
+                  : msg("ui.mail.openInBrowser")
               }}
             </button>
           </div>

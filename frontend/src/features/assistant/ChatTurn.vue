@@ -8,7 +8,7 @@ import {
   Check,
   ListPlus,
 } from "lucide-vue-next";
-import { t } from "../../bridge";
+import { currentLanguage,  msg } from "../../bridge";
 import { vMarkdown } from "../../render/index";
 import type { Proposal, Turn } from "./turn";
 defineProps<{ v: Turn; canReply: boolean; canEdit?: boolean }>();
@@ -28,15 +28,15 @@ defineEmits<{
         :title="[v.keyName, v.model].filter(Boolean).join(' · ')"
         >{{
           [v.keyName, v.model].filter(Boolean).join(" · ") ||
-          t("AI 助手", "AI assistant")
+          msg("ui.assistant.aiAssistant")
         }}</b
       ><small v-if="v.time">{{
-        new Date(v.time * 1000).toLocaleString()
+        new Date(v.time * 1000).toLocaleString(currentLanguage.format)
       }}</small>
     </div>
     <small v-if="v.sourceCount"
-      >{{ t("本轮关联", "Linked in this turn") }} · {{ v.sourceCount }}
-      {{ t("封", "messages") }}</small
+      >{{ msg("ui.assistant.linkedInThisTurn") }} · {{ v.sourceCount }}
+      {{ msg("ui.assistant.messages") }}</small
     >
     <article
       :class="{ 'answer-error': v.error }"
@@ -45,22 +45,22 @@ defineEmits<{
     <div class="panel stack" v-for="item in v.proposals">
       <b>{{ item.title }}</b><small
         >{{ item.person }}
-        {{ item.due ? new Date(item.due * 1000).toLocaleString() : "" }}</small
+        {{ item.due ? new Date(item.due * 1000).toLocaleString(currentLanguage.format) : "" }}</small
       >
       <button
         :disabled="item.busy || item.added"
         @click="$emit('accept', item)"
       >
         <Check v-if="item.added" /><ListPlus v-else />{{
-          item.added ? t("已添加", "Added") : t("添加到待办", "Add task")
+          item.added ? msg("ui.assistant.added") : msg("ui.assistant.addTask")
         }}
       </button>
     </div>
     <button v-if="v.error && v.ask && canEdit" @click="$emit('reuse', v.ask)">
-      <Pencil />{{ t("编辑问题", "Edit question") }}
+      <Pencil />{{ msg("ui.assistant.editQuestion") }}
     </button>
     <button v-if="v.answer" @click="$emit('copy', v.answer)">
-      <Copy />{{ t("复制回答", "Copy answer") }}
+      <Copy />{{ msg("ui.assistant.copyAnswer") }}
     </button>
     <button
       v-if="
@@ -68,7 +68,7 @@ defineEmits<{
       "
       @click="$emit('reply', v.answer)"
     >
-      <Reply />{{ t("放入回复草稿", "Use in reply") }}
+      <Reply />{{ msg("ui.assistant.useInReply") }}
     </button>
   </div>
 </template>

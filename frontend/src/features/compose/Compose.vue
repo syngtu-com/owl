@@ -51,7 +51,14 @@ import {
   FileCode,
   Minus,
 } from "lucide-vue-next";
-import { call, warn, t, initial, type Draft, type Picture } from "../../bridge";
+import {
+  call,
+  warn,
+  initial,
+  type Draft,
+  type Picture,
+  msg,
+} from "../../bridge";
 import { primaryKey } from "../../platform/desktopInput";
 import MailFrame from "../../render/MailFrame.vue";
 import { vMarkdown } from "../../render/index";
@@ -182,7 +189,7 @@ const editor = useEditor({
     scrollMargin: { top: 54, left: 0, right: 0, bottom: 8 },
     attributes: {
       role: "textbox",
-      "aria-label": t("邮件正文", "Message body"),
+      "aria-label": msg("ui.compose.messageBody"),
       "aria-multiline": "true",
     },
     handlePaste: (_, e) => {
@@ -243,12 +250,7 @@ function toggleMarkdown() {
       ) ||
       meta.some((v) => v.list || (v.align && v.align !== "left"))
     ) {
-      warn(
-        t(
-          "请先清除格式或新建 Markdown 草稿，以免丢失排版。",
-          "Start a separate Markdown draft to preserve formatting.",
-        ),
-      );
+      warn(msg("ui.compose.startASeparateMarkdownDraftToPreserve"));
       return;
     }
     source.value = e.getText({ blockSeparator: "\n" });
@@ -286,7 +288,7 @@ function insert(v: Partial<Draft>) {
   const chain = e.chain().focus();
   if (signature.value) chain.insertContentAt(e.state.doc.content.size, nodes);
   else chain.insertContent(nodes);
-  if (!chain.run()) throw new Error(t("无法插入", "Cannot insert"));
+  if (!chain.run()) throw new Error(msg("ui.compose.cannotInsert"));
   if (!signature.value && !form.value.subject.trim())
     form.value.subject = v.subject ?? "";
   hidePanel();
@@ -343,7 +345,7 @@ async function showLibrary(sig: boolean) {
 async function picture(file?: File) {
   if (busy.value || !editor.value) return;
   if (file && file.size > 4194304)
-    throw new Error(t("图片不能超过 4 MiB", "Image exceeds 4 MiB"));
+    throw new Error(msg("ui.compose.imageExceeds4Mib"));
   busy.value = true;
   try {
     let bytes: string | undefined;
@@ -416,7 +418,7 @@ function applyLink() {
     )
       throw Error();
   } catch {
-    warn(t("请输入有效的 HTTP 或 HTTPS 链接", "Enter an HTTP or HTTPS URL"));
+    warn(msg("ui.compose.enterAnHttpOrHttpsUrl"));
     return;
   }
   editor.value
@@ -442,12 +444,7 @@ async function translate() {
     original.includes("\ufffc") ||
     Array.from(original).length > 12000
   ) {
-    warn(
-      t(
-        "请选择不含图片或表格的文字，最多 12,000 字",
-        "Select up to 12,000 characters without pictures or tables",
-      ),
-    );
+    warn(msg("ui.compose.selectUpTo12000CharactersWithout"));
     return;
   }
   if (dirty.value) {
@@ -485,84 +482,109 @@ const mdTools = computed(
     [
       [
         Heading1,
-        t("一级标题", "Heading 1"),
+        msg("ui.compose.heading1"),
         "# ",
-        t("标题", "Title"),
+        msg("ui.compose.title"),
         "",
         true,
       ],
       [
         Heading2,
-        t("二级标题", "Heading 2"),
+        msg("ui.compose.heading2"),
         "## ",
-        t("小标题", "Subtitle"),
+        msg("ui.compose.subtitle"),
         "",
         true,
       ],
-      [Bold, t("加粗", "Bold"), "**", t("加粗文字", "Bold text"), "**", false],
+      [
+        Bold,
+        msg("ui.compose.bold2"),
+        "**",
+        msg("ui.compose.boldText"),
+        "**",
+        false,
+      ],
       [
         Italic,
-        t("斜体", "Italic"),
+        msg("ui.compose.italic2"),
         "*",
-        t("斜体文字", "Italic text"),
+        msg("ui.compose.italicText"),
         "*",
         false,
       ],
       [
         Strikethrough,
-        t("删除线", "Strike"),
+        msg("ui.compose.strike2"),
         "~~",
-        t("文字", "Text"),
+        msg("ui.compose.text"),
         "~~",
         false,
       ],
-      [Quote, t("引用", "Quote"), "> ", t("引用内容", "Quote"), "", true],
-      [List, t("项目符号", "Bullet list"), "- ", t("列表项", "Item"), "", true],
+      [
+        Quote,
+        msg("ui.compose.quote"),
+        "> ",
+        msg("ui.compose.quote2"),
+        "",
+        true,
+      ],
+      [
+        List,
+        msg("ui.compose.bulletList"),
+        "- ",
+        msg("ui.compose.item"),
+        "",
+        true,
+      ],
       [
         ListOrdered,
-        t("编号列表", "Numbered list"),
+        msg("ui.compose.numberedList"),
         "1. ",
-        t("列表项", "Item"),
+        msg("ui.compose.item"),
         "",
         true,
       ],
       [
         SquareCheck,
-        t("任务列表", "Checklist"),
+        msg("ui.compose.checklist"),
         "- [ ] ",
-        t("任务", "Task"),
+        msg("ui.common.task"),
         "",
         true,
       ],
       [
         Link,
-        t("插入链接", "Insert link"),
+        msg("ui.compose.insertLink"),
         "[",
-        t("链接文字", "Link text"),
+        msg("ui.compose.linkText"),
         "](https://example.com)",
         false,
       ],
       [
         Table,
-        t("插入表格", "Insert table"),
+        msg("ui.compose.insertTable"),
         "| ",
-        t("项目", "Item"),
-        t(
-          " | 状态 |\n| --- | --- |\n| 内容 | 待确认 |",
-          " | Status |\n| --- | --- |\n| Content | Pending |",
-        ),
+        msg("ui.compose.item2"),
+        msg("ui.compose.statusContentPending"),
         true,
       ],
-      [Code, t("行内代码", "Code"), "\x60", t("代码", "Code"), "\x60", false],
+      [
+        Code,
+        msg("ui.compose.code"),
+        "\x60",
+        msg("ui.compose.code2"),
+        "\x60",
+        false,
+      ],
       [
         FileCode,
-        t("代码块", "Code block"),
+        msg("ui.compose.codeBlock"),
         "\x60\x60\x60\n",
-        t("代码", "Code"),
+        msg("ui.compose.code2"),
         "\n\x60\x60\x60",
         true,
       ],
-      [Minus, t("分割线", "Divider"), "\n---\n", "", "", true],
+      [Minus, msg("ui.compose.divider"), "\n---\n", "", "", true],
     ] as const,
 );
 // 原生版把标记放在选区两侧。块级命令只在缺少换行时补行，多行列表逐项编号。
@@ -606,7 +628,7 @@ function markdownKey(e: KeyboardEvent) {
   e.stopPropagation();
   if (key === "u" || e.repeat) return;
   const marker = key === "b" ? "**" : "*";
-  mdInsert(marker, t("文字", "Text"), marker, false);
+  mdInsert(marker, msg("ui.compose.text"), marker, false);
 }
 function addressChanged() {
   hidePanel();
@@ -842,17 +864,19 @@ function key(e: KeyboardEvent) {
   <section
     role="dialog"
     aria-modal="true"
-    :aria-label="t('写邮件', 'Compose')"
+    :aria-label="msg('ui.common.compose')"
     class="composer"
     @keydown="key"
     @compositionstart="composing = true"
     @compositionend="composing = false"
   >
     <header class="bar tools">
-      <b class="bar compose-title"><SquarePen />{{ t("写邮件", "Compose") }}</b>
+      <b class="bar compose-title"
+        ><SquarePen />{{ msg("ui.common.compose") }}</b
+      >
       <SegmentGroup
         class="bar modes"
-        :aria-label="t('编辑模式', 'Editor mode')"
+        :aria-label="msg('ui.compose.editorMode')"
       >
         <button
           :disabled="modeBusy || composing"
@@ -860,7 +884,7 @@ function key(e: KeyboardEvent) {
           :class="{ active: !md && !preview }"
           @click="editMode(false)"
         >
-          {{ t("富文本", "Rich text") }}
+          {{ msg("ui.compose.richText") }}
         </button>
         <button
           :disabled="modeBusy || composing"
@@ -881,31 +905,31 @@ function key(e: KeyboardEvent) {
         "
       >
         <SquarePen v-if="preview" /><Eye v-else />{{
-          preview ? t("返回编辑", "Back to editing") : t("预览", "Preview")
+          preview ? msg("ui.compose.backToEditing") : msg("ui.compose.preview")
         }}
       </button>
       <div class="grow" />
       <small
         role="status"
         v-if="saved"
-        :title="t('草稿已保存', 'Saved')"
-        :aria-label="t('草稿已保存', 'Saved')"
+        :title="msg('ui.compose.saved')"
+        :aria-label="msg('ui.compose.saved')"
         ><CheckCheck aria-hidden="true" />
-        <span>{{ t("草稿已保存", "Saved") }}</span></small
+        <span>{{ msg("ui.compose.saved") }}</span></small
       >
       <button
         :disabled="busy"
         @click="saveDraft('attach')"
-        :title="t('添加附件', 'Attach')"
+        :title="msg('ui.compose.attach')"
       >
-        <Paperclip /><span>{{ t("添加附件", "Attach") }}</span>
+        <Paperclip /><span>{{ msg("ui.compose.attach") }}</span>
       </button>
       <button
         :disabled="busy || !!panel || !!library"
         @click="saveDraft('save')"
-        :title="t('存草稿', 'Save draft')"
+        :title="msg('ui.compose.saveDraft')"
       >
-        <Save /><span>{{ t("存草稿", "Save draft") }}</span>
+        <Save /><span>{{ msg("ui.compose.saveDraft") }}</span>
       </button>
       <button
         class="primary"
@@ -913,13 +937,15 @@ function key(e: KeyboardEvent) {
         @click="saveDraft('send')"
       >
         <Send />{{
-          sender?.simulated ? t("模拟发送", "Simulate") : t("发送", "Send")
+          sender?.simulated
+            ? msg("ui.compose.simulate")
+            : msg("ui.compose.send")
         }}
       </button>
       <button
         :disabled="busy"
         @click="saveDraft('close')"
-        :title="t('保存并关闭', 'Save and close')"
+        :title="msg('ui.compose.saveAndClose')"
       >
         <X />
       </button>
@@ -927,16 +953,10 @@ function key(e: KeyboardEvent) {
     <div ref="scrollBox" class="compose-scroll scroll" :inert="locked">
       <div class="compose-column">
         <small v-if="form.recovered" class="banner">{{
-          t(
-            "已恢复上次交给本机保存的草稿，请核对最近的编辑。",
-            "Draft recovered. Check your recent edits.",
-          )
+          msg("ui.compose.draftRecoveredCheckYourRecentEdits")
         }}</small>
         <small v-if="form.copy" class="banner">{{
-          t(
-            "正在编辑副本，原草稿的复杂格式仍保留。",
-            "Editing a copy. Original preserved.",
-          )
+          msg("ui.compose.editingACopyOriginalPreserved")
         }}</small>
         <Envelope
           v-model:owner="owner"
@@ -953,7 +973,7 @@ function key(e: KeyboardEvent) {
           v-if="form.files.length"
           class="bar wrap draft-files"
           role="group"
-          :aria-label="t('附件', 'Attachments')"
+          :aria-label="msg('ui.common.attachments')"
         >
           <AttachmentCard
             v-for="(file, i) in form.files"
@@ -968,22 +988,22 @@ function key(e: KeyboardEvent) {
         <SegmentGroup
           v-if="preview"
           class="bar format"
-          :aria-label="t('预览设备', 'Preview device')"
+          :aria-label="msg('ui.compose.previewDevice')"
         >
-          <Eye />{{ t("邮件预览", "Preview") }}
+          <Eye />{{ msg("ui.compose.preview2") }}
           <div class="grow" />
           <button
             :aria-pressed="!phone"
             :class="{ active: !phone }"
             @click="phone = false"
           >
-            <Monitor />{{ t("桌面", "Desktop") }}</button
+            <Monitor />{{ msg("ui.compose.desktop") }}</button
           ><button
             :aria-pressed="phone"
             :class="{ active: phone }"
             @click="phone = true"
           >
-            <Smartphone />{{ t("手机", "Phone") }}
+            <Smartphone />{{ msg("ui.compose.phone") }}
           </button>
         </SegmentGroup>
         <div v-else-if="md" class="bar format wrap">
@@ -1001,7 +1021,7 @@ function key(e: KeyboardEvent) {
           <div class="grow" />
           <label
             ><input type="checkbox" v-model="attachSource" />{{
-              t("附带 .md", "Attach .md")
+              msg("ui.compose.attachMd")
             }}</label
           >
         </div>
@@ -1009,7 +1029,7 @@ function key(e: KeyboardEvent) {
           v-else-if="editor"
           class="bar format wrap"
           role="group"
-          :aria-label="t('正文格式', 'Formatting')"
+          :aria-label="msg('ui.compose.formatting')"
           @mousedown="
             (e) => {
               if ((e.target as Element).closest('button')) e.preventDefault();
@@ -1017,17 +1037,17 @@ function key(e: KeyboardEvent) {
           "
         >
           <select
-            :aria-label="t('段落样式', 'Block')"
+            :aria-label="msg('ui.compose.block')"
             :value="level"
             @change="heading"
           >
-            <option :value="0">{{ t("正文", "Body") }}</option>
+            <option :value="0">{{ msg("ui.compose.body") }}</option>
             <option v-for="i in 3" :value="i">
-              {{ t("标题", "H") }} {{ i }}
+              {{ msg("ui.compose.h") }} {{ i }}
             </option>
           </select>
           <select
-            :aria-label="t('字体', 'Font')"
+            :aria-label="msg('ui.compose.font')"
             :value="ink.family ?? ''"
             @change="
               editor
@@ -1037,15 +1057,15 @@ function key(e: KeyboardEvent) {
                 .run()
             "
           >
-            <option value="">{{ t("默认字体", "Default") }}</option>
+            <option value="">{{ msg("ui.compose.default") }}</option>
             <option
               v-for="(n, k) in {
-                CjkSans: t('黑体', 'Sans CJK'),
-                CjkSerif: t('宋体', 'Serif CJK'),
+                CjkSans: msg('ui.compose.sansCjk'),
+                CjkSerif: msg('ui.compose.serifCjk'),
                 Sans: 'Arial',
                 Georgia: 'Georgia',
                 Serif: 'Times New Roman',
-                Mono: t('等宽', 'Mono'),
+                Mono: msg('ui.compose.mono'),
                 Tahoma: 'Tahoma',
                 Verdana: 'Verdana',
               }"
@@ -1055,7 +1075,7 @@ function key(e: KeyboardEvent) {
             </option>
           </select>
           <select
-            :aria-label="t('字号', 'Size')"
+            :aria-label="msg('ui.compose.size')"
             :value="ink.size ?? [15, 28, 24, 21][level]"
             @change="
               editor
@@ -1079,18 +1099,18 @@ function key(e: KeyboardEvent) {
             :aria-pressed="editor.isActive(m)"
             :class="{ active: editor.isActive(m) }"
             @click="editor.chain().focus().toggleMark(m).run()"
-            :title="t(['加粗', '斜体', '下划线', '删除线'][i], m)"
+            :title="msg(`ui.compose.${m}`)"
           >
             <component :is="[Bold, Italic, Underline, Strikethrough][i]" />
           </button>
           <button
-            :title="t('清除格式', 'Clear formatting')"
+            :title="msg('ui.compose.clearFormatting')"
             @click="editor.chain().focus().clearNodes().unsetAllMarks().run()"
           >
             <RemoveFormatting />
           </button>
           <button
-            :title="t('文字颜色', 'Text color')"
+            :title="msg('ui.compose.textColor')"
             @click="panel = panel === 'colors' ? '' : 'colors'"
           >
             <span
@@ -1106,16 +1126,16 @@ function key(e: KeyboardEvent) {
           <button :aria-expanded="more" @click="more = !more">
             <ChevronUp v-if="more" /><ChevronDown v-else />{{
               more
-                ? t("收起格式", "Hide formatting tools")
-                : t("更多格式", "More formatting tools")
+                ? msg("ui.compose.hideFormattingTools")
+                : msg("ui.compose.moreFormattingTools")
             }}
           </button>
           <template v-if="more">
             <button
               v-for="[align, icon, n] in [
-                ['left', AlignLeft, t('左对齐', 'Left')],
-                ['center', AlignCenter, t('居中', 'Center')],
-                ['right', AlignRight, t('右对齐', 'Right')],
+                ['left', AlignLeft, msg('ui.compose.left')],
+                ['center', AlignCenter, msg('ui.compose.center')],
+                ['right', AlignRight, msg('ui.compose.right')],
               ] as const"
               :title="n"
               :aria-pressed="editor.isActive({ align })"
@@ -1132,7 +1152,7 @@ function key(e: KeyboardEvent) {
               <component :is="icon" />
             </button>
             <button
-              :title="t('项目符号', 'Bullet list')"
+              :title="msg('ui.compose.bulletList')"
               :aria-pressed="editor.isActive('bulletList')"
               :class="{ active: editor.isActive('bulletList') }"
               @click="editor.chain().focus().toggleBulletList().run()"
@@ -1140,7 +1160,7 @@ function key(e: KeyboardEvent) {
               <List />
             </button>
             <button
-              :title="t('编号列表', 'Numbered list')"
+              :title="msg('ui.compose.numberedList')"
               :aria-pressed="editor.isActive('orderedList')"
               :class="{ active: editor.isActive('orderedList') }"
               @click="editor.chain().focus().toggleOrderedList().run()"
@@ -1150,8 +1170,8 @@ function key(e: KeyboardEvent) {
             <button
               :title="
                 editor.isActive('webLink')
-                  ? t('编辑链接', 'Edit link')
-                  : t('插入链接', 'Insert link')
+                  ? msg('ui.compose.editLink')
+                  : msg('ui.compose.insertLink')
               "
               @click="editLink"
             >
@@ -1160,21 +1180,21 @@ function key(e: KeyboardEvent) {
             <button
               :title="
                 editor.isActive('grid')
-                  ? t('编辑表格', 'Edit table')
-                  : t('插入表格', 'Insert table')
+                  ? msg('ui.compose.editTable')
+                  : msg('ui.compose.insertTable')
               "
               @click="editTable"
             >
               <Table />
             </button>
             <button
-              :title="t('撤销', 'Undo')"
+              :title="msg('ui.compose.undo')"
               @click="editor.chain().focus().undo().run()"
             >
               <Undo2 />
             </button>
             <button
-              :title="t('重做', 'Redo')"
+              :title="msg('ui.compose.redo')"
               @click="editor.chain().focus().redo().run()"
             >
               <Redo2 />
@@ -1182,7 +1202,7 @@ function key(e: KeyboardEvent) {
           </template>
           <button
             :disabled="busy"
-            :title="t('插入图片', 'Insert picture')"
+            :title="msg('ui.compose.insertPicture')"
             @click="picture()"
           >
             <Image />
@@ -1190,7 +1210,7 @@ function key(e: KeyboardEvent) {
           <div class="grow" />
           <button
             :disabled="busy"
-            :title="t('翻译选中内容或正文', 'Translate selection or body')"
+            :title="msg('ui.compose.translateSelectionOrBody')"
             @click="translate"
           >
             <Languages />
@@ -1200,21 +1220,21 @@ function key(e: KeyboardEvent) {
             :aria-expanded="!!library && signature"
             @click="showLibrary(true)"
           >
-            <Signature />{{ t("签名", "Signatures") }}<ChevronDown />
+            <Signature />{{ msg("ui.compose.signatures") }}<ChevronDown />
           </button>
           <button
             :disabled="busy"
             :aria-expanded="!!library && !signature"
             @click="showLibrary(false)"
           >
-            <LayoutTemplate />{{ t("模板", "Templates") }}<ChevronDown />
+            <LayoutTemplate />{{ msg("ui.compose.templates") }}<ChevronDown />
           </button>
         </div>
         <div
           class="panel bar wrap ink-options"
           v-if="panel === 'colors'"
           role="group"
-          :aria-label="t('文字颜色', 'Text color')"
+          :aria-label="msg('ui.compose.textColor')"
         >
           <button
             v-for="color in colors"
@@ -1237,8 +1257,8 @@ function key(e: KeyboardEvent) {
           <input
             class="grow"
             ref="linkField"
-            :aria-label="t('显示文字', 'Text')"
-            :placeholder="t('显示文字', 'Text')"
+            :aria-label="msg('ui.compose.text2')"
+            :placeholder="msg('ui.compose.text2')"
             v-model="caption"
           /><input
             class="grow"
@@ -1248,8 +1268,8 @@ function key(e: KeyboardEvent) {
           /><button @click="applyLink">
             {{
               editor?.isActive("webLink")
-                ? t("更新链接", "Update link")
-                : t("插入链接", "Insert link")
+                ? msg("ui.compose.updateLink")
+                : msg("ui.compose.insertLink")
             }}</button
           ><button
             @click="
@@ -1257,8 +1277,8 @@ function key(e: KeyboardEvent) {
               hidePanel();
             "
           >
-            {{ t("移除链接", "Unlink") }}</button
-          ><button :title="t('关闭面板', 'Close panel')" @click="dismissPanel">
+            {{ msg("ui.compose.unlink") }}</button
+          ><button :title="msg('ui.compose.closePanel')" @click="dismissPanel">
             <X />
           </button>
         </div>
@@ -1273,10 +1293,7 @@ function key(e: KeyboardEvent) {
               v-for="(_, j) in row"
               v-model="row[j]"
               :aria-label="
-                t(
-                  `第 ${i + 1} 行，第 ${j + 1} 列`,
-                  `Row ${i + 1}, column ${j + 1}`,
-                )
+                msg('ui.compose.cell', { row: i + 1, column: j + 1 })
               "
             />
           </div>
@@ -1285,18 +1302,18 @@ function key(e: KeyboardEvent) {
               @click="grid.push(grid[0].map(() => ''))"
               :disabled="grid.length >= 30"
             >
-              {{ t("添加行", "Add row") }}</button><button
+              {{ msg("ui.compose.addRow") }}</button><button
               @click="grid.forEach((r) => r.push(''))"
               :disabled="grid[0].length >= 10"
             >
-              {{ t("添加列", "Add column") }}</button
+              {{ msg("ui.compose.addColumn") }}</button
             ><button :disabled="grid.length < 2" @click="grid.pop()">
-              {{ t("删除末行", "Remove last row") }}</button
+              {{ msg("ui.compose.removeLastRow") }}</button
             ><button
               :disabled="grid[0].length < 2"
               @click="grid.forEach((r) => r.pop())"
             >
-              {{ t("删除末列", "Remove last column") }}
+              {{ msg("ui.compose.removeLastColumn") }}
             </button>
             <div class="grow" />
             <button
@@ -1314,10 +1331,10 @@ function key(e: KeyboardEvent) {
             >
               {{
                 editor?.isActive("grid")
-                  ? t("更新表格", "Update table")
-                  : t("插入表格", "Insert table")
+                  ? msg("ui.compose.updateTable")
+                  : msg("ui.compose.insertTable")
               }}</button><button
-              :title="t('关闭面板', 'Close panel')"
+              :title="msg('ui.compose.closePanel')"
               @click="dismissPanel"
             >
               <X />
@@ -1326,7 +1343,7 @@ function key(e: KeyboardEvent) {
         </div>
         <div v-if="editor?.isActive('picture') && !preview" class="bar">
           <label
-            >{{ t("图片宽度", "Width")
+            >{{ msg("ui.compose.width")
             }}<input
               type="range"
               min="24"
@@ -1338,7 +1355,7 @@ function key(e: KeyboardEvent) {
                 })
               " /></label
           ><button
-            :title="t('移除图片', 'Remove image')"
+            :title="msg('ui.compose.removeImage')"
             @click="editor.commands.deleteSelection()"
           >
             <X />
@@ -1348,8 +1365,8 @@ function key(e: KeyboardEvent) {
           <p>{{ translation.answer }}</p>
           <div class="bar">
             <button @click="replaceTranslation">
-              {{ t("用译文替换", "Replace with translation") }}</button><button
-              :title="t('关闭翻译预览', 'Close translation preview')"
+              {{ msg("ui.compose.replaceWithTranslation") }}</button><button
+              :title="msg('ui.compose.closeTranslationPreview')"
               @click="dismissPanel"
             >
               <X />
@@ -1369,21 +1386,15 @@ function key(e: KeyboardEvent) {
           @action="stationery"
         />
         <small v-if="md && attachSource" class="banner">{{
-          t(
-            "将附带 message.md 源码，包含原文中的链接和标记，不含独立原信引用。",
-            "Includes message.md with the original links and markup, excluding the quoted message.",
-          )
+          msg("ui.compose.includesMessageMdWithTheOriginalLinks")
         }}</small>
         <div v-if="original" class="bar original-summary">
           <Quote /><span class="grow"
-            >{{ t("引用原邮件", "Quoted message")
+            >{{ msg("ui.compose.quotedMessage")
             }}<template v-if="original.images">
               ·
               {{
-                t(
-                  `随信附带 ${original.images} 张原图`,
-                  `Includes ${original.images} quoted images`,
-                )
+                msg("ui.compose.quotedImages", { count: original.images })
               }}</template
             ></span
           >
@@ -1396,7 +1407,7 @@ function key(e: KeyboardEvent) {
               focusBody();
             "
           >
-            <X />{{ t("移除引用", "Remove quote") }}
+            <X />{{ msg("ui.compose.removeQuote") }}
           </button>
         </div>
         <div
@@ -1424,7 +1435,7 @@ function key(e: KeyboardEvent) {
           <EditorContent
             v-show="!md"
             :class="['editor', { 'is-blank': editor?.isEmpty }]"
-            :data-placeholder="t('撰写邮件…', 'Write a message…')"
+            :data-placeholder="msg('ui.compose.writeAMessage')"
             :editor="editor"
           />
           <MailFrame
@@ -1432,7 +1443,7 @@ function key(e: KeyboardEvent) {
             :html="quotePreview"
             :pictures="quoteDocument?.pictures ?? original?.pictures"
             quote
-            :title="t('原邮件预览', 'Quoted message preview')"
+            :title="msg('ui.compose.quotedMessagePreview')"
           >
             <blockquote class="original-quote" dir="auto">
               {{ original.text }}

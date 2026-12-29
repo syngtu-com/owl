@@ -118,19 +118,87 @@ pub fn resolve_tool(id: &str, version: u16) -> Option<Manifest> {
         .map(describe)
         .find(|m| m.id == id && m.version == version)
 }
+/// 权限说明只携带决定依据，不参与授权。历史日志继续使用原文。
+#[derive(Clone, Debug)]
+pub enum CheckReason {
+    /// 工具未注册或版本不兼容。
+    Unavailable,
+    /// 请先在 AI 助手中启用 API Key。
+    ModelDisabled,
+    /// 数据保护限制了此模型，请检查全局和邮箱的模型范围。
+    Privacy,
+    /// 请先在邮件自动化中启用该规则。
+    DisabledRule,
+    /// 该邮箱不在规则的适用范围。
+    Outside,
+    /// 请先启用此邮箱。
+    DisabledAccount,
+    /// 请在邮箱管理保存授权码并开启对应联动。
+    Link,
+    /// 当前产品权益未开放该能力。
+    Product,
+
+    /// 操作、实际决定及是否为固定限制。
+    Access(Capability, Decision, bool),
+    /// 模型显示名，不解析其内容。
+    Destination(String),
+    /// 额度提示，由预演的额度快照本地化。
+    Budget(String),
+    /// 邮箱限制、操作、局部决定及全局决定。
+    Limit(bool, Capability, Decision, Decision),
+}
+impl CheckReason {
+    /// 保持原日志与旧界面的说明完整。
+    pub fn original(&self) -> String {
+        match self {
+            Self::Unavailable => "工具未注册或版本不兼容".into(),
+            Self::ModelDisabled => "请先在 AI 助手中启用 API Key".into(),
+            Self::Privacy => "数据保护限制了此模型，请检查全局和邮箱的模型范围".into(),
+            Self::DisabledRule => "请先在邮件自动化中启用该规则".into(),
+            Self::Outside => "该邮箱不在规则的适用范围".into(),
+            Self::DisabledAccount => "请先启用此邮箱".into(),
+            Self::Link => "请在邮箱管理保存授权码并开启对应联动".into(),
+            Self::Product => "当前产品权益未开放该能力".into(),
+
+            Self::Access(c, d, fixed) => format!(
+                "{} · {}{}",
+                c.label(),
+                d.label(),
+                if *fixed { "（固定限制）" } else { "" }
+            ),
+            Self::Destination(model) => format!("允许提供给 {model}"),
+            Self::Budget(message) => message.clone(),
+            Self::Limit(account, c, d, g) => format!(
+                "{}限制 · {} {}（全局{}）",
+                if *account { "邮箱" } else { "来源" },
+                c.label(),
+                d.label(),
+                g.label()
+            ),
+        }
+    }
+}
 /// 供模拟与正式执行使用的检查结论。
 #[derive(Clone, Debug)]
 pub struct Evaluation {
     /// 最终授权等级。
     pub decision: Decision,
     /// 形成结论的限制条件。
-    pub reasons: Vec<String>,
+    pub reasons: Vec<CheckReason>,
 }
 impl Evaluation {
     /// 合并限制时取更严格的结论。
-    pub fn restrict(&mut self, d: Decision, reason: impl Into<String>) {
+    pub fn restrict(&mut self, d: Decision, reason: CheckReason) {
         self.decision = self.decision.min(d);
-        self.reasons.push(reason.into());
+        self.reasons.push(reason);
+    }
+    /// 旧日志与非图形调用沿用同一份未翻译说明。
+    pub fn explanation(&self) -> String {
+        self.reasons
+            .iter()
+            .map(CheckReason::original)
+            .collect::<Vec<_>>()
+            .join("，")
     }
 }
 impl Settings {
@@ -144,35 +212,23 @@ impl Settings {
         for &cap in needs {
             let spec = cap.manifest();
             if resolve_tool(spec.id, spec.version).is_none() {
-                result.restrict(Decision::Deny, "工具未注册或版本不兼容");
+                result.restrict(Decision::Deny, CheckReason::Unavailable);
                 continue;
             }
             let d = self.access.decision(cap);
-            result.restrict(
-                d,
-                format!(
-                    "{} · {}{}",
-                    cap.label(),
-                    d.label(),
-                    if spec.fixed.is_some() {
-                        "（固定限制）"
-                    } else {
-                        ""
-                    }
-                ),
-            );
+            result.restrict(d, CheckReason::Access(cap, d, spec.fixed.is_some()));
             model |= spec.destination == Destination::Model;
         }
         if model {
             match self.current() {
-                None => result.restrict(Decision::Deny, "请先在 AI 助手中启用 API Key"),
-                Some(c) if !self.access.controls.privacy.permits(c) => result.restrict(
-                    Decision::Deny,
-                    "数据保护限制了此模型，请检查全局和邮箱的模型范围",
-                ),
-                Some(c) => result
-                    .reasons
-                    .push(format!("允许提供给 {} · {}", c.name, c.model)),
+                None => result.restrict(Decision::Deny, CheckReason::ModelDisabled),
+                Some(c) if !self.access.controls.privacy.permits(c) => {
+                    result.restrict(Decision::Deny, CheckReason::Privacy)
+                }
+                Some(c) => result.reasons.push(CheckReason::Destination(format!(
+                    "{} · {}",
+                    c.name, c.model
+                ))),
             }
         }
         result
@@ -181,10 +237,10 @@ impl Settings {
     pub fn evaluate_rule(&self, owner: &str, rule: RuleId, calendar: bool) -> Evaluation {
         let mut r = self.evaluate(rule.needs(calendar));
         if !self.automation.enabled.contains(&rule) {
-            r.restrict(Decision::Deny, "请先在邮件自动化中启用该规则");
+            r.restrict(Decision::Deny, CheckReason::DisabledRule);
         }
         if !self.automation.includes(rule, owner) {
-            r.restrict(Decision::Deny, "该邮箱不在规则的适用范围");
+            r.restrict(Decision::Deny, CheckReason::Outside);
         }
         r
     }
@@ -211,7 +267,7 @@ impl Settings {
         ensure!(
             m.fixed.is_none() && check.decision == Decision::Allow,
             "{}",
-            check.reasons.join("，")
+            check.explanation()
         );
         Ok(run())
     }

@@ -14,7 +14,7 @@ import {
   Info,
   type LucideIcon,
 } from "lucide-vue-next";
-import { t } from "../../bridge";
+import { msg } from "../../bridge";
 
 // 子页键与原生窗口、指南和回归测试保持一致。第一个键为默认子页。
 export type SettingsPage = {
@@ -29,75 +29,79 @@ export type SettingsPage = {
 export function settingsPages(): SettingsPage[] {
   return [
     {
-      category: t("邮箱与智能", "Mail and AI"),
+      category: msg("ui.settings.mailAndAi"),
       id: "accounts",
-      title: t("邮箱管理", "Accounts"),
+      title: msg("ui.common.accounts"),
       icon: Mail,
     },
     {
       id: "ai",
-      title: t("AI 助手", "AI assistant"),
+      title: msg("assistant.title"),
       icon: Sparkles,
       tabs: {
-        ai: t("API Key 管理", "API keys"),
-        translation: t("翻译", "Translation"),
-        usage: t("用量与限额", "Usage and limits"),
-        calls: t("调用日志", "Calls"),
+        ai: msg("ui.settings.apiKeys2"),
+        translation: msg("ui.settings.translation"),
+        usage: msg("ui.settings.usageAndLimits"),
+        calls: msg("ui.settings.calls2"),
       },
     },
-    { id: "rules", title: t("邮件自动化", "Automation"), icon: Workflow },
+    { id: "rules", title: msg("ui.common.automation"), icon: Workflow },
     {
-      category: t("权限与数据", "Access and data"),
+      category: msg("ui.settings.accessAndData"),
       id: "permissions",
-      title: t("权限管理", "Permissions"),
+      title: msg("ui.common.permissions"),
       icon: ShieldCheck,
       tabs: {
-        permissions: t("操作权限", "Operations"),
-        data: t("数据访问", "Access"),
-        privacy: t("数据保护", "Protection"),
-        check: t("权限检查", "Check"),
-        approvals: t("审批记录", "Approvals"),
-        execution: t("执行记录", "Execution"),
+        permissions: msg("ui.settings.operations"),
+        data: msg("ui.settings.access"),
+        privacy: msg("ui.settings.protection"),
+        check: msg("ui.settings.check"),
+        approvals: msg("ui.common.approvals"),
+        execution: msg("ui.settings.execution"),
       },
     },
-    { id: "credentials", title: t("凭据安全", "Credentials"), icon: KeyRound },
+    {
+      id: "credentials",
+      title: msg("ui.settings.credentials"),
+      icon: KeyRound,
+    },
     {
       id: "storage",
-      title: t("本地存储", "Storage"),
+      title: msg("ui.settings.storage"),
       icon: HardDrive,
       tabs: {
-        storage: t("存储概览", "Overview"),
-        mailboxes: t("邮箱缓存", "Cache"),
-        auto: t("自动清理", "Maintenance"),
-        location: t("存储位置", "Location"),
+        storage: msg("ui.settings.overview"),
+        mailboxes: msg("ui.settings.cache"),
+        auto: msg("ui.settings.maintenance"),
+        location: msg("ui.settings.location"),
       },
     },
     {
       id: "safety",
-      title: t("安全防护", "Content security"),
+      title: msg("ui.common.contentSecurity"),
       icon: ShieldAlert,
     },
     {
-      category: t("系统", "System"),
+      category: msg("ui.common.system"),
       id: "notifications",
-      title: t("通知管理", "Notifications"),
+      title: msg("ui.settings.notifications"),
       icon: Bell,
     },
-    { id: "proxy", title: t("代理设置", "Proxy"), icon: Globe },
-    { id: "appearance", title: t("外观", "Appearance"), icon: Palette },
+    { id: "proxy", title: msg("ui.settings.proxy"), icon: Globe },
+    { id: "appearance", title: msg("settings.appearance"), icon: Palette },
     {
       id: "activity",
-      title: t("活动记录", "Activity"),
+      title: msg("ui.settings.activity"),
       icon: ScrollText,
       tabs: {
-        all: t("全部", "All"),
-        runs: t("任务", "Tasks"),
-        audit: t("权限", "Access"),
-        calls: t("模型调用", "Calls"),
-        logs: t("运行日志", "Runtime"),
+        all: msg("ui.common.all"),
+        runs: msg("ui.settings.tasks"),
+        audit: msg("ui.common.access"),
+        calls: msg("ui.settings.calls3"),
+        logs: msg("ui.settings.runtime"),
       },
     },
-    { id: "about", title: t("关于 Owl", "About Owl"), icon: Info },
+    { id: "about", title: msg("ui.settings.aboutOwl"), icon: Info },
   ];
 }
 
@@ -110,17 +114,14 @@ export function defaultSection(page: SettingsPage, section?: string) {
     : Object.keys(tabs)[0];
 }
 
-// 这些稳定主题名由宿主的本地知识库识别，与界面语言无关。
-const helpTopics: Record<string, string> = {
-  translation: "翻译",
-  usage: "用量与限额",
-  calls: "调用明细",
-  retention: "自动清理",
-  auto: "自动清理",
-  mailboxes: "各邮箱占用",
-  manual: "各邮箱占用",
-  location: "更改位置",
-};
+// 只传递稳定主题编号。历史主题名仅由原生兼容入口识别。
 export function helpTopic(page: string, section: string) {
-  return page === "activity" ? "活动记录" : (helpTopics[section] ?? "");
+  if (page === "activity") return page;
+  if (section === "retention" || section === "auto") return "auto";
+  if (section === "manual") return "mailboxes";
+  return ["translation", "usage", "calls", "mailboxes", "location"].includes(
+    section,
+  )
+    ? section
+    : "";
 }

@@ -92,6 +92,14 @@ impl Language {
     }
     /// 根据原文字符分布推断翻译方向。
     pub fn suggest(s: &str) -> Self {
+        if Self::correspondence(s) == Some(Self::Chinese) {
+            Self::English
+        } else {
+            Self::Chinese
+        }
+    }
+    /// 复用翻译方向的本地字符统计。无文字或其他文字体系时留给调用方决定回退语言。
+    pub fn correspondence(s: &str) -> Option<Self> {
         let (mut han, mut latin, mut other) = (0, 0, 0);
         for line in s.get(..s.floor_char_boundary(8192)).unwrap_or(s).lines() {
             let line = line.trim();
@@ -135,10 +143,12 @@ impl Language {
                 }
             }
         }
-        if other == 0 && han > 0 && han * 3 >= latin {
-            Self::English
+        if other > 0 || han + latin == 0 {
+            None
+        } else if han * 3 >= latin {
+            Some(Self::Chinese)
         } else {
-            Self::Chinese
+            Some(Self::English)
         }
     }
 }
@@ -328,6 +338,7 @@ impl Request {
         m: &Mail,
         protected: &Mail,
         preferences: &TranslationPreferences,
+        output: super::Output,
     ) {
         let Some(current) = &self.translation else {
             return;
@@ -351,8 +362,9 @@ impl Request {
             self.body["messages"][1]["content"] =
                 json!(snapshot_parts(protected, numbered(&plan.segments)));
         }
-        self.body["messages"][0]["content"] =
-            json!(instruction(target, current.info.automatic) + &plan.hint(target));
+        self.body["messages"][0]["content"] = json!(
+            instruction(target, current.info.automatic.then_some(output)) + &plan.hint(target)
+        );
         self.translation = Some(plan);
     }
     /// 切换本次请求的译文语言。
@@ -363,8 +375,7 @@ impl Request {
             .as_mut()
             .ok_or_else(|| anyhow!("请先选择邮件"))?;
         plan.info.target = target.code().into();
-        self.body["messages"][0]["content"] =
-            json!(instruction(target, false) + &plan.hint(target));
+        self.body["messages"][0]["content"] = json!(instruction(target, None) + &plan.hint(target));
         Ok(())
     }
     /// 取得请求关联的分段计划。
@@ -372,10 +383,10 @@ impl Request {
         self.translation.take()
     }
 }
-/// 按用途和目标语选择翻译指令。
-pub(super) fn instruction(target: Language, automatic: bool) -> String {
-    let header = if automatic {
-        "第一行用 [[0]] 给出两句中文摘要，之后输出译文。"
+/// 仅自动翻译会附带摘要，手动翻译不读取界面语言。
+pub(super) fn instruction(target: Language, summary: Option<super::Output>) -> String {
+    let header = if let Some(output) = summary {
+        output.automatic()
     } else {
         "只输出译文，不添加摘要或说明。"
     };

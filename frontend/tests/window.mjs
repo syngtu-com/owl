@@ -6,6 +6,8 @@ import {
   checkHistoryNavigation,
 } from "./checks/navigation.mjs";
 import { checkAssistantSwitch } from "./checks/assistant-switch.mjs";
+import { checkLanguage, checkGuideLanguage } from "./checks/language.mjs";
+import { checkUpdate } from "./checks/update.mjs";
 import { checkMailSort } from "./checks/mail-sort.mjs";
 import { checkDisplayScales } from "./checks/display-scales.mjs";
 import { checkViewportShell } from "./checks/viewport-shell.mjs";
@@ -54,12 +56,26 @@ for (const engine of [chromium, webkit])
       return route.abort();
     });
     // 预览读取随应用发布的公开条目，实际检索与权限由原生测试覆盖。
-    const guideEntries = Array.from(
-      (await readFile("../crates/owl-ai/src/guide.rs", "utf8")).matchAll(
-        /entry\(\s*"([^"]+)",\s*"([^"]+)",\s*"[^"]+",\s*"([^"]+)"/g,
-      ),
-      ([, topic, title, body]) => ({ topic, title, body }),
-    );
+    const guideEntries = {};
+    for (const [value, locale] of [
+      ["zh", "zh-Hans"],
+      ["en", "en"],
+    ]) {
+      const guide = JSON.parse(
+        await readFile("../locales/" + locale + "/guide.json", "utf8"),
+      );
+      guideEntries[value] = Object.keys(guide)
+        .filter((key) => key.endsWith(".title"))
+        .map((key) => {
+          const [, topic, id] = key.split(".");
+          return {
+            topic,
+            id,
+            title: guide[key],
+            body: guide[key.slice(0, -5) + "body"],
+          };
+        });
+    }
     const hostScript = [
       ({ palettes, icon, guideEntries }) => {
         // 让浏览器的快捷键提示与模拟宿主平台一致。
@@ -182,6 +198,17 @@ for (const engine of [chromium, webkit])
         window.__TAURI_INTERNALS__ = {
           invoke: async (cmd, { op, input }) => {
             window.operations.push({ op, input });
+            // 只模拟安装请求和版本检查，禁止下载或启动安装器。
+            if (op === "upgrade") {
+              if (input.install && window.syncAtInstall) {
+                window.syncAtInstall = false;
+                window.statusFixture.syncing = true;
+                window.statusFixture.updateBlock = "error.updateSync";
+                throw { code: "error.updateSync" };
+              }
+              if (input.install) throw { code: "action.cancelled" };
+              return window.statusFixture?.update;
+            }
             if (op === "attach") return [{ name: "表格.csv", len: 1536 }];
             if (op === "detach") return [];
             if (op === "syncAccount") {
@@ -249,7 +276,7 @@ for (const engine of [chromium, webkit])
                   sent: false,
                   time: 1798426800,
                   size: 21495808,
-                  reason: "单封超过 16 MiB",
+                  reason: "large",
                 },
                 ...(window.statusFixture.deliveries.qa.skippedCount > 1
                   ? [
@@ -260,13 +287,13 @@ for (const engine of [chromium, webkit])
                         address: "editor@example.invalid",
                         size: 44040192,
                         time: null,
-                        reason: "单封超过 16 MiB",
+                        reason: "large",
                       },
                     ]
                   : []),
               ];
             if (op === "recoverMail") {
-              if (window.rejectRecovery) throw "邮件列表已更新，请重新选择";
+              if (window.rejectRecovery) throw { code: "error.stale" };
               const row = window.statusFixture.deliveries.qa;
               row.recovering = input.token;
               window.finishRecovery = () =>
@@ -282,12 +309,13 @@ for (const engine of [chromium, webkit])
             if (op === "authorize" && window.holdLogin) {
               await new Promise((done) => (window.finishLogin = done));
               window.finishLogin = undefined;
-              throw "已取消登录";
+              throw { code: "login.cancelled" };
             }
             if (op === "cancelLogin" && window.holdLogin)
               return window.finishLogin?.();
             if (op === "reopenLogin" && window.holdLogin) return;
-            if (op === "authorize" && window.cancelFixture) throw "已取消登录";
+            if (op === "authorize" && window.cancelFixture)
+              throw { code: "login.cancelled" };
             if (op === "account" && input.action === "network") {
               const { mode, endpoint, selected } = input;
               prefs.proxy = { mode, endpoint, selected };
@@ -295,6 +323,12 @@ for (const engine of [chromium, webkit])
             }
             if (op === "initial") {
               const result = JSON.parse(JSON.stringify(prefs));
+              // 模拟切换前发出的偏好读取晚到。只回退快照中的语言字段。
+              if (window.staleLanguage) {
+                result.lang = "zh";
+                result.languageRevision = 0;
+                window.staleLanguage = false;
+              }
               // 仅在收信策略用例中返回多邮箱，不增加范围和实际网络请求。
               if (window.deliveryDemo)
                 result.accounts = ["work", "daily", "team", "backup"].map(
@@ -373,6 +407,7 @@ for (const engine of [chromium, webkit])
                   title: "本周工作报告",
                   body: "## 工作进展\n\n本周任务已完成。",
                   preview: "工作进展",
+                  originId: "manual_report",
                   origin: "手动报告",
                 },
                 {
@@ -385,6 +420,7 @@ for (const engine of [chromium, webkit])
                   title: "昨日重要邮件汇总",
                   body: "留意交付时间",
                   preview: "留意交付时间",
+                  originId: "scheduled",
                   origin: "定时报告",
                 },
               ];
@@ -400,6 +436,7 @@ for (const engine of [chromium, webkit])
                     group: "qa",
                     account: "third@example.invalid",
                     run: "qa1",
+                    originId: "manual_report",
                     origin: "手动报告",
                   },
                   {
@@ -409,6 +446,7 @@ for (const engine of [chromium, webkit])
                     group: "qa",
                     account: "third@example.invalid",
                     run: "qa2",
+                    originId: "manual_report",
                     origin: "手动报告",
                     requested: "仅本次",
                   },
@@ -419,6 +457,7 @@ for (const engine of [chromium, webkit])
                     group: "other",
                     account: "other@example.invalid",
                     run: "qa3",
+                    originId: "manual_report",
                     origin: "手动报告",
                     requested: "仅本次",
                   },
@@ -520,9 +559,9 @@ for (const engine of [chromium, webkit])
                     local: false,
                   },
                   rows: [
-                    ["mail_read", "读取邮件", "邮件管理"],
-                    ["tasks", "创建待办", "待办事项"],
-                    ["read", "提供邮件内容", "模型调用"],
+                    ["mail_read", "读取邮件", "mail"],
+                    ["tasks", "创建待办", "todo"],
+                    ["read", "提供邮件内容", "model"],
                   ].map(([id, label, group]) => ({
                     id,
                     label,
@@ -706,6 +745,7 @@ for (const engine of [chromium, webkit])
                       title: "收信失败",
                       category: "同步",
                       code: "SYNC-01",
+                      severity: "error",
                       state: "错误",
                       detail:
                         "2026-12-01 11:20:00  错误  同步  SYNC-01  收信失败  邮箱 #2\nOwl 2.0.0 · macOS · #10\n请检查收信地址和网络代理。",
@@ -716,6 +756,7 @@ for (const engine of [chromium, webkit])
                       title: "登录已过期",
                       category: "凭据",
                       code: "AUTH-01",
+                      severity: "warning",
                       state: "警告",
                       detail:
                         "2026-12-01 11:19:30  警告  凭据  AUTH-01  登录已过期  邮箱 #1\nOwl 2.0.0 · macOS · #11\n请在邮箱管理中重新授权。",
@@ -725,6 +766,7 @@ for (const engine of [chromium, webkit])
                       time: time - 180,
                       title: "启动完成",
                       category: "桌面",
+                      severity: "info",
                       state: "信息",
                       detail: "已加载本机设置。",
                     },
@@ -817,6 +859,7 @@ for (const engine of [chromium, webkit])
                       time: Math.floor(Date.now() / 1000),
                       title: "启动完成",
                       category: "桌面",
+                      severity: "info",
                       state: "信息",
                       detail: "Owl QA",
                     },
@@ -830,6 +873,7 @@ for (const engine of [chromium, webkit])
                       system: "macOS",
                       title: "历史日志",
                       category: "同步",
+                      severity: "warning",
                       state: "警告",
                       detail: "测试",
                     },
@@ -965,9 +1009,14 @@ for (const engine of [chromium, webkit])
                   blockDevice: false,
                 };
             }
+            if (op === "state" && window.languageFailure) {
+              const code = window.languageFailure;
+              delete window.languageFailure;
+              throw { code, message: "未审核说明 /private/test" };
+            }
             if (op === "state" && window.statusFailure) {
               window.statusFailure = false;
-              throw "原信已变化\n" + "可复制的详细错误说明".repeat(60);
+              throw "未登记的底层错误 /private/secret";
             }
             if (op === "state")
               return {
@@ -1052,6 +1101,7 @@ for (const engine of [chromium, webkit])
                     time: 1760000000,
                     folder: "Inbox",
                     snippet: "本地样本 · 仅用于回归验证",
+                    ...window.fixtureLabels?.[i + input.offset],
                   }),
                 ),
                 total: 10000,
@@ -1126,7 +1176,7 @@ for (const engine of [chromium, webkit])
                 (_, reject) =>
                   (window.abortCheck = () => {
                     window.pendingTest = false;
-                    reject("操作已取消");
+                    reject({ code: "action.cancelled" });
                   }),
               );
             }
@@ -1137,26 +1187,38 @@ for (const engine of [chromium, webkit])
             if (op === "settings" && input.action === "modelCatalog")
               return Array.from({ length: 11 }, (_, i) => "qa-model-" + i);
             if (op === "settings" && input.action === "saveRules") {
-              if (window.cancelRuleSave) throw "已取消";
+              if (window.cancelRuleSave) throw { code: "action.cancelled" };
               window.ruleSnapshot = JSON.parse(
                 JSON.stringify({ ...input.value, vision: false }),
               );
             }
+            if (op === "settings" && input.action === "lang") {
+              if (window.rejectLanguage) {
+                window.rejectLanguage = false;
+                throw "模拟写入失败";
+              }
+              prefs.lang = input.value;
+              window.languageRevision = prefs.languageRevision =
+                (prefs.languageRevision ?? 0) + 1;
+              return {
+                lang: prefs.lang,
+                languageRevision: prefs.languageRevision,
+                menuUpdated: true,
+              };
+            }
             if (op === "settings") prefs[input.action] = input.value;
             if (op === "guide") {
-              // iCloud 模拟页同样取自 Rust 指南，推荐顺序由宿主测试另行核对。
+              const entries = guideEntries[prefs.lang];
               if (
-                input.topic === "添加邮箱" &&
+                input.topic === "add" &&
                 input.provider === "icloud" &&
                 !input.query
               ) {
-                return ["iCloud", "测试通过", "企业邮箱"].map((key) =>
-                  guideEntries.find(
-                    (a) => a.topic === input.topic && a.title.includes(key),
-                  ),
+                return ["icloud", "protocols", "business"].map((key) =>
+                  entries.find((a) => a.topic === input.topic && a.id === key),
                 );
               }
-              return guideEntries
+              return entries
                 .filter((a) =>
                   input.query
                     ? a.title.includes(input.query)
@@ -1171,6 +1233,7 @@ for (const engine of [chromium, webkit])
                 time: 1710000000,
                 model: "QA",
                 kind: summary ? "summary" : "translation",
+                summaryLanguage: summary ? prefs.lang : null,
                 title: summary ? "AI 摘要" : "译文与摘要",
                 target: input.target,
                 body: summary ? "本机摘要" : "本机译文",
@@ -1210,6 +1273,9 @@ for (const engine of [chromium, webkit])
       },
     ];
     await page.addInitScript(...hostScript);
+    await checkUpdate(browser, server.resolvedUrls.local[0], hostScript);
+    await checkLanguage(browser, server.resolvedUrls.local[0], hostScript);
+    await checkGuideLanguage(browser, server.resolvedUrls.local[0], hostScript);
     await checkDisplayScales(
       browser,
       engine.name(),
@@ -1269,6 +1335,11 @@ for (const engine of [chromium, webkit])
     const failure = footer.locator(".status-error span");
     await failure.waitFor();
     assert.deepEqual(await footer.boundingBox(), base);
+    assert.equal(await failure.innerText(), "操作未完成，请重试");
+    // 长文本布局使用本地合成文案，不依赖宿主透传任意异常。
+    await failure.evaluate((el) => {
+      el.textContent = "原信已变化\n" + "可复制的详细错误说明".repeat(60);
+    });
     await failure.focus();
     assert.ok(
       await failure.evaluate((el) => el.scrollHeight > el.clientHeight),
@@ -2232,7 +2303,7 @@ for (const engine of [chromium, webkit])
     const guideRequest = await page.evaluate(
       () => window.operations.filter((v) => v.op === "ask").at(-1).input,
     );
-    assert.equal(guideRequest.topic, "翻译");
+    assert.equal(guideRequest.topic, "translation");
     for (const field of ["mail", "mails", "session", "permit"])
       assert.ok(!guideRequest[field]);
     await page.locator(".assistant:visible .tools button").last().click();

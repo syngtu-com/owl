@@ -3,7 +3,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Key, Row, Initial, Pulse, MailSort } from "./contracts";
 export function call<T = void>(op: string, input: unknown = {}): Promise<T> {
-  return invoke<T>("command", { op, input });
+  // IPC 拒绝值只保留代码。Tauri 原始错误、文件路径和服务商文本不能传给展示层。
+  return invoke<T>("command", { op, input }).catch((reason: unknown) => {
+    const code =
+      typeof reason === "object" &&
+      reason &&
+      "code" in reason &&
+      typeof reason.code === "string"
+        ? reason.code
+        : undefined;
+    throw { code };
+  });
 }
 
 // 分页和定位参数必须带复合键，避免不同邮箱的同名邮件混用。

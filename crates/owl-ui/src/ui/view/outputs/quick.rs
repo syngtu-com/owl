@@ -58,11 +58,7 @@ impl Owl {
             .scoped([m.owner.as_str()], Source::Assistant);
         let needs = k.assistant_needs(1, &scoped.access);
         let check = scoped.evaluate(needs);
-        ensure!(
-            check.decision != Decision::Deny,
-            "{}",
-            check.reasons.join("，")
-        );
+        ensure!(check.decision != Decision::Deny, "{}", check.explanation());
         if approved {
             ensure!(
                 matches!(self.outputs.quick,Quick::Review(kind,e,_) if kind==k && e==epoch),

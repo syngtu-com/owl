@@ -1,0 +1,16 @@
+{
+  "ui.layouts.closeWindow": {"target":"web"},
+  "ui.layouts.dismiss": {"target":"web"},
+  "ui.layouts.folders": {"target":"web"},
+  "ui.layouts.mailNavigation": {"target":"web"},
+  "ui.layouts.mailboxLinkErrorsCheckAccounts": {"target":"web"},
+  "ui.layouts.mainView": {"target":"web"},
+  "ui.layouts.maximize": {"target":"web"},
+  "ui.layouts.minimize": {"target":"web"},
+  "ui.layouts.reports": {"target":"web"},
+  "ui.layouts.restore": {"target":"web"},
+  "ui.layouts.smartFolders": {"target":"web"},
+  "ui.layouts.unread": {"target":"web"},
+  "ui.layouts.windowControls": {"target":"web"},
+  "ui.layouts.workspace": {"target":"web"}
+}

@@ -241,12 +241,34 @@ fn mailbox_usage(db: &Connection) -> Result<Vec<MailboxUsage>> {
     Ok(list)
 }
 
+/// 事务结束后供不同宿主展示的结果。无凭据、文件路径或原始异常，不参与持久化。
+#[derive(Clone, PartialEq)]
+pub enum StorageOutcome {
+    /// 实际清理计数，单一邮箱时保留原有邮箱提示。
+    Cleaned {
+        /// 被清理的邮箱地址，全局操作为空。
+        account: Option<String>,
+        /// 清理的邮件数。
+        messages: usize,
+        /// 清理的附件数。
+        files: usize,
+        /// 已提交删除但未能完全回收空间。
+        partial: bool,
+    },
+    /// 迁移已完成，旧文件清理失败不改变新位置。
+    Moved {
+        /// 是否仍有未能清理的旧副本。
+        old_copies: bool,
+    },
+}
 /// 存储操作完成后的刷新内容。
 pub struct ChangeResult {
     /// 仍需展示的本地邮件。
     pub mails: Vec<Mail>,
     /// 本次整理结果的提示。
     pub message: String,
+    /// 已提交操作的结构化展示结果。
+    pub outcome: StorageOutcome,
 }
 
 /// 按清理范围更新数据库并重读剩余邮件。
@@ -304,20 +326,31 @@ fn clean(
     let mails = if paged { vec![] } else { read(&tx, profiles)? };
     tx.commit()?;
     let mut message = format!("已清理 {removed} 封邮件、{files} 个附件");
+    let mut account = None;
     if let Some(key) = scope {
         let (email, _) = key.rsplit_once('|').unwrap_or((key, ""));
+        account = Some(email.to_owned());
         message = format!("{email} · {message}");
     }
-    if db.execute_batch("VACUUM;").is_err()
+    let partial = db.execute_batch("VACUUM;").is_err()
         || !matches!(
             db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r
                 .get::<_, i32>(0)),
             Ok(0)
-        )
-    {
+        );
+    if partial {
         message.push_str(" · 数据已清理，空间未完全释放，请稍后再整理");
     }
-    Ok(ChangeResult { mails, message })
+    Ok(ChangeResult {
+        mails,
+        message,
+        outcome: StorageOutcome::Cleaned {
+            account,
+            messages: removed,
+            files,
+            partial,
+        },
+    })
 }
 
 impl Store {
@@ -345,11 +378,15 @@ impl Store {
         let paged = self.paged;
         self.with_journal(move |db, loc, journal| {
             let mails = if paged { vec![] } else { read(db, &profiles)? };
-            let message = loc
+            let (message, old_copies) = loc
                 .as_mut()
                 .context("未配置存储位置")?
                 .relocate(db, journal, &dir)?;
-            Ok(ChangeResult { mails, message })
+            Ok(ChangeResult {
+                mails,
+                message,
+                outcome: StorageOutcome::Moved { old_copies },
+            })
         })
     }
 }

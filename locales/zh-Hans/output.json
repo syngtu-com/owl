@@ -1,0 +1,10 @@
+{
+  "output.report": "生成语言为{language}，共 {count} 封邮件，保存到智能报告",
+  "output.label": "生成语言为{language}",
+  "output.outside": "不在当前视图",
+  "output.unavailable": "邮箱未就绪",
+  "output.scope": "不在报告规则范围",
+  "output.model": "未启用模型",
+  "output.privacy": "数据保护限制",
+  "output.permissions": "缺少权限"
+}

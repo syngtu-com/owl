@@ -21,6 +21,7 @@ const content = computed(() =>
     props.translation,
   ),
 );
+// 以过滤后的文档区分沙箱。图片回填改变文档时重新建框，避免连续导航后正文空白。
 // 只暴露本次排版是否成功，不向调用方提供沙箱内容或文档引用。
 defineExpose({ hasLayout: computed(() => !!content.value) });
 </script>
@@ -28,6 +29,7 @@ defineExpose({ hasLayout: computed(() => !!content.value) });
 <template>
   <iframe
     v-if="content"
+    :key="content"
     sandbox=""
     referrerpolicy="no-referrer"
     :class="{ 'quote-layout': quote }"

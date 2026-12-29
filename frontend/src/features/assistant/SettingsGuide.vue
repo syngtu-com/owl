@@ -12,18 +12,51 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-vue-next";
-import { initial, call, t, warn } from "../../bridge";
+import { topics } from "../../shared/i18n/generated";
+import {
+  currentLanguage,
+  errorText,
+  initial,
+  call,
+  warn,
+  msg,
+} from "../../bridge";
 const props = defineProps<{ topic: string; provider?: string }>();
 const emit = defineEmits<{ busy: [boolean] }>();
-const preset = computed(() =>
-  initial.value?.providers?.find((p) => p.id === props.provider),
-);
+import { mailProvider } from "../../app/providers";
+const preset = computed(() => {
+  const item = initial.value?.providers?.find((p) => p.id === props.provider);
+  return item && mailProvider(item);
+});
 // 展开状态只属于当前查询。折叠说明不会填入输入框或调用 AI。
 const collapsed = ref(new Set<string>());
-function toggleArticle(title: string) {
-  if (!collapsed.value.delete(title)) collapsed.value.add(title);
+function toggleArticle(id: string) {
+  if (!collapsed.value.delete(id)) collapsed.value.add(id);
 }
-const articles = ref<{ title: string; body: string }[]>([]);
+const articles = ref<GuideState["articles"]>([]);
+// 区分文章标题、主题编号与用户正在编辑的问题。
+const topicTitle = computed(() =>
+  msg(
+    Object.hasOwn(topics, props.topic)
+      ? topics[props.topic as keyof typeof topics]
+      : topics.extensions,
+  ),
+);
+let localized = 0;
+// 换语言只重新读取静态索引，保留输入、折叠项、已生成回答和在途请求。
+async function localize() {
+  const revision = ++localized;
+  const n = serial;
+  const list = await call<typeof articles.value>("guide", {
+    topic: props.topic,
+    provider: preset.value?.id,
+    query: query.value,
+  });
+  if (n === serial && revision === localized) articles.value = list;
+}
+watch(currentLanguage, () => {
+  void localize().catch(warn);
+});
 const prompt = ref(""),
   query = ref(""),
   response = ref(""),
@@ -44,6 +77,7 @@ async function lookup(text: string, ai = false) {
   if (ticket.value || (ai && (!initial.value?.canAskGuide || !question)))
     return;
   const n = ++serial;
+  const revision = ++localized;
   query.value = question;
   response.value = "";
   articles.value = [];
@@ -60,7 +94,7 @@ async function lookup(text: string, ai = false) {
       query: question,
     });
     if (n !== serial) return;
-    articles.value = list;
+    if (revision === localized) articles.value = list;
     if (ai) {
       const result = await call<{ answer: string }>("ask", {
         ...ctx,
@@ -69,13 +103,9 @@ async function lookup(text: string, ai = false) {
         prompt: question,
       });
       if (n === serial) response.value = result.answer;
-    } else if (question && !list.length)
-      response.value = t(
-        "没有找到相关说明，请尝试更短的关键词。",
-        "No results. Try shorter keywords.",
-      );
+    }
   } catch (e) {
-    if (n === serial) response.value = String(e);
+    if (n === serial) response.value = errorText(e);
   } finally {
     if (n === serial && ai) {
       ticket.value = "";
@@ -109,6 +139,7 @@ function stopPending() {
 function snapshot(): GuideState {
   return {
     topic: props.topic,
+    language: currentLanguage.value.value,
     provider: props.provider,
     prompt: prompt.value,
     query: query.value,
@@ -128,7 +159,9 @@ function restore(state: GuideState) {
   query.value = state.query;
   response.value = state.response;
   collapsed.value.clear();
-  articles.value = state.articles;
+  if (state.language === currentLanguage.value.value)
+    articles.value = state.articles;
+  else void localize().catch(warn);
 }
 defineExpose({
   reset,
@@ -144,41 +177,48 @@ defineExpose({
       <BookOpen />
       <small class="grow">{{
         query
-          ? t("查找结果", "Results")
-          : t("本地指南", "Local guide") + " · " + topic
+          ? msg("ui.assistant.results")
+          : msg("ui.assistant.localGuide") + " · " + topicTitle
       }}</small>
       <button v-if="query && !ticket" @click="reset()">
-        <X />{{ t("返回推荐", "Suggestions") }}
+        <X />{{ msg("ui.assistant.suggestions") }}
       </button>
     </div>
     <div v-if="preset && !query" class="banner">
       {{ preset.name }} · {{ preset.hint }}
     </div>
     <small v-if="ticket" role="status"
-      ><Sparkles /> {{ t("正在询问 AI…", "Asking AI…") }}</small
+      ><Sparkles /> {{ msg("ui.assistant.askingAi") }}</small
     >
     <div v-if="response" class="guide-response" role="status">
       {{ response }}
     </div>
-    <section class="guide-entry" v-for="item in articles" :key="item.title">
+    <div
+      v-if="query && !articles.length && !ticket && !response"
+      class="guide-response"
+      role="status"
+    >
+      {{ msg("ui.assistant.noResultsTryShorterKeywords") }}
+    </div>
+    <section class="guide-entry" v-for="item in articles" :key="item.id">
       <div class="bar">
         <button
           class="disclosure"
-          :aria-expanded="!collapsed.has(item.title)"
+          :aria-expanded="!collapsed.has(item.id)"
           :aria-label="
-            (collapsed.has(item.title)
-              ? t('展开说明', 'Show help')
-              : t('收起说明', 'Hide help')) +
+            (collapsed.has(item.id)
+              ? msg('ui.assistant.showHelp')
+              : msg('ui.assistant.hideHelp')) +
             ' · ' +
             item.title
           "
-          @click="toggleArticle(item.title)"
+          @click="toggleArticle(item.id)"
         >
           <ChevronDown />
         </button>
         <button
           class="guide-title"
-          :title="t('将这个问题填入下方输入框', 'Use this question')"
+          :title="msg('ui.assistant.useThisQuestion')"
           :disabled="!!ticket"
           @click="pick(item.title)"
         >
@@ -187,25 +227,25 @@ defineExpose({
           />
         </button>
       </div>
-      <p v-show="!collapsed.has(item.title)">{{ item.body }}</p>
+      <p v-show="!collapsed.has(item.id)">{{ item.body }}</p>
     </section>
   </section>
   <form class="stack guide-form" @submit.prevent="lookup(prompt)">
     <input
       ref="field"
-      :aria-label="t('输入设置问题', 'Ask about settings')"
+      :aria-label="msg('ui.assistant.askAboutSettings')"
       autocomplete="off"
       v-model="prompt"
       maxlength="500"
       :disabled="!!ticket"
-      :placeholder="t('输入设置问题…', 'Ask about settings…')"
+      :placeholder="msg('ui.assistant.askAboutSettings2')"
     />
     <div class="bar">
       <button class="outline" :disabled="!!ticket">
-        <Search />{{ t("本地查找", "Local search") }}
+        <Search />{{ msg("ui.assistant.localSearch") }}
       </button>
       <button v-if="ticket" type="button" @click="reset(false)">
-        <X />{{ t("停止", "Stop") }}
+        <X />{{ msg("ui.assistant.stop") }}
       </button>
       <button
         v-else
@@ -214,20 +254,14 @@ defineExpose({
         :disabled="!initial?.canAskGuide || !prompt.trim()"
         @click="lookup(prompt, true)"
       >
-        <Send />{{ t("询问 AI", "Ask AI") }}
+        <Send />{{ msg("ui.assistant.askAi") }}
       </button>
     </div>
     <small class="guide-privacy"
       ><ShieldCheck /><span>{{
         initial?.canAskGuide
-          ? t(
-              "仅发送问题、页面类别和公开说明，可能计费。勿填凭据。",
-              "Only the question, topic and public help are sent. Charges may apply. Avoid credentials.",
-            )
-          : t(
-              "本地查找无需联网。启用模型与对话权限后可询问 AI。",
-              "Search works offline. Enable a model and chat permissions to ask AI.",
-            )
+          ? msg("ui.assistant.onlyTheQuestionTopicAndPublicHelp")
+          : msg("ui.assistant.searchWorksOfflineEnableAModelAnd")
       }}</span></small
     >
   </form>

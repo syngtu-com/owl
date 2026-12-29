@@ -14,7 +14,7 @@ import {
   mailboxLabel,
 } from "../../shared/composables/mailboxScope";
 import MailBadge from "../../shared/icons/MailBadge.vue";
-import { type Account, t } from "../../bridge";
+import { type Account, msg } from "../../bridge";
 const props = defineProps<{
   accounts: Account[];
   active: Account[];
@@ -31,12 +31,12 @@ const trigger = ref<HTMLButtonElement>();
 const summary = computed(() => {
   const { active, all } = props;
   if (!active.length)
-    return [t("邮箱管理", "Accounts"), t("添加邮箱", "Add account")];
+    return [msg("ui.common.accounts"), msg("ui.common.addAccount")];
   return [
     mailboxLabel(active, all),
     active.length === 1
-      ? t("单个邮箱", "Single account")
-      : active.map((a) => a.email.split("@")[0]).join(t("、", ", ")),
+      ? msg("ui.mail.singleAccount")
+      : active.map((a) => a.email.split("@")[0]).join(msg("ui.mail.separator")),
   ];
 });
 function last(a: Account) {
@@ -113,9 +113,7 @@ function blur(e: FocusEvent) {
       class="account"
       :aria-expanded="open"
       :title="summary.join(' · ')"
-      :aria-label="
-        t('筛选邮箱', 'Filter accounts') + ' · ' + summary.join(' · ')
-      "
+      :aria-label="msg('ui.mail.filterAccounts') + ' · ' + summary.join(' · ')"
       @click="$emit('update:open', !open)"
     >
       <MailBadge
@@ -131,18 +129,18 @@ function blur(e: FocusEvent) {
       ref="panel"
       class="popover"
       v-if="open"
-      :aria-label="t('查看邮箱', 'View accounts')"
+      :aria-label="msg('ui.mail.viewAccounts')"
     >
       <template v-if="accounts.length">
         <small class="bar"
-          ><span class="grow">{{ t("查看邮箱", "View accounts") }}</span>
-          {{ t("已选", "Selected") }} {{ active.length }} /
+          ><span class="grow">{{ msg("ui.mail.viewAccounts") }}</span>
+          {{ msg("ui.common.selected") }} {{ active.length }} /
           {{ accounts.length }}</small
         >
         <button :aria-pressed="all" @click="$emit('choose', 'all')">
           <Mails />{{ allAccountsLabel(accounts.length)
           }}<small v-if="all"><Check /></small
-          ><small v-else>{{ t("全选", "Select all") }}</small>
+          ><small v-else>{{ msg("ui.mail.selectAll") }}</small>
         </button>
         <div class="mailbox-rows">
           <div class="bar" v-for="a in accounts" :key="a.key">
@@ -154,15 +152,12 @@ function blur(e: FocusEvent) {
                 :disabled="last(a)"
                 :title="
                   last(a)
-                    ? t(
-                        '至少保留一个邮箱',
-                        'Keep at least one account selected',
-                      )
+                    ? msg('ui.mail.keepAtLeastOneAccountSelected')
                     : undefined
                 "
                 @change="$emit('choose', 'visible', a)" /></label
             ><button
-              :title="t('只看 ', 'Show only ') + a.email"
+              :title="msg('ui.mail.showOnly') + a.email"
               :class="{ muted: !a.visible }"
               @click="$emit('choose', 'select', a)"
             >
@@ -173,10 +168,7 @@ function blur(e: FocusEvent) {
           </div>
         </div>
         <small>{{
-          t(
-            "勾选即生效，点邮箱地址可单独查看",
-            "Check to combine, click an address to view it alone",
-          )
+          msg("ui.mail.checkToCombineClickAnAddressTo")
         }}</small></template
       >
       <button
@@ -185,7 +177,7 @@ function blur(e: FocusEvent) {
           $emit('update:open', false);
         "
       >
-        <Settings />{{ t("管理邮箱", "Manage accounts")
+        <Settings />{{ msg("ui.mail.manageAccounts")
         }}<ChevronRight class="end" />
       </button>
     </section>

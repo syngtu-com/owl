@@ -12,10 +12,15 @@ mod activity;
 
 /// 只确认替换已存在邮箱的授权，登录结果、地址匹配和凭据写入均由调用者负责。
 pub(super) async fn confirm_renewal(app: &AppHandle, email: &str) -> Result<()> {
-    let message = format!(
-        "{email} 已添加。仅更新此邮箱的登录授权，现有邮件、草稿、联动、代理和启用状态将保留。"
-    );
-    alerts::require(app, "更新已有邮箱的授权？", message, "更新授权").await
+    let lang = i18n::locale(app);
+    alerts::require(
+        app,
+        lang,
+        lang.account_renew(),
+        lang.account_renew_body(email),
+        lang.account_renew_action(),
+    )
+    .await
 }
 /// 已有邮箱必须同时匹配索引和稳定标识，避免旧窗口操作错位。
 fn index(profiles: &Profiles, p: &Value) -> Result<usize> {
@@ -100,6 +105,17 @@ fn shared_network(profiles: &Profiles, p: &Value) -> Result<owl_app::network::Ne
     net.configured()?;
     Ok(net)
 }
+/// 只有当前尝试的取消信号被设置时才使用该错误，不能从服务商返回的文字推断。
+#[derive(Debug)]
+pub(super) struct LoginCancelled;
+impl std::fmt::Display for LoginCancelled {
+    /// 兼容直接显示错误的旧调用方。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("已取消登录")
+    }
+}
+impl std::error::Error for LoginCancelled {}
+
 /// 当前登录的内存状态。页面只允许重新打开由本次 OAuth 流程提供的地址。
 pub(super) struct Login {
     /// 等待授权、测试和保存共用本次取消信号。
@@ -110,7 +126,7 @@ pub(super) struct Login {
 impl Login {
     /// 保证取消后不再发起浏览器操作。
     fn destination(&self) -> Result<&str> {
-        ensure!(!self.stop.load(Ordering::Acquire), "已取消登录");
+        ensure!(!self.stop.load(Ordering::Acquire), LoginCancelled);
         self.url.as_deref().context("登录页面尚未就绪或已结束")
     }
 }
@@ -125,8 +141,8 @@ pub(super) fn cancel_login(s: &Session) {
 /// 不清空同期收到的同步错误或其他无关提示。
 fn clear_challenge(s: &Session) {
     let mut status = s.status.lock().unwrap();
-    if status.starts_with("请在微软页面输入设备码") {
-        status.clear();
+    if matches!(*status, Status::Device(_)) {
+        *status = Status::Empty;
         s.changed();
     }
 }
@@ -156,10 +172,10 @@ fn show_login(s: &Session, stop: &Arc<AtomicBool>, url: &str, code: Option<&str>
         .as_mut()
         .filter(|v| Arc::ptr_eq(&v.stop, stop))
         .context("登录已结束")?;
-    ensure!(!stop.load(Ordering::Acquire), "已取消登录");
+    ensure!(!stop.load(Ordering::Acquire), LoginCancelled);
     current.url = Some(url.to_owned());
     if let Some(code) = code {
-        s.status(format!("请在微软页面输入设备码 {code}"));
+        s.status(Status::Device(code.to_owned()));
     }
     drop(slot);
     open::that(url).map_err(|_| anyhow::anyhow!("无法打开登录页面，请检查默认浏览器"))
@@ -195,8 +211,9 @@ async fn login(
     let device = p["device"] == true;
     let secret = text(p, "clientSecret").to_string();
     let handle = app.clone();
+    let cancelled = stop.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        ensure!(!stop.load(Ordering::Acquire), "已取消登录");
+        ensure!(!stop.load(Ordering::Acquire), LoginCancelled);
         let s = handle.state::<Session>();
         if device {
             ensure!(
@@ -222,7 +239,9 @@ async fn login(
         login.url = None;
     }
     clear_challenge(&s);
-    result?
+    let outcome = result?;
+    ensure!(!cancelled.load(Ordering::Acquire), LoginCancelled);
+    outcome
 }
 /// 浏览器返回的地址可能只在回调时才得知。只接受原收发端点，不能借登录替换另一条配置。
 fn renewal_target<'a>(
@@ -262,6 +281,7 @@ async fn account(
     let d = s.data.lock().await;
     let (db, rt, mut next) = (d.db.clone(), d.runtime.clone(), d.profiles.clone());
     drop(d);
+    let lang = s.language.snapshot().locale;
     let previous = next.vault.clone();
     let change = match text(p, "action") {
         "all" => {
@@ -286,9 +306,10 @@ async fn account(
             if p["action"] == "forget" {
                 alerts::destructive(
                     app,
-                    "移除邮箱？",
-                    format!("将从 Owl 移除 {email} 和登录凭据。本机邮件将保留。"),
-                    "移除邮箱",
+                    lang,
+                    lang.account_forget(),
+                    lang.account_forget_body(email),
+                    lang.account_forget_action(),
                 )
                 .await?;
                 next.remove(i)?;
@@ -296,9 +317,10 @@ async fn account(
             } else {
                 alerts::destructive(
                     app,
-                    "清除登录凭据？",
-                    format!("将清除 {email} 的登录凭据。邮箱配置和本机邮件将保留。"),
-                    "清除凭据",
+                    lang,
+                    lang.account_clear(),
+                    lang.account_clear_body(email),
+                    lang.account_clear_action(),
                 )
                 .await?;
                 next.vault.remove(&next.accounts[i].key());
@@ -311,12 +333,10 @@ async fn account(
             if link.enabled {
                 alerts::require(
                     app,
-                    "启用服务商联动？",
-                    format!(
-                        "允许将选中的操作同步至 {} 的邮件服务器？",
-                        next.accounts[i].email
-                    ),
-                    "启用联动",
+                    lang,
+                    lang.account_link(),
+                    lang.account_link_body(&next.accounts[i].email),
+                    lang.account_link_action(),
                 )
                 .await?;
             }
@@ -340,9 +360,10 @@ async fn account(
                 let domain = owl_app::mail::discovery::domain(email)?;
                 alerts::require(
                     app,
-                    "查找邮箱配置？",
-                    format!("查询 {domain} 的公开邮箱配置？仅使用域名，不发送邮箱地址或密码。"),
-                    "查询配置",
+                    lang,
+                    lang.account_lookup(),
+                    lang.account_lookup_body(&domain),
+                    lang.account_lookup_action(),
                 )
                 .await?;
                 let v = owl_app::mail::discovery::discover(domain, route).await?;
@@ -359,7 +380,7 @@ async fn account(
                 }
             })
             .await??;
-            return Ok(json!("连接正常"));
+            return Ok(json!(lang.status_connected()));
         }
         "testRoute" => {
             let account = next.accounts[index(&next, p)?].clone();
@@ -369,7 +390,7 @@ async fn account(
                 owl_app::mail::test_imap(&account, &route)
             })
             .await??;
-            return Ok(json!("连接正常"));
+            return Ok(json!(lang.status_connected()));
         }
         "network" => {
             next.network = shared_network(&next, p)?;
@@ -385,7 +406,7 @@ async fn account(
                 accounts::verify_oauth(&a, &id, &route, smtp)
             })
             .await??;
-            return Ok(json!("验证成功"));
+            return Ok(json!(lang.status_verified()));
         }
         "save" => {
             let preset = MailProvider::by_id(text(p, "provider")).context("未知邮箱")?;
@@ -407,11 +428,11 @@ async fn account(
                     .transpose()?;
                 let mut grant =
                     login(app, p, preset, a, route, saved_application, stop.clone()).await?;
-                ensure!(!stop.load(Ordering::Acquire), "已取消登录");
+                ensure!(!stop.load(Ordering::Acquire), LoginCancelled);
                 a = grant.account().clone();
                 if let Some(old) = renewal_target(&next, edit, &a)? {
                     confirm_renewal(app, &old.email).await?;
-                    ensure!(!stop.load(Ordering::Acquire), "已取消登录");
+                    ensure!(!stop.load(Ordering::Acquire), LoginCancelled);
                     grant.confirm_address(old.email.clone())?;
                     a = old.clone();
                     renewal = true;
@@ -471,6 +492,7 @@ async fn account(
 }
 /// 按页读取设置。返回投影而非包含凭据索引的整份配置。
 async fn config(s: &Session, p: &Value) -> Result<Value> {
+    let lang = s.language.snapshot().locale;
     let d = s.data.lock().await;
     let db = &d.db;
     if text(p, "page") == "reports" {
@@ -497,7 +519,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             .collect::<std::collections::HashSet<_>>();
         let allowed =
             |m: &Mail| owners.contains(&m.owner) && !m.restricted() && m.folder != Folder::Spam;
-        let project = |m: &Mail| json!({"owner":m.owner,"id":m.id,"title":m.filtered(m.title()),"sender":m.filtered(m.contact()),"time":m.time,"folder":m.folder});
+        let project = |m: &Mail| json!({"owner":m.owner,"id":m.id,"title":lang.subject(m),"sender":lang.contact(m),"time":m.time,"folder":m.folder});
         if text(p, "page") == "chatSelection" {
             // 不依赖选信页的前 100 封。按原关联顺序校验邮箱与邮件，移除已失效或变为受限的条目。
             let keys: Vec<store::chats::MailRef> = arg(p, "keys")?;
@@ -523,13 +545,14 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         let profiles = d.profiles.clone();
         let store = db.clone();
         drop(d);
-        let page = store
+        let mut page = store
             .mail_page(&profiles, json!({"folder":"Chat","query":query}))
             .await?;
         ensure!(
             api::visible_keys(&profiles) == api::visible_keys(&s.data.lock().await.profiles),
             "邮箱范围已变化，请刷新"
         );
+        api::localize_page(lang, &mut page, false)?;
         let items=page["rows"].as_array().context("邮件列表不可用")?.iter().map(|m|json!({"owner":m["owner"],"id":m["id"],"title":m["title"],"sender":m["sender"],"time":m["time"],"folder":m["folder"]})).collect::<Vec<_>>();
         return Ok(json!({"total":page["total"],"rows":items,"limit":ai::MAX_CHAT_MAILS}));
     }
@@ -545,13 +568,13 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         return Ok(json!(
             run.events
                 .iter()
-                .map(|e| json!([e.at, e.state, e.detail]))
+                .map(|e| json!([e.at, e.state, lang.run_text(&e.detail)]))
                 .collect::<Vec<_>>()
         ));
     }
     // 读取运行日志不应依赖模型配置可用，也不应额外载入无关的调用记录。
     if text(p, "page") == "activity" {
-        return activity::snapshot(&d, text(p, "group")).await;
+        return activity::snapshot(s.language.snapshot().locale, &d, text(p, "group")).await;
     }
     if text(p, "page") == "activityMatches" {
         let task = db.step_matches(arg(p, "query")?);
@@ -565,7 +588,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         return Ok(json!(
             events
                 .iter()
-                .map(|e| json!([e.at, e.state, e.detail]))
+                .map(|e| json!([e.at, e.state, lang.run_text(&e.detail)]))
                 .collect::<Vec<_>>()
         ));
     }
@@ -583,7 +606,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         _ => (db.ai_settings().await??, ai::Stats::default()),
     };
     let value=match text(p,"page"){
-        "control"|"usage"|"calls"|"audit"=>controls::view(&d,&settings,&stats,p).await?,
+        "control"|"usage"|"calls"|"audit"=>controls::view(lang,&d,&settings,&stats,p).await?,
         "vaultStatus"=>{let v=owl_app::vault_status();json!({"master":v.master_reads,"legacy":v.legacy_reads,"cleanup":v.cleanup_attempts})}
         "credentials"=>{
             use owl_app::credentials::{self,Kind};
@@ -595,8 +618,8 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             }).collect::<Vec<_>>())
         }
         "safety"=>{let book=db.content_book().await??;
-            json!({"rules":book.rules.iter().map(|r|json!({"kind":r.kind.label(),"host":r.host,"block":r.block,"paused":r.paused,"rule":r})).collect::<Vec<_>>(),
-            "events":book.events.iter().take(100).map(|e|json!({"owner":e.owner,"kind":e.kind.label(),"action":e.action,"time":e.at})).collect::<Vec<_>>()})
+            json!({"rules":book.rules.iter().map(|r|json!({"kind":lang.content(r.kind),"host":r.host,"block":r.block,"paused":r.paused,"rule":r})).collect::<Vec<_>>(),
+            "events":book.events.iter().take(100).map(|e|json!({"owner":e.owner,"kind":lang.content(e.kind),"action":e.action,"time":e.at})).collect::<Vec<_>>()})
         }
         "translation"=>json!(settings.translation),
         "paragraphs"|"readerResult"=>{
@@ -628,9 +651,13 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             let paused=result.iter().filter(|r|r.matches(m,&stamp)).filter_map(|r|{
                 let progress = r.progress.as_ref()?;
                 let language=ai::Language::parse(&progress.target)?;
-                Some(json!({"id":r.id,"target":language.label(),"done":progress.done,"total":progress.total,"model":r.model}))
+                Some(json!({"id":r.id,"target":lang.language(language),"done":progress.done,"total":progress.total,"model":r.model}))
             }).collect::<Vec<_>>();
-            let versions=reader_versions(&result,m,&stamp);
+            let context=if result.iter().any(|r|r.summary_scope.is_some()){
+                // 模型配置不可读时仍允许查阅原有结果，禁止将其当作当前缓存。
+                db.ai_settings().await?.ok().and_then(|saved|summary_scope(&saved.scoped([m.owner.as_str()],ai::Source::Assistant)))
+            }else{None};
+            let versions=reader_versions(&result,m,&stamp,context.as_deref());
             let source=(p["checkSource"]==true).then(||reader_source(m));
             json!({"running":running,"paused":paused,"versions":versions,"suggested":ai::Language::suggest(&m.body).code(),"source":source})
         }
@@ -640,7 +667,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             let mut list=db.sessions().await??;
             list.retain(|c|c.mails.iter().all(|(owner,_)|d.profiles.can_process(owner)));
             list.sort_by_key(|c|std::cmp::Reverse((c.pinned,c.updated)));
-            json!(list.iter().map(|c|json!({"id":c.id,"title":c.title(),"time":c.updated,"mailCount":c.mails.len(),"hasDraft":!c.draft.is_empty(),"pinned":c.pinned,"pending":s.conversations.contains(c.id)})).collect::<Vec<_>>())
+            json!(list.iter().map(|c|json!({"id":c.id,"title":lang.chat(&c.title),"time":c.updated,"mailCount":c.mails.len(),"hasDraft":!c.draft.is_empty(),"pinned":c.pinned,"pending":s.conversations.contains(c.id)})).collect::<Vec<_>>())
         }
         "turns"=>{
             let id=arg(p,"id")?;
@@ -649,13 +676,14 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             let page=db.turn_page(id,before).await??;
             let start=page.first().map_or(0,|r|r.0);
             let rows=page.iter().map(|(i,t)|json!({
-                "ask":t.ask,"answer":t.answer,"error":t.error,"keyName":t.key_name,"model":t.model,"time":t.time,
+                "ask":t.ask,"answer":t.answer,"error":t.error.as_deref().map(|e|match e{"模型请求失败"=>lang.chat_failed(),_=>e}),"keyName":t.key_name,"model":t.model,"time":t.time,
                 "sourceCount":t.sources.len(),"replyable":session.mails.len()==1 && session.in_context(*i) && t.used_mail
             })).collect::<Vec<_>>();
             if before!=i64::MAX{return Ok(json!({"start":start,"turns":rows}))}
             let visible=api::visible_keys(&d.profiles);
             let originals=if session.mails.iter().all(|(owner,_)|visible.contains(owner)){
-                let rows=db.references(session.mails.clone()).await??;
+                let mut rows=db.references(session.mails.clone()).await??;
+                lang.cards(&mut rows)?;
                 rows.iter().all(|m|m["restricted"]==false && !matches!(text(m,"folder"),"Spam"|"Trash"|"Drafts")).then(||rows.iter().map(|m|json!({"owner":m["owner"],"id":m["id"],"title":m["title"]})).collect::<Vec<_>>())
             }else{None};
             json!({"start":start,"contextEmpty":!page.iter().any(|(i,_)|session.in_context(*i)),"mails":session.mails,"originals":originals,"turns":rows,"pending":s.conversations.contains(id)})
@@ -663,25 +691,36 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
         "reportPlan"=>{
             use owl_app::automation::ReportType;
             let ty=if p["week"]==true{ReportType::ThisWeek}else{ReportType::Yesterday};
-            json!({"model":settings.current().map(|v|&v.model),"modelId":settings.current().map(|v|&v.id),"accounts":d.profiles.accounts.iter().filter(|a|d.profiles.includes(a)).map(|a|json!({"key":a.key(),"email":a.email,"reason":ty.exclusion(&d.profiles,&settings,a)})).collect::<Vec<_>>()})
+            json!({"model":settings.current().map(|v|&v.model),"modelId":settings.current().map(|v|&v.id),"accounts":d.profiles.accounts.iter().filter(|a|d.profiles.includes(a)).map(|a|json!({"key":a.key(),"email":a.email,"reason":ty.exclusion(&d.profiles,&settings,a).map(|reason|lang.report_reason(reason))})).collect::<Vec<_>>()})
         }
         "reportDetail"|"reportSources"=>{
             let id:uuid::Uuid=arg(p,"id")?;
             let record=db.report(api::visible_keys(&d.profiles),id).await??;
             if text(p,"page")=="reportDetail"{json!(record.body)}else{
-                json!(db.references(record.sources.into_iter().map(|id|(record.owner.clone(),id)).collect()).await??)
+                let mut rows=db.references(record.sources.into_iter().map(|id|(record.owner.clone(),id)).collect()).await??;
+                lang.cards(&mut rows)?;
+                json!(rows)
             }
         }
         "approvals"=>json!(db.waiting(settings.clone()).await??.iter().filter(|r|d.profiles.can_process(&r.owner)).map(|r|{
             let account=d.profiles.accounts.iter().find(|a|a.key()==r.owner);
-            let origin=r.remote.as_ref().map_or_else(||r.origin().label(),|v|if v.automatic{"自动联动"}else{"手动联动"});
-            let details=if let Some(remote)=&r.remote{
-                format!("本机已完成 · {} · {} 1 封 · {}",account.map_or("未知服务商",|a|a.imap.as_str()),remote.op.label(),remote.op.impact())
+            let (origin,label,details)=if let Some(remote)=&r.remote{
+                let (action,impact)=lang.operation(remote.op);
+                let host=account.map_or(lang.approval_provider(),|a|a.imap.as_str());
+                (if remote.automatic{lang.approval_automatic()}else{lang.approval_manual()},action,lang.approval_remote(host,action,impact))
             }else{
-                let provider=settings.current().filter(|_|r.uses_model).map_or_else(||"仅本机".to_string(),|c|format!("{} · {}",c.provider,c.model));
-                format!("{provider} · 本次请求{}",r.requested)
+                let provider=settings.current().filter(|_|r.uses_model).map_or_else(||lang.approval_local().to_string(),|c|format!("{} · {}",c.provider,c.model));
+                let label=r.rule.map(|v|lang.rule(v)).or_else(||r.history.map(|v|lang.history(v))).unwrap_or_else(||lang.approval_read());
+                let items=r.requested.split('、').map(|v|lang.legacy_cap(v)).collect::<Vec<_>>().join(lang.access_separator());
+                (lang.source(r.origin()),label,lang.approval_request(&provider,&items))
             };
-            json!({"id":r.id,"label":r.label(),"target":r.target,"requested":details,"account":account.map(Account::address),"origin":origin,"run":r.run,"group":jobs::approval_group(r).to_string()})
+            let target=if let Some(w)=&r.report{
+                format!("{} · {}",w.date,lang.output_report(r.output().name(),r.targets.len() as u64))
+            }else{r.target.clone()};
+            let details=if r.uses_model && r.report.is_none() && matches!(r.rule,Some(ai::RuleId::Translate|ai::RuleId::Extract)){
+                format!("{details} · {}",lang.output_label(r.output().name()))
+            }else{details};
+            json!({"id":r.id,"label":label,"target":target,"requested":details,"account":account.map(Account::address),"origin":origin,"run":r.run,"group":jobs::approval_group(r).to_string()})
         }).collect::<Vec<_>>()),
         "storage"=>{
             let snapshot=db.usage();
@@ -697,14 +736,14 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             ];
             json!({"home":u.home,"logHome":u.log_home,"temporary":u.temporary,"lastRun":u.last_run,
             "attachments":u.attachments,"freePages":u.unused_bytes,"packages":cache.as_ref().map(|v|v.packages),"partial":cache.as_ref().map(|v|v.partial),"mailSize":u.message_bytes,"systemSize":u.system_bytes,"workSize":u.work_bytes,"updateSize":cache.as_ref().map_or(0,|v|v.packages+v.partial),"categories":categories,"custom":u.home!=u.root,"separateLog":u.home!=u.log_home,"cached":u.cached,"policy":u.policy,"mailboxes":u.mailboxes.iter().map(|b|json!({"key":b.key,"pictureCount":b.images,"cached":b.cached,"messages":b.messages,"address":b.address().0,"files":b.attachment_bytes,"images":b.image_bytes,"results":b.result_bytes,"bytes":b.message_bytes+b.image_bytes+b.attachment_bytes+b.result_bytes})).collect::<Vec<_>>(),"disk":u.disk,"messages":u.messages,"images":u.image_bytes,"files":u.attachment_bytes,"unused":u.unused_bytes+u.orphan_bytes,"chats":u.chats})}
-        "permissions"=>{use ai::Resource::*;json!([Provider,Mail,Attachment,Todo,Model].iter().flat_map(|r|ai::Capability::group(*r)).map(|c|json!({"id":c,"label":c.label(),"detail":c.detail(),"fixed":c.fixed().is_some(),"decision":settings.access.decision(*c)})).collect::<Vec<_>>())}
+        "permissions"=>{use ai::Resource::*;json!([Provider,Mail,Attachment,Todo,Model].iter().flat_map(|r|ai::Capability::group(*r)).map(|c|json!({"id":c,"label":lang.cap(*c),"detail":lang.detail(*c),"fixed":c.fixed().is_some(),"decision":settings.access.decision(*c)})).collect::<Vec<_>>())}
         "rulePreview"=>{
             let mut draft=settings.clone();
             let levels:RuleLevels=arg(p,"levels")?;
             ensure!(levels.keys().eq(rule_levels(&draft).keys()),"无效权限");
             for (cap,mode) in levels{draft.access.set(cap,mode);}
             draft.automation.scopes=arg(p,"scopes")?;
-            rule_feedback(&d.profiles,&draft)
+            rule_feedback(lang,&d.profiles,&draft)
         },
         "rules"=>{
             let mut v=json!(settings.automation);
@@ -712,7 +751,7 @@ async fn config(s: &Session, p: &Value) -> Result<Value> {
             v["vision"]=json!(owl_app::skills::vision::AVAILABLE);
             v["running"]=json!(s.backfill.load(Ordering::Acquire));
             v["levels"]=json!(rule_levels(&settings));
-            v["feedback"]=rule_feedback(&d.profiles,&settings);
+            v["feedback"]=rule_feedback(lang,&d.profiles,&settings);
             v
         },
         "ai"=>json!({"autoAnalysis":settings.effective().spam,"presets":ai::PRESETS,"keys":settings.keys.iter().map(|k|json!({"name":k.name,"model":k.model,"provider":k.provider,"id":k.id,"endpoint":k.endpoint})).collect::<Vec<_>>(),"active":settings.active}),
@@ -727,33 +766,51 @@ fn reader_source(m: &Mail) -> String {
     STANDARD.encode(store::results::fingerprint(m))
 }
 
+/// 原信指纹另行验证。仅同一读取范围、凭据身份和模板可作为默认阅读摘要。
+fn summary_scope(settings: &ai::Settings) -> Option<String> {
+    Some(ai::revision((
+        "reader-summary",
+        settings.context_revision(),
+        settings.current()?.usage_id(),
+    )))
+}
+
 /// 保留最近 20 份结果，额外补齐缺失的摘要及各支持语言的最新译文，避免历史截断触发付费请求。
 fn reader_versions(
     items: &[store::results::ReaderEntry],
     m: &Mail,
     stamp: &[u8; 32],
+    context: Option<&str>,
 ) -> Vec<Value> {
     use store::results::Kind;
     let mut versions = Vec::new();
-    let mut seen = std::collections::HashSet::<&str>::new();
+    let mut seen = std::collections::HashSet::new();
     for r in items {
+        let output = r
+            .generation
+            .filter(|g| {
+                g.language.generation() == *g
+                    && context.is_some()
+                    && r.summary_scope.as_deref() == context
+            })
+            .map(|g| g.language.value());
         let group = match r.kind {
-            Kind::Summary => Some("summary"),
+            Kind::Summary => Some(("summary", output.unwrap_or(""))),
             Kind::Translation => r
                 .translation
                 .as_ref()
                 .and_then(|v| ai::Language::parse(&v.target))
-                .map(ai::Language::code),
+                .map(|lang| ("translation", lang.code())),
             _ => None,
         };
         if r.progress.is_some()
-            || (versions.len() >= 20 && group.is_none_or(|k| seen.contains(k)))
+            || (versions.len() >= 20 && group.is_none_or(|k| seen.contains(&k)))
             || !r.matches(m, stamp)
         {
             continue;
         }
         seen.extend(group);
-        versions.push(json!({"id":r.id,"model":r.model,"kind":r.kind,"title":r.kind.label(),"time":r.created,"target":r.translation.as_ref().map(|v|&v.target),"lazy":true}));
+        versions.push(json!({"id":r.id,"summaryLanguage":output,"model":r.model,"kind":r.kind,"title":r.kind.label(),"time":r.created,"target":r.translation.as_ref().map(|v|&v.target),"lazy":true}));
     }
     versions
 }
@@ -770,6 +827,7 @@ fn reader_version(
     let structured = info.is_some_and(|t| !t.blocks.is_empty());
     let mut version = json!({
         "id":r.id,"model":r.model,"kind":r.kind,"title":r.kind.label(),"time":r.created,
+        "summaryLanguage":r.generation.filter(|g|g.language.generation()==*g && r.summary_scope.is_some()).map(|g|g.language.value()),
         "body":r.body,"summary":r.companion,"partial":info.is_some_and(|v|v.partial),
         "structured":structured && !temporary,"temporary":temporary,
         "canMap":!temporary && info.is_some_and(|v| v.alignment.is_some()),
@@ -793,9 +851,10 @@ fn reader_version(
 
 /// 模型调用重用历史授权、预算、隐私脱敏和翻译计划。
 async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
+    let lang = s.language.snapshot().locale;
     let d = s.data.lock().await;
     let db = d.db.clone();
-    let base = db.ai_settings().await??;
+    let base = db.ai_settings().await??.with_output(lang.output());
     let kind = match text(p, "kind") {
         "summary" => ai::Kind::Summary,
         "translate" => ai::Kind::TranslateMail,
@@ -896,12 +955,10 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
             {
                 alerts::require(
                     app,
-                    "允许模型访问？",
-                    format!(
-                        "仅本次允许所选模型访问以下内容？\n{}",
-                        scoped.access.requested(needs)
-                    ),
-                    "仅本次允许",
+                    lang,
+                    lang.access_share(),
+                    lang.access_share_body(&lang.requested(&scoped.access, needs)),
+                    lang.access_once(),
                 )
                 .await?;
             } else {
@@ -1124,7 +1181,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     let mut saved_version = None;
     let mut temporary = None;
     if from_reader {
-        ensure!(!active.stopped(), "操作已取消");
+        ensure!(!active.stopped(), alerts::Cancelled);
     }
     if let (Some(m), Ok(raw)) = (mail, &mut result) {
         let mut artifact = None;
@@ -1140,13 +1197,18 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
             raw.clone_from(&item.body);
             artifact = Some(item);
         } else if kind == ai::Kind::Summary {
-            artifact = Some(store::results::Artifact::new(
+            let mut item = store::results::Artifact::new(
                 store::results::Kind::Summary,
                 m,
                 raw.clone(),
                 ai::Source::Assistant,
                 key,
-            ));
+            );
+            if from_reader && prompt.is_empty() {
+                item.generation = Some(approved.output.generation());
+                item.summary_scope = summary_scope(&approved);
+            }
+            artifact = Some(item);
         } else if kind == ai::Kind::Tasks
             && let Ok(items) = owl_app::todo::proposals(raw, &owl_app::todo::Source::of(m))
             && let Some(turn) = session.turns.as_mut().and_then(|t| t.last_mut())
@@ -1184,7 +1246,7 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
                             Some(&approved.access.controls.privacy),
                         ));
                     }
-                    s.status("已生成结果，未能存入原信");
+                    s.status(Status::Artifact);
                 }
                 s.changed();
             }
@@ -1192,8 +1254,17 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     }
     let stopped = active.stopped();
     let ok = result.is_ok();
+    // 会话仍写入原有安全失败记录，返回给窗口的超限状态取自本次计量事务。
+    let limit = result
+        .as_ref()
+        .err()
+        .and_then(|err| err.downcast_ref::<ai::BudgetExceeded>())
+        .cloned();
     if from_reader {
-        ensure!(ok || !stopped, "操作已取消");
+        ensure!(ok || !stopped, alerts::Cancelled);
+        if let Some(err) = limit {
+            return Err(err.into());
+        }
         ensure!(ok, "模型调用失败，请检查连接、预算及权限");
         ensure!(
             saved_version.is_some() || temporary.is_some(),
@@ -1203,7 +1274,10 @@ async fn ask(app: &AppHandle, s: &Session, p: &Value) -> Result<Value> {
     }
     session.finish(result.map_err(|_| anyhow::anyhow!("模型请求失败")));
     db.save_session(&session, true).await??;
-    ensure!(ok || !stopped, "操作已取消");
+    ensure!(ok || !stopped, alerts::Cancelled);
+    if let Some(err) = limit {
+        return Err(err.into());
+    }
     ensure!(ok, "模型调用失败，请检查连接、预算及权限");
     Ok(
         json!({"version":saved_version,"permit":s.grants.receipt(permit),"session":session.id,"keyName":key.name,"model":key.model,"time":session.turns().last().map(|t|t.time),"proposals":session.turns().last().and_then(|v|v.proposals.as_ref()),"answer":session.turns().last().context("对话不可用")?.answer}),
@@ -1218,6 +1292,7 @@ async fn settings(
 ) -> Result<Value> {
     let d = s.data.lock().await;
     let db = d.db.clone();
+    let lang = s.language.snapshot().locale;
     let action = text(p, "action");
     match action {
         "accountDelivery" => {
@@ -1269,12 +1344,6 @@ async fn settings(
             })
             .await??;
         }
-        "lang" => {
-            ensure!(matches!(text(p, "value"), "zh" | "en"), "未知语言");
-            ModulePreferences::new(&db, "owl.language")?
-                .save(text(p, "value").to_owned())
-                .await?;
-        }
         "notifications" => {
             let v: DesktopPreferences = arg(p, "value")?;
             let tray = v.close_to_tray && app.tray_by_id("owl").is_some();
@@ -1295,16 +1364,20 @@ async fn settings(
             if v.enabled || trim {
                 let mut msg = String::new();
                 if v.enabled {
-                    msg.push_str("按所选期限清理本地缓存与记录？清理后的记录无法撤销。");
+                    msg.push_str(lang.cleanup_policy_body());
                 }
                 if trim {
+                    if !msg.is_empty() {
+                        msg.push('\n');
+                    }
                     msg.push_str(if v.image_mib == 0 {
-                        "关闭图片磁盘缓存将清除已保存的远程图片副本。"
+                        lang.cleanup_disable()
                     } else {
-                        "保存后立即清理超期或超出容量的远程图片副本。"
+                        lang.cleanup_trim()
                     });
                 }
-                alerts::require(app, "更改自动清理策略？", msg, "保存并应用").await?;
+                alerts::require(app, lang, lang.cleanup_policy(), msg, lang.cleanup_apply())
+                    .await?;
             }
             db.set_maintenance(v).await??;
         }
@@ -1324,13 +1397,18 @@ async fn settings(
             );
             alerts::confirm(
                 app,
+                lang,
                 if report {
-                    "删除智能报告"
+                    lang.cleanup_report()
                 } else {
-                    "删除分析结果"
+                    lang.cleanup_analysis()
                 },
-                "只删除本机的这个版本，保留来源邮件。删除后无法撤销。".into(),
-                "删除",
+                lang.cleanup_version().into(),
+                if report {
+                    lang.cleanup_report()
+                } else {
+                    lang.cleanup_analysis()
+                },
                 true,
             )
             .await?;
@@ -1359,7 +1437,7 @@ async fn settings(
                 use std::io::Write;
                 let path = dialog
                     .blocking_save_file()
-                    .context("操作已取消")?
+                    .context(alerts::Cancelled)?
                     .into_path()?;
                 ensure!(
                     path.extension().is_some_and(|v| v == "txt"),
@@ -1386,12 +1464,10 @@ async fn settings(
             ensure!(!todo.is_empty(), "没有需要迁移的历史凭据");
             alerts::require(
                 app,
-                "处理历史凭据？",
-                format!(
-                    "迁移或清理 {} 项已关联的历史凭据？仅在加密保存成功后清理对应旧项。",
-                    todo.len()
-                ),
-                "迁移与清理",
+                lang,
+                lang.credentials_all(),
+                lang.credentials_all_body(todo.len() as u64),
+                lang.credentials_all_action(),
             )
             .await?;
             tauri::async_runtime::spawn_blocking(move || -> Result<()> {
@@ -1415,9 +1491,10 @@ async fn settings(
             ensure!(name == text(p, "name"), "凭据已变化");
             alerts::require(
                 app,
-                "迁移历史凭据？",
-                format!("迁移 {name} 的历史凭据到本机加密存储？"),
-                "迁移凭据",
+                lang,
+                lang.credentials_single(),
+                lang.credentials_single_body(name),
+                lang.credentials_single_action(),
             )
             .await?;
             tauri::async_runtime::spawn_blocking(move || item.migrate()).await??;
@@ -1440,12 +1517,13 @@ async fn settings(
             };
             alerts::require(
                 app,
-                "更改来源访问规则？",
-                format!("更改 {} 的{}访问规则？", old.host, old.kind.label()),
+                lang,
+                lang.security_change(),
+                lang.security_change_body(&old.host, lang.content(old.kind)),
                 match &next {
-                    None => "移除规则",
-                    Some(rule) if rule.paused => "暂停规则",
-                    Some(_) => "恢复规则",
+                    None => lang.security_remove_rule(),
+                    Some(rule) if rule.paused => lang.security_pause(),
+                    Some(_) => lang.security_resume(),
                 },
             )
             .await?;
@@ -1468,24 +1546,16 @@ async fn settings(
                 .context("任务已变化，请刷新核对")?;
             controls::validate_resolution(run.remote, &run.state, expected, retry)?;
             let (label, detail) = match (retry, expected) {
-                (true, _) => (
-                    "重试写回",
-                    "仅将本次失败的写回重新排队。下一次同步时将重新核验权限后提交至服务商。",
-                ),
-                (false, "uncertain") => (
-                    "已核对，结束写回",
-                    "请先确认服务商的最终结果。若原操作涉及移动，将停止此邮件排队中的后续写回，防止重复移动。",
-                ),
-                _ => (
-                    "停止重试",
-                    "此操作不会撤销本机已完成的处理，将停止该任务的服务商写回。",
-                ),
+                (true, _) => (lang.workflow_retry(), lang.workflow_retry_body()),
+                (false, "uncertain") => (lang.workflow_end(), lang.workflow_end_body()),
+                _ => (lang.workflow_stop(), lang.workflow_stop_body()),
             };
             drop(d);
             alerts::confirm(
                 app,
+                lang,
                 label,
-                format!("{} · {}\n{detail}", run.label, run.id),
+                format!("{} · {}\n{detail}", lang.submission(&run.label), run.id),
                 label,
                 true,
             )
@@ -1512,9 +1582,10 @@ async fn settings(
         "clearFinishedLogs" => {
             alerts::confirm(
                 app,
-                "清理已结束记录",
-                "将永久清除本机已结束的执行记录、审批记录和模型调用日志。保留未完成任务、邮件、会话和用量统计。此操作无法撤销。".into(),
-                "确认清理",
+                lang,
+                lang.cleanup_logs(),
+                lang.cleanup_logs_body().into(),
+                lang.cleanup_logs_action(),
                 true,
             )
             .await?;
@@ -1526,7 +1597,15 @@ async fn settings(
                 !sessions.iter().any(|v| s.conversations.contains(v.id)),
                 "请等待问题处理完成"
             );
-            alerts::confirm(app,"清空全部对话",format!("将删除本机所有邮箱的 {} 个会话及其记录，包括停用的邮箱。保留邮件、调用日志和用量统计。",sessions.len()),"全部清空",true).await?;
+            alerts::confirm(
+                app,
+                lang,
+                lang.cleanup_history(),
+                lang.cleanup_history_body(sessions.len() as u64),
+                lang.cleanup_history_action(),
+                true,
+            )
+            .await?;
             db.delete_sessions(None).await??;
         }
         "bindMail" => {
@@ -1596,12 +1675,10 @@ async fn settings(
                 _ => {
                     alerts::confirm(
                         app,
-                        "删除对话",
-                        format!(
-                            "删除「{}」及其本机记录？原始邮件和用量统计会保留。",
-                            session.title()
-                        ),
-                        "删除",
+                        lang,
+                        lang.cleanup_chat(),
+                        lang.cleanup_chat_body(lang.chat(&session.title)),
+                        lang.cleanup_chat(),
                         true,
                     )
                     .await?;
@@ -1638,14 +1715,20 @@ async fn settings(
                     controls::change(&d.profiles, &mut next, p)?;
                     alerts::require(
                         app,
+                        lang,
                         match action {
-                            "budget" => "更改用量限制？",
-                            "retention" => "更改记录保留期限？",
-                            "inheritPrivacy" | "privacy" => "更改数据保护设置？",
-                            _ => "更改权限设置？",
+                            "budget" => lang.rule_budget(),
+                            "retention" => lang.rule_retention(),
+                            "inheritPrivacy" | "privacy" => lang.rule_privacy(),
+                            _ => lang.rule_access(),
                         },
-                        "保存后，新设置会应用于后续操作。".into(),
-                        "保存设置",
+                        if action == "retention" {
+                            lang.rule_retention_body()
+                        } else {
+                            lang.rule_apply()
+                        }
+                        .into(),
+                        lang.rule_save(),
                     )
                     .await?;
                 }
@@ -1819,12 +1902,10 @@ async fn settings(
                         if action == "removeModel" {
                             alerts::destructive(
                                 app,
-                                "移除模型和密钥？",
-                                format!(
-                                    "将删除「{}」及其保存在本机的 API Key。",
-                                    next.keys[i].name
-                                ),
-                                "移除密钥",
+                                lang,
+                                lang.credentials_remove(),
+                                lang.credentials_remove_body(&next.keys[i].name),
+                                lang.credentials_remove_action(),
                             )
                             .await?;
                             next.remove(i);
@@ -1850,14 +1931,14 @@ async fn settings(
                 _ => anyhow::bail!("未知设置"),
             }
             if matches!(action, "saveRules" | "rule" | "scope")
-                && let Some((body, danger)) = rule_confirmation(&before, &next)
+                && let Some((body, danger)) = rule_confirmation(lang, &before, &next)
             {
                 let title = if action != "saveRules" || p["security"] == true {
-                    "保存安全防护"
+                    lang.rule_security_title()
                 } else {
-                    "保存自动化和全局权限"
+                    lang.rule_automation_title()
                 };
-                alerts::confirm(app, title, body, "确认保存", danger).await?;
+                alerts::confirm(app, lang, title, body, lang.rule_save_action(), danger).await?;
                 let live = db.ai_settings().await??;
                 ensure!(
                     live.access == before.access
@@ -1886,20 +1967,16 @@ async fn settings(
                 let mut history = db.permission_history().await??;
                 history.insert(
                     0,
-                    ai::AuditEntry {
-                        time: chrono::Local::now().timestamp(),
-                        action: "更新设置".into(),
-                        result: match action {
-                            "saveRules" if p["security"] == true => "安全防护与全局权限",
-                            "saveRules" => "邮件自动化与全局权限",
-                            "budget" => "用量限额",
-                            "privacy" | "inheritPrivacy" => "数据保护",
-                            "retention" => "日志保留",
-                            "demand" => "按需读取",
-                            _ => "操作权限",
-                        }
-                        .into(),
-                    },
+                    match action {
+                        "saveRules" if p["security"] == true => ai::AuditEvent::Security,
+                        "saveRules" => ai::AuditEvent::Automation,
+                        "budget" => ai::AuditEvent::Budget,
+                        "privacy" | "inheritPrivacy" => ai::AuditEvent::Privacy,
+                        "retention" => ai::AuditEvent::Retention,
+                        "demand" => ai::AuditEvent::Demand,
+                        _ => ai::AuditEvent::Permissions,
+                    }
+                    .entry(chrono::Local::now().timestamp()),
                 );
                 history.truncate(200);
                 db.save_preference("permission_history", history).await??;
@@ -1927,14 +2004,14 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
         "config" => return config(s, p).await,
         "guide" => {
             return Ok(json!(
-                ai::guide::lookup_for_provider(
-                    text(p, "topic"),
-                    text(p, "query"),
-                    p["provider"].as_str()
-                )
-                .iter()
-                .map(|a| json!({"title":a.title,"body":a.answer}))
-                .collect::<Vec<_>>()
+                s.language
+                    .snapshot()
+                    .locale
+                    .output()
+                    .lookup(text(p, "topic"), text(p, "query"), p["provider"].as_str())
+                    .iter()
+                    .map(|a| json!({"id":a.id,"title":a.title,"body":a.answer}))
+                    .collect::<Vec<_>>()
             ));
         }
         "cancelLogin" => {
@@ -2005,11 +2082,15 @@ pub(super) async fn handle(app: &AppHandle, s: &Session, op: &str, p: &Value) ->
     {
         s.grants.revoke();
     }
+    // 语言写入仍遵守设置的策略锁及临时授权撤销规则，无需刷新邮件版本。
+    if op == "settings" && text(p, "action") == "lang" {
+        return s.language.change(app, &s.layout_db, text(p, "value")).await;
+    }
     match op {
         "account" | "verify" | "authorize" => {
             let stop = attempt.context("登录状态不可用")?;
             let result = if stop.load(Ordering::Acquire) {
-                Err(anyhow::anyhow!("已取消登录"))
+                Err(LoginCancelled.into())
             } else {
                 account(app, s, op, p, stop).await
             };
@@ -2035,10 +2116,19 @@ async fn storage(app: &AppHandle, s: &Session, action: &str, p: &Value) -> Resul
     let mut d = s.data.lock().await;
     let db = d.db.clone();
     let profiles = d.profiles.clone();
+    let lang = s.language.snapshot().locale;
     let u = db.usage().await??;
     if action == "maintainNow" {
         ensure!(u.policy.enabled, "请先保存并启用定期维护");
-        alerts::confirm(app,"立即维护","将按已保存的期限和容量清理缓存及历史记录。保留原始邮件、关联附件和草稿。清理无法撤销。".into(),"立即维护",true).await?;
+        alerts::confirm(
+            app,
+            lang,
+            lang.cleanup_run(),
+            lang.cleanup_run_body().into(),
+            lang.cleanup_run(),
+            true,
+        )
+        .await?;
         db.maintain_storage(true).await??;
         s.changed();
         return Ok(Value::Null);
@@ -2051,12 +2141,10 @@ async fn storage(app: &AppHandle, s: &Session, action: &str, p: &Value) -> Resul
             .context("该邮箱没有可清除的图片")?;
         alerts::destructive(
             app,
-            "清除邮箱图片缓存？",
-            format!(
-                "仅清除 {} 的远程图片副本？保留邮件、附件与授权。",
-                item.address().0
-            ),
-            "清除图片",
+            lang,
+            lang.cleanup_pictures(),
+            lang.cleanup_pictures_body(item.address().0),
+            lang.cleanup_pictures_action(),
         )
         .await?;
         db.clear_pictures(item.key.clone()).await??;
@@ -2068,16 +2156,19 @@ async fn storage(app: &AppHandle, s: &Session, action: &str, p: &Value) -> Resul
         let images = u.images > 0;
         let updates = !cfg!(debug_assertions) && p["updates"] == true;
         ensure!(images || updates, "暂无可清理缓存");
-        let message = format!(
-            "清理远程图片副本（{} 张）{}？保留邮件、草稿、附件、会话和授权。图片可能需要重新下载。",
-            u.images,
-            if updates {
-                "及可回收的升级文件"
-            } else {
-                ""
-            }
-        );
-        alerts::destructive(app, "清理本机缓存？", message, "清理缓存").await?;
+        let message = if updates {
+            lang.cleanup_updates_body(u.images)
+        } else {
+            lang.cleanup_cache_body(u.images)
+        };
+        alerts::destructive(
+            app,
+            lang,
+            lang.cleanup_cache(),
+            message,
+            lang.cleanup_cache_action(),
+        )
+        .await?;
         if updates {
             tauri::async_runtime::spawn_blocking(owl_app::updates::clean_cache).await??;
         }
@@ -2091,23 +2182,33 @@ async fn storage(app: &AppHandle, s: &Session, action: &str, p: &Value) -> Resul
     if action == "clearCategory" {
         use store::storage::Category;
         let (cat, label) = match text(p, "category") {
-            "orphans" => (Some(Category::Orphans), "未引用附件"),
-            "pictures" => (Some(Category::Pictures), "远程图片缓存"),
-            "updates" if !cfg!(debug_assertions) => (None, "已可回收的升级缓存"),
-            "analyses" => (Some(Category::Analyses(u.result_seq)), "邮件译文和摘要"),
-            "reports" => (Some(Category::Reports(u.result_seq)), "智能报告"),
-            "chats" => (Some(Category::Chats), "全部 AI 会话"),
-            "calls" => (Some(Category::Calls), "模型调用日志"),
-            "tasks" => (Some(Category::Tasks), "已结束的自动化任务记录"),
-            "content" => (Some(Category::Content(u.event_id)), "内容操作记录"),
-            "runtime" => (Some(Category::Runtime(u.runtime_id)), "运行日志"),
+            "orphans" => (Some(Category::Orphans), lang.category_orphans()),
+            "pictures" => (Some(Category::Pictures), lang.category_pictures()),
+            "updates" if !cfg!(debug_assertions) => (None, lang.category_updates()),
+            "analyses" => (
+                Some(Category::Analyses(u.result_seq)),
+                lang.category_analyses(),
+            ),
+            "reports" => (
+                Some(Category::Reports(u.result_seq)),
+                lang.category_reports(),
+            ),
+            "chats" => (Some(Category::Chats), lang.category_chats()),
+            "calls" => (Some(Category::Calls), lang.category_calls()),
+            "tasks" => (Some(Category::Tasks), lang.category_tasks()),
+            "content" => (Some(Category::Content(u.event_id)), lang.category_content()),
+            "runtime" => (
+                Some(Category::Runtime(u.runtime_id)),
+                lang.category_runtime(),
+            ),
             _ => anyhow::bail!("未知清理类型"),
         };
         alerts::destructive(
             app,
-            "永久清除所选记录？",
-            format!("确认永久清除本机所有邮箱的{label}？此操作无法撤销，保留原信和草稿。"),
-            "永久清除",
+            lang,
+            lang.cleanup_category(),
+            lang.cleanup_category_body(label),
+            lang.cleanup_category_action(),
         )
         .await?;
         if let Some(category) = cat {
@@ -2127,25 +2228,28 @@ async fn storage(app: &AppHandle, s: &Session, action: &str, p: &Value) -> Resul
                     let selector = app.dialog().file();
                     tauri::async_runtime::spawn_blocking(move || selector.blocking_pick_folder())
                         .await?
-                        .context("已取消")?
+                        .context(alerts::Cancelled)?
                         .into_path()?
                 }
             };
-            let message = format!(
-                "将邮件和日志迁移到所选目录。校验成功后将移除原数据库。请保持磁盘连接。\n邮件：{}\n日志：{}\n目标：{}",
-                u.home.display(),
-                u.log_home.display(),
-                target.display()
+            let message = lang.cleanup_move_body(
+                &u.home.display().to_string(),
+                &u.log_home.display().to_string(),
+                &target.display().to_string(),
             );
-            alerts::require(app, "更改存储位置？", message, "迁移数据").await?;
+            alerts::require(
+                app,
+                lang,
+                lang.cleanup_move(),
+                message,
+                lang.cleanup_move_action(),
+            )
+            .await?;
             db.relocate(target, profiles).await??
         }
         _ => {
             let (mode, message) = match action {
-                "compact" => (
-                    Cleanup::Compact,
-                    "仅回收未引用的本地资源及数据库空闲空间？".to_string(),
-                ),
+                "compact" => (Cleanup::Compact, lang.cleanup_compact_body().to_string()),
                 "cache" if p["key"].is_string() => {
                     let b = u
                         .mailboxes
@@ -2154,41 +2258,28 @@ async fn storage(app: &AppHandle, s: &Session, action: &str, p: &Value) -> Resul
                         .context("无可清理的缓存")?;
                     (
                         Cleanup::Mailbox(b.key.clone()),
-                        format!(
-                            "清理 {} 的 {} 封服务器缓存和本地标记？保留本机草稿和发件副本。",
-                            b.address().0,
-                            b.cached
-                        ),
+                        lang.cleanup_mailbox_body(b.address().0, b.cached),
                     )
                 }
-                "cache" if p["all"] == true => (
-                    Cleanup::Cache,
-                    format!(
-                        "清理全部邮箱的 {} 封服务器缓存和本地标记？保留本机草稿和发件副本。",
-                        u.cached
-                    ),
-                ),
-                "eraseLocal" if text(p, "confirm") == "DELETE OWL" => (
-                    Cleanup::All,
-                    format!(
-                        "永久删除本机全部 {} 封邮件、附件、草稿、已发送副本及关联审批与运行记录？无法撤销，请先备份。",
-                        u.messages
-                    ),
-                ),
+                "cache" if p["all"] == true => (Cleanup::Cache, lang.cleanup_all_body(u.cached)),
+                "eraseLocal" if text(p, "confirm") == "DELETE OWL" => {
+                    (Cleanup::All, lang.cleanup_erase_body(u.messages))
+                }
                 _ => anyhow::bail!("请核对清理范围"),
             };
             alerts::require(
                 app,
+                lang,
                 match action {
-                    "compact" => "整理数据库空间？",
-                    "eraseLocal" => "永久清空本机邮件？",
-                    _ => "清理邮箱缓存？",
+                    "compact" => lang.cleanup_compact(),
+                    "eraseLocal" => lang.cleanup_erase(),
+                    _ => lang.cleanup_mailbox(),
                 },
                 message,
                 match action {
-                    "compact" => "整理空间",
-                    "eraseLocal" => "永久清空",
-                    _ => "清理缓存",
+                    "compact" => lang.cleanup_compact_action(),
+                    "eraseLocal" => lang.cleanup_erase_action(),
+                    _ => lang.cleanup_cache_action(),
                 },
             )
             .await?;
@@ -2198,7 +2289,7 @@ async fn storage(app: &AppHandle, s: &Session, action: &str, p: &Value) -> Resul
     if s.foreground.load(Ordering::Acquire) {
         d.mails = result.mails;
     }
-    s.status(result.message);
+    s.status(Status::Storage(result.outcome));
     Ok(Value::Null)
 }
 
@@ -2224,7 +2315,7 @@ fn rule_levels(settings: &ai::Settings) -> RuleLevels {
 }
 
 /// 仅预演，绝不读取邮件或请求模型。定时报告与收件规则各自应用来源限制。
-fn rule_feedback(profiles: &Profiles, settings: &ai::Settings) -> Value {
+fn rule_feedback(lang: i18n::Locale, profiles: &Profiles, settings: &ai::Settings) -> Value {
     use ai::{Capability, Decision, RuleId::*, Source};
     let mut result = std::collections::BTreeMap::new();
     for id in ai::RuleId::ALL {
@@ -2278,9 +2369,9 @@ fn rule_feedback(profiles: &Profiles, settings: &ai::Settings) -> Value {
         };
         let caps = rule_caps(id)
             .into_iter()
-            .map(|c| (c, c.label()))
+            .map(|c| (c, lang.cap(c)))
             .collect::<Vec<_>>();
-        result.insert(id,json!({"missing":id.missing(access),"caps":caps,"model":id.uses_model() && settings.current().is_none(),"meeting":meeting,"confirm":asks(access),"denied":denied,"ask":ask}));
+        result.insert(id,json!({"missing":id.missing(access).into_iter().map(|label|lang.legacy_cap(label)).collect::<Vec<_>>(),"caps":caps,"model":id.uses_model() && settings.current().is_none(),"meeting":meeting,"confirm":asks(access),"denied":denied,"ask":ask}));
     }
     json!(result)
 }
@@ -2308,24 +2399,25 @@ fn scope_grows(before: &ai::Settings, next: &ai::Settings, id: ai::RuleId) -> bo
 }
 
 /// 以宿主读取的旧值判定减弱防护的变更。合并展示全局授权，避免只确认其中一部分。
-fn rule_confirmation(before: &ai::Settings, next: &ai::Settings) -> Option<(String, bool)> {
+fn rule_confirmation(
+    lang: i18n::Locale,
+    before: &ai::Settings,
+    next: &ai::Settings,
+) -> Option<(String, bool)> {
     let mut lines = Vec::new();
     for id in PROTECTION {
         if !before.automation.enabled.contains(&id) {
             continue;
         }
         if !next.automation.enabled.contains(&id) {
-            lines.push(format!("关闭「{}」", id.label()));
+            lines.push(lang.rule_disable(lang.rule(id)));
         } else if scope_grows(next, before, id) {
-            lines.push(format!(
-                "「{}」改为指定范围，未选中的邮箱将跳过检测",
-                id.label()
-            ));
+            lines.push(lang.rule_reduce(lang.rule(id)));
         }
     }
     let danger = !lines.is_empty();
     if danger {
-        lines.push("其他防护与邮件隔离仍会生效。".into());
+        lines.push(lang.rule_other().into());
     }
     // 范围替换可能同时移除和新增邮箱。增加模型处理对象时必须说明其数据影响。
     let threat = ai::RuleId::Threat;
@@ -2333,19 +2425,19 @@ fn rule_confirmation(before: &ai::Settings, next: &ai::Settings) -> Option<(Stri
         && next.automation.enabled.contains(&threat)
         && scope_grows(before, next, threat)
     {
-        lines.push("「AI 增强防护」新增了检测邮箱，可能向当前模型提供这些邮箱的邮件数据。".into());
+        lines.push(lang.rule_expand().into());
     }
     let spam = ai::RuleId::Spam;
     let was_enabled = before.automation.enabled.contains(&spam);
     let enabled = next.automation.enabled.contains(&spam);
     if was_enabled && !enabled {
-        lines.push("关闭「垃圾邮件过滤」。已分类邮件保持原状。".into());
+        lines.push(lang.rule_no_spam().into());
     } else if enabled {
         if was_enabled && scope_grows(next, before, spam) {
-            lines.push("移出「垃圾邮件过滤」范围的邮箱将跳过垃圾分类。".into());
+            lines.push(lang.rule_less_spam().into());
         }
         if !was_enabled || scope_grows(before, next, spam) {
-            lines.push("「垃圾邮件过滤」会按授权向当前模型提供邮件数据，命中后移入本机垃圾箱。移动服务器原信还需开启联动并单独授权。".into());
+            lines.push(lang.rule_spam_access().into());
         }
     }
     if next.access != before.access {
@@ -2354,13 +2446,13 @@ fn rule_confirmation(before: &ai::Settings, next: &ai::Settings) -> Option<(Stri
             if old != mode {
                 lines.push(format!(
                     "{} · {} → {}",
-                    cap.label(),
-                    old.label(),
-                    mode.label()
+                    lang.cap(cap),
+                    lang.decision(old),
+                    lang.decision(mode)
                 ));
             }
         }
-        lines.push("全局权限同时影响助手及其他规则。邮箱和来源限制继续有效。允许模型访问可能向当前服务商提供邮件数据。".into());
+        lines.push(lang.rule_global().into());
     }
     (!lines.is_empty()).then(|| (lines.join("\n"), danger))
 }
@@ -2522,7 +2614,7 @@ mod tests {
             .iter()
             .map(|v| serde_json::from_value(serde_json::to_value(v).unwrap()).unwrap())
             .collect::<Vec<_>>();
-        let versions = reader_versions(&index, &mail, &store::results::fingerprint(&mail));
+        let versions = reader_versions(&index, &mail, &store::results::fingerprint(&mail), None);
         assert!(
             versions
                 .iter()
@@ -2532,6 +2624,29 @@ mod tests {
         assert_eq!(versions[19]["id"], json!(items[19].id));
         assert_eq!(versions[20]["id"], json!(items[23].id));
         assert_eq!(versions[21]["id"], json!(items[24].id));
+        // 同一语言的翻译和摘要不能互相挤占名额，过期快照仍可作为历史阅读。
+        for &language in ai::Output::ALL {
+            let mut r = version(None);
+            r.generation = Some(language.generation());
+            r.summary_scope = Some("current".into());
+            items.push(r);
+        }
+        let index = items
+            .iter()
+            .map(|v| serde_json::from_value(serde_json::to_value(v).unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        let stamp = store::results::fingerprint(&mail);
+        let matched = reader_versions(&index, &mail, &stamp, Some("current"));
+        assert_eq!(matched.len(), 22 + ai::Output::ALL.len());
+        for &language in ai::Output::ALL {
+            assert!(
+                matched
+                    .iter()
+                    .any(|v| v["summaryLanguage"] == language.value())
+            );
+        }
+        let stale = reader_versions(&index, &mail, &stamp, Some("changed"));
+        assert!(stale.iter().all(|v| v["summaryLanguage"].is_null()));
     }
 
     /// 即使 IMAP 缓存键未变，SMTP 或服务商更改也不得复用原来的 OAuth 身份。
@@ -2712,14 +2827,20 @@ mod tests {
         apply_rules(&profiles, &mut settings, &p)?;
         assert_eq!(settings.access.decision(MailRead), Ask);
         assert!(apply_rules(&profiles, &mut settings, &p).is_err());
-        assert_eq!(rule_feedback(&profiles, &settings)["spam"]["ask"], 1);
+        assert_eq!(
+            rule_feedback(i18n::Locale::DEFAULT, &profiles, &settings)["spam"]["ask"],
+            1
+        );
         settings
             .access
             .sources
             .entry(ai::Source::Incoming)
             .or_default()
             .insert(Move, Deny);
-        assert_eq!(rule_feedback(&profiles, &settings)["spam"]["denied"], 1);
+        assert_eq!(
+            rule_feedback(i18n::Locale::DEFAULT, &profiles, &settings)["spam"]["denied"],
+            1
+        );
         Ok(())
     }
     /// 关闭和收窄已启用防护必须确认，启用规则不自动授予读取或分析能力。
@@ -2749,17 +2870,26 @@ mod tests {
         p["value"]["levels"]["analyze"] = json!("ask");
         let mut saved = initial.clone();
         apply_rules(&profiles, &mut saved, &p)?;
-        let (body, danger) = rule_confirmation(&initial, &saved).unwrap();
+        let (body, danger) = rule_confirmation(i18n::Locale::DEFAULT, &initial, &saved).unwrap();
         assert!(
             danger
                 && body.contains(Security.label())
                 && body.contains(ImageSafety.label())
                 && body.contains("全局权限")
         );
+        let en = i18n::Locale::parse("en").unwrap();
+        let (english, warning) = rule_confirmation(en, &initial, &saved).unwrap();
+        assert_eq!(danger, warning);
+        assert_eq!(body.lines().count(), english.lines().count());
+        assert!(english.contains("Global permissions") && english.contains("Deny → Allow"));
+        assert_eq!(
+            rule_feedback(en, &profiles, &saved)["security"]["denied"],
+            rule_feedback(i18n::Locale::DEFAULT, &profiles, &saved)["security"]["denied"]
+        );
         assert!(saved.grants_for(&a).security && !saved.grants_for(&b).security);
         assert!(!saved.grants_for(&a).threat && saved.candidates(Some(&a)).threat);
         assert!(apply_rules(&profiles, &mut saved, &p).is_err());
-        assert!(rule_confirmation(&saved, &saved).is_none());
+        assert!(rule_confirmation(i18n::Locale::DEFAULT, &saved, &saved).is_none());
         assert_eq!(initial.access.decision(MailRead), Deny);
         // 停用邮箱可留在原名单，不能新增到别的规则。
         profiles.toggle(0)?;
@@ -2775,12 +2905,16 @@ mod tests {
             .remove("threat");
         let mut widened = saved.clone();
         apply_rules(&profiles, &mut widened, &second)?;
-        assert!(rule_confirmation(&saved, &widened).is_none());
+        assert!(rule_confirmation(i18n::Locale::DEFAULT, &saved, &widened).is_none());
         let mut limited = widened.clone();
         limited.automation.scopes.insert(Threat, [b.clone()].into());
-        let (notice, danger) = rule_confirmation(&limited, &widened).unwrap();
+        let (notice, danger) =
+            rule_confirmation(i18n::Locale::DEFAULT, &limited, &widened).unwrap();
         assert!(notice.contains(Threat.label()) && !danger);
-        assert_eq!(rule_feedback(&profiles, &widened)["threat"]["ask"], 1);
+        assert_eq!(
+            rule_feedback(i18n::Locale::DEFAULT, &profiles, &widened)["threat"]["ask"],
+            1
+        );
         Ok(())
     }
     /// 安全防护表单不能覆盖收件规则、计划、客户名单或其他全局授权。
@@ -2865,18 +2999,18 @@ mod tests {
         assert_eq!(wider.access, saved.access);
         assert!(!wider.automation.scopes.contains_key(&Spam));
         assert!(apply_rules(&profiles, &mut wider, &form).is_err());
-        let (notice, danger) = rule_confirmation(&saved, &wider).unwrap();
+        let (notice, danger) = rule_confirmation(i18n::Locale::DEFAULT, &saved, &wider).unwrap();
         assert!(!danger && notice.contains("本机垃圾箱") && !notice.contains(Threat.label()));
-        let (notice, danger) = rule_confirmation(&wider, &saved).unwrap();
+        let (notice, danger) = rule_confirmation(i18n::Locale::DEFAULT, &wider, &saved).unwrap();
         assert!(!danger && notice.contains("跳过垃圾分类"));
         let mut off = saved.clone();
         form["value"] = current;
         form["value"]["enabled"] = json!([Quadrant]);
         apply_rules(&profiles, &mut off, &form)?;
         assert_eq!(off.automation.scopes, saved.automation.scopes);
-        let (notice, danger) = rule_confirmation(&saved, &off).unwrap();
+        let (notice, danger) = rule_confirmation(i18n::Locale::DEFAULT, &saved, &off).unwrap();
         assert!(!danger && notice.contains("保持原状") && !notice.contains("隔离"));
-        let (notice, danger) = rule_confirmation(&off, &saved).unwrap();
+        let (notice, danger) = rule_confirmation(i18n::Locale::DEFAULT, &off, &saved).unwrap();
         assert!(!danger && notice.contains("模型") && notice.contains("单独授权"));
         Ok(())
     }

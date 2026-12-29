@@ -16,7 +16,7 @@ pub(super) fn request(
         r#"
         window.__TAURI_INTERNALS__.invoke('command',{}).then(
             ()=>window.qaResult={{token:{token},error:""}},
-            e=>window.qaResult={{token:{token},error:String(e)}}
+            e=>window.qaResult={{token:{token},error:e?.code}}
         );"#,
         json!({"op":op,"input":input})
     ))?;
@@ -38,6 +38,59 @@ pub(super) fn check(app: &AppHandle, stage: &str, expected: &'static str) -> Res
     expect(app, stage, expected, "")
 }
 
+/// 独立于生产词表的预期按钮名。英文用相同操作、参数与落库断言。
+fn caption(label: &'static str) -> &'static str {
+    if !std::env::args().any(|v| v == "--english") {
+        return label;
+    }
+    match label {
+        "下载并安装" => "Download and install",
+        "仅本次允许" => "Allow once",
+        "仅本次加载" => "Load once",
+        "保存并应用" => "Save and apply",
+        "保存设置" => "Save settings",
+        "全部清空" => "Delete all chats",
+        "删除分析结果" => "Delete analysis",
+        "删除对话" => "Delete chat",
+        "删除待办" => "Delete task",
+        "加入黑名单" => "Block sender",
+        "取消" => "Cancel",
+        "启用联动" => "Enable actions",
+        "已核对，结束写回" => "End after review",
+        "开始处理" => "Start processing",
+        "打开链接" => "Open link",
+        "拒绝" => "Deny",
+        "放弃更改" => "Discard changes",
+        "整理空间" => "Compact database",
+        "暂停规则" => "Pause rule",
+        "更新授权" => "Update access",
+        "查询配置" => "Look up settings",
+        "标记已知晓" => "Acknowledge alerts",
+        "模拟发送" => "Simulate send",
+        "永久清空" => "Delete all local mail",
+        "永久清除" => "Clear permanently",
+        "添加待办" => "Add task",
+        "清理缓存" => "Clear cache",
+        "清除凭据" => "Clear credentials",
+        "清除图片" => "Clear images",
+        "确认保存" => "Save changes",
+        "确认处理" => "Process mail",
+        "确认清理" => "Clear records",
+        "移除密钥" => "Remove key",
+        "移除模板" => "Remove template",
+        "移除签名" => "Remove signature",
+        "移除邮箱" => "Remove account",
+        "立即维护" => "Run maintenance",
+        "解除限制" => "Lift restriction",
+        "迁移与清理" => "Migrate and clean up",
+        "迁移凭据" => "Migrate credential",
+        "迁移数据" => "Move data",
+        "重新拦截" => "Block again",
+        "阻止访问" => "Block access",
+        _ => label,
+    }
+}
+
 /// 同时核对动作名称，避免误把别的确认框的「取消」计入覆盖。
 pub(super) fn expect(
     app: &AppHandle,
@@ -45,6 +98,7 @@ pub(super) fn expect(
     expected: &'static str,
     primary: &'static str,
 ) -> Result<()> {
+    let (expected, primary) = (caption(expected), caption(primary));
     for _ in 0..100 {
         if respond(app, expected, primary, stage == "prompt-close")? {
             wait_for_parent(app, stage)?;
@@ -154,19 +208,24 @@ fn respond(
             scan(&content, &mut buttons, &mut fields);
             // 外部请求或破坏性操作不得成为按回车自动执行的默认动作。
             if buttons.iter().any(|b| {
-                !matches!(b.title().to_string().as_str(), "取消" | "拒绝")
-                    && matches!(b.keyEquivalent().to_string().as_str(), "\r" | "\n")
+                !matches!(
+                    b.title().to_string().as_str(),
+                    "取消" | "Cancel" | "拒绝" | "Deny"
+                ) && matches!(b.keyEquivalent().to_string().as_str(), "\r" | "\n")
             }) {
                 let _ = tx.send(false);
                 return;
             }
             if buttons.iter().any(|b| {
-                matches!(b.title().to_string().as_str(), "取消" | "拒绝")
-                    && b.keyEquivalent().to_string() == "\u{1b}"
+                matches!(
+                    b.title().to_string().as_str(),
+                    "取消" | "Cancel" | "拒绝" | "Deny"
+                ) && b.keyEquivalent().to_string() == "\u{1b}"
             }) && (primary.is_empty()
                 || buttons
                     .iter()
                     .any(|b| b.title().to_string() == primary && b.isEnabled()))
+                && (expected != "Process mail" || fields.iter().any(|s| s.contains("Messages: 1.")))
                 && (expected != "确认处理" || fields.iter().any(|s| s.contains("1 封")))
                 && let Some(b) = buttons
                     .iter()
@@ -221,8 +280,8 @@ fn respond(
                 }
             }
             let id = match state.0 {
-                "拒绝" | "取消" => IDCANCEL,
-                "本会话允许 15 分钟" => 102,
+                "拒绝" | "取消" | "Cancel" | "Deny" => IDCANCEL,
+                "本会话允许 15 分钟" | "Allow for 15 min" => 102,
                 _ => 101,
             };
             let b = GetDlgItem(h, id);
@@ -264,7 +323,7 @@ pub(super) fn theme(a: &AppHandle, skin: &str) -> Result<()> {
     super::check(
         a,
         "open-theme-confirm",
-        r#"window.qaCancel=false;window.__TAURI_INTERNALS__.invoke('command',{op:'discardRules',input:{}}).catch(e=>window.qaCancel=e==='操作已取消');return true"#,
+        r#"window.qaCancel=false;window.__TAURI_INTERNALS__.invoke('command',{op:'discardRules',input:{}}).catch(e=>window.qaCancel=e?.code==='action.cancelled');return true"#,
     )?;
     check(a, &format!("native-theme-{skin}"), "取消")?;
     super::check(

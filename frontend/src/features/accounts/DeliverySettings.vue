@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp } from "lucide-vue-next";
 import SettingsRow from "../../shared/ui/SettingsRow.vue";
 import SettingsGroup from "../../shared/ui/SettingsGroup.vue";
 import Toggle from "../../shared/ui/Toggle.vue";
-import { initial, t, save, type DeliveryPreferences } from "../../bridge";
+import { initial, save, type DeliveryPreferences, msg } from "../../bridge";
 
 // 旧宿主或模拟数据未提供配置时，与旧库首次打开的默认值一致。
 const delivery = computed<DeliveryPreferences>(
@@ -38,19 +38,10 @@ const smart = computed(
 );
 const hint = computed(() =>
   delivery.value.mode === "smart"
-    ? t(
-        "优先实时接收。邮箱不支持时，根据使用情况自动调整检查频率。",
-        "Receive mail in real time when supported. Otherwise, check based on activity.",
-      )
+    ? msg("ui.accounts.receiveMailInRealTimeWhenSupported")
     : delivery.value.mode !== "manual"
-      ? t(
-          "跟随全局的邮箱按所选间隔检查新邮件。",
-          "Check signed-in, enabled accounts at the selected interval.",
-        )
-      : t(
-          "跟随全局的邮箱仅在你点击同步时收取新邮件。",
-          "Get new mail only when you sync.",
-        ),
+      ? msg("ui.accounts.checkSignedInEnabledAccountsAtThe")
+      : msg("ui.accounts.getNewMailOnlyWhenYouSync"),
 );
 // 切换模式时保留子项偏好，避免来回选择时丢失个性化设置。
 const options = computed(
@@ -58,32 +49,25 @@ const options = computed(
     [
       {
         id: "background",
-        label: t("在后台收信", "Receive in the background"),
-        hint: t(
-          "切换到其他应用后继续收信。关窗后需在通知管理中开启后台运行。",
-          "Keep receiving mail in other apps. To continue after closing the window, enable background operation in Notifications.",
-        ),
+        label: msg("ui.accounts.receiveInTheBackground"),
+        hint: msg("ui.accounts.keepReceivingMailInOtherAppsTo"),
       },
       {
         id: "reconnect",
-        label: t("联网或唤醒后检查", "Check on reconnect or wake"),
+        label: msg("ui.accounts.checkOnReconnectOrWake"),
       },
       ...(smart.value
         ? ([
             {
               id: "boost",
-              label: t("手动刷新后加快检查", "Check more often after refresh"),
-              hint: t(
-                "等待验证码时可用。未实时连接的邮箱最多加速 3 分钟。",
-                "For time-sensitive mail, check more often for up to 3 minutes without a live connection.",
-              ),
+              label: msg("ui.accounts.checkMoreOftenAfterRefresh"),
+              hint: msg("ui.accounts.forTimeSensitiveMailCheckMoreOften"),
             },
             {
               id: "conserve",
-              label: t("使用电池时减少检查", "Check less often on battery"),
-              hint: t(
-                "降低自动检查频率，保持实时接收。",
-                "Reduce polling while keeping live delivery active.",
+              label: msg("ui.accounts.checkLessOftenOnBattery"),
+              hint: msg(
+                "ui.accounts.reducePollingWhileKeepingLiveDeliveryActive",
               ),
             },
           ] as const)
@@ -112,20 +96,17 @@ function choose(event: Event) {
 </script>
 <template>
   <SettingsGroup
-    :label="t('收信与同步', 'Mail delivery')"
+    :label="msg('ui.accounts.mailDelivery')"
     class="delivery"
     :aria-busy="saving"
   >
     <SettingsRow
       multiple
-      :title="t('收信与同步', 'Mail delivery')"
+      :title="msg('ui.accounts.mailDelivery')"
       :hint="
         hint +
         (overrides.length
-          ? t(
-              ' ' + overrides.length + ' 个邮箱已单独设置。',
-              ' ' + overrides.length + ' account overrides.',
-            )
+          ? msg('ui.accounts.overrides', { count: overrides.length })
           : '')
       "
       class="delivery-main"
@@ -135,24 +116,24 @@ function choose(event: Event) {
           data-delivery-mode
           :disabled="saving"
           :value="delivery.mode"
-          :aria-label="t('检查新邮件', 'Check for new mail')"
+          :aria-label="msg('ui.accounts.checkForNewMail')"
           @change="choose"
         >
           <option value="smart">
-            {{ t("智能同步（推荐）", "Smart (recommended)") }}
+            {{ msg("ui.accounts.smartRecommended") }}
           </option>
           <option v-for="n in minutes" :key="n" :value="String(n)">
             {{ modeTitle(`${n}`) }}
           </option>
-          <option value="manual">{{ t("手动", "Manual") }}</option>
+          <option value="manual">{{ msg("ui.accounts.manual2") }}</option>
         </select>
         <button
           v-if="automatic"
           type="button"
           data-delivery-options
           :aria-expanded="open"
-          :aria-label="t('同步选项', 'Sync options')"
-          :title="t('同步选项', 'Sync options')"
+          :aria-label="msg('ui.accounts.syncOptions')"
+          :title="msg('ui.accounts.syncOptions')"
           @click="open = !open"
         >
           <ChevronUp v-if="open" /><ChevronDown v-else />
@@ -175,10 +156,7 @@ function choose(event: Event) {
       </SettingsRow>
     </template>
     <small v-if="failed" role="alert" class="danger">{{
-      t(
-        "无法确认同步设置，请重新打开邮箱管理后重试。",
-        "Could not confirm the change. Reopen Accounts and try again.",
-      )
+      msg("ui.accounts.couldNotConfirmTheChangeReopenAccounts")
     }}</small>
   </SettingsGroup>
 </template>

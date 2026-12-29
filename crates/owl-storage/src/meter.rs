@@ -42,7 +42,7 @@ impl Meter for Store {
                     );
                 }
                 let status = usage.status(controls, &id, automatic, &date);
-                anyhow::ensure!(!status.paused, "{}", status.message);
+                anyhow::ensure!(!status.paused, owl_ai::BudgetExceeded(status.message));
             }
             usage.record(id.clone(), date.clone(), tokens);
             tx.execute(
