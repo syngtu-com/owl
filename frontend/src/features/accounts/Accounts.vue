@@ -179,7 +179,6 @@ function accountStatus(a: Account) {
       a.lastSuccess
         ? msg("ui.accounts.lastCheck") + deliveryTime(a.lastSuccess)
         : "",
-      a.linkError,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -194,23 +193,25 @@ function lastResult(a: Account) {
     ? msg("ui.accounts.disabledNoMailActivity")
     : a.simulated
       ? msg("ui.accounts.offlineSampleLocalDeliveryOnly")
-      : a.linkError
-        ? [msg("ui.accounts.linkError") + a.linkError, a.syncStatus]
-            .filter(Boolean)
-            .join(" · ")
-        : a.syncLevel === "syncing"
-          ? msg("ui.accounts.syncing")
-          : a.syncStatus
-            ? a.syncStatus
-            : a.oauth
-              ? msg("ui.accounts.oauthAuthorizedWaitingForSync")
-              : a.hasCredential
-                ? msg("ui.accounts.appPasswordSavedWaitingForSync")
-                : a.hasCredential === false
-                  ? msg("ui.accounts.notSignedInLocalMailOnly")
-                  : (providers.value.find((p) => p.id === a.provider)?.name ??
-                    "");
+      : a.syncLevel === "syncing"
+        ? msg("ui.accounts.syncing")
+        : a.syncStatus
+          ? a.syncStatus
+          : a.oauth
+            ? msg("ui.accounts.oauthAuthorizedWaitingForSync")
+            : a.hasCredential
+              ? msg("ui.accounts.appPasswordSavedWaitingForSync")
+              : a.hasCredential === false
+                ? msg("ui.accounts.notSignedInLocalMailOnly")
+                : (providers.value.find((p) => p.id === a.provider)?.name ??
+                  "");
   return (a.link?.enabled ? msg("ui.accounts.linked") : "") + hint;
+}
+// 只给尚待处理的写回单独着色，不把正常收信、联动开关或限额说明当作异常。
+function linkWarning(a: Account) {
+  return a.enabled && !a.simulated && !syncing(a) && a.linkError
+    ? msg("ui.accounts.linkError") + a.linkError
+    : "";
 }
 function closeMenu(event: MouseEvent) {
   const menu = (event.currentTarget as HTMLElement).closest("details");
@@ -638,7 +639,12 @@ onMounted(async () => {
   if (!prefs.value.accounts.length) edit();
   await load();
 });
-const link = ref<Account>();
+// 编辑只需邮箱身份、可用状态和联动设置，不能复制心跳中的响应式目录对象。
+type LinkDraft = Pick<
+  Account,
+  "index" | "key" | "email" | "enabled" | "hasCredential" | "simulated" | "link"
+>;
+const link = ref<LinkDraft>();
 // 顺序与 Rust LinkSettings.confirm 保持一致，关闭总开关时保留各操作的选择。
 const ops = [
   ["star", Star, msg("ui.accounts.star"), msg("ui.accounts.addOrRemoveAStar")],
@@ -690,7 +696,16 @@ function undoLinks() {
 function linkTo(a: Account) {
   notice.value = "";
   originalLink.value = JSON.stringify(a.link);
-  link.value = structuredClone(a);
+  const { index, key, email, enabled, hasCredential, simulated } = a;
+  link.value = {
+    index,
+    key,
+    email,
+    enabled,
+    hasCredential,
+    simulated,
+    link: { ...a.link, confirm: [...a.link.confirm] },
+  };
 }
 async function linkSave() {
   if (!linkDirty.value || waiting.value) return;
@@ -896,7 +911,9 @@ watch(
                       : a.syncLevel
                     : undefined
             "
-            :title="accountStatus(a)"
+            :title="
+              [accountStatus(a), linkWarning(a)].filter(Boolean).join(' · ')
+            "
             ><CircleAlert
               v-if="
                 a.enabled &&
@@ -909,7 +926,10 @@ watch(
               "
               class="login-missing"
               aria-hidden="true"
-            />{{ accountStatus(a) }}</small
+            />{{ accountStatus(a)
+            }}<span v-if="linkWarning(a)" class="link-warning">
+              · {{ linkWarning(a) }}</span
+            ></small
           >
         </div>
         <div class="bar account-actions">
@@ -1864,7 +1884,7 @@ watch(
   font-variant-numeric: tabular-nums;
   user-select: text;
 }
-.account-row [data-sync-level="warning"] {
+.account-row .link-warning {
   color: var(--star);
 }
 .account-row [data-sync-level="error"] {

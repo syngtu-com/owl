@@ -286,5 +286,6 @@
   "ui.accounts.customHelp": {"target":"web"},
   "ui.accounts.customUnavailable": {"target":"web","params":{"index":"number"}},
   "ui.accounts.customFolder": {"target":"web"},
+  "ui.accounts.folderLoadFailed": {"target":"web"},
   "ui.accounts.folderSaveFailed": {"target":"web"}
 }

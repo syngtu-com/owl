@@ -472,8 +472,14 @@ async fn account(
         next.can_process(key)
             && next.vault.contains_key(key)
             && d.profiles.vault.get(key) == next.vault.get(key)
-            && next.links.get(key) == d.profiles.links.get(key)
     });
+    // 联动范围变化只影响写回队列，不能丢失文件夹、已跳过邮件和本轮收信状态。
+    if let Change::Link(i) = &change {
+        let key = next.accounts[*i].key();
+        if next.can_process(&key) && next.vault.contains_key(&key) {
+            jobs::refresh_link(s, &db, key, None).await;
+        }
+    }
     if d.profiles
         .accounts
         .iter()
@@ -1562,8 +1568,9 @@ async fn settings(
                 true,
             )
             .await?;
-            // 确认期间同步可能更新任务状态，取得同步锁后复核，不允许重放未知提交。
-            let _sync = Guard::claim(&s.syncing)?;
+            // 只排斥本邮箱的写回。确认期间任务可能已变化，取锁后仍需复核。
+            let _busy = Guard::claim(&s.busy)?;
+            let _write = s.smart.write_locks.try_edit(&run.account)?;
             let current = db
                 .task_runs()
                 .await??
@@ -1576,6 +1583,10 @@ async fn settings(
                 "任务已变化，请刷新核对"
             );
             db.resolve_submission(run.id, retry).await??;
+            let d = s.data.lock().await;
+            if d.profiles.can_process(&run.account) && d.profiles.vault.contains_key(&run.account) {
+                jobs::refresh_link(s, &db, run.account.clone(), None).await;
+            }
             if retry {
                 s.queue_writer(run.account);
             }

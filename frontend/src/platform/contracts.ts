@@ -117,6 +117,8 @@ export type SkippedMail = {
 export type Account = {
   /** null 或缺省时跟随全局。 */
   deliveryMode?: DeliveryPreferences["mode"] | null;
+  /** 目录清单的版本，名称仅展开后按需读取。 */
+  folderVersion?: number;
   /** 最近完整检查的目录结果，轻量收信不清空。 */
   folderStatus?: {
     /** 只传固定状态，不展示服务商响应。 */
@@ -291,6 +293,7 @@ export type Pulse = {
       | "skippedCount"
       | "skippedVersion"
       | "folderStatus"
+      | "folderVersion"
       | "recovering"
       | "reception"
       | "retrySeconds"

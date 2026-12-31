@@ -880,6 +880,8 @@ fn command_error(e: anyhow::Error, op: &str, action: &str) -> Value {
             GuidePrivate
         }
         "邮箱不可用"
+        | "邮箱不可用，请检查启用状态和登录信息"
+        | "邮箱已停用或移除"
         | "请先启用邮箱"
         | "请选择启用的邮箱"
         | "请先选择已启用的邮箱"
@@ -910,6 +912,10 @@ fn command_error(e: anyhow::Error, op: &str, action: &str) -> Value {
         "邮件已变化，请刷新"
         | "邮件已变化，请重新打开"
         | "邮件列表已更新，请重新选择"
+        | "目录列表已更新，请重新选择"
+        | "请刷新邮箱后重试"
+        | "样本已更新"
+        | "样本已同步"
         | "记录已变化"
         | "规则已变化"
         | "复核范围已变化，请刷新后重新选择"
@@ -980,6 +986,7 @@ fn command_error(e: anyhow::Error, op: &str, action: &str) -> Value {
         }
         "请检查系统通知权限" => Notification,
         "操作正在进行"
+        | "已有邮件正在补同步，请稍后再试"
         | "请等待问题处理完成"
         | "已有验证任务，请等待完成"
         | "请等待当前邮箱操作完成" => Busy,
@@ -1035,6 +1042,21 @@ mod tests {
             ),
             ("authorize", anyhow::anyhow!("已取消登录"), "login.failed"),
             ("account", anyhow::anyhow!("邮箱不可用"), "error.mailbox"),
+            (
+                "syncAccount",
+                anyhow::anyhow!("邮箱不可用，请检查启用状态和登录信息"),
+                "error.mailbox",
+            ),
+            (
+                "recoverMail",
+                anyhow::anyhow!("已有邮件正在补同步，请稍后再试"),
+                "error.busy",
+            ),
+            (
+                "settings",
+                anyhow::anyhow!("目录列表已更新，请重新选择"),
+                "error.stale",
+            ),
             (
                 "approve",
                 anyhow::anyhow!("审批已过期或重复"),

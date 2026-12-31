@@ -45,12 +45,12 @@ async function load() {
   }
 }
 watch(
-  () =>
-    [
-      expanded.value,
-      props.account.skippedVersion,
-      props.account.skippedCount,
-    ] as const,
+  [
+    expanded,
+    () => props.account.key,
+    () => props.account.skippedVersion,
+    () => props.account.skippedCount,
+  ],
   async () => {
     if (expanded.value && props.account.skippedCount) {
       await load();
@@ -111,6 +111,7 @@ async function recover(item: SkippedMail) {
     await call("recoverMail", { key: props.account.key, token: item.token });
     if (expanded.value) disclosure.value?.focus({ preventScroll: true });
   } catch (error) {
+    if (!expanded.value || !props.account.skippedCount) return;
     message.value = errorText(error);
     await load();
   } finally {

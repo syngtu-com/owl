@@ -278,6 +278,17 @@ impl Store {
             Ok(())
         })
     }
+    /// 只查询当前邮箱仍在队列中且需处理的写回，不受执行记录分页和历史失败影响。
+    pub fn link_attention(&self, owner: String) -> oneshot::Receiver<Result<bool>> {
+        self.run(move |db| {
+            Ok(db
+                .prepare_cached(
+                    "SELECT 1 FROM provider_queue q JOIN task_runs t ON t.id=q.run
+                 WHERE q.account=? AND t.state IN ('failed','uncertain')",
+                )?
+                .exists([owner])?)
+        })
+    }
     /// 按人工确认结果处理结果不明的提交。
     pub fn resolve_submission(&self, run: String, retry: bool) -> oneshot::Receiver<Result<()>> {
         self.run(move|db|{
@@ -695,6 +706,42 @@ mod tests {
         let runs = db.task_runs().blocking_recv()??;
         assert!(runs.iter().any(|r| r.state == "rejected"));
         assert!(runs.iter().any(|r| r.state == "cancelled"));
+        Ok(())
+    }
+
+    /// 单封待核对不能阻止关闭联动。取消未提交任务后仍要逐封核对，不能重放已提交操作。
+    #[test]
+    fn link_settings_remain_editable_during_review() -> Result<()> {
+        let (db, _, _) = Store::open(Path::new(":memory:"))?;
+        let a = account("review");
+        let mut profiles = enabled(&a);
+        db.activate(profiles.clone(), vec![]).blocking_recv()??;
+        for id in ["imap-2-1", "imap-2-2", "imap-2-3"] {
+            db.save_action(&a, &mail(&a, id), Operation::Seen(true))
+                .blocking_recv()??;
+            let job = db.next_action(a.clone(), 0).blocking_recv()??.unwrap();
+            if id != "imap-2-3" {
+                assert!(db.begin_submission(&job).blocking_recv()??);
+            }
+            db.fail_action(job.seq).blocking_recv()??;
+        }
+        assert!(db.link_attention(a.key()).blocking_recv()??);
+        assert!(
+            !db.link_attention(account("other").key())
+                .blocking_recv()??
+        );
+        profiles.links.get_mut(&a.key()).unwrap().enabled = false;
+        db.activate(profiles, vec![]).blocking_recv()??;
+        let mut tasks = db.task_runs().blocking_recv()??;
+        assert_eq!(tasks.iter().filter(|r| r.state == "cancelled").count(), 1);
+        tasks.retain(|r| r.state == "uncertain");
+        assert_eq!(tasks.len(), 2);
+        for task in tasks {
+            assert!(db.link_attention(a.key()).blocking_recv()??);
+            db.resolve_submission(task.id, false).blocking_recv()??;
+        }
+        assert!(!db.link_attention(a.key()).blocking_recv()??);
+        assert!(db.next_action(a, 0).blocking_recv()??.is_none());
         Ok(())
     }
 

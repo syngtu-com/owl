@@ -29,9 +29,41 @@ pub(super) async fn load(db: &store::Store) -> HashMap<String, FolderSelection> 
 }
 
 impl Delivery {
+    /// 取消全部附加目录后移除过期警告，保留标准目录、解析、沙箱与写回错误。
+    fn clear_extra_error(&mut self) {
+        if let Some(status) = &mut self.folder_status {
+            status["extraError"] = json!(false);
+        }
+        if let Some(Receipt::Synced {
+            folder_error,
+            sandbox,
+            skipped,
+            reasons,
+            ..
+        }) = &mut self.sync_status
+            && matches!(
+                folder_error,
+                Some("附加文件夹读取失败" | "附加文件夹不可用")
+            )
+        {
+            *folder_error = None;
+            let limited: usize = reasons
+                .iter()
+                .filter_map(|(reason, count)| reason.is_limit().then_some(*count))
+                .sum();
+            if !*sandbox && *skipped == limited as u64 && self.sync_level == "warning" {
+                self.sync_level = "ok";
+            }
+        }
+    }
+
     /// 快速检查不会清除最近一次完整检查的结果。计数仅统计本次下载，不代表服务器总数。
     pub(super) fn record_folders(&mut self, info: &mut sync::SyncInfo) {
-        self.available = info.available.take().unwrap_or_default();
+        let available = info.available.take().unwrap_or_default();
+        if self.available != available {
+            self.available = available;
+            self.folder_version += 1;
+        }
         let junk = info.results.iter().find(|r| r.folder == Folder::Spam);
         let state = match info.junk_hint() {
             Some("垃圾邮件文件夹不明确") => "ambiguous",
@@ -136,7 +168,8 @@ impl Control {
         key: &str,
         plan: FolderSelection,
     ) -> Result<()> {
-        let _guard = Guard::claim(&s.syncing)?;
+        let _busy = Guard::claim(&s.busy)?;
+        let _folders = self.folder_locks.try_edit(key)?;
         sync_targets(&d.profiles, Some(key))?;
         let names = {
             let rows = s.deliveries.lock().unwrap();
@@ -152,8 +185,8 @@ impl Control {
                 row.skipped_count = row.skipped.len();
                 row.skipped_version += 1;
             }
-            if let Some(status) = &mut row.folder_status {
-                status["extraError"] = json!(false);
+            if plan == FolderSelection::default() {
+                row.clear_extra_error();
             }
         }
         Ok(())
@@ -163,6 +196,55 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 限额仍保留明细，真正的解析失败仍需提醒。
+    #[test]
+    fn clearing_extra_warning_preserves_other_failures() {
+        for (reason, level) in [(SkipReason::Large, "ok"), (SkipReason::Parse, "warning")] {
+            let mut row = Delivery {
+                sync_level: "warning",
+                link_error: true,
+                folder_status: Some(json!({"extraError": true})),
+                sync_status: Some(Receipt::Synced {
+                    time: "12:00".into(),
+                    added: 0,
+                    sandbox: false,
+                    folder_error: Some("附加文件夹不可用"),
+                    skipped: 1,
+                    reasons: vec![(reason, 1)],
+                }),
+                ..Default::default()
+            };
+            row.clear_extra_error();
+            assert_eq!(row.sync_level, level);
+            assert!(row.link_error);
+            assert_eq!(row.folder_status.unwrap()["extraError"], false);
+            assert!(matches!(
+                row.sync_status,
+                Some(Receipt::Synced {
+                    folder_error: None,
+                    skipped: 1,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// 不同邮箱和同邮箱不同操作互不阻塞，同类操作仍需等待后台释放。
+    #[test]
+    fn mailbox_edits_only_conflict_with_matching_work() -> Result<()> {
+        let c = Control::default();
+        let writing = c.write_locks.for_key("a").try_lock_owned()?;
+        assert!(c.write_locks.try_edit("a").is_err());
+        let _other = c.write_locks.try_edit("b")?;
+        let reading = c.folder_locks.try_edit("a")?;
+        assert!(c.folder_locks.for_key("a").try_lock_owned().is_err());
+        let _folders = c.folder_locks.try_edit("b")?;
+        drop((reading, writing));
+        let _retry = c.write_locks.try_edit("a")?;
+        let _edit = c.folder_locks.try_edit("a")?;
+        Ok(())
+    }
 
     /// 心跳只传固定计数，轻量检查不冲掉完整检查的结果。服务器垃圾邮件不进入收件工作流。
     #[test]
@@ -185,8 +267,13 @@ mod tests {
             json!({"junk":"checked","downloaded":2,"skipped":1,"extraError":false})
         );
         assert!(!view.to_string().contains("private-folder"));
+        assert_eq!(view["folderVersion"], 1);
+        info.available = Some(row.available.clone());
+        row.record_folders(&mut info);
+        assert_eq!(row.folder_version, 1);
         info.results[0].error = Some("垃圾邮件文件夹不明确");
         row.record_folders(&mut info);
+        assert_eq!(row.folder_version, 2);
         assert_eq!(row.folder_status.as_ref().unwrap()["junk"], "ambiguous");
         let mails = [Folder::Spam, Folder::Archive, Folder::Trash].map(|folder| Mail {
             folder,

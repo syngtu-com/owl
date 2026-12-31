@@ -286,5 +286,6 @@
   "ui.accounts.customHelp": "自定义文件夹的邮件显示在归档中，最多选择 8 个文件夹。",
   "ui.accounts.customUnavailable": "未找到的已选文件夹 {index}",
   "ui.accounts.customFolder": "自定义文件夹",
+  "ui.accounts.folderLoadFailed": "未能加载文件夹列表。",
   "ui.accounts.folderSaveFailed": "未能保存文件夹选择，请在同步结束后重试"
 }

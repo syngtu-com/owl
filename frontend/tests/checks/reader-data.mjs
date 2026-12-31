@@ -5,6 +5,21 @@ import { expect } from "@playwright/test";
 
 // 调用前已隐藏第一域的图片，下面只改另一域的规则，第一域不应重新加载。
 export async function checkReaderData(page, capture) {
+  // 邮件与权限未变时，普通心跳不会让阅读区反复查询分析版本。
+  const analysisCalls = () =>
+    window.operations.filter(
+      (v) => v.op === "config" && v.input.page === "analysis",
+    ).length;
+  const before = await page.evaluate(analysisCalls);
+  assert.ok(before > 0);
+  const beat = await page.evaluate(
+    () => window.operations.filter((v) => v.op === "state").length,
+  );
+  await page.waitForFunction(
+    (n) => window.operations.filter((v) => v.op === "state").length > n,
+    beat,
+  );
+  assert.equal(await page.evaluate(analysisCalls), before);
   const source = page.locator('[data-source="studio.invalid"]');
   const priority = await page.locator(".priority-select select").boundingBox();
   assert.ok(priority.height >= 30);
@@ -387,7 +402,9 @@ export async function checkReaderTranslations(page, capture) {
   const frame = reader.locator("iframe").contentFrame();
   await frame.getByText("View workflow run").waitFor();
   // 补齐排版与本地图片相继返回。正文必须实际可见，且只能显示已授权的槽位。
-  await expect(frame.locator('img[src^="data:image/png;base64,"]')).toHaveCount(2);
+  await expect(frame.locator('img[src^="data:image/png;base64,"]')).toHaveCount(
+    2,
+  );
   await expect(frame.locator(".cta")).toBeVisible();
   await checkMailFrame(reader.locator("iframe"));
   assert.equal(await page.evaluate(() => window.savedResultLoads), 0);

@@ -286,5 +286,6 @@
   "ui.accounts.customHelp": "Mail from custom folders appears in Archive. Choose up to 8 custom folders.",
   "ui.accounts.customUnavailable": "Unavailable selected folder {index}",
   "ui.accounts.customFolder": "Custom folder",
+  "ui.accounts.folderLoadFailed": "Couldn’t load the folder list.",
   "ui.accounts.folderSaveFailed": "Couldn’t save folder choices. Retry after sync finishes."
 }

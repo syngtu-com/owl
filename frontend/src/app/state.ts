@@ -78,9 +78,15 @@ export function applyInitial(next: Initial) {
   document.documentElement.lang = locale.id;
   document.documentElement.dir = locale.dir;
 }
-// 仅普通设置使用整份偏好回读。
+// 同时刷新时只接受比已应用快照更新的响应，避免慢请求回滚已保存的偏好。
+let requested = 0;
+let applied = 0;
 export async function reload() {
-  applyInitial(await desktop.initial());
+  const sequence = ++requested;
+  const next = await desktop.initial();
+  if (sequence <= applied) return;
+  applied = sequence;
+  applyInitial(next);
 }
 // 语言切换不请求邮件、模型或重新初始化表单。原生菜单更新失败时仍反映已保存值。
 async function saveLanguage(value: unknown) {

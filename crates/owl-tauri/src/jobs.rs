@@ -405,10 +405,15 @@ pub(super) struct Delivery {
     skipped: Vec<owl_app::sync::Skipped>,
     /// 仅心跳传递本轮完整检查的状态编码和计数。
     folder_status: Option<Value>,
+    /// 目录清单实际变化时通知已展开的选择器，心跳不携带目录名。
+    folder_version: u64,
     /// 最近一次成功发现的自定义目录，原始名称不发送给窗口。
     #[serde(skip)]
     available: Vec<String>,
-    /// 写回异常由下一次成功的写回清除，收信成功不能覆盖。
+    /// 待核对或失败的持久任务与本轮取队错误分别记录，普通收信不会覆盖。
+    #[serde(skip)]
+    queue_error: bool,
+    /// 当前邮箱仍有待核对或失败的写回。
     #[serde(skip)]
     link_error: bool,
 }
@@ -527,7 +532,8 @@ impl Delivery {
                 .map(|s| s.render(lang))
                 .unwrap_or_default()
         );
-        value["linkError"] = json!(self.link_error.then(|| lang.receive_link()));
+        value["linkError"] =
+            json!((self.link_error || self.queue_error).then(|| lang.receive_link()));
         value
     }
 
@@ -535,8 +541,12 @@ impl Delivery {
     fn update_skipped(&mut self, info: &mut owl_app::sync::SyncInfo, selected: Option<&str>) {
         let previous = self.skipped.len();
         if let Some(token) = selected {
-            if !info.partial() {
-                self.skipped.retain(|m| m.token != token);
+            if info.partial() {
+                return;
+            }
+            self.skipped.retain(|m| m.token != token);
+            if previous == self.skipped.len() {
+                return;
             }
         } else if info.scanned.iter().any(|&v| v) || !info.results.is_empty() {
             for mail in &mut info.pending {
@@ -544,6 +554,15 @@ impl Delivery {
                     mail.token.clone_from(&old.token);
                     mail.historical = old.historical;
                 }
+            }
+            // 复用引用后比较完整信封和跳过原因，无变化时保持列表顺序和版本。
+            if info
+                .pending
+                .iter()
+                .eq(self.skipped.iter().filter(|mail| info.scanned_item(mail)))
+            {
+                info.pending.clear();
+                return;
             }
             self.skipped.retain(|mail| !info.scanned_item(mail));
             // 目录返回不完整时保留原遗漏，同时展示这次已确认的新遗漏。上限覆盖 13 个目录各 50 封。
@@ -722,14 +741,36 @@ impl Session {
     }
 }
 
+/// 调用方持有邮箱数据锁。只刷新指定邮箱的写回提示，保留收信结果与未核对的其他任务。
+pub(super) async fn refresh_link(
+    s: &Session,
+    db: &store::Store,
+    key: String,
+    queue_error: Option<bool>,
+) {
+    let attention = db.link_attention(key.clone()).await;
+    let mut rows = s.deliveries.lock().unwrap();
+    let row = rows.entry(key).or_default();
+    if let Ok(Ok(pending)) = attention {
+        row.link_error = pending;
+        if let Some(failed) = queue_error {
+            row.queue_error = failed;
+        }
+    } else {
+        row.queue_error = true;
+    }
+}
+
 /// 按现有持久队列逐项联动。取队失败和远端未确认均记录诊断，绝不自动重复本轮提交。
 async fn flush_account(s: &Session, index: usize, a: &Account) -> bool {
+    let _write = s.smart.write_locks.for_key(&a.key()).lock_owned().await;
     let (db, rt) = {
         let d = s.data.lock().await;
         (d.db.clone(), d.runtime.clone())
     };
     let mut after = 0;
     let mut failed = false;
+    let mut queue_error = false;
     while !s.stop_sync.load(Ordering::Acquire) {
         let result = match owl_app::sync::write_one(&db, &rt, a, after, s.stop_sync.clone()).await {
             Ok(Some((seq, result))) if seq > after => {
@@ -740,6 +781,7 @@ async fn flush_account(s: &Session, index: usize, a: &Account) -> bool {
             Err(e) => {
                 db.log_event(store::diagnostics::Event::Writeback, Some(&e), Some(index));
                 failed = true;
+                queue_error = true;
                 break;
             }
         };
@@ -751,16 +793,15 @@ async fn flush_account(s: &Session, index: usize, a: &Account) -> bool {
             failed = true;
         }
     }
-    if failed || (after > 0 && !s.stop_sync.load(Ordering::Acquire)) {
+    if !s.stop_sync.load(Ordering::Acquire) {
         let d = s.data.lock().await;
-        if d.profiles.enabled().any(|(_, current)| current == a) {
-            s.deliveries
-                .lock()
-                .unwrap()
-                .entry(a.key())
-                .or_default()
-                .link_error = failed;
-            s.changed();
+        if d.profiles.enabled().any(|(_, current)| current == a)
+            && d.profiles.vault.contains_key(&a.key())
+        {
+            refresh_link(s, &db, a.key(), Some(queue_error)).await;
+            if failed || after > 0 {
+                s.changed();
+            }
         }
     }
     failed
@@ -1285,10 +1326,11 @@ mod approval_tests {
                 .unwrap()
                 .contains("Sent folder not found")
         );
-        assert!(pulse["linkError"].as_str().unwrap().contains("Activity"));
+        assert!(pulse["linkError"].as_str().unwrap().contains("Execution"));
         assert!(!pulse.to_string().contains("private-address"));
         assert_eq!(pulse["skippedCount"], 2);
         assert!(pulse.get("skipped").is_none() && !pulse.to_string().contains("example.invalid"));
+        let version = row.skipped_version;
         row.update_skipped(&mut SyncInfo::default(), None);
         info.scanned = [true, false];
         info.pending = vec![Skipped::sample()];
@@ -1297,7 +1339,9 @@ mod approval_tests {
         info.skipped = 1;
         row.update_skipped(&mut info, Some(&mail.token));
         assert_eq!(row.skipped_count, 2);
+        assert_eq!(row.skipped_version, version);
         row.update_skipped(&mut SyncInfo::default(), Some(&mail.token));
+        assert_eq!(row.skipped_version, version + 1);
         assert_eq!(row.skipped_count, 1);
         assert_eq!(row.skipped[0].token, sent.token);
         info.scanned = [false, true];

@@ -21,6 +21,12 @@ pub enum SkipReason {
     /// 邮件解析失败。
     Parse,
 }
+impl SkipReason {
+    /// 限额跳过仍可在列表中查看，无需提示服务故障。
+    pub fn is_limit(self) -> bool {
+        matches!(self, Self::Large | Self::Quota)
+    }
+}
 impl std::fmt::Display for SkipReason {
     /// 保留旧版同步摘要的日志格式。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -36,7 +42,7 @@ impl std::fmt::Display for SkipReason {
 }
 
 /// 单次扫描的遗漏项。界面只收到显示信息和随机引用，不能提供服务器定位参数。
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Skipped {
     /// 会话内不可预测的选择标识。
     pub token: String,

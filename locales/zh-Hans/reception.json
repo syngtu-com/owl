@@ -5,7 +5,7 @@
   "receive.login": "请在邮箱管理中重新登录",
   "receive.failed": "同步失败 · 请查看活动记录",
   "receive.cancelled": "已取消同步",
-  "receive.link": "请在活动记录核对服务商结果",
+  "receive.link": "请到「权限管理 → 执行记录」核对",
   "receive.sandbox": "邮件沙箱暂不可用 · 已新增 {count} 封，剩余邮件下次同步时重试",
   "receive.junkRead": "垃圾邮件检查未完成",
   "receive.extraRead": "附加文件夹检查未完成",

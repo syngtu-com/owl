@@ -148,8 +148,27 @@ export async function checkAccounts(page, capture) {
       },
     ],
   );
+  // 心跳只通知目录版本。读取失败仍保留勾选，重试后能看到新增目录。
+  await page.evaluate(() => {
+    window.folderLoadFailure = true;
+    window.folderNames = [
+      { id: "local-id", label: "项目 <img>" },
+      { id: "new-id", label: "新增目录" },
+    ];
+    window.statusFixture = { deliveries: { team: { folderVersion: 1 } } };
+  });
+  await section.getByText("未能加载文件夹列表。").waitFor();
+  assert.ok(await custom.isChecked());
+  await section.getByRole("button", { name: "重新加载" }).click();
+  await section.getByRole("checkbox", { name: "新增目录" }).waitFor();
+  assert.ok(await custom.isChecked());
   await toggle.click();
+  await page.evaluate(() => {
+    delete window.folderNames;
+    delete window.statusFixture;
+  });
   await toggle.click();
+  await custom.waitFor();
   assert.ok(await custom.isChecked());
   await custom.click();
   await page.waitForFunction(
@@ -219,7 +238,50 @@ export async function checkAccounts(page, capture) {
   await status.filter({ hasText: "单封超过 16 MiB" }).waitFor();
   assert.match(await status.innerText(), /联动异常 · 测试写回失败/);
   assert.ok(await sync.isEnabled());
+  // 完整检查带回嵌套的目录结果。异常时也能编辑，撤销不会污染原有选项。
+  const openLinks = async () => {
+    await page.locator("[data-account-menu] summary").first().click();
+    await page.getByText("操作联动", { exact: true }).press("Enter");
+  };
+  const master = page.locator("[data-link-master]");
+  await openLinks();
+  await master.check();
+  await page.locator(".link-rows label input").first().check();
+  await page.locator("[data-undo-links]").click();
+  assert.ok(!(await master.isChecked()));
+  await master.check();
+  assert.ok(
+    !(await page.locator(".link-rows label input").first().isChecked()),
+  );
+  await page.locator("[data-save-links]").click();
+  await status.waitFor();
+  await openLinks();
+  assert.ok(await master.isChecked());
+  await master.uncheck();
+  await page.locator("[data-save-links]").click();
+  await status.waitFor();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.operations
+        .filter(({ op, input }) => op === "account" && input.action === "link")
+        .map(({ input }) => [input.key, input.value.enabled]),
+    ),
+    [
+      ["qa", true],
+      ["qa", false],
+    ],
+  );
   await page.evaluate(() => {
+    window.statusFixture.deliveries.qa.linkError = null;
+  });
+  await page
+    .locator('[data-account-status][data-sync-level="ok"]')
+    .first()
+    .waitFor();
+  assert.match(await status.innerText(), /单封超过 16 MiB/);
+  assert.equal(await status.locator(".login-missing").count(), 0);
+  await page.evaluate(() => {
+    window.statusFixture.deliveries.qa.linkError = "测试写回失败";
     window.statusFixture.deliveries.qa.reception = "live";
   });
   await status.filter({ hasText: "实时接收中" }).waitFor();
@@ -252,7 +314,18 @@ export async function checkAccounts(page, capture) {
   await skipped.click();
   const recover = page.locator("[data-recover-mail]");
   await recover.waitFor();
+  // 相同版本的心跳不重取信封，慢查询不会因无关状态刷新被丢弃。
+  const counts = () =>
+    ["state", "skippedMail"].map(
+      (name) => window.operations.filter(({ op }) => op === name).length,
+    );
+  const [beats, reads] = await page.evaluate(counts);
+  await page.waitForFunction(
+    (n) => window.operations.filter(({ op }) => op === "state").length > n,
+    beats,
+  );
   await capture("skipped-mail");
+  assert.equal((await page.evaluate(counts))[1], reads);
   await recover.press("Escape");
   await recover.waitFor({ state: "hidden" });
   assert.equal(

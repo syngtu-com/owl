@@ -100,12 +100,25 @@ fn execute(
                     &uid,
                     format!("{}FLAGS ({name})", if on { "+" } else { "-" }),
                 )?;
-                ensure!(
-                    result
-                        .iter()
-                        .any(|m| m.uid == Some(loc.uid) && m.flags().contains(&flag) == on),
-                    "服务商未确认标记变更"
-                );
+                if !result
+                    .iter()
+                    .any(|m| m.uid == Some(loc.uid) && m.flags().contains(&flag) == on)
+                {
+                    // STORE 成功但缺少目标回执时只核对原 UID，不重发写入，也不读取邮件正文。
+                    live()?;
+                    let state = match (flag, on) {
+                        (Flag::Seen, true) => "SEEN",
+                        (Flag::Seen, false) => "UNSEEN",
+                        (Flag::Flagged, true) => "FLAGGED",
+                        (Flag::Flagged, false) => "UNFLAGGED",
+                        _ => unreachable!("只核对已读和星标"),
+                    };
+                    let confirmed = session.uid_search(format!("UID {uid} UNDELETED {state}"))?;
+                    ensure!(
+                        confirmed.len() == 1 && confirmed.contains(&loc.uid),
+                        "服务商未确认标记变更"
+                    );
+                }
             }
             None
         }
@@ -318,6 +331,37 @@ mod tests {
                 .0
                 .is_err()
         );
+    }
+    /// 回执缺失后只读核对一次，绝不因其他邮件或空结果误判成功。
+    #[test]
+    fn missing_store_receipt_checks_only_the_requested_uid() {
+        for (op, state, pre) in [
+            (Operation::Seen(true), "SEEN", PRE.to_owned()),
+            (
+                Operation::Star(false),
+                "UNFLAGGED",
+                PRE.replace("FLAGS ()", "FLAGS (\\Flagged)"),
+            ),
+        ] {
+            for reply in [" 34", "", " 35"] {
+                let responses = format!(
+                    "{pre}a4 OK stored\r\n* SEARCH{reply}\r\na5 OK checked\r\n* BYE done\r\na6 OK logout\r\n"
+                );
+                let (out, cmd) = run(op, original(), &responses, false);
+                assert_eq!(out.is_ok(), reply == " 34", "{out:?} {cmd}");
+                assert_eq!(cmd.matches("UID STORE").count(), 1);
+                assert_eq!(cmd.matches("UID SEARCH").count(), 1);
+                assert!(cmd.contains(&format!("UID SEARCH UID 34 UNDELETED {state}")));
+                assert!(!cmd.contains("BODY"));
+            }
+        }
+        let (out, cmd) = run(
+            Operation::Seen(true),
+            original(),
+            &format!("{PRE}a4 NO denied\r\n"),
+            false,
+        );
+        assert!(out.is_err() && !cmd.contains("UID SEARCH"));
     }
     /// 移动和还原跟随新编号且不清空目录。
     #[test]

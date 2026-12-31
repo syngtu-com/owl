@@ -703,7 +703,8 @@ async function runReader(
     resuming.value = false;
   }
 }
-watch(() => [pulse.value.revision, blocked.value], loadAnalysis, {
+// 心跳会替换整个状态对象。仅在邮件版本或可读性改变时重读，避免慢请求反复失效。
+watch([() => pulse.value.revision, blocked], loadAnalysis, {
   immediate: true,
 });
 </script>

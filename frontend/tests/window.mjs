@@ -219,7 +219,13 @@ for (const engine of [chromium, webkit])
               window.statusFixture = {
                 deliveries: {
                   qa: {
-                    syncLevel: "warning",
+                    syncLevel: "ok",
+                    folderStatus: {
+                      junk: "checked",
+                      downloaded: 0,
+                      skipped: 0,
+                      extraError: false,
+                    },
                     skippedCount: 1,
                     skippedVersion: 1,
                     syncStatus:
@@ -254,6 +260,10 @@ for (const engine of [chromium, webkit])
                 ],
               };
             if (op === "recheckLive") return;
+            if (op === "serverFolders" && window.folderLoadFailure) {
+              window.folderLoadFailure = false;
+              throw { code: "error.retry" };
+            }
             if (op === "serverFolders")
               return {
                 plan: window.folderPlan ?? {
@@ -261,7 +271,9 @@ for (const engine of [chromium, webkit])
                   trash: false,
                   custom: [],
                 },
-                names: [{ id: "local-id", label: "项目 <img>" }],
+                names: window.folderNames ?? [
+                  { id: "local-id", label: "项目 <img>" },
+                ],
               };
             if (op === "settings" && input.action === "accountFolders") {
               window.folderPlan = input.value;
@@ -331,6 +343,13 @@ for (const engine of [chromium, webkit])
             if (op === "reopenLogin" && window.holdLogin) return;
             if (op === "authorize" && window.cancelFixture)
               throw { code: "login.cancelled" };
+            // 仅在模拟邮箱里回读已保存的联动选项，保留独立的同步状态。
+            if (op === "account" && input.action === "link") {
+              prefs.accounts[input.index].link = JSON.parse(
+                JSON.stringify(input.value),
+              );
+              return;
+            }
             if (op === "account" && input.action === "network") {
               const { mode, endpoint, selected } = input;
               prefs.proxy = { mode, endpoint, selected };

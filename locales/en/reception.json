@@ -5,7 +5,7 @@
   "receive.login": "Sign in again in Accounts.",
   "receive.failed": "Sync failed · Check Activity.",
   "receive.cancelled": "Sync cancelled",
-  "receive.link": "Check the provider’s response in Activity.",
+  "receive.link": "Review in Permissions → Execution.",
   "receive.sandbox": "Mail sandbox unavailable · Added: {count}. Remaining messages will be retried on the next sync.",
   "receive.junkRead": "Junk check incomplete",
   "receive.extraRead": "Optional folder check incomplete",

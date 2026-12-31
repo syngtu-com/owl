@@ -455,6 +455,16 @@ impl SyncInfo {
             || self.results.iter().any(|r| r.error.is_some())
             || self.skipped > 0
     }
+    /// 仅按单封大小或本轮字节预算跳过属于正常限额，仍保留遗漏列表和部分同步语义。
+    pub fn needs_attention(&self) -> bool {
+        let limited: usize = self
+            .skip_reasons()
+            .filter_map(|(reason, total)| reason.is_limit().then_some(total))
+            .sum();
+        self.sandbox_unavailable
+            || self.results.iter().any(|r| r.error.is_some())
+            || self.skipped != limited
+    }
     /// 只读同步摘要，不包括账号、信封、原信或服务端响应。
     pub fn sandbox_unavailable(&self) -> bool {
         self.sandbox_unavailable
@@ -1053,6 +1063,27 @@ mod tests {
                 assert!(sources.omitted);
             }
         }
+    }
+
+    /// 限额只提示，混有读取异常、文件夹异常或沙箱不可用时仍需警告。
+    #[test]
+    fn expected_skips_are_informational() {
+        let mut info = SyncInfo::default();
+        assert!(!info.needs_attention());
+        info.skip(SkipReason::Large);
+        info.skip(SkipReason::Quota);
+        assert!(info.partial() && !info.needs_attention());
+        assert!(info.status(0).contains("跳过 2 封"));
+        info.record(Target::Archive, 0, 0, Some("附加文件夹不可用"));
+        assert!(info.needs_attention());
+        info.results.clear();
+        info.skip(SkipReason::Parse);
+        assert!(info.needs_attention());
+        let sandbox = SyncInfo {
+            sandbox_unavailable: true,
+            ..Default::default()
+        };
+        assert!(sandbox.needs_attention());
     }
 
     /// 混合原因分别计数，不展示服务器提供的敏感文本。

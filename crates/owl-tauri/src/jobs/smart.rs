@@ -152,9 +152,41 @@ struct Input {
     /// 最近的窗口状态。
     activity: Activity,
 }
+/// 按邮箱隔离同类操作。表中仅保留弱引用，等待网络时不占用表锁。
+#[derive(Default)]
+pub(crate) struct MailboxLocks {
+    /// 只使用内部邮箱键，后续分配时清理已释放的项。
+    active: std::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+}
+
+impl MailboxLocks {
+    /// 后台任务在读取邮箱配置之前排队，避免持有账户锁等待。
+    pub(crate) fn for_key(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut active = self.active.lock().unwrap();
+        if let Some(lock) = active.get(key).and_then(std::sync::Weak::upgrade) {
+            return lock;
+        }
+        active.retain(|_, lock| lock.strong_count() > 0);
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        active.insert(key.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+
+    /// 设置命令可能持有账户锁，发生竞争时立即返回，避免反向等待。
+    pub(crate) fn try_edit(&self, key: &str) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        self.for_key(key)
+            .try_lock_owned()
+            .map_err(|_| i18n::Failure::Busy.into())
+    }
+}
+
 /// 桌面命令的非阻塞入口。
 #[derive(Default)]
 pub(crate) struct Control {
+    /// 同一邮箱的写回与人工结束、重试互斥。
+    pub(crate) write_locks: MailboxLocks,
+    /// 附加目录的授权只与读取该范围的任务互斥。
+    folder_locks: MailboxLocks,
     /// 不跨 await 持有。
     input: std::sync::Mutex<Input>,
     /// 合并状态变化和新请求。
@@ -365,8 +397,8 @@ struct Done {
     discard: Option<(&'static str, &'static str)>,
     /// 服务器已确认且实际新增的记录数。
     added: usize,
-    /// 部分目录或邮件未完成。
-    partial: bool,
+    /// 实际读取失败才产生部分同步告警，限额内的跳过只展示原因。
+    sync_warning: bool,
     /// 邮件列表是否变化。
     changed: bool,
     /// 扫描仅接收原入库路径允许的键。
@@ -652,7 +684,7 @@ fn age(now: Instant, then: Option<Instant>) -> u64 {
 async fn fetch(
     app: AppHandle,
     index: usize,
-    request: sync::Check,
+    mut request: sync::Check,
     connection: Option<Connection>,
 ) -> Result<Done> {
     let s = app.state::<Session>();
@@ -660,6 +692,14 @@ async fn fetch(
     let full = request.full;
     let selected = request.selected.as_ref().map(|m| m.token.clone());
     let credential = request.credential.clone();
+    // 调度后到取锁前可能已取消勾选，实际下载前再读取授权范围。
+    let _folders = if full || selected.is_some() {
+        let guard = s.smart.folder_locks.for_key(&a.key()).lock_owned().await;
+        request.folders = s.smart.folders(&a.key(), &credential);
+        Some(guard)
+    } else {
+        None
+    };
     let (db, rt) = {
         let d = s.data.lock().await;
         ensure!(
@@ -676,8 +716,8 @@ async fn fetch(
     }
     let (incoming, mut info, connection) =
         sync::check(db.clone(), rt, request, s.stop_sync.clone(), connection).await?;
-    let partial = info.partial();
-    warning |= partial;
+    let sync_warning = info.needs_attention();
+    warning |= sync_warning;
     let enabled = {
         let mut d = s.data.lock().await;
         // 跨夹后立即清除本邮箱旧详情，避免下一次界面刷新之前沿用原分类和远程内容权限。
@@ -724,7 +764,15 @@ async fn fetch(
                 reasons: info.skip_reasons().collect(),
             }
         };
-        s.receipt(&a, if warning { "warning" } else { "ok" }, result);
+        s.receipt(
+            &a,
+            if sync_warning || info.obsolete {
+                "warning"
+            } else {
+                "ok"
+            },
+            result,
+        );
     }
     let added = incoming.len();
     let arrived = incoming.iter().any(|m| m.folder == Folder::Inbox);
@@ -737,7 +785,7 @@ async fn fetch(
     Ok(Done {
         discard: info.discard,
         added,
-        partial,
+        sync_warning,
         connection,
         warning,
         arrived,
@@ -818,7 +866,7 @@ impl Slot {
                 if !stale && !cancelled {
                     let recovered = self.failures > 0;
                     self.health.added = Some(done.added);
-                    if run.full && !done.partial {
+                    if run.full && !done.sync_warning {
                         self.health.completed_full();
                     }
                     self.cached = (run.keep && !run.discard && done.discard.is_none())
@@ -845,7 +893,7 @@ impl Slot {
                         let cause = "服务器连续快速唤醒监听";
                         self.fallback_for(now, Event::SyncIdle, cause);
                         self.report(s, Event::SyncIdle, cause).await;
-                    } else if done.partial {
+                    } else if done.sync_warning {
                         self.report(s, Event::Partial, "部分邮件或文件夹未完成")
                             .await;
                     } else if run.manual {
@@ -914,7 +962,7 @@ impl Slot {
             Err(_) => {}
         }
         if cancelled {
-            s.receipt(&self.account, "warning", Receipt::Cancelled);
+            s.receipt(&self.account, "ok", Receipt::Cancelled);
         } else if run.manual && !stale {
             s.status(Status::Sync(if warning {
                 SyncStatus::Partial
@@ -1347,7 +1395,7 @@ pub(super) async fn run(app: AppHandle) {
                 credential: slot.id.clone(),
                 manual,
                 full,
-                folders: s.smart.folders(&key, &slot.id),
+                folders: Default::default(), // fetch 在锁内读取最新范围。
                 listen: keep,
                 selected,
             };
